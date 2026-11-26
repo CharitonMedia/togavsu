@@ -52,7 +52,7 @@ func TestCoreUpdate2IVideoPatchAndInactiveHost(t *testing.T) {
 	}
 	// Clearing the host removes the grandfathered assignment; reassigning it fails.
 	invalid := bot.Must(400, "PATCH", path, map[string]any{"video": map[string]any{"host_user_id": c.Staff.ID}})
-	if invalid.JSON["code"] != "invalid_input" {
+	if invalid.JSON["code"] != "validation" {
 		t.Fatal(invalid.JSON)
 	}
 	if got := bot.Must(200, "GET", path, nil).JSON; !reflect.DeepEqual(got["video"], want) {

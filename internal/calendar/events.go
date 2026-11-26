@@ -58,23 +58,20 @@ func (s *Service) validateEvent(ctx context.Context, p domain.Principal, in *Eve
 		if in.Video.HostUserID != nil {
 			id, err := domain.ParseID(string(*in.Video.HostUserID))
 			if err != nil {
-				return invalidVideo("video.host_user_id", "must be an active core user UUID")
+				return domain.Invalid("video.host_user_id", "must be an active core user UUID")
 			}
 			in.Video.HostUserID = &id
 			if stored.Video == nil || stored.Video.HostUserID == nil || *stored.Video.HostUserID != id {
 				if _, err := s.activeUser(ctx, "video.host_user_id", id); err != nil {
-					if api, ok := err.(*domain.APIError); ok && api.Code == domain.CodeValidation {
-						return invalidVideo(api.Field, api.Message)
-					}
 					return err
 				}
 			}
 		}
 		if in.Video.Provider != nil && !domain.ValidModuleID(*in.Video.Provider) {
-			return invalidVideo("video.provider", "must be a module id (2 to 42 lowercase slug characters)")
+			return domain.Invalid("video.provider", "must be a module id (2 to 42 lowercase slug characters)")
 		}
 		if in.Video.ProviderMeetingID != nil && utf8.RuneCountInString(*in.Video.ProviderMeetingID) > domain.CalendarVideoMeetingIDMaxChars {
-			return invalidVideo("video.provider_meeting_id", "must be at most 200 characters")
+			return domain.Invalid("video.provider_meeting_id", "must be at most 200 characters")
 		}
 	}
 	seen := map[domain.ID]bool{}
@@ -138,10 +135,6 @@ func eventChanges(a, b Event) []change {
 		{"video", videoText(a.Video), videoText(b.Video)},
 		{"attendee_user_ids", joinIDs(a.Attendees), joinIDs(b.Attendees)},
 	}
-}
-
-func invalidVideo(field, message string) *domain.APIError {
-	return &domain.APIError{Code: domain.CodeInvalidInput, Field: field, Message: message}
 }
 
 func videoText(v *domain.CalendarVideo) string {

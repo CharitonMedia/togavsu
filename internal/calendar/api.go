@@ -144,7 +144,7 @@ func (b eventBody) input() (EventInput, error) {
 			_ = json.Unmarshal(b.Video, &fields)
 			requested, ok := fields["requested"]
 			if !ok || bytes.Equal(bytes.TrimSpace(requested), []byte("null")) {
-				return EventInput{}, invalidVideo("video.requested", "requested is required")
+				return EventInput{}, domain.Invalid("video.requested", "requested is required")
 			}
 		}
 		in.Video = (*p.Video).merge(nil)

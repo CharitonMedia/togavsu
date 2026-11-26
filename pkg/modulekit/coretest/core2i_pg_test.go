@@ -225,15 +225,19 @@ func TestCoreUpdate2IVideo(t *testing.T) {
 		"video", []any{}, true,
 	} {
 		invalid := bot.Must(400, "PATCH", path, map[string]any{"video": bad})
-		if invalid.JSON["code"] != "invalid_input" {
+		if invalid.JSON["code"] != "validation" {
 			t.Fatalf("invalid video: %v", invalid.JSON)
 		}
 		body["video"] = bad
-		bot.Must(400, "POST", "/api/v1/calendar-events", body)
+		if invalid := bot.Must(400, "POST", "/api/v1/calendar-events", body); invalid.JSON["code"] != "validation" {
+			t.Fatalf("invalid video create: %v", invalid.JSON)
+		}
 	}
 	for _, bad := range []any{map[string]any{}, map[string]any{"requested": nil}} {
 		body["video"] = bad
-		bot.Must(400, "POST", "/api/v1/calendar-events", body)
+		if invalid := bot.Must(400, "POST", "/api/v1/calendar-events", body); invalid.JSON["code"] != "validation" {
+			t.Fatalf("invalid video create: %v", invalid.JSON)
+		}
 	}
 	for _, provider := range []any{nil, "ab", strings.Repeat("a", 42)} {
 		got := bot.Must(200, "PATCH", path, map[string]any{"video": map[string]any{"provider": provider}}).JSON
@@ -244,7 +248,7 @@ func TestCoreUpdate2IVideo(t *testing.T) {
 		bot.Must(201, "POST", "/api/v1/calendar-events", body)
 	}
 	c.Admin.Must(200, "POST", "/api/v1/users/"+c.Staff.ID+"/deactivate", nil)
-	if result := bot.Must(400, "PATCH", path, map[string]any{"video": map[string]any{"requested": true, "host_user_id": c.Staff.ID}}); result.JSON["code"] != "invalid_input" {
+	if result := bot.Must(400, "PATCH", path, map[string]any{"video": map[string]any{"requested": true, "host_user_id": c.Staff.ID}}); result.JSON["code"] != "validation" {
 		t.Fatalf("inactive host code: %v", result.JSON)
 	}
 	body["video"] = map[string]any{"requested": true, "host_user_id": c.Staff.ID}

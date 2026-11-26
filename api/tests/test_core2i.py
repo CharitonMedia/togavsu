@@ -35,7 +35,7 @@ class Core2IContract(unittest.TestCase):
                           *({'requested': True, 'provider': p} for p in ('', 'a', 'Phone-Zoom', '-phone', 'phone-', 'a' * 43))):
                 with self.subTest(schema=schema, value=value), self.assertRaises(ValidationError):
                     validator.validate(value)
-        self.assertIn('invalid_input', self.schemas['Problem']['properties']['code']['enum'])
+        self.assertIn('validation', self.schemas['Problem']['properties']['code']['enum'])
 
     def test_occupancy_has_exactly_three_required_fields(self):
         schema = self.schemas['CalendarOccupancyBlock']

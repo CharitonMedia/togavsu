@@ -249,6 +249,8 @@ Create/update use the existing event write policy. On PATCH, omission preserves,
 null clears and an object merges supplied fields, including concurrent updates.
 Requested is optional on PATCH; field null clears it (requested resets to false).
 New or changed hosts must be active; an unchanged deactivated host may remain.
+Invalid video fields, including malformed, missing or newly assigned inactive
+hosts, return `validation` with the affected field, like other calendar fields.
 Calendar notifications retain the existing record-reference envelope; modules read video
 with the event's other fields through the scoped get operation.
 

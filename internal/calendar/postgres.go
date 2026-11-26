@@ -240,35 +240,29 @@ func (p *Postgres) EventsBetween(ctx context.Context, from, to time.Time) ([]Eve
 	return p.events(ctx, `WHERE starts_at < $1 AND (ends_at > $2 OR starts_at >= $2)`, hi, lo)
 }
 
-// OccupancyCandidates loads only intervals, placement and attendee user IDs.
-// Walls and active-user assignment remain the service's responsibility.
+// OccupancyCandidates loads intervals, placement and current active assignment in
+// one query. User lookup failures fail the query; walls remain service policy.
 func (p *Postgres) OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error) {
-	rows, err := p.q(ctx).QueryContext(ctx, `SELECT e.id, e.starts_at, e.ends_at, e.all_day, e.matter_id, a.user_id
-FROM calendar_events e LEFT JOIN calendar_event_attendees a ON a.event_id = e.id
+	rows, err := p.q(ctx).QueryContext(ctx, `SELECT e.starts_at, e.ends_at, e.all_day, e.matter_id,
+EXISTS (SELECT 1 FROM calendar_event_attendees a JOIN users u ON u.id = a.user_id
+        WHERE a.event_id = e.id AND u.active = 1)
+FROM calendar_events e
 WHERE e.starts_at < $1 AND (e.ends_at > $2 OR e.starts_at >= $2)
-ORDER BY e.starts_at, e.id, a.id`, to.UnixMicro(), from.UnixMicro())
+ORDER BY e.starts_at, e.id`, to.UnixMicro(), from.UnixMicro())
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []OccupancyCandidate
-	var last domain.ID
 	for rows.Next() {
 		var row OccupancyCandidate
-		var id domain.ID
-		var matter, attendee sql.NullString
+		var matter sql.NullString
 		var allDay int
-		if err := rows.Scan(&id, &row.StartsAt, &row.EndsAt, &allDay, &matter, &attendee); err != nil {
+		if err := rows.Scan(&row.StartsAt, &row.EndsAt, &allDay, &matter, &row.HasActiveAttendee); err != nil {
 			return nil, err
 		}
-		if id != last {
-			row.MatterID, row.AllDay = domain.ID(matter.String), allDay == pgTrue
-			out = append(out, row)
-			last = id
-		}
-		if attendee.Valid {
-			out[len(out)-1].Attendees = append(out[len(out)-1].Attendees, domain.ID(attendee.String))
-		}
+		row.MatterID, row.AllDay = domain.ID(matter.String), allDay == pgTrue
+		out = append(out, row)
 	}
 	return out, rows.Err()
 }

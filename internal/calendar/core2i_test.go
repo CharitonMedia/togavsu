@@ -23,6 +23,10 @@ func TestCoreUpdate2IActiveAssignmentMemoryAndErrors(t *testing.T) {
 			t.Fatalf("occupancy %v %v", rows, err)
 		}
 	}
+	f.svc.d.Users = UsersFunc(func(context.Context, domain.ID) (domain.User, error) {
+		t.Fatal("occupancy used the service user reader")
+		return domain.User{}, nil
+	})
 	read(0)
 	f.deactivate(f.other.UserID)
 	read(1)
@@ -36,7 +40,7 @@ func TestCoreUpdate2IActiveAssignmentMemoryAndErrors(t *testing.T) {
 	}
 	read(0)
 	failure := errors.New("synthetic user lookup failure")
-	f.svc.d.Users = UsersFunc(func(context.Context, domain.ID) (domain.User, error) { return domain.User{}, failure })
+	f.store.users = UsersFunc(func(context.Context, domain.ID) (domain.User, error) { return domain.User{}, failure })
 	if rows, err := f.svc.ListOccupancy(f.ctx, p, filter); !errors.Is(err, failure) || rows != nil {
 		t.Fatalf("user lookup must fail closed: %v %v", rows, err)
 	}
@@ -78,5 +82,21 @@ func TestCoreUpdate2IBusyExcludesUnassignedWalled(t *testing.T) {
 	occupancy, err := f.svc.ListOccupancy(f.ctx, p, filter)
 	if err != nil || len(occupancy) != 2 {
 		t.Fatalf("unassigned walled occupancy missing: %v %v", occupancy, err)
+	}
+}
+
+func TestCoreUpdate2IVideoHostLookupErrorPreserved(t *testing.T) {
+	f := newFixture(t)
+	start := at(t, "2026-11-24 10:00")
+	// User repository faults and field validation errors pass through unchanged.
+	for _, failure := range []error{errors.New("synthetic user lookup failure"), domain.Invalid("video.host_user_id", "synthetic invalid user")} {
+		f.svc.d.Users = UsersFunc(func(context.Context, domain.ID) (domain.User, error) { return domain.User{}, failure })
+		_, err := f.svc.CreateEvent(f.ctx, f.staff, EventInput{
+			Title: "Video", Kind: KindClientMeeting, StartsAt: start, EndsAt: start.Add(time.Hour),
+			Video: &domain.CalendarVideo{HostUserID: &f.other.UserID},
+		})
+		if err != failure {
+			t.Fatalf("host lookup error was rewritten: got %v want %v", err, failure)
+		}
 	}
 }

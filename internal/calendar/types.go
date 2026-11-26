@@ -54,11 +54,11 @@ type Event struct {
 // OccupancyCandidate is internal persistence input to the service's occupancy
 // filter, never a response. Only OccupancyBlock may be returned to the caller.
 type OccupancyCandidate struct {
-	StartsAt  int64
-	EndsAt    int64
-	MatterID  domain.ID
-	AllDay    bool
-	Attendees []domain.ID
+	StartsAt          int64
+	EndsAt            int64
+	MatterID          domain.ID
+	AllDay            bool
+	HasActiveAttendee bool
 }
 
 // Start and End return the stored UTC instants.

@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -24,7 +25,8 @@ type Store interface {
 	// callers still apply the exact window test.
 	EventsBetween(ctx context.Context, from, to time.Time) ([]Event, error)
 	// OccupancyCandidates projects EventsBetween into intervals and the inputs to
-	// the service's occupancy wall policy. It uses the same start/id order.
+	// the service's occupancy wall policy, including current active-user assignment.
+	// User lookup failures fail the read. It uses the same start/id order.
 	OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error)
 	// EventsAfter is EventsBetween in start order from just after the event at (start,
 	// id) (zero after: from the first), at most limit events.
@@ -71,6 +73,7 @@ type IdemRecord struct {
 
 // Memory is the in-process Store.
 type Memory struct {
+	users     Users
 	updateMu  sync.Mutex
 	mu        sync.RWMutex
 	events    map[domain.ID]Event
@@ -84,9 +87,9 @@ type Memory struct {
 
 var _ Store = (*Memory)(nil)
 
-// NewMemory returns an empty store.
-func NewMemory() *Memory {
-	return &Memory{
+// NewMemory returns an empty store using the current in-memory user state.
+func NewMemory(users Users) *Memory {
+	return &Memory{users: users,
 		events: map[domain.ID]Event{}, deadlines: map[domain.ID]Deadline{}, feeds: map[domain.ID]Feed{},
 		sent: map[string]bool{}, idem: map[string]IdemRecord{},
 	}
@@ -159,8 +162,25 @@ func (m *Memory) OccupancyCandidates(ctx context.Context, from, to time.Time) ([
 		return nil, err
 	}
 	var out []OccupancyCandidate
+	active := map[domain.ID]bool{}
 	for _, row := range rows {
-		out = append(out, OccupancyCandidate{StartsAt: row.StartsAt, EndsAt: row.EndsAt, MatterID: row.MatterID, AllDay: row.AllDay, Attendees: row.Attendees})
+		candidate := OccupancyCandidate{StartsAt: row.StartsAt, EndsAt: row.EndsAt, MatterID: row.MatterID, AllDay: row.AllDay}
+		for _, id := range row.Attendees {
+			assigned, ok := active[id]
+			if !ok {
+				u, err := m.users.Get(ctx, id)
+				if err != nil && !errors.Is(err, repository.ErrNotFound) && !isCode(err, domain.CodeNotFound) {
+					return nil, err
+				}
+				assigned = err == nil && u.Active
+				active[id] = assigned
+			}
+			if assigned {
+				candidate.HasActiveAttendee = true
+				break
+			}
+		}
+		out = append(out, candidate)
 	}
 	return out, nil
 }

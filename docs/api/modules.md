@@ -356,7 +356,8 @@ against the current row under the event's transaction lock.
 `^[a-z][a-z0-9-]{0,40}[a-z0-9]$` (2 to 42 ASCII characters).
 `host_user_id` is null or a core user's UUID. New or changed hosts must be active;
 an unchanged host may remain after deactivation so unrelated edits still work.
-Malformed, missing or newly assigned deactivated hosts return `invalid_input`.
+Invalid video fields, including malformed, missing or newly assigned deactivated
+hosts, return `validation` with the affected field, like other calendar fields.
 `provider_meeting_id` is an opaque string of at most 200 characters or null.
 Setting it does not infer or change `requested`. **`location` holds the join
 link.** Staff and approved `calendar:write` service principals use the existing

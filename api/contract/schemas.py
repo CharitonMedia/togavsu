@@ -8,8 +8,8 @@ from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_
 from contract.settings import SETTINGS, setting_keys
 
 PROBLEM_CODES = [
-    "invalid_input",
- "too_large",
+    "validation",
+    "too_large",
     "validation_failed",
     "unauthenticated",
     "csrf_required",

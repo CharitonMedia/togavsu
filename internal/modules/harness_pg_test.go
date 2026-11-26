@@ -276,7 +276,7 @@ func (e *env) compose() http.Handler {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
+	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(calendar.UsersFunc(e.app.Users.Get)), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
 		Users: calendar.UsersFunc(e.app.Users.Get), Settings: e.app.Settings, Audit: e.app.Audit})
 	if err != nil {
 		e.t.Fatal(err)

@@ -19,10 +19,10 @@ type VideoPatch struct {
 func (v *VideoPatch) UnmarshalJSON(data []byte) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return invalidVideo("video", "invalid video object")
+		return domain.Invalid("video", "invalid video object")
 	}
 	if fields == nil {
-		return invalidVideo("video", "invalid video object")
+		return domain.Invalid("video", "invalid video object")
 	}
 	*v = VideoPatch{}
 	for key, raw := range fields {
@@ -41,10 +41,10 @@ func (v *VideoPatch) UnmarshalJSON(data []byte) error {
 			v.ProviderMeetingID = new(*string)
 			dst = v.ProviderMeetingID
 		default:
-			return invalidVideo("video", "unknown video field")
+			return domain.Invalid("video", "unknown video field")
 		}
 		if err := json.Unmarshal(raw, dst); err != nil {
-			return invalidVideo("video."+key, "invalid video field")
+			return domain.Invalid("video."+key, "invalid video field")
 		}
 	}
 	return nil
