@@ -16,7 +16,7 @@ import re
 changes2 = (root / "docs/modules/CORE-CHANGES-2.md").read_text()
 acceptance2 = json.loads((root / "docs/build/acceptance-batch2.json").read_text())
 rows2 = [{"id": i, "requirement": r} for i, r in re.findall(r"^((?:CU2|IMP|MKT)-\d\d) (.+)$", changes2, re.M)]
-assert rows2 == acceptance2 and len(rows2) == 23, "Batch 2 acceptance index drift"
+assert rows2 == acceptance2 and len(rows2) == 25, "Batch 2 acceptance index drift"
 ids = ids | {x["id"] for x in acceptance2}
 tasks = {t["id"]: t for t in plan["tasks"]}
 assert len(tasks) == len(plan["tasks"])
@@ -85,4 +85,4 @@ for p in ["AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
           "docs/build/acceptance-batch2.json", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
-print("PASS: 52 core and 23 batch 2 criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
+print("PASS: 52 core and 25 batch 2 criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")

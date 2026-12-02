@@ -74,6 +74,12 @@ Patrick approved these on 2026-11-24 and confirmed them on 2026-12-02. They are 
 - **Calendar video metadata.** Calendar events take an optional video object, {requested, provider, host_user_id, provider_meeting_id}, on createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents, on REST and /mcp, under the existing calendar scopes and CORE-30 rules. On update an omitted video is kept, null clears it, and an object merges only the fields it supplies. provider is null or a module id; host_user_id is null or a core user, and a new or changed host must be active; provider_meeting_id is null or an opaque string of at most 200 characters. The join link stays in location. Invalid video fields answer the existing validation problem code. Occupancy and busy reads disclose none of it.
 - **Linked navigation.** A staff module frame may open a declared staff tab of another enabled module when an admin-approved contract link (CORE-31) connects the two in either direction, through the authenticated staff route GET /modules/{module_id}/navigate. Only params the target tab declares pass, plus matter_id for a matter tab the viewer may read. Unlinked, disabled or missing modules, client tabs, another module's widgets and external paths are refused.
 
+Core update 2i is measured by CU2-02 (with the all-day and active-attendee refinements above) and by these two criteria:
+
+CU2-09 A calendar event's optional video object is accepted and returned by createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents on REST and /mcp under the existing calendar scopes and refused without them; on update an omitted video is kept, null clears it and an object merges only the fields it supplies; an invalid provider, host or provider_meeting_id answers the validation problem code naming the field; occupancy and busy reads disclose none of it.
+
+CU2-10 A staff module frame opens a declared staff tab of another enabled module through GET /modules/{module_id}/navigate only while an admin-approved contract link connects the two, passing only the params the tab declares and matter_id only for a matter the viewer may read; an unlinked, disabled or missing module, a client tab, another module's widget or panel, a malformed or external path, an unreadable matter and a non-staff viewer are refused, and unlinking or disabling takes effect on the next navigation.
+
 ## 5. Shared module rules
 
 Every rule in batch 1 PRD section 5 holds: manifest, data, access, events, help and agent endpoints. These change or add:
