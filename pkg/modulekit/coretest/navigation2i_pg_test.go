@@ -66,8 +66,11 @@ func TestCoreUpdate2ILinkedNavigation(t *testing.T) {
 
 	nav(c.Client, provider, target, params, 403)
 	nav(c.Accountant, provider, target, params, 403)
+	nav(c.Staff, "missing-source", target, params, 403)
 	for _, page := range []string{
-		"/modules/" + consumer + "/widgets/hours", "/modules/" + consumer + "/tabs/missing", "/modules/" + consumer + "/tabs/client-only",
+		"/modules/missing-target/tabs/start",
+		"/modules/" + consumer + "/widgets/hours", "/modules/" + consumer + "/matter-items/missing",
+		"/modules/" + consumer + "/tabs/missing", "/modules/" + consumer + "/tabs/client-only",
 		"/modules/" + consumer + "/tabs/start/../../other", "/modules/" + consumer + "/tabs/%73tart",
 		"/modules/" + consumer + "/tabs/start#fragment", "//evil.example/path", "https://evil.example/path",
 		"/modules/" + consumer + "/tabs/start\\evil",
@@ -81,6 +84,10 @@ func TestCoreUpdate2ILinkedNavigation(t *testing.T) {
 	c.Admin.Must(200, "POST", "/api/v1/modules/"+consumer+"/disable", nil)
 	nav(c.Staff, provider, target, params, 403)
 	c.Admin.Must(200, "POST", "/api/v1/modules/"+consumer+"/enable", nil)
+	nav(c.Staff, provider, target, params, 200)
+	c.Admin.Must(200, "POST", "/api/v1/modules/"+provider+"/disable", nil)
+	nav(c.Staff, provider, target, params, 403)
+	c.Admin.Must(200, "POST", "/api/v1/modules/"+provider+"/enable", nil)
 	nav(c.Staff, provider, target, params, 200)
 	c.Admin.Must(204, "DELETE", "/api/v1/modules/contract-links/"+str(t, link.JSON, "id"), nil)
 	nav(c.Staff, provider, target, params, 403)

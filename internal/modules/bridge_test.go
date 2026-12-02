@@ -3,6 +3,8 @@ package modules
 import (
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/web/static"
 )
 
 func TestBridgeNavigateURL(t *testing.T) {
@@ -41,6 +43,36 @@ func TestBridgeNavigateURL(t *testing.T) {
 		if got, ok := BridgeNavigateURL(mod, page, nil); ok {
 			t.Fatalf("denied %q but got %q", page, got)
 		}
+	}
+}
+
+func TestCoreUpdate2IFrameBridgesResolveLinkedNavigation(t *testing.T) {
+	embedded, err := static.FS.ReadFile("module-bridge.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{
+		"frame":          frameBridgeScript("navigation-phone", true),
+		"embedded-panel": string(embedded),
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Cross-module requests must reach the live staff route before the
+			// local allowlist, and only a successful resolution may navigate.
+			resolve := strings.Index(script, `fetch("/modules/" + encodeURIComponent(moduleId) + "/navigate?"`)
+			allowlist := strings.Index(script, "if (!allowed(")
+			if resolve < 0 || allowlist < resolve {
+				t.Fatal("linked navigation does not use the live route before the local allowlist")
+			}
+			for _, required := range []string{
+				`params: JSON.stringify(d.params || {})`, `credentials: "same-origin"`,
+				`r.ok ? r.json() : Promise.reject(r.status)`, `if (body.url) go(body.url)`,
+				`ev.source`, `contentWindow`,
+			} {
+				if !strings.Contains(script, required) {
+					t.Fatalf("bridge missing %s", required)
+				}
+			}
+		})
 	}
 }
 

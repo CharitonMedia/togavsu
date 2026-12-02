@@ -170,10 +170,12 @@ claimed by the core regression tests.
 
 ## Batch 2 calendar and contract gap fixes (core update 2i)
 
-These are batch 2 gap fixes approved by Patrick, not a registered task in
-`docs/build/tasks.json`. The regression evidence below claims no registered task
-acceptance IDs. Patrick’s 2026-11-24 deactivated-attorney ruling applies to
-service occupancy only (see CORE-CHANGES-2.md).
+These four batch 2 gap fixes are the registered, held `core-update-2i` task in
+`docs/build/tasks.json`, approved by Patrick and confirmed on 2026-12-02.
+Its acceptance criteria are CU2-01, CU2-02, CU2-03 and CU2-07; actual results and
+pending checks are recorded in `docs/build/reports/core-update-2i.json`.
+Patrick’s 2026-11-24 deactivated-attorney ruling applies to service occupancy
+only (see CORE-CHANGES-2.md section 4.5).
 
 | Module gap | Status | Core evidence |
 | --- | --- | --- |
