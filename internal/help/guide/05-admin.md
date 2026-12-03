@@ -110,4 +110,4 @@ The admin page itself: pick a tab across the top. Each tab's topic above says wh
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->
-Sign in with your email and password, then the six-digit two-factor code if two-factor is on for you. A new install opens first-run setup at /setup.
+Sign in with your email and password, then the six-digit two-factor code if two-factor is on for you. A new install opens first-run setup at /setup. Enter the setup code from `docker compose logs core` first. Run `docker compose exec core /usr/local/bin/core setup-code` for a fresh code. The code changes at each core start while setup is open and after five wrong guesses. Two-factor enrollment is optional by default.

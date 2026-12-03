@@ -498,7 +498,7 @@
       "get": {
         "operationId": "getSetup",
         "summary": "First-run status",
-        "description": "Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored.",
+        "description": "Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored. setup_code_required is true while setup is open. This status never returns the code or its hash.",
         "tags": [
           "Platform"
         ],
@@ -563,7 +563,7 @@
       "post": {
         "operationId": "createSetup",
         "summary": "Run first-run setup",
-        "description": "Creates the firm and the first admin, then returns an enrollment challenge with otpauth_uri and the TOTP secret. No session cookie is set. Setup is complete at this point. Two-factor is optional unless security.totp_required.admin is on: the next call is confirmTotpEnrollment to turn it on, or login to skip it. A later setup call returns already_set_up.",
+        "description": "Requires the current one-time setup_code from the core log or core setup-code command. A missing or wrong code returns 403 setup_code_invalid before any firm or account write. Five wrong guesses across all clients replace the code and print the new one in the core log. Creates the firm and the first admin, deletes the stored code hash, then returns an enrollment challenge with otpauth_uri and the TOTP secret. No session cookie is set. Setup is complete at this point. Two-factor is optional unless security.totp_required.admin is on: the next call is confirmTotpEnrollment to turn it on, or login to skip it. A later setup call returns already_set_up.",
         "tags": [
           "Platform"
         ],
@@ -602,6 +602,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         },
         "x-togavsu-features": [
@@ -645,7 +648,8 @@
         },
         "security": [],
         "x-togavsu-error-codes": [
-          "already_set_up"
+          "already_set_up",
+          "setup_code_invalid"
         ],
         "requestBody": {
           "required": true,
@@ -69999,6 +70003,7 @@
               "duplicate_active",
               "quarantine_confirmation_required",
               "setup_required",
+              "setup_code_invalid",
               "already_set_up",
               "use_provider_endpoint",
               "setting_locked",
@@ -86839,6 +86844,10 @@
         "properties": {
           "ready": {
             "type": "boolean"
+          },
+          "setup_code_required": {
+            "type": "boolean",
+            "description": "True while setup is open. The code and its hash are never returned."
           }
         },
         "required": [
@@ -86849,6 +86858,12 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "setup_code": {
+            "type": "string",
+            "minLength": 1,
+            "writeOnly": true,
+            "description": "Current one-time code from the core install log or core setup-code. Case is ignored, as are spaces and hyphens."
+          },
           "firm_name": {
             "type": "string",
             "minLength": 1
@@ -86875,6 +86890,7 @@
           }
         },
         "required": [
+          "setup_code",
           "firm_name",
           "time_zone",
           "admin_name",
@@ -86882,7 +86898,7 @@
           "password",
           "backup_passphrase"
         ],
-        "description": "First-run setup. A second call returns already_set_up. The response then requires TOTP enrollment before the admin session is usable."
+        "description": "First-run setup requires the current setup code. A missing or wrong code returns 403 setup_code_invalid and writes no firm or account data. A second completed setup returns already_set_up. Two-factor enrollment is optional by default."
       },
       "Health": {
         "type": "object",

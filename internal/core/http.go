@@ -620,6 +620,9 @@ func status(err error) int {
 	if !errors.As(shared(err), &api) {
 		return http.StatusInternalServerError
 	}
+	if api.Code == "setup_code_invalid" {
+		return http.StatusForbidden
+	}
 	if api.Code == "already_set_up" || api.Code == "setup_required" {
 		return http.StatusConflict
 	}
@@ -709,10 +712,15 @@ func (a *App) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ready": ok})
+	out := map[string]bool{"ready": ok}
+	if !ok {
+		out["setup_code_required"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type setupBody struct {
+	SetupCode        string `json:"setup_code"`
 	FirmName         string `json:"firm_name"`
 	TimeZone         string `json:"time_zone"`
 	AdminName        string `json:"admin_name"`
@@ -736,7 +744,7 @@ func (a *App) setupJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	e, err := a.Identity.Setup(r.Context(), body.input())
+	e, err := a.setupWithCode(r, body)
 	if err != nil {
 		writeErr(w, err)
 		return

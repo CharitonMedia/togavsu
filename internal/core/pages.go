@@ -34,6 +34,8 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 {{define "setup"}}{{template "top" .}}
 <p>Name the firm and create the first administrator. Two-factor sign-in is offered next; you can skip it.</p>
 <form class="card" method="post" action="/setup">
+<p><label>Setup code<br><input name="setup_code" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
+<p id="setup-code-help">Find the code in the install log with <code>docker compose logs core</code>, or run <code>docker compose exec core /usr/local/bin/core setup-code</code> for a new one. Enter it here to set up your firm.</p>
 <p><label>Firm name<br><input name="firm_name" required value="{{.Form.firm_name}}"></label></p>
 <p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
 <p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
@@ -203,9 +205,9 @@ func (a *App) setupPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
-	in := setupBody{FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
+	in := setupBody{SetupCode: r.FormValue("setup_code"), FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
 		AdminEmail: r.FormValue("admin_email"), Password: r.FormValue("password"), BackupPassphrase: r.FormValue("backup_passphrase")}
-	e, err := a.Identity.Setup(r.Context(), in.input())
+	e, err := a.setupWithCode(r, in)
 	if err != nil {
 		form := map[string]string{"firm_name": in.FirmName, "time_zone": in.TimeZone, "admin_name": in.AdminName, "admin_email": in.AdminEmail}
 		render(w, status(err), "setup", view{Title: "Set up Togavsu", Error: message(err), Form: form})
