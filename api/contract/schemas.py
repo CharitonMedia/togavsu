@@ -4151,6 +4151,7 @@ QUERY = {
 }
 
 PARAM_SCHEMA = {
+    "token": {"type": "string", "minLength": 32},
     "setting_key": _ref("SettingKey"),
     "module_id": _module_id(),
     "contract": {

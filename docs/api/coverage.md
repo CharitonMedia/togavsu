@@ -480,5 +480,20 @@ It does not claim the handlers or the MCP server are implemented.
 | domain-replacement | `GET` | `/api/v1/domain-handlers` | `listDomainHandlers` | required:listDomainHandlers | admin | modules:read |
 | domain-replacement | `PUT` | `/api/v1/domain-handlers/{domain}` | `putDomainHandler` | required:putDomainHandler | admin | modules:write |
 | modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
+| payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/issue-refund` | `issueProposedProcessorRefund` | required:issueProposedProcessorRefund | admin, attorney | payments:write, trust:withdraw |
+| payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/record-payment` | `recordUnknownPayment` | required:recordUnknownPayment | admin, attorney | payments:write, trust:write |
+| payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/post-refund` | `postExternalProcessorRefund` | required:postExternalProcessorRefund | admin, attorney | payments:write, trust:withdraw |
+| payments | `PUT` | `/api/v1/matters/{matter_id}/payment-options` | `setClientPaymentOptions` | required:setClientPaymentOptions | admin, attorney, staff | payments:write |
+| payments | `GET` | `/api/v1/payment-transactions` | `getPaymentTransactions` | required:getPaymentTransactions | admin, attorney, staff, accountant | payments:read |
+| payments | `POST` | `/api/v1/pay-intents` | `createPayIntent` | required:createPayIntent | admin, attorney, staff, client | payments:write |
+| payments | `GET` | `/api/v1/pay-intents/{intent_id}` | `getPayIntent` | required:getPayIntent | admin, attorney, staff, client | payments:read |
+| payments | `POST` | `/api/v1/pay-intents/{intent_id}/submit` | `submitPayIntent` | required:submitPayIntent | admin, attorney, staff, client | payments:write |
+| payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |
+| payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
+| payments | `GET` | `/api/v1/payment-exceptions` | `listPaymentExceptions` | required:listPaymentExceptions | admin, attorney | payments:read |
+| payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/resolve` | `resolvePaymentException` | required:resolvePaymentException | admin, attorney | payments:write |
+| payments | `POST` | `/api/v1/invoices/{invoice_id}/reopen-online-payment` | `reopenOnlinePayment` | required:reopenOnlinePayment | admin, attorney, staff | payments:write |
+| payments | `POST` | `/api/v1/payments/reconcile` | `reconcilePayments` | required:reconcilePayments | admin | payments:write |
+| payments | `POST` | `/hooks/lawpay/{token}` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 475.
+Operations: 490.

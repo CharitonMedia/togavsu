@@ -111,3 +111,14 @@ The admin page itself: pick a tab across the top. Each tab's topic above says wh
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->
 Sign in with your email and password, then the six-digit two-factor code if two-factor is on for you. A new install opens first-run setup at /setup. Enter the setup code from `docker compose logs core` first. Run `docker compose exec core /usr/local/bin/core setup-code` for a fresh code. The code changes at each core start while setup is open and after five wrong guesses. Two-factor enrollment is optional by default.
+
+## Payments {#admin-payments}
+<!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, ACH, refund, reconciliation, payment destination -->
+
+Open **Administrative > Payments** to select the payment processor. **LawPay (built in)** is the default. To override it, enter the id of an installed, enabled payment processor module with approved payment permissions. Switching applies to new payment intents. Refunds always use the processor that took the payment.
+
+Enter the LawPay secret key, hosted-fields public key, operating account and trust account at runtime. They are stored sealed and display as redacted. Choose the active Togavsu trust account for trust deposits. Set a long random webhook URL token (at least 32 characters); register `https://YOUR-TOGAVSU-ADDRESS/hooks/lawpay/YOUR-TOKEN` with LawPay. The receiver verifies every transaction with LawPay before making a change.
+
+Invoice payments go to trust by default. The invoice balance stays unchanged until staff apply the trust funds. Choosing operating applies the payment to the invoice immediately. Card payments complete at once; ACH can remain pending until verified settlement. Do not retry an uncertain charge: contact the firm with its transaction number.
+
+Open [Payment reconciliation](/admin/payments/reconciliation) to see exceptions. Reconciliation retries successful processor transactions that core could not record, then alerts admins and the responsible attorney by notification and email. Resolve each exception with a required note through the payments API or MCP. Refunds accept partial or full amounts up to the payment's remaining amount. A trust refund can take the balance below zero; it posts and raises the normal trust flag.

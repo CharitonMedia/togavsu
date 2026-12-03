@@ -34,6 +34,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -48,11 +49,12 @@ var Version = "dev"
 // Config is what bootstrap supplies. Nothing here is a tunable; tunables are settings.
 type Config struct {
 	// SetupLog receives setup credentials and refusals. Nil uses the core log.
-	SetupLog    io.Writer
-	DatabaseURL string
-	Key         []byte
-	Domain      string
-	Now         func() time.Time
+	SetupLog      io.Writer
+	LawPayGateway func(string, string) adapters.LawPay
+	DatabaseURL   string
+	Key           []byte
+	Domain        string
+	Now           func() time.Time
 	// MailEvery is how often queued trust mail is sent. Zero is 30 seconds; a negative
 	// value starts no delivery loop (tests call DeliverMail).
 	MailEvery time.Duration
@@ -454,6 +456,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if ext.Modules != nil {
 		app.Billing.SetProcessors(ext.Modules)
 	}
+	app.openLawPay(cfg.LawPayGateway)
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
@@ -500,7 +503,10 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 				app.stopDocs, app.docsDone = stop, make(chan struct{})
 				go func() {
 					defer close(app.docsDone)
+					done := make(chan struct{})
+					go func() { defer close(done); app.Billing.RunLawPay(docCtx) }()
 					app.runDocuments(docCtx, 10*time.Second, time.Minute)
+					<-done
 				}()
 			}
 			if cfg.MailEvery >= 0 {

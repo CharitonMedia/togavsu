@@ -234,6 +234,8 @@ def add_routes(api: Contract) -> None:
     _shell(api)
     _admin(api)
     _modules(api)
+    _payments(api)
+    api.spec["paths"]["/api/v1/payments/{payment_id}/refunds"]["post"]["description"] += " Built-in LawPay payments are refunded through LawPay, then posted as core refunds. Installed processor payments retain the existing module grant workflow."
     finalize(api.spec)
 
 
@@ -5793,3 +5795,51 @@ def _report_description(report_id: str) -> str:
         "doc-tender-spend": " Doc Tender spend by day, matter, and file type.",
     }
     return "Report rows. format=csv returns text/csv." + notes.get(report_id, "")
+
+
+def _payments(api: Contract) -> None:
+    ident = {"type": "string"}
+    cents = {"type": "integer", "minimum": 1}
+    def obj(properties, required=()):
+        return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+    intent = obj({"purpose": {"type": "string", "enum": ["invoice_pay", "trust_deposit", "staff_charge"]},
+                  "matter_id": ident, "contact_id": ident, "invoice_id": ident,
+                  "replenishment_request_id": ident, "destination": {"type": "string", "enum": ["operating", "trust"]}, "amount_cents": cents})
+    result = {"type": "object", "additionalProperties": True}
+    intent_result = obj({"id": ident, "processor": ident, "matter_id": ident, "contact_id": ident, "invoice_id": ident,
+                         "core_invoice_id": ident, "replenishment_request_id": ident, "trust_account_id": ident,
+                         "initialization_id": ident, "payment_id": ident, "amount_cents": cents, "destination": ident,
+                         "state": ident, "method": ident, "transaction_id": ident, "processor_status": ident, "code": ident,
+                         "message": ident, "attempts": {"type": "integer"}, "expires_at": {"type": "string", "format": "date-time"},
+                         "created_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "created_by": ident},
+                        ["id", "processor", "matter_id", "contact_id", "amount_cents", "state", "payment_id"])
+    invoice_payability = obj({"invoice_id": ident, "payable": {"type": "boolean"}, "unpayable_reason": {"type": "string", "enum": ["", "not_configured", "zero_balance", "in_progress"]}, "in_progress_cents": {"type": "integer", "minimum": 0}}, ["invoice_id", "payable", "unpayable_reason", "in_progress_cents"])
+    matter_payability = obj({"matter_id": ident, "trust_deposits_enabled": {"type": "boolean"}, "minimum_deposit_cents": cents}, ["matter_id", "trust_deposits_enabled", "minimum_deposit_cents"])
+    ok_result = obj({"ok": {"type": "boolean"}}, ["ok"])
+    responses = {"createPayIntent": intent_result, "getPayIntent": intent_result, "submitPayIntent": intent_result,
+                 "getInvoicePayability": invoice_payability, "getMatterPayability": matter_payability,
+                 "resolvePaymentException": ok_result, "reopenOnlinePayment": ok_result, "reconcilePayments": ok_result}
+    operations = [
+        ("post", "/api/v1/payment-exceptions/{exception_id}/issue-refund", "issueProposedProcessorRefund", "Issue an attorney-approved no-go refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),
+        ("post", "/api/v1/payment-exceptions/{exception_id}/record-payment", "recordUnknownPayment", "Record a verified unknown LawPay charge", ATTORNEY, ["payments:write", "trust:write"], obj({"matter_id":ident,"contact_id":ident}, ["matter_id","contact_id"]), "200"),
+        ("post", "/api/v1/payment-exceptions/{exception_id}/post-refund", "postExternalProcessorRefund", "Post a verified dashboard refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),
+        ("put", "/api/v1/matters/{matter_id}/payment-options", "setClientPaymentOptions", "Set client deposit availability", STAFF, ["payments:write"], obj({"trust_deposits_enabled":{"type":"boolean"}}, ["trust_deposits_enabled"]), "200"),
+        ("get", "/api/v1/payment-transactions", "getPaymentTransactions", "Read payment reconciliation transactions", BILLING, ["payments:read"], None, "200"),
+        ("post", "/api/v1/pay-intents", "createPayIntent", "Create a payment intent", DIRECTORY, ["payments:write"], intent, "201"),
+        ("get", "/api/v1/pay-intents/{intent_id}", "getPayIntent", "Read a payment intent", DIRECTORY, ["payments:read"], None, "200"),
+        ("post", "/api/v1/pay-intents/{intent_id}/submit", "submitPayIntent", "Submit a hosted fields token once", DIRECTORY, ["payments:write"], obj({"token": ident}, ["token"]), "200"),
+        ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
+        ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
+        ("get", "/api/v1/payment-exceptions", "listPaymentExceptions", "List payment reconciliation exceptions", ATTORNEY, ["payments:read"], None, "200"),
+        ("post", "/api/v1/payment-exceptions/{exception_id}/resolve", "resolvePaymentException", "Resolve a payment exception with a note", ATTORNEY, ["payments:write"], obj({"note": ident}, ["note"]), "200"),
+        ("post", "/api/v1/invoices/{invoice_id}/reopen-online-payment", "reopenOnlinePayment", "Reopen online invoice payment after trust funding", STAFF, ["payments:write"], obj({}), "200"),
+        ("post", "/api/v1/payments/reconcile", "reconcilePayments", "Reconcile LawPay and retry unrecorded payments", ADMIN, ["payments:write"], obj({}), "200"),
+    ]
+    for method, path, op, summary, roles, scopes, body, success in operations:
+        api.add(method, path, operation_id=op, summary=summary,
+                description="Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+                tag="Billing", features=["payments"], roles=roles, scopes=scopes, paginate=op=="listPaymentExceptions",
+                body_schema=body, response_schema=responses.get(op,result), success=success,
+                extra_parameters=[{"name": name, "in": "query", "schema": {"type": "string"}} for name in ["kind", "state"]] if op=="getPaymentTransactions" else [], events=[{"createPayIntent":"payment.intent_created", "submitPayIntent":"payment.created", "resolvePaymentException":"payment.exception_resolved", "reopenOnlinePayment":"payment.online_reopened", "reconcilePayments":"payment.reconciliation_completed"}.get(op,"payment.updated")] if method in {"post","put"} else [],
+                extra_access={**WALL, "module_delegation": "delegated_viewer"})
+    api.add("post", "/hooks/lawpay/{token}", operation_id="receiveLawPayWebhook", summary="Receive a verified LawPay transaction", description="Public POST receiver protected by an unguessable URL token, core inbound-hook size and rate limits. Verifies by reading LawPay before any write; refunds are detected first. No processor module required.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, events=["payment.webhook_verified"])

@@ -31509,7 +31509,7 @@
       "post": {
         "operationId": "createPaymentRefund",
         "summary": "Create a payment refund",
-        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module.",
+        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module. Built-in LawPay payments are refunded through LawPay, then posted as core refunds. Installed processor payments retain the existing module grant workflow.",
         "tags": [
           "Billing"
         ],
@@ -69326,6 +69326,2374 @@
           }
         }
       }
+    },
+    "/api/v1/payment-exceptions/{exception_id}/issue-refund": {
+      "post": {
+        "operationId": "issueProposedProcessorRefund",
+        "summary": "Issue an attorney-approved no-go refund",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "exception_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter exception_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "payments:write",
+            "trust:withdraw"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "issueProposedProcessorRefund",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-exceptions/{exception_id}/record-payment": {
+      "post": {
+        "operationId": "recordUnknownPayment",
+        "summary": "Record a verified unknown LawPay charge",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "exception_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter exception_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "payments:write",
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "payment.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "recordUnknownPayment",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "contact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "matter_id",
+                  "contact_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-exceptions/{exception_id}/post-refund": {
+      "post": {
+        "operationId": "postExternalProcessorRefund",
+        "summary": "Post a verified dashboard refund",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "exception_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter exception_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "payments:write",
+            "trust:withdraw"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "postExternalProcessorRefund",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/matters/{matter_id}/payment-options": {
+      "put": {
+        "operationId": "setClientPaymentOptions",
+        "summary": "Set client deposit availability",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter matter_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "payment.updated"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "setClientPaymentOptions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "trust_deposits_enabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "trust_deposits_enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payment-transactions": {
+      "get": {
+        "operationId": "getPaymentTransactions",
+        "summary": "Read payment reconciliation transactions",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPaymentTransactions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pay-intents": {
+      "post": {
+        "operationId": "createPayIntent",
+        "summary": "Create a payment intent",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "processor": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "contact_id": {
+                      "type": "string"
+                    },
+                    "invoice_id": {
+                      "type": "string"
+                    },
+                    "core_invoice_id": {
+                      "type": "string"
+                    },
+                    "replenishment_request_id": {
+                      "type": "string"
+                    },
+                    "trust_account_id": {
+                      "type": "string"
+                    },
+                    "initialization_id": {
+                      "type": "string"
+                    },
+                    "payment_id": {
+                      "type": "string"
+                    },
+                    "amount_cents": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "transaction_id": {
+                      "type": "string"
+                    },
+                    "processor_status": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "processor",
+                    "matter_id",
+                    "contact_id",
+                    "amount_cents",
+                    "state",
+                    "payment_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [
+          "payment.intent_created"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "createPayIntent",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "invoice_pay",
+                      "trust_deposit",
+                      "staff_charge"
+                    ]
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "contact_id": {
+                    "type": "string"
+                  },
+                  "invoice_id": {
+                    "type": "string"
+                  },
+                  "replenishment_request_id": {
+                    "type": "string"
+                  },
+                  "destination": {
+                    "type": "string",
+                    "enum": [
+                      "operating",
+                      "trust"
+                    ]
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pay-intents/{intent_id}": {
+      "get": {
+        "operationId": "getPayIntent",
+        "summary": "Read a payment intent",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "intent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter intent_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "processor": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "contact_id": {
+                      "type": "string"
+                    },
+                    "invoice_id": {
+                      "type": "string"
+                    },
+                    "core_invoice_id": {
+                      "type": "string"
+                    },
+                    "replenishment_request_id": {
+                      "type": "string"
+                    },
+                    "trust_account_id": {
+                      "type": "string"
+                    },
+                    "initialization_id": {
+                      "type": "string"
+                    },
+                    "payment_id": {
+                      "type": "string"
+                    },
+                    "amount_cents": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "transaction_id": {
+                      "type": "string"
+                    },
+                    "processor_status": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "processor",
+                    "matter_id",
+                    "contact_id",
+                    "amount_cents",
+                    "state",
+                    "payment_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPayIntent",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/pay-intents/{intent_id}/submit": {
+      "post": {
+        "operationId": "submitPayIntent",
+        "summary": "Submit a hosted fields token once",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "intent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter intent_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "processor": {
+                      "type": "string"
+                    },
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "contact_id": {
+                      "type": "string"
+                    },
+                    "invoice_id": {
+                      "type": "string"
+                    },
+                    "core_invoice_id": {
+                      "type": "string"
+                    },
+                    "replenishment_request_id": {
+                      "type": "string"
+                    },
+                    "trust_account_id": {
+                      "type": "string"
+                    },
+                    "initialization_id": {
+                      "type": "string"
+                    },
+                    "payment_id": {
+                      "type": "string"
+                    },
+                    "amount_cents": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "destination": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    },
+                    "method": {
+                      "type": "string"
+                    },
+                    "transaction_id": {
+                      "type": "string"
+                    },
+                    "processor_status": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "attempts": {
+                      "type": "integer"
+                    },
+                    "expires_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "created_by": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "processor",
+                    "matter_id",
+                    "contact_id",
+                    "amount_cents",
+                    "state",
+                    "payment_id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.created"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "submitPayIntent",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{invoice_id}/payability": {
+      "get": {
+        "operationId": "getInvoicePayability",
+        "summary": "Read core invoice payability",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter invoice_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "invoice_id": {
+                      "type": "string"
+                    },
+                    "payable": {
+                      "type": "boolean"
+                    },
+                    "unpayable_reason": {
+                      "type": "string",
+                      "enum": [
+                        "",
+                        "not_configured",
+                        "zero_balance",
+                        "in_progress"
+                      ]
+                    },
+                    "in_progress_cents": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "invoice_id",
+                    "payable",
+                    "unpayable_reason",
+                    "in_progress_cents"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "invoices:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoicePayability",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/matters/{matter_id}/payability": {
+      "get": {
+        "operationId": "getMatterPayability",
+        "summary": "Read core matter payability",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter matter_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "matter_id": {
+                      "type": "string"
+                    },
+                    "trust_deposits_enabled": {
+                      "type": "boolean"
+                    },
+                    "minimum_deposit_cents": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": [
+                    "matter_id",
+                    "trust_deposits_enabled",
+                    "minimum_deposit_cents"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "matters:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getMatterPayability",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/payment-exceptions": {
+      "get": {
+        "operationId": "listPaymentExceptions",
+        "summary": "List payment reconciliation exceptions",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listPaymentExceptions",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/payment-exceptions/{exception_id}/resolve": {
+      "post": {
+        "operationId": "resolvePaymentException",
+        "summary": "Resolve a payment exception with a note",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "exception_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter exception_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.exception_resolved"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "resolvePaymentException",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "note": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "note"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/invoices/{invoice_id}/reopen-online-payment": {
+      "post": {
+        "operationId": "reopenOnlinePayment",
+        "summary": "Reopen online invoice payment after trust funding",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter invoice_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.online_reopened"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reopenOnlinePayment",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/reconcile": {
+      "post": {
+        "operationId": "reconcilePayments",
+        "summary": "Reconcile LawPay and retry unrecorded payments",
+        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.reconciliation_completed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reconcilePayments",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hooks/lawpay/{token}": {
+      "post": {
+        "operationId": "receiveLawPayWebhook",
+        "summary": "Receive a verified LawPay transaction",
+        "description": "Public POST receiver protected by an unguessable URL token, core inbound-hook size and rate limits. Verifies by reading LawPay before any write; refunds are detected first. No processor module required.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 32
+            },
+            "description": "Path parameter token."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [],
+          "scopes": [],
+          "public": true,
+          "matter_wall": false,
+          "client": "public",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.webhook_verified"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "receiveLawPayWebhook",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {
@@ -80069,7 +82437,25 @@
           "modules.public_page_rate_per_minute",
           "modules.public_page_max_bytes",
           "modules.contract_call_max_bytes",
-          "modules.staff_banner_order"
+          "modules.staff_banner_order",
+          "lawpay.hosted_fields_url",
+          "payments.processor",
+          "lawpay.secret_key",
+          "lawpay.public_key",
+          "lawpay.operating_account",
+          "lawpay.trust_account",
+          "lawpay.webhook_token",
+          "lawpay.core_trust_account",
+          "lawpay.api_url",
+          "lawpay.invoice_pay_destination",
+          "lawpay.min_charge_cents",
+          "lawpay.max_charge_cents",
+          "lawpay.pay_intent_minutes",
+          "lawpay.attempts_per_window",
+          "lawpay.attempt_window_minutes",
+          "lawpay.reconcile_interval_minutes",
+          "lawpay.retry_limit",
+          "lawpay.pending_check_days"
         ]
       },
       "SettingUpdate": {
@@ -91130,6 +93516,19 @@
     "domain.switched": [
       "modules:read"
     ],
+    "payment.intent_created": [
+      "payments:read"
+    ],
+    "payment.exception_resolved": [
+      "payments:read"
+    ],
+    "payment.online_reopened": [
+      "payments:read"
+    ],
+    "payment.reconciliation_completed": [
+      "payments:read"
+    ],
+    "payment.webhook_verified": [],
     "doc_tender.exception_opened": [
       "doc_tender:read"
     ]
@@ -93103,6 +95502,168 @@
       "secret": false,
       "locked": false,
       "help": "Ordered list of module ids whose staff banners appear above staff pages. Empty keeps install order (CORE-34)."
+    },
+    {
+      "key": "lawpay.hosted_fields_url",
+      "type": "string",
+      "tab": "payments",
+      "default": "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay hosted fields script address."
+    },
+    {
+      "key": "payments.processor",
+      "type": "string",
+      "tab": "payments",
+      "default": "lawpay",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay (built in), or the id of an installed and enabled payment processor module."
+    },
+    {
+      "key": "lawpay.secret_key",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.public_key",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.operating_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.trust_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.webhook_token",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.core_trust_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Active Togavsu trust account that receives LawPay trust deposits."
+    },
+    {
+      "key": "lawpay.api_url",
+      "type": "string",
+      "tab": "payments",
+      "default": "https://api.8am.com/v1",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay API address. Requires HTTPS."
+    },
+    {
+      "key": "lawpay.invoice_pay_destination",
+      "type": "string",
+      "tab": "payments",
+      "default": "trust",
+      "secret": false,
+      "locked": false,
+      "help": "Client invoice payments land in trust until staff apply them, or operating reduces the invoice."
+    },
+    {
+      "key": "lawpay.min_charge_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 100,
+      "secret": false,
+      "locked": false,
+      "help": "Smallest Charge."
+    },
+    {
+      "key": "lawpay.max_charge_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 5000000,
+      "secret": false,
+      "locked": false,
+      "help": "Largest Charge."
+    },
+    {
+      "key": "lawpay.pay_intent_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "help": "Pay Page Minutes."
+    },
+    {
+      "key": "lawpay.attempts_per_window",
+      "type": "integer",
+      "tab": "payments",
+      "default": 3,
+      "secret": false,
+      "locked": false,
+      "help": "Card Attempts per Window."
+    },
+    {
+      "key": "lawpay.attempt_window_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 10,
+      "secret": false,
+      "locked": false,
+      "help": "Card Attempt Window Minutes."
+    },
+    {
+      "key": "lawpay.reconcile_interval_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "help": "Reconciliation Minutes."
+    },
+    {
+      "key": "lawpay.retry_limit",
+      "type": "integer",
+      "tab": "payments",
+      "default": 3,
+      "secret": false,
+      "locked": false,
+      "help": "Retries Before Exception."
+    },
+    {
+      "key": "lawpay.pending_check_days",
+      "type": "integer",
+      "tab": "payments",
+      "default": 14,
+      "secret": false,
+      "locked": false,
+      "help": "Pending ACH Check Days."
     }
   ],
   "x-togavsu-seeds": {
@@ -93687,13 +96248,19 @@
     "notification_preferences.updated",
     "payment.completed",
     "payment.created",
+    "payment.exception_resolved",
+    "payment.intent_created",
+    "payment.online_reopened",
+    "payment.options_updated",
     "payment.processor_authorized",
+    "payment.reconciliation_completed",
     "payment.refund_authorized",
     "payment.refund_created",
     "payment.refund_failed",
     "payment.refunded",
     "payment.reversed",
     "payment.updated",
+    "payment.webhook_verified",
     "practice_area.created",
     "practice_area.updated",
     "problem_report.created",

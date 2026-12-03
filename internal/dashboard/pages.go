@@ -983,7 +983,7 @@ func (h *Handler) topicPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 // adminTabs is the PRD 8.7 tab order. Settings tabs match the registry's tab ids.
 var adminTabs = []struct{ ID, Label string }{
 	{settings.TabFirm, "Firm profile"}, {tabUsers, "Users and roles"}, {settings.TabSecurity, "Security"},
-	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabTrust, "Trust"},
+	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabPayments, "Payments"}, {settings.TabTrust, "Trust"},
 	{settings.TabCalendar, "Calendar"}, {settings.TabFiles, "Files and storage"}, {settings.TabEditor, "Document editor"},
 	{settings.TabDocTender, "Doc Tender"}, {settings.TabHome, "Home screen"}, {settings.TabSearch, "Lists and search"},
 	{settings.TabMail, "Notifications and mail"}, {settings.TabAppearance, "Appearance"}, {settings.TabAI, "AI and inference"},
@@ -1010,7 +1010,10 @@ func tabLabel(id string) string {
 	return id
 }
 
+type PaymentProcessorChoice struct{ ID, Label string }
+
 type settingRow struct {
+	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
 	Changed        bool
 	Plain          string
@@ -1107,6 +1110,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			continue
 		}
 		row := buildSettingRow(e, byKey, presetColors)
+		if e.Key == "payments.processor" && h.PaymentProcessors != nil {
+			var err error
+			row.ProcessorChoices, err = h.PaymentProcessors(ctx)
+			if err != nil {
+				return "", "", nil, err
+			}
+		}
 		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
 			adv := row
 			if settings.HasAdvancedJSON(e.Definition) {

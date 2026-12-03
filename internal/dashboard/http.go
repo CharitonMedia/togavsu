@@ -15,8 +15,9 @@ import (
 // Handler serves the dashboard JSON API and the shell screens: home, search,
 // notifications, timers, My settings, My profile, Help & Training and the admin page.
 type Handler struct {
-	Svc  *Service
-	Help *help.Service
+	PaymentProcessors func(context.Context) ([]PaymentProcessorChoice, error)
+	Svc               *Service
+	Help              *help.Service
 	// Principal authenticates the request (session cookie with CSRF on writes, or a
 	// bearer token with the route's scopes). The core supplies it.
 	Principal func(*http.Request) (domain.Principal, error)

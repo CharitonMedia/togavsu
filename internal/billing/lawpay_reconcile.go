@@ -1,0 +1,482 @@
+package billing
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+)
+
+type LawPayException struct {
+	payMeta
+	MatterID      domain.ID `json:"matter_id,omitempty"`
+	IntentID      domain.ID `json:"intent_id,omitempty"`
+	Kind          string    `json:"kind"`
+	TransactionID string    `json:"transaction_id"`
+	Status        string    `json:"status"`
+	Note          string    `json:"resolution_note,omitempty"`
+	Alerted       bool      `json:"alerted"`
+}
+
+func (s *Service) openLawPayException(ctx context.Context, c PayIntent, kind, txID string) error {
+	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+		key := domain.ID(kind + ":" + string(c.ID) + ":" + txID)
+		if err := s.lockPay(t.ctx, key); err != nil {
+			return err
+		}
+		old, err := listOf[LawPayException](t.ctx, s.d.Store, kindLawPayException)
+		if err != nil {
+			return err
+		}
+		for _, e := range old {
+			if e.Kind == kind && e.IntentID == c.ID && e.TransactionID == txID && e.Status == "open" {
+				return nil
+			}
+		}
+		meta, err := s.meta(t.p)
+		if err != nil {
+			return err
+		}
+		key = meta.ID
+		e := LawPayException{payMeta: payMetaOf(meta), MatterID: c.MatterID, IntentID: c.ID, Kind: kind, TransactionID: txID, Status: "open"}
+		if err := t.put(kindLawPayException, key, e); err != nil {
+			return err
+		}
+		return t.created(kindLawPayException, key, e, "")
+	})
+}
+func (s *Service) LawPayExceptions(ctx context.Context, p domain.Principal) ([]LawPayException, error) {
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
+		return nil, domain.Forbidden("only admins and attorneys read payment exceptions")
+	}
+	rows, err := listOf[LawPayException](ctx, s.d.Store, kindLawPayException)
+	if err != nil {
+		return nil, err
+	}
+	out := []LawPayException{}
+	for _, e := range rows {
+		if e.MatterID.IsZero() {
+			if p.HasRole(domain.RoleAdmin) {
+				out = append(out, e)
+			}
+			continue
+		}
+		if err := s.readBilling(ctx, p, e.MatterID); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+func (s *Service) ResolveLawPayException(ctx context.Context, p domain.Principal, id domain.ID, note string) error {
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
+		return domain.Forbidden("only admins and attorneys resolve payment exceptions")
+	}
+	if strings.TrimSpace(note) == "" {
+		return domain.Invalid("note", "is required")
+	}
+	return s.write(ctx, p, func(t *txn) error {
+		var e LawPayException
+		if err := s.d.Store.Get(t.ctx, kindLawPayException, string(id), &e); err != nil {
+			return domain.NotFound("payment_exception")
+		}
+		if !e.MatterID.IsZero() {
+			if err := s.readBilling(t.ctx, p, e.MatterID); err != nil {
+				return err
+			}
+		}
+		before := e
+		e.Status = "resolved"
+		e.Note = strings.TrimSpace(note)
+		e.UpdatedAt = s.now()
+		if err := t.put(kindLawPayException, id, e); err != nil {
+			return err
+		}
+		if err := t.diff(kindLawPayException, id, before, e, ""); err != nil {
+			return err
+		}
+		return t.event("payment.exception_resolved", kindLawPayException, id, e.MatterID, "Payment exception resolved", false)
+	})
+}
+func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx adapters.Transaction) error {
+	cs, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return err
+	}
+	// Refunds are considered before charges, even when a payload carries a charge id.
+	if strings.EqualFold(tx.Type, "REFUND") {
+		rs, err := listOf[lawPayRefund](ctx, s.d.Store, kindLawPayRefund)
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			if r.TransactionID == tx.ID {
+				if r.State == "posted" {
+					return nil
+				}
+				if tx.AccountID != st.account(r.Destination) || tx.ChargeID != r.ChargeID || tx.AmountCents != int64(r.AmountCents) {
+					return s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "amount_mismatch", tx.ID)
+				}
+				if adapters.Map(tx, false) == adapters.OutcomeRefundDone {
+					return s.finishLawPayRefund(ctx, r)
+				}
+				return nil
+			}
+		}
+		for _, c := range cs {
+			if c.TransactionID == tx.ChargeID {
+				return s.openLawPayException(ctx, c, "external_refund", tx.ID)
+			}
+		}
+		return s.openLawPayException(ctx, PayIntent{}, "unknown_transaction", tx.ID)
+	}
+	for _, c := range cs {
+		if c.TransactionID == tx.ID {
+			if tx.AccountID != st.account(c.Destination) {
+				return s.openLawPayException(ctx, c, "account_mismatch", tx.ID)
+			}
+			if tx.AmountCents != int64(c.AmountCents) {
+				return s.openLawPayException(ctx, c, "amount_mismatch", tx.ID)
+			}
+			if c.State == "charged_unrecorded" {
+				_, err := s.recordLawPay(ctx, c)
+				return err
+			}
+			if c.State == "recorded_pending" {
+				outcome := adapters.Map(tx, true)
+				status := ""
+				if outcome == adapters.OutcomeCompleted {
+					status = PayCompleted
+				}
+				if outcome == adapters.OutcomeFailed {
+					status = PayFailed
+				}
+				if status == "" {
+					return nil
+				}
+				p, err := s.lawPayActor(ctx, c)
+				if err != nil {
+					return err
+				}
+				if _, err := s.UpdatePaymentStatus(ctx, p, c.PaymentID, status); err != nil {
+					return err
+				}
+				c.State = "recorded_" + status
+				c.Status = tx.Status
+				return s.savePay(ctx, p, c)
+			}
+			if c.State == "recorded_completed" {
+				pay, err := s.payment(ctx, c.PaymentID)
+				if err != nil || pay.AmountCents != c.AmountCents || pay.ReferenceNumber != tx.ID || pay.Destination != c.Destination || pay.Status != PayCompleted {
+					return s.openLawPayException(ctx, c, "core_mismatch", tx.ID)
+				}
+			}
+			return nil
+		}
+	}
+	return s.openLawPayException(ctx, PayIntent{}, "unknown_transaction", tx.ID)
+}
+
+// SweepLawPay retries only core writes, never an uncertain external charge or refund.
+// The intent/payment/refund ids are stable across retries and process restarts.
+func (s *Service) SweepLawPay(ctx context.Context) error {
+	s.lawpayMu.Lock()
+	defer s.lawpayMu.Unlock()
+	st, err := s.lawPaySettings(ctx)
+	if err != nil {
+		return nil
+	}
+	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return err
+	}
+	for _, c := range rows {
+		if c.Processor != BuiltinLawPay {
+			continue
+		}
+		switch c.State {
+		case "charging", "uncertain":
+			if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pay_intent_minutes")) * lawPayMinute)) {
+				if err := s.openLawPayException(ctx, c, "charged_unrecorded", c.TransactionID); err != nil {
+					return err
+				}
+			}
+		case "charged_unrecorded":
+			next, err := s.recordLawPay(ctx, c)
+			if err != nil {
+				return err
+			}
+			if next.State == "charged_unrecorded" && next.Attempts > s.settingInt(ctx, "lawpay.retry_limit") {
+				if err := s.openLawPayException(ctx, next, "charged_unrecorded", c.TransactionID); err != nil {
+					return err
+				}
+			}
+		case "recorded_pending":
+			if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pending_check_days")) * lawPayDay)) {
+				if err := s.openLawPayException(ctx, c, "pending_ach_stale", c.TransactionID); err != nil {
+					return err
+				}
+				continue
+			}
+			fallthrough
+		case "recorded_completed":
+			tx, err := s.gateway(st).Transaction(ctx, c.TransactionID)
+			if err != nil {
+				continue
+			}
+			if err := s.reconcileLawPay(ctx, st, tx); err != nil {
+				return err
+			}
+		}
+	}
+	rs, err := listOf[lawPayRefund](ctx, s.d.Store, kindLawPayRefund)
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if r.State == "processor_done" {
+			if err := s.finishLawPayRefund(ctx, r); err != nil {
+				r.Attempts++
+				if e := s.saveLawPayRefund(ctx, r); e != nil {
+					return e
+				}
+				if r.Attempts >= s.settingInt(ctx, "lawpay.retry_limit") {
+					if e := s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "refund_unposted", r.TransactionID); e != nil {
+						return e
+					}
+				}
+			}
+		}
+	}
+	if err := s.sweepNoGoPayments(ctx); err != nil {
+		return err
+	}
+	es, err := listOf[LawPayException](ctx, s.d.Store, kindLawPayException)
+	if err != nil {
+		return err
+	}
+	for _, e := range es {
+		if e.Alerted || e.Status != "open" || s.lawpay.Alert == nil {
+			continue
+		}
+		if err := s.lawpay.Alert(ctx, e); err != nil {
+			return err
+		}
+		e.Alerted = true
+		if err := s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error { return t.put(kindLawPayException, e.ID, e) }); err != nil {
+			return err
+		}
+	}
+	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+		return t.event("payment.reconciliation_completed", "payment_reconciliation", "", "", "Payment reconciliation completed", false)
+	})
+}
+
+type lawPayRefund struct {
+	ID            domain.ID    `json:"id"`
+	PaymentID     domain.ID    `json:"payment_id"`
+	MatterID      domain.ID    `json:"matter_id"`
+	Actor         domain.ID    `json:"actor"`
+	ChargeID      string       `json:"charge_id"`
+	Destination   string       `json:"destination"`
+	TransactionID string       `json:"transaction_id"`
+	AmountCents   domain.Cents `json:"amount_cents"`
+	State         string       `json:"state"`
+	Attempts      int          `json:"attempts"`
+}
+
+func (s *Service) saveLawPayRefund(ctx context.Context, r lawPayRefund) error {
+	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error { return t.put(kindLawPayRefund, r.ID, r) })
+}
+func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment domain.ID, in RefundInput) (Refund, error) {
+	s.lawpayMu.Lock()
+	defer s.lawpayMu.Unlock()
+	pay, err := s.Payment(ctx, p, payment)
+	if err != nil {
+		return Refund{}, err
+	}
+	if pay.Source != BuiltinLawPay {
+		return Refund{}, domain.Conflict("Refund this payment through the processor that took it.")
+	}
+
+	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return Refund{}, err
+	}
+	bound := false
+	for _, c := range rows {
+		if c.Processor == BuiltinLawPay && c.PaymentID == pay.ID && c.TransactionID == pay.ReferenceNumber && c.AmountCents == pay.AmountCents && c.MatterID == pay.MatterID && c.ContactID == pay.ContactID {
+			bound = true
+			break
+		}
+	}
+	if !bound {
+		return Refund{}, domain.Conflict("This payment has no verified built-in processor transaction.")
+	}
+	st, err := s.lawPaySettings(ctx)
+	if err != nil {
+		return Refund{}, err
+	}
+	// CreatePaymentRefund checks roles, walls, pending reservations and remaining cents
+	// before any external call. It never sends a module grant for the built-in source.
+	in.Status = RefundPending
+	ref, err := s.createPaymentRefund(ctx, p, payment, in)
+	if err != nil {
+		return ref, err
+	}
+	r := lawPayRefund{ID: ref.ID, PaymentID: payment, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: ref.AmountCents, State: "refunding"}
+	if err = s.saveLawPayRefund(ctx, r); err != nil {
+		return ref, err
+	}
+	tx, err := s.gateway(st).Refund(context.WithoutCancel(ctx), pay.ReferenceNumber, int64(in.AmountCents))
+	if err != nil {
+		if adapters.Declined(err) {
+			_, e := s.UpdatePaymentRefundStatus(ctx, p, payment, ref.ID, RefundFailed, "")
+			if e != nil {
+				return ref, e
+			}
+			r.State = "failed"
+		} else {
+			r.State = "uncertain"
+		}
+		if e := s.saveLawPayRefund(ctx, r); e != nil {
+			return ref, e
+		}
+		return ref, domain.Conflict("LawPay did not confirm the refund. Check the processor before trying again.")
+	}
+	r.TransactionID = tx.ID
+	r.State = "unverified"
+	if err := s.saveLawPayRefund(ctx, r); err != nil {
+		return ref, err
+	}
+	if tx.ID == "" || tx.AccountID != st.account(pay.Destination) || tx.ChargeID != pay.ReferenceNumber || tx.AmountCents != int64(in.AmountCents) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
+		return ref, domain.Conflict("LawPay returned an unexpected refund. Reconcile before retrying.")
+	}
+	r.State = "processor_done"
+	if err := s.saveLawPayRefund(ctx, r); err != nil {
+		return ref, err
+	}
+	if err := s.finishLawPayRefund(ctx, r); err != nil {
+		return ref, err
+	}
+	return s.refund(ctx, ref.ID)
+}
+func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error {
+	u, err := s.d.Practice.User(ctx, r.Actor)
+	if err != nil || !u.Active {
+		return domain.Forbidden("refund authorizer is inactive")
+	}
+	roles, err := domain.ParseRoles(u.Roles)
+	if err != nil {
+		return err
+	}
+	p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI}
+	// Keep the provider reference on the core refund as well as its recovery row.
+	if err := s.write(ctx, p, func(t *txn) error {
+		ref, err := s.refund(t.ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		ref.ReferenceNumber = r.TransactionID
+		return t.put(kindRefund, ref.ID, ref)
+	}); err != nil {
+		return err
+	}
+	if _, err := s.UpdatePaymentRefundStatus(ctx, p, r.PaymentID, r.ID, RefundCompleted, ""); err != nil {
+		return err
+	}
+	r.State = "posted"
+	return s.saveLawPayRefund(ctx, r)
+}
+
+func (s *Service) RunLawPay(ctx context.Context) {
+	for {
+		_ = s.SweepLawPay(ctx)
+		t := time.NewTimer(time.Duration(s.settingInt(ctx, "lawpay.reconcile_interval_minutes")) * lawPayMinute)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Service) ReopenOnlinePayment(ctx context.Context, p domain.Principal, id domain.ID) error {
+	inv, err := s.Invoice(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, inv.MatterID); err != nil {
+		return err
+	}
+	return s.write(ctx, p, func(t *txn) error {
+		rows, err := listOf[PayIntent](t.ctx, s.d.Store, kindLawPayIntent)
+		if err != nil {
+			return err
+		}
+		for _, c := range rows {
+			if c.InvoiceID == id && c.Destination == DestTrust && c.State == "recorded_completed" {
+				c.InvoiceID = ""
+				if err := t.put(kindLawPayIntent, c.ID, c); err != nil {
+					return err
+				}
+			}
+		}
+		return t.event("payment.online_reopened", "invoice", id, inv.MatterID, fmt.Sprint("Online payment reopened"), false)
+	})
+}
+
+// LawPayReconciliation is the staff read shared by the screen, API and MCP.
+type LawPayReconciliation struct {
+	Charges []PayIntent    `json:"charges"`
+	Refunds []lawPayRefund `json:"refunds"`
+}
+
+func (s *Service) LawPayTransactions(ctx context.Context, p domain.Principal) (LawPayReconciliation, error) {
+	out := LawPayReconciliation{Charges: []PayIntent{}, Refunds: []lawPayRefund{}}
+	if err := s.readBilling(ctx, p, ""); err != nil {
+		return out, err
+	}
+	cs, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return out, err
+	}
+	for _, c := range cs {
+		if c.Processor == BuiltinLawPay && c.State != "intent" && s.readBilling(ctx, p, c.MatterID) == nil {
+			if c.State == "recorded_completed" && c.Destination == DestTrust && s.d.Trust != nil {
+				pay, err := s.Payment(ctx, p, c.PaymentID)
+				if err != nil {
+					return out, err
+				}
+				balances, err := s.d.Trust.Balances(ctx, c.MatterID)
+				if err != nil {
+					return out, err
+				}
+				var total domain.Cents
+				for _, b := range balances {
+					if b.ClientID == c.ContactID && b.AccountID == c.TrustAccountID {
+						total += b.BalanceCents
+					}
+				}
+				after := total - (pay.AmountCents - pay.RefundedCents)
+				if negative(int64(after)) {
+					c.RefundWarning = fmt.Sprintf("This leaves the client at %s in trust. It will post and raise a trust flag.", money(after))
+				}
+			}
+			out.Charges = append(out.Charges, c)
+		}
+	}
+	rs, err := listOf[lawPayRefund](ctx, s.d.Store, kindLawPayRefund)
+	if err != nil {
+		return out, err
+	}
+	for _, r := range rs {
+		if s.readBilling(ctx, p, r.MatterID) == nil {
+			out.Refunds = append(out.Refunds, r)
+		}
+	}
+	return out, nil
+}

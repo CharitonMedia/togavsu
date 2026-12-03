@@ -219,3 +219,26 @@ These names extend the same catalog requirement without changing keys or default
 | `modules.public_page_max_bytes` | Public Module Page Request Size Limit |
 | `modules.contract_call_max_bytes` | Module to Module Request Size Limit |
 | `modules.staff_banner_order` | Staff Banner Order |
+
+## Payments tab additions
+
+| Key | Label |
+| --- | --- |
+| `payments.processor` | Payment Processor |
+| `lawpay.secret_key` | LawPay Secret Key |
+| `lawpay.public_key` | Hosted Fields Public Key |
+| `lawpay.operating_account` | LawPay Operating Account |
+| `lawpay.trust_account` | LawPay Trust Account |
+| `lawpay.webhook_token` | LawPay Webhook URL Token |
+| `lawpay.core_trust_account` | Togavsu Trust Account |
+| `lawpay.api_url` | LawPay API Address |
+| `lawpay.invoice_pay_destination` | Invoice Payment Destination |
+| `lawpay.min_charge_cents` | Smallest Charge |
+| `lawpay.max_charge_cents` | Largest Charge |
+| `lawpay.pay_intent_minutes` | Pay Page Minutes |
+| `lawpay.attempts_per_window` | Card Attempts per Window |
+| `lawpay.attempt_window_minutes` | Card Attempt Window Minutes |
+| `lawpay.reconcile_interval_minutes` | Reconciliation Minutes |
+| `lawpay.retry_limit` | Retries Before Exception |
+| `lawpay.pending_check_days` | Pending ACH Check Days |
+| `lawpay.hosted_fields_url` | LawPay Hosted Fields Script |

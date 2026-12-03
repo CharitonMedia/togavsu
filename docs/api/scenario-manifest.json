@@ -94,6 +94,7 @@
     "createNote",
     "createNotification",
     "createPartyRole",
+    "createPayIntent",
     "createPayment",
     "createPaymentRefund",
     "createPracticeArea",
@@ -186,6 +187,7 @@
     "getHomeLayout",
     "getIcalFeed",
     "getInvoice",
+    "getInvoicePayability",
     "getInvoicePdf",
     "getLlmsTxt",
     "getLlmsTxtV1",
@@ -194,6 +196,7 @@
     "getMatter",
     "getMatterMarker",
     "getMatterParty",
+    "getMatterPayability",
     "getMatterWall",
     "getMe",
     "getMeContact",
@@ -210,7 +213,9 @@
     "getNotificationPreferences",
     "getOpenAPI",
     "getPartyRole",
+    "getPayIntent",
     "getPayment",
+    "getPaymentTransactions",
     "getPracticeArea",
     "getProblemReport",
     "getReferralSource",
@@ -244,6 +249,7 @@
     "installModule",
     "issueFilePublicationGrant",
     "issueMailFilingGrant",
+    "issueProposedProcessorRefund",
     "listActivityType",
     "listAiCalls",
     "listAiProviders",
@@ -305,6 +311,7 @@
     "listNotification",
     "listPartyRole",
     "listPayment",
+    "listPaymentExceptions",
     "listPaymentRefunds",
     "listPracticeArea",
     "listProblemReport",
@@ -337,6 +344,7 @@
     "mergeMatter",
     "moveFile",
     "pauseTimer",
+    "postExternalProcessorRefund",
     "postInboundWebhook",
     "postMcp",
     "postTrustEntry",
@@ -366,11 +374,15 @@
     "putTimeEntryCustomFields",
     "quarantineFileVersion",
     "reactivateClientAccess",
+    "receiveLawPayWebhook",
+    "reconcilePayments",
+    "recordUnknownPayment",
     "regenerateRecoveryCodes",
     "releaseEditLock",
     "renameFile",
     "renewEditLock",
     "reopenMatter",
+    "reopenOnlinePayment",
     "replaceModuleHelpPages",
     "reportArAging",
     "reportDocTenderSpend",
@@ -390,6 +402,7 @@
     "resetSetting",
     "resetTotp",
     "resolveDocTenderException",
+    "resolvePaymentException",
     "resolveTrustFlag",
     "restoreFile",
     "restoreFileVersion",
@@ -409,10 +422,12 @@
     "search",
     "sendInvoice",
     "sendModuleMail",
+    "setClientPaymentOptions",
     "setDefaultLayout",
     "startTotpEnrollment",
     "startUpdate",
     "stopTimer",
+    "submitPayIntent",
     "testBackupDestination",
     "testMail",
     "testStorageBackend",
@@ -493,7 +508,7 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:437-580",
+      "source": "api/tests/test_contract.py:438-581",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 35,
@@ -551,7 +566,7 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:959-1022",
+      "source": "api/tests/test_contract.py:960-1023",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 38,
@@ -612,14 +627,14 @@
       "prd": [
         "7"
       ],
-      "source": "api/tests/test_contract.py:4372-4499",
+      "source": "api/tests/test_contract.py:4373-4500",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 51,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4381,
+          "line": 4382,
           "literal_rows": 6,
           "rows": [
             [
@@ -751,7 +766,7 @@
         "7",
         "9.3"
       ],
-      "source": "api/tests/test_contract.py:7213-7257",
+      "source": "api/tests/test_contract.py:7214-7258",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 4,
@@ -778,14 +793,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2190-2295",
+      "source": "api/tests/test_contract.py:2191-2296",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 48,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 2267,
+          "line": 2268,
           "literal_rows": 4,
           "rows": [
             [
@@ -834,7 +849,7 @@
           "is_scenario": false
         },
         {
-          "line": 2278,
+          "line": 2279,
           "literal_rows": 4,
           "rows": [
             [
@@ -948,7 +963,7 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2388-2500",
+      "source": "api/tests/test_contract.py:2389-2501",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,
@@ -991,14 +1006,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:2809-2968",
+      "source": "api/tests/test_contract.py:2810-2969",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 34,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2873,
+          "line": 2874,
           "literal_rows": 3,
           "rows": [
             [
@@ -1089,14 +1104,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:3457-3769",
+      "source": "api/tests/test_contract.py:3458-3770",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 109,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3521,
+          "line": 3522,
           "literal_rows": 4,
           "rows": [
             [
@@ -1179,7 +1194,7 @@
           "is_scenario": false
         },
         {
-          "line": 3615,
+          "line": 3616,
           "literal_rows": 14,
           "rows": [
             [
@@ -1583,14 +1598,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:3771-3939",
+      "source": "api/tests/test_contract.py:3772-3940",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 33,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3833,
+          "line": 3834,
           "literal_rows": 3,
           "rows": [
             [
@@ -1636,7 +1651,7 @@
           "is_scenario": false
         },
         {
-          "line": 3867,
+          "line": 3868,
           "literal_rows": 6,
           "rows": [
             [
@@ -1799,14 +1814,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:4118-4166",
+      "source": "api/tests/test_contract.py:4119-4167",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 21,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4144,
+          "line": 4145,
           "literal_rows": 9,
           "rows": [
             [
@@ -1975,14 +1990,14 @@
       "prd": [
         "8.3"
       ],
-      "source": "api/tests/test_contract.py:5651-5728",
+      "source": "api/tests/test_contract.py:5652-5729",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 25,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 5714,
+          "line": 5715,
           "literal_rows": 9,
           "rows": [
             [
@@ -2200,7 +2215,7 @@
       "prd": [
         "8.21"
       ],
-      "source": "api/tests/test_contract.py:1996-2021",
+      "source": "api/tests/test_contract.py:1997-2022",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 16,
@@ -2239,14 +2254,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:2702-2777",
+      "source": "api/tests/test_contract.py:2703-2778",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2745,
+          "line": 2746,
           "literal_rows": 4,
           "rows": [
             [
@@ -2295,7 +2310,7 @@
           "is_scenario": false
         },
         {
-          "line": 2758,
+          "line": 2759,
           "literal_rows": 14,
           "rows": [
             [
@@ -2635,14 +2650,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:2779-2807",
+      "source": "api/tests/test_contract.py:2780-2808",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 2791,
+          "line": 2792,
           "literal_rows": 6,
           "rows": [
             [
@@ -2776,7 +2791,7 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:4200-4237",
+      "source": "api/tests/test_contract.py:4201-4238",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
@@ -2810,7 +2825,7 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:5730-5779",
+      "source": "api/tests/test_contract.py:5731-5780",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 17,
@@ -2850,14 +2865,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:6159-6324",
+      "source": "api/tests/test_contract.py:6160-6325",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 77,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 6257,
+          "line": 6258,
           "literal_rows": 6,
           "rows": [
             [
@@ -3014,14 +3029,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:7873-8033",
+      "source": "api/tests/test_contract.py:7874-8034",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 64,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 7959,
+          "line": 7960,
           "literal_rows": 3,
           "rows": [
             [
@@ -3174,14 +3189,14 @@
       "prd": [
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9954-10092",
+      "source": "api/tests/test_contract.py:9955-10093",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 19,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 10073,
+          "line": 10074,
           "literal_rows": 6,
           "rows": [
             [
@@ -3268,7 +3283,7 @@
           "is_scenario": false
         },
         {
-          "line": 10051,
+          "line": 10052,
           "literal_rows": 12,
           "rows": [
             [
@@ -3471,7 +3486,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:1278-1326",
+      "source": "api/tests/test_contract.py:1279-1327",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 31,
@@ -3523,7 +3538,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:3130-3235",
+      "source": "api/tests/test_contract.py:3131-3236",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 33,
@@ -3579,14 +3594,14 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:5535-5649",
+      "source": "api/tests/test_contract.py:5536-5650",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 26,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 5590,
+          "line": 5591,
           "literal_rows": 11,
           "rows": [
             [
@@ -3705,7 +3720,7 @@
           "is_scenario": false
         },
         {
-          "line": 5609,
+          "line": 5610,
           "literal_rows": 3,
           "rows": [
             [
@@ -3789,7 +3804,7 @@
       "prd": [
         "6"
       ],
-      "source": "api/tests/test_contract.py:8466-8558",
+      "source": "api/tests/test_contract.py:8467-8559",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 47,
@@ -3859,14 +3874,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:7152-7211",
+      "source": "api/tests/test_contract.py:7153-7212",
       "source_line_basis": "current_worktree",
       "kind": "simulator_behavior",
       "assertion_call_sites": 21,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 7190,
+          "line": 7191,
           "literal_rows": 5,
           "rows": [
             [
@@ -4006,14 +4021,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:1420-1994",
+      "source": "api/tests/test_contract.py:1421-1995",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 135,
       "loop_count": 11,
       "literal_rows": [
         {
-          "line": 1725,
+          "line": 1726,
           "literal_rows": 6,
           "rows": [
             [
@@ -4106,7 +4121,7 @@
           "is_scenario": false
         },
         {
-          "line": 1846,
+          "line": 1847,
           "literal_rows": 4,
           "rows": [
             [
@@ -4326,7 +4341,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2079-2110",
+      "source": "api/tests/test_contract.py:2080-2111",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 15,
@@ -4364,7 +4379,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2565-2651",
+      "source": "api/tests/test_contract.py:2566-2652",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
@@ -4411,7 +4426,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:2653-2700",
+      "source": "api/tests/test_contract.py:2654-2701",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
@@ -4448,14 +4463,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4299-4370",
+      "source": "api/tests/test_contract.py:4300-4371",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 22,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4322,
+          "line": 4323,
           "literal_rows": 5,
           "rows": [
             [
@@ -4565,7 +4580,7 @@
           "is_scenario": false
         },
         {
-          "line": 4354,
+          "line": 4355,
           "literal_rows": 3,
           "rows": [
             [
@@ -4694,14 +4709,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4501-4710",
+      "source": "api/tests/test_contract.py:4502-4711",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 49,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 4502,
+          "line": 4503,
           "literal_rows": 40,
           "rows": [
             [
@@ -5457,14 +5472,14 @@
         "5",
         "9"
       ],
-      "source": "api/tests/test_contract.py:4797-4931",
+      "source": "api/tests/test_contract.py:4798-4932",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 12,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 4923,
+          "line": 4924,
           "literal_rows": 3,
           "rows": [
             [
@@ -5530,7 +5545,7 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:5084-5286",
+      "source": "api/tests/test_contract.py:5085-5287",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 39,
@@ -5592,14 +5607,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:6374-6535",
+      "source": "api/tests/test_contract.py:6375-6536",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 75,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 6452,
+          "line": 6453,
           "literal_rows": 6,
           "rows": [
             [
@@ -5793,14 +5808,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:582-948",
+      "source": "api/tests/test_contract.py:583-949",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 78,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 718,
+          "line": 719,
           "literal_rows": 5,
           "rows": [
             [
@@ -5859,7 +5874,7 @@
           "is_scenario": false
         },
         {
-          "line": 808,
+          "line": 809,
           "literal_rows": 4,
           "rows": [
             [
@@ -6005,7 +6020,7 @@
         "8",
         "9"
       ],
-      "source": "api/tests/test_contract.py:2970-3070",
+      "source": "api/tests/test_contract.py:2971-3071",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 30,
@@ -6060,7 +6075,7 @@
         "8.3",
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:3072-3128",
+      "source": "api/tests/test_contract.py:3073-3129",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
@@ -6096,7 +6111,7 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:4021-4116",
+      "source": "api/tests/test_contract.py:4022-4117",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
@@ -6143,14 +6158,14 @@
       "prd": [
         "9"
       ],
-      "source": "api/tests/test_contract.py:4168-4198",
+      "source": "api/tests/test_contract.py:4169-4199",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 6,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 4177,
+          "line": 4178,
           "literal_rows": 18,
           "rows": [
             [
@@ -6543,14 +6558,14 @@
         "8.19",
         "8.21"
       ],
-      "source": "api/tests/test_contract.py:4933-5010",
+      "source": "api/tests/test_contract.py:4934-5011",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 8,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 4966,
+          "line": 4967,
           "literal_rows": 4,
           "rows": [
             [
@@ -6669,14 +6684,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:5288-5533",
+      "source": "api/tests/test_contract.py:5289-5534",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 31,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 5482,
+          "line": 5483,
           "literal_rows": 2,
           "rows": [
             [
@@ -6763,14 +6778,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:5828-5895",
+      "source": "api/tests/test_contract.py:5829-5896",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 18,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 5874,
+          "line": 5875,
           "literal_rows": 6,
           "rows": [
             [
@@ -6905,14 +6920,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:7259-7617",
+      "source": "api/tests/test_contract.py:7260-7618",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 23,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 7372,
+          "line": 7373,
           "literal_rows": 15,
           "rows": [
             [
@@ -7117,14 +7132,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8035-8224",
+      "source": "api/tests/test_contract.py:8036-8225",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 61,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8140,
+          "line": 8141,
           "literal_rows": 2,
           "rows": [
             [
@@ -7242,14 +7257,14 @@
         "7",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8226-8464",
+      "source": "api/tests/test_contract.py:8227-8465",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 41,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8289,
+          "line": 8290,
           "literal_rows": 6,
           "rows": [
             [
@@ -7343,7 +7358,7 @@
           "is_scenario": false
         },
         {
-          "line": 8357,
+          "line": 8358,
           "literal_rows": 8,
           "rows": [
             [
@@ -7579,14 +7594,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:8560-8772",
+      "source": "api/tests/test_contract.py:8561-8773",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 43,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 8692,
+          "line": 8693,
           "literal_rows": 6,
           "rows": [
             [
@@ -7733,14 +7748,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:8774-9008",
+      "source": "api/tests/test_contract.py:8775-9009",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 57,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 8821,
+          "line": 8822,
           "literal_rows": 6,
           "rows": [
             [
@@ -7826,7 +7841,7 @@
           "is_scenario": false
         },
         {
-          "line": 8871,
+          "line": 8872,
           "literal_rows": 5,
           "rows": [
             [
@@ -7957,14 +7972,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9010-9189",
+      "source": "api/tests/test_contract.py:9011-9190",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 36,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 9047,
+          "line": 9048,
           "literal_rows": 6,
           "rows": [
             [
@@ -8137,14 +8152,14 @@
         "8",
         "8.19"
       ],
-      "source": "api/tests/test_contract.py:9191-9315",
+      "source": "api/tests/test_contract.py:9192-9316",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 21,
       "loop_count": 1,
       "literal_rows": [
         {
-          "line": 9219,
+          "line": 9220,
           "literal_rows": 5,
           "rows": [
             [
@@ -8280,14 +8295,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9317-9619",
+      "source": "api/tests/test_contract.py:9318-9620",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 61,
       "loop_count": 5,
       "literal_rows": [
         {
-          "line": 9374,
+          "line": 9375,
           "literal_rows": 6,
           "rows": [
             [
@@ -8395,7 +8410,7 @@
           "is_scenario": false
         },
         {
-          "line": 9461,
+          "line": 9462,
           "literal_rows": 3,
           "rows": [
             [
@@ -8453,7 +8468,7 @@
           "is_scenario": false
         },
         {
-          "line": 9520,
+          "line": 9521,
           "literal_rows": 2,
           "rows": [
             [
@@ -8482,7 +8497,7 @@
           "is_scenario": false
         },
         {
-          "line": 9602,
+          "line": 9603,
           "literal_rows": 5,
           "rows": [
             [
@@ -8654,14 +8669,14 @@
         "8.19",
         "9"
       ],
-      "source": "api/tests/test_contract.py:9621-9952",
+      "source": "api/tests/test_contract.py:9622-9953",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 47,
       "loop_count": 4,
       "literal_rows": [
         {
-          "line": 9668,
+          "line": 9669,
           "literal_rows": 5,
           "rows": [
             [
@@ -8752,7 +8767,7 @@
           "is_scenario": false
         },
         {
-          "line": 9786,
+          "line": 9787,
           "literal_rows": 3,
           "rows": [
             [
@@ -8801,7 +8816,7 @@
           "is_scenario": false
         },
         {
-          "line": 9843,
+          "line": 9844,
           "literal_rows": 8,
           "rows": [
             [
@@ -8915,7 +8930,7 @@
           "is_scenario": false
         },
         {
-          "line": 9865,
+          "line": 9866,
           "literal_rows": 2,
           "rows": [
             [
@@ -9029,7 +9044,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:1162-1276",
+      "source": "api/tests/test_contract.py:1163-1277",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 42,
@@ -9094,14 +9109,14 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:3941-4019",
+      "source": "api/tests/test_contract.py:3942-4020",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 11,
       "loop_count": 3,
       "literal_rows": [
         {
-          "line": 3977,
+          "line": 3978,
           "literal_rows": 7,
           "rows": [
             [
@@ -9226,7 +9241,7 @@
           "is_scenario": false
         },
         {
-          "line": 4010,
+          "line": 4011,
           "literal_rows": 4,
           "rows": [
             [
@@ -9303,7 +9318,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:5781-5826",
+      "source": "api/tests/test_contract.py:5782-5827",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 24,
@@ -9350,7 +9365,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:6006-6157",
+      "source": "api/tests/test_contract.py:6007-6158",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
@@ -9387,7 +9402,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7047-7150",
+      "source": "api/tests/test_contract.py:7048-7151",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 32,
@@ -9442,7 +9457,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7619-7682",
+      "source": "api/tests/test_contract.py:7620-7683",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 34,
@@ -9499,7 +9514,7 @@
       "prd": [
         "8.12"
       ],
-      "source": "api/tests/test_contract.py:7684-7762",
+      "source": "api/tests/test_contract.py:7685-7763",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 42,
@@ -9564,7 +9579,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:7826-7871",
+      "source": "api/tests/test_contract.py:7827-7872",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
@@ -9602,7 +9617,7 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:1142-1160",
+      "source": "api/tests/test_contract.py:1143-1161",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 7,
@@ -9633,14 +9648,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:3290-3455",
+      "source": "api/tests/test_contract.py:3291-3456",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 40,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 3312,
+          "line": 3313,
           "literal_rows": 7,
           "rows": [
             [
@@ -9821,7 +9836,7 @@
           "is_scenario": false
         },
         {
-          "line": 3436,
+          "line": 3437,
           "literal_rows": 12,
           "rows": [
             [
@@ -10185,7 +10200,7 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:5897-6004",
+      "source": "api/tests/test_contract.py:5898-6005",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 18,
@@ -10227,14 +10242,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:6326-6372",
+      "source": "api/tests/test_contract.py:6327-6373",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 14,
       "loop_count": 2,
       "literal_rows": [
         {
-          "line": 6355,
+          "line": 6356,
           "literal_rows": 6,
           "rows": [
             [
@@ -10377,14 +10392,14 @@
       "prd": [
         "8.4"
       ],
-      "source": "api/tests/test_contract.py:6537-7045",
+      "source": "api/tests/test_contract.py:6538-7046",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 107,
       "loop_count": 6,
       "literal_rows": [
         {
-          "line": 6638,
+          "line": 6639,
           "literal_rows": 3,
           "rows": [
             [
@@ -10558,7 +10573,7 @@
       "prd": [
         "8"
       ],
-      "source": "api/tests/test_contract.py:5012-5082",
+      "source": "api/tests/test_contract.py:5013-5083",
       "source_line_basis": "current_worktree",
       "kind": "both",
       "assertion_call_sites": 20,

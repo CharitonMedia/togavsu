@@ -86,6 +86,10 @@ var processorFields = []string{"status", "method", "reference_number"}
 // payment and posts no trust. The caller's token scopes (payments:write, and trust:write for
 // trust) are the handler's; the module's approved scopes are checked here, before delivery.
 func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Principal, in ProcessorInput) (ProcessorInit, error) {
+	return s.initiateProcessorPayment(ctx, p, in, false)
+}
+
+func (s *Service) initiateProcessorPayment(ctx context.Context, p domain.Principal, in ProcessorInput, builtin bool) (ProcessorInit, error) {
 	if p.UserID.IsZero() {
 		return ProcessorInit{}, domain.Forbidden("a signed-in user authorizes a payment processor")
 	}
@@ -198,29 +202,31 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			return ProcessorInit{}, domain.NotFound("trust_replenishment")
 		}
 	}
-	if s.processors == nil {
-		return ProcessorInit{}, domain.Forbidden("no payment processor is registered")
-	}
-	approved, destinations, registered, err := s.processors.Processor(ctx, in.ProcessorModuleID)
-	if err != nil {
-		return ProcessorInit{}, err
-	}
-	if !registered {
-		return ProcessorInit{}, domain.Forbidden("that module is not a registered payment processor")
-	}
-	destOK := false
-	for _, d := range destinations {
-		if d == in.Destination {
-			destOK = true
-			break
+	if !builtin {
+		if s.processors == nil {
+			return ProcessorInit{}, domain.Forbidden("no payment processor is registered")
 		}
-	}
-	if !destOK {
-		return ProcessorInit{}, domain.Forbidden("the processor module is not registered for " + in.Destination)
-	}
-	for _, sc := range scopes {
-		if !approved[sc] {
-			return ProcessorInit{}, domain.Forbidden("the processor module is not approved for " + sc)
+		approved, destinations, registered, err := s.processors.Processor(ctx, in.ProcessorModuleID)
+		if err != nil {
+			return ProcessorInit{}, err
+		}
+		if !registered {
+			return ProcessorInit{}, domain.Forbidden("that module is not a registered payment processor")
+		}
+		destOK := false
+		for _, d := range destinations {
+			if d == in.Destination {
+				destOK = true
+				break
+			}
+		}
+		if !destOK {
+			return ProcessorInit{}, domain.Forbidden("the processor module is not registered for " + in.Destination)
+		}
+		for _, sc := range scopes {
+			if !approved[sc] {
+				return ProcessorInit{}, domain.Forbidden("the processor module is not approved for " + sc)
+			}
 		}
 	}
 	meta, err := s.meta(p)
@@ -260,6 +266,9 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			return err
 		}
 		ev := t.events[len(t.events)-1]
+		if builtin {
+			return nil
+		}
 		return s.processors.DeliverGrant(t.ctx, row.ProcessorModuleID, ev, "processor_authorization", authorizationView(row), credential)
 	})
 	if err != nil {

@@ -1,0 +1,685 @@
+package billing
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+)
+
+// These are unit conversions, not firm settings. The durations they scale are
+// read from the registry at runtime.
+const lawPayMinute = time.Duration(60 * 1000 * 1000 * 1000)
+const lawPayDay = 24 * 60 * lawPayMinute
+const BuiltinLawPay = "lawpay"
+const kindLawPayIntent = "lawpay_intent"
+const kindLawPayRefund = "lawpay_refund"
+const kindLawPayException = "lawpay_exception"
+
+// LawPayDeps are the core-owned capabilities outside billing. Gateway is replaced by
+// an in-memory fake in tests. Settings, including credentials, are read on each request.
+type LawPayDeps struct {
+	NoGoDecisions       func(context.Context) ([]NoGoPaymentDecision, error)
+	Gateway             func(base, secret string) adapters.LawPay
+	TrustAccount        func(context.Context, domain.ID) error
+	ReplenishmentAmount func(context.Context, domain.Principal, domain.ID) (domain.Cents, error)
+	DepositsEnabled     func(context.Context, domain.ID) (bool, error)
+	Alert               func(context.Context, LawPayException) error
+}
+
+func (s *Service) SetLawPay(d LawPayDeps) { s.lawpay = d }
+
+// PayRequest carries identifiers and integer cents. For client invoices and named
+// replenishments the server replaces AmountCents with the core's current amount.
+type PayRequest struct {
+	Purpose                string       `json:"purpose"`
+	MatterID               domain.ID    `json:"matter_id"`
+	ContactID              domain.ID    `json:"contact_id"`
+	InvoiceID              domain.ID    `json:"invoice_id"`
+	ReplenishmentRequestID domain.ID    `json:"replenishment_request_id"`
+	Destination            string       `json:"destination"`
+	AmountCents            domain.Cents `json:"amount_cents"`
+}
+
+type payMeta struct {
+	ID        domain.ID `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+	CreatedBy domain.ID `json:"created_by"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func payMetaOf(m domain.Meta) payMeta { return payMeta{m.ID, m.CreatedAt, m.CreatedBy, m.UpdatedAt} }
+
+type PayIntent struct {
+	payMeta
+	Processor        string       `json:"processor"`
+	MatterID         domain.ID    `json:"matter_id"`
+	ContactID        domain.ID    `json:"contact_id"`
+	InvoiceID        domain.ID    `json:"invoice_id,omitempty"`
+	CoreInvoiceID    domain.ID    `json:"core_invoice_id,omitempty"`
+	ReplenishmentID  domain.ID    `json:"replenishment_request_id,omitempty"`
+	TrustAccountID   domain.ID    `json:"trust_account_id,omitempty"`
+	InitializationID domain.ID    `json:"initialization_id"`
+	PaymentID        domain.ID    `json:"payment_id"`
+	AmountCents      domain.Cents `json:"amount_cents"`
+	Destination      string       `json:"destination"`
+	State            string       `json:"state"`
+	Method           string       `json:"method,omitempty"`
+	TransactionID    string       `json:"transaction_id,omitempty"`
+	Status           string       `json:"processor_status,omitempty"`
+	Code             string       `json:"code,omitempty"`
+	Message          string       `json:"message,omitempty"`
+	Attempts         int          `json:"attempts"`
+	ExpiresAt        time.Time    `json:"expires_at"`
+	RefundWarning    string       `json:"refund_warning,omitempty"`
+}
+
+type lawPaySettings struct {
+	base, secret, operating, trust string
+	trustID                        domain.ID
+}
+
+func (s *Service) lawPaySettings(ctx context.Context) (lawPaySettings, error) {
+	st := lawPaySettings{base: s.setting(ctx, "lawpay.api_url"), secret: s.setting(ctx, "lawpay.secret_key"), operating: s.setting(ctx, "lawpay.operating_account"), trust: s.setting(ctx, "lawpay.trust_account"), trustID: domain.ID(s.setting(ctx, "lawpay.core_trust_account"))}
+	if st.secret == "" || st.operating == "" || st.trust == "" || s.setting(ctx, "lawpay.public_key") == "" {
+		return st, domain.Conflict("LawPay is not set up. Open Administrative > Payments.")
+	}
+	return st, nil
+}
+func (st lawPaySettings) account(dest string) string {
+	if dest == DestTrust {
+		return st.trust
+	}
+	return st.operating
+}
+func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
+	if s.lawpay.Gateway != nil {
+		return s.lawpay.Gateway(st.base, st.secret)
+	}
+	return adapters.NewLawPayHTTP(st.base, st.secret, nil)
+}
+func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
+	if st.trustID.IsZero() || s.lawpay.TrustAccount == nil {
+		return domain.Conflict("Choose an active Togavsu trust account in Administrative > Payments.")
+	}
+	return s.lawpay.TrustAccount(ctx, st.trustID)
+}
+
+func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
+	if ClientOnly(p) {
+		if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter, SharedWithClient: true}); err != nil {
+			return err
+		}
+		u, err := s.d.Practice.User(ctx, p.UserID)
+		if err != nil || u.ContactID != contact || !s.isClient(matter, contact) {
+			return domain.NotFound("matter")
+		}
+		return nil
+	}
+	return s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, matter)
+}
+
+func (s *Service) CreatePayIntent(ctx context.Context, p domain.Principal, in PayRequest) (PayIntent, error) {
+	processor := s.setting(ctx, "payments.processor")
+	client := ClientOnly(p)
+	if client {
+		u, err := s.d.Practice.User(ctx, p.UserID)
+		if err != nil {
+			return PayIntent{}, err
+		}
+		in.ContactID = u.ContactID
+		switch in.Purpose {
+		case "invoice_pay":
+			inv, err := s.Invoice(ctx, p, in.InvoiceID)
+			if err != nil {
+				return PayIntent{}, domain.NotFound("invoice")
+			}
+			if !in.MatterID.IsZero() && inv.MatterID != in.MatterID {
+				return PayIntent{}, domain.NotFound("invoice")
+			}
+			in.MatterID = inv.MatterID
+			view, err := s.InvoicePayability(ctx, p, inv.ID)
+			if err != nil {
+				return PayIntent{}, err
+			}
+			if !view.Payable {
+				return PayIntent{}, domain.Conflict("This invoice is not available for online payment.")
+			}
+			in.AmountCents = inv.BalanceDueCents
+			in.Destination = s.setting(ctx, "lawpay.invoice_pay_destination")
+		case "trust_deposit":
+			if err := s.payAccess(ctx, p, in.MatterID, in.ContactID); err != nil {
+				return PayIntent{}, err
+			}
+			view, err := s.MatterPayability(ctx, p, in.MatterID)
+			if err != nil {
+				return PayIntent{}, err
+			}
+			if !view.Enabled {
+				return PayIntent{}, domain.NotFound("matter")
+			}
+			in.Destination = DestTrust
+		default:
+			return PayIntent{}, domain.Invalid("purpose", "must be invoice_pay or trust_deposit")
+		}
+	}
+	if in.ContactID.IsZero() {
+		ids := s.clientParties(in.MatterID)
+		if len(ids) > 0 {
+			in.ContactID = ids[0]
+		}
+	}
+	if err := s.payAccess(ctx, p, in.MatterID, in.ContactID); err != nil {
+		return PayIntent{}, err
+	}
+	if !in.ReplenishmentRequestID.IsZero() {
+		rr, err := s.d.Trust.Replenishment(ctx, p, in.ReplenishmentRequestID)
+		if err != nil || rr.MatterID != in.MatterID || rr.ClientID != in.ContactID || rr.Status != "active" {
+			return PayIntent{}, domain.NotFound("trust_replenishment")
+		}
+		if s.lawpay.ReplenishmentAmount == nil {
+			return PayIntent{}, ErrTrustUnavailable
+		}
+		amount, err := s.lawpay.ReplenishmentAmount(ctx, p, in.ReplenishmentRequestID)
+		if err != nil {
+			return PayIntent{}, err
+		}
+		in.AmountCents = amount
+	}
+	if int64(in.AmountCents) < int64(s.settingInt(ctx, "lawpay.min_charge_cents")) || int64(in.AmountCents) > int64(s.settingInt(ctx, "lawpay.max_charge_cents")) {
+		return PayIntent{}, domain.Invalid("amount_cents", "is outside the charge limits")
+	}
+	if in.Destination == "" {
+		in.Destination = DestOperating
+	}
+	st := lawPaySettings{trustID: domain.ID(s.setting(ctx, "lawpay.core_trust_account"))}
+	if processor == BuiltinLawPay {
+		var err error
+		st, err = s.lawPaySettings(ctx)
+		if err != nil {
+			return PayIntent{}, err
+		}
+		if in.Destination == DestTrust {
+			if err := s.lawPayTrust(ctx, st); err != nil {
+				return PayIntent{}, err
+			}
+		}
+	}
+	coreInvoice := in.InvoiceID
+	if in.Destination == DestTrust {
+		coreInvoice = ""
+	}
+	init, err := s.initiateProcessorPayment(ctx, p, ProcessorInput{ProcessorModuleID: processor, ContactID: in.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents, Destination: in.Destination, TrustAccountID: func() domain.ID {
+		if in.Destination == DestTrust {
+			return st.trustID
+		}
+		return ""
+	}(), InvoiceID: coreInvoice, ReplenishmentRequestID: in.ReplenishmentRequestID}, processor == BuiltinLawPay)
+	if err != nil {
+		return PayIntent{}, err
+	}
+	meta, err := s.meta(p)
+	if err != nil {
+		return PayIntent{}, err
+	}
+	row := PayIntent{payMeta: payMetaOf(meta), Processor: processor, MatterID: in.MatterID, ContactID: in.ContactID, InvoiceID: in.InvoiceID, CoreInvoiceID: coreInvoice, ReplenishmentID: in.ReplenishmentRequestID, TrustAccountID: init.TrustAccountID, InitializationID: init.ID, PaymentID: init.PaymentID, AmountCents: in.AmountCents, Destination: in.Destination, State: "intent", ExpiresAt: s.now().Add(time.Duration(s.settingInt(ctx, "lawpay.pay_intent_minutes")) * lawPayMinute)}
+	if processor != BuiltinLawPay {
+		row.State = "module_authorized"
+		row.Message = "The selected processor is handling this payment."
+	}
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := t.put(kindLawPayIntent, row.ID, row); err != nil {
+			return err
+		}
+		if err := t.created(kindLawPayIntent, row.ID, row, ""); err != nil {
+			return err
+		}
+		return t.event("payment.intent_created", kindLawPayIntent, row.ID, row.MatterID, "Payment intent created", false)
+	})
+	return row, err
+}
+
+func (s *Service) payIntent(ctx context.Context, id domain.ID) (PayIntent, error) {
+	var c PayIntent
+	if err := s.d.Store.Get(ctx, kindLawPayIntent, string(id), &c); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return c, domain.NotFound("pay_intent")
+		}
+		return c, err
+	}
+	return c, nil
+}
+func (s *Service) PayIntent(ctx context.Context, p domain.Principal, id domain.ID) (PayIntent, error) {
+	c, err := s.payIntent(ctx, id)
+	if err != nil {
+		return c, err
+	}
+	if err = s.payAccess(ctx, p, c.MatterID, c.ContactID); err != nil {
+		return PayIntent{}, err
+	}
+	return c, nil
+}
+
+// lockPay joins the store transaction; Postgres serializes a claim across core processes.
+func (s *Service) lockPay(ctx context.Context, id domain.ID) error {
+	if pg, ok := s.d.Store.(*Postgres); ok {
+		_, err := audit.Conn(ctx, pg.pool).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "lawpay:"+string(id))
+		return err
+	}
+	return nil
+}
+func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id domain.ID, token string) (PayIntent, error) {
+	s.lawpayMu.Lock()
+	defer s.lawpayMu.Unlock()
+	c, err := s.PayIntent(ctx, p, id)
+	if err != nil {
+		return c, err
+	}
+	if c.State != "intent" {
+		return c, nil
+	}
+	if token == "" {
+		return c, domain.Invalid("token", "a hosted fields token is required")
+	}
+	st, err := s.lawPaySettings(ctx)
+	if err != nil {
+		return c, err
+	}
+	if c.Destination == DestTrust {
+		if err := s.lawPayTrust(ctx, st); err != nil {
+			return c, err
+		}
+	}
+	claimed := false
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, c.ContactID); err != nil {
+			return err
+		}
+		if err := s.lockPay(t.ctx, id); err != nil {
+			return err
+		}
+		var err error
+		c, err = s.payIntent(t.ctx, id)
+		if err != nil {
+			return err
+		}
+		if c.State != "intent" {
+			return nil
+		}
+		if !s.now().Before(c.ExpiresAt) {
+			c.State = "expired"
+			c.Code = "PAY-EXPIRED"
+			return t.put(kindLawPayIntent, id, c)
+		}
+		if ClientOnly(p) {
+			rows, err := listOf[PayIntent](t.ctx, s.d.Store, kindLawPayIntent)
+			if err != nil {
+				return err
+			}
+			var n int
+			for _, r := range rows {
+				if r.ContactID == c.ContactID && r.State != "intent" && r.State != "expired" && r.UpdatedAt.After(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.attempt_window_minutes"))*lawPayMinute)) {
+					n++
+				}
+			}
+			if n >= s.settingInt(ctx, "lawpay.attempts_per_window") {
+				return &domain.APIError{Code: "rate_limited", Message: "Too many payment attempts. Try again later."}
+			}
+		}
+		claimed = true
+		c.State = "charging"
+		c.UpdatedAt = s.now()
+		return t.put(kindLawPayIntent, id, c)
+	})
+	if err != nil || !claimed {
+		return c, err
+	}
+	// The claim was persisted before calling LawPay. A crash leaves an uncertain charge
+	// for reconciliation; it never automatically sends another charge.
+	bg := context.WithoutCancel(ctx)
+	tx, callErr := s.gateway(st).Charge(bg, adapters.ChargeRequest{AccountID: st.account(c.Destination), TokenID: token, Reference: string(c.ID), AmountCents: int64(c.AmountCents)})
+	if callErr != nil {
+		c.State = "uncertain"
+		c.Code = "PAY-CHRG-UNKNOWN"
+		c.Message = "LawPay did not confirm the charge. Contact the firm before trying again."
+		if adapters.Declined(callErr) {
+			c.State = "declined"
+			c.Code = "PAY-CHRG-DECLINED"
+			c.Message = "Card declined"
+		}
+		return c, s.savePay(bg, p, c)
+	}
+	c.TransactionID, c.Status, c.Method = tx.ID, tx.Status, adapters.Method(tx.MethodType)
+	c.State = "charged_unrecorded"
+	c.Code = "PAY-CHRG-UNRECORDED"
+	c.Message = fmt.Sprintf("LawPay transaction %s was charged but could not be recorded. Contact the firm.", tx.ID)
+	if err := s.savePay(bg, p, c); err != nil {
+		return c, err
+	}
+	if tx.ID == "" || tx.AccountID != st.account(c.Destination) || tx.AmountCents != int64(c.AmountCents) || strings.EqualFold(tx.Type, "REFUND") {
+		c.State = "verification_failed"
+		if err := s.savePay(bg, p, c); err != nil {
+			return c, err
+		}
+		kind := "account_mismatch"
+		if tx.AmountCents != int64(c.AmountCents) {
+			kind = "amount_mismatch"
+		}
+		return c, s.openLawPayException(bg, c, kind, tx.ID)
+	}
+	switch adapters.Map(tx, false) {
+	case adapters.OutcomeDeclined, adapters.OutcomeFailed:
+		c.State = "declined"
+		c.Code = "PAY-CHRG-DECLINED"
+		c.Message = "Card declined"
+		return c, s.savePay(bg, p, c)
+	case adapters.OutcomePending, adapters.OutcomeCompleted:
+	default:
+		c.State = "uncertain"
+		return c, s.savePay(bg, p, c)
+	}
+	return s.recordLawPay(bg, c)
+}
+func (s *Service) savePay(ctx context.Context, p domain.Principal, c PayIntent) error {
+	return s.write(ctx, p, func(t *txn) error { return t.put(kindLawPayIntent, c.ID, c) })
+}
+func (s *Service) lawPayActor(ctx context.Context, c PayIntent) (domain.Principal, error) {
+	u, err := s.d.Practice.User(ctx, c.CreatedBy)
+	if err != nil || !u.Active {
+		return domain.Principal{}, domain.Forbidden("payment authorizer is inactive")
+	}
+	roles, err := domain.ParseRoles(u.Roles)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI}
+	if err := s.payAccess(ctx, p, c.MatterID, c.ContactID); err != nil {
+		return p, err
+	}
+	if ClientOnly(p) {
+		p.Roles = nil
+		p.Source = domain.SourceSystem
+	}
+	return p, nil
+}
+func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, error) {
+	p, err := s.lawPayActor(ctx, c)
+	if err != nil {
+		c.Attempts++
+		if saveErr := s.savePay(ctx, domain.SystemPrincipal(), c); saveErr != nil {
+			return c, saveErr
+		}
+		return c, nil
+	}
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, c.ID); err != nil {
+			return err
+		}
+		current, err := s.payIntent(t.ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if current.State != "charged_unrecorded" {
+			c = current
+			return nil
+		}
+		status := PayCompleted
+		if adapters.Map(adapters.Transaction{Type: "CHARGE", Status: c.Status, MethodType: func() string {
+			if c.Method == "ach" {
+				return "bank"
+			}
+			return "card"
+		}()}, false) == adapters.OutcomePending {
+			status = PayPending
+		}
+		if _, err := s.payment(t.ctx, c.PaymentID); err != nil {
+			row, err := s.buildPayment(t.ctx, p, PaymentInput{ContactID: c.ContactID, MatterID: c.MatterID, AmountCents: c.AmountCents, Destination: c.Destination, TrustAccountID: c.TrustAccountID, Method: c.Method, ReferenceNumber: c.TransactionID, Status: status, InvoiceID: c.CoreInvoiceID, Source: BuiltinLawPay, ReplenishmentRequestID: c.ReplenishmentID})
+			if err != nil {
+				return err
+			}
+			row.ID = c.PaymentID
+			if err = s.insertPayment(t, &row); err != nil {
+				return err
+			}
+		}
+		c.State = "recorded_" + status
+		c.Code = ""
+		c.Message = "Payment received. Thank you."
+		if status == PayPending {
+			c.Message = "Your bank payment is processing. It can take a few business days to clear."
+		}
+		return t.put(kindLawPayIntent, c.ID, c)
+	})
+	if err != nil {
+		c.Attempts++
+		if saveErr := s.savePay(ctx, p, c); saveErr != nil {
+			return c, saveErr
+		}
+		return c, nil
+	}
+	return c, nil
+}
+
+// InvoicePayability is the core read the portal consumes; the core remains the source
+// of invoice amounts. Trust funding suppresses a second payment until staff reopen it.
+type InvoicePayability struct {
+	InvoiceID       domain.ID    `json:"invoice_id"`
+	Payable         bool         `json:"payable"`
+	Reason          string       `json:"unpayable_reason"`
+	InProgressCents domain.Cents `json:"in_progress_cents"`
+}
+
+func (s *Service) InvoicePayability(ctx context.Context, p domain.Principal, id domain.ID) (InvoicePayability, error) {
+	inv, err := s.Invoice(ctx, p, id)
+	if err != nil {
+		return InvoicePayability{}, err
+	}
+	if inv.Status == StatusVoid || inv.Status == StatusDraft {
+		return InvoicePayability{}, domain.NotFound("invoice_payability")
+	}
+	v := InvoicePayability{InvoiceID: id, Payable: inv.Open()}
+	if !v.Payable {
+		v.Reason = "zero_balance"
+		return v, nil
+	}
+	if s.setting(ctx, "payments.processor") == BuiltinLawPay {
+		if _, err := s.lawPaySettings(ctx); err != nil {
+			v.Payable = false
+			v.Reason = "not_configured"
+			return v, nil
+		}
+	}
+	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return v, err
+	}
+	for _, c := range rows {
+		if c.InvoiceID == id && (c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "recorded_completed" && c.Destination == DestTrust) {
+			v.InProgressCents += c.AmountCents
+		}
+	}
+	if positive(int64(v.InProgressCents)) {
+		v.Payable = false
+		v.Reason = "in_progress"
+	}
+	return v, nil
+}
+
+type MatterPayability struct {
+	MatterID domain.ID    `json:"matter_id"`
+	Enabled  bool         `json:"trust_deposits_enabled"`
+	Minimum  domain.Cents `json:"minimum_deposit_cents"`
+}
+
+func (s *Service) MatterPayability(ctx context.Context, p domain.Principal, id domain.ID) (MatterPayability, error) {
+	_, err := s.matter(ctx, id)
+	if err != nil {
+		return MatterPayability{}, err
+	}
+	contact := domain.ID("")
+	if ids := s.clientParties(id); len(ids) > 0 {
+		contact = ids[0]
+	}
+	if ClientOnly(p) {
+		u, err := s.d.Practice.User(ctx, p.UserID)
+		if err != nil {
+			return MatterPayability{}, err
+		}
+		contact = u.ContactID
+	}
+	if err := s.payAccess(ctx, p, id, contact); err != nil {
+		return MatterPayability{}, err
+	}
+	v := MatterPayability{MatterID: id, Minimum: domain.Cents(s.settingInt(ctx, "lawpay.min_charge_cents"))}
+	if s.lawpay.DepositsEnabled != nil {
+		v.Enabled, err = s.lawpay.DepositsEnabled(ctx, id)
+		if err != nil {
+			return v, err
+		}
+	}
+	var options matterPaymentOptions
+	if err := s.d.Store.Get(ctx, "matter_payment_options", string(id), &options); err == nil {
+		v.Enabled = options.Enabled
+	} else if !errors.Is(err, ErrNotFound) {
+		return v, err
+	}
+	if s.setting(ctx, "payments.processor") == BuiltinLawPay {
+		st, e := s.lawPaySettings(ctx)
+		if e != nil || s.lawPayTrust(ctx, st) != nil {
+			v.Enabled = false
+		}
+	}
+	return v, nil
+}
+
+// Webhook accepts only a valid URL token. Verification happens before any receipt or
+// business write. Bodies are represented by hashes, avoiding card data and secrets in storage.
+func (s *Service) LawPayWebhook(ctx context.Context, token string, raw []byte) error {
+	expected := s.setting(ctx, "lawpay.webhook_token")
+	if len(expected) < sha256.Size || !hmac.Equal([]byte(token), []byte(expected)) {
+		return &domain.APIError{Code: "unauthenticated", Message: "Invalid webhook token"}
+	}
+	var body map[string]any
+	d := json.NewDecoder(strings.NewReader(string(raw)))
+	d.UseNumber()
+	if d.Decode(&body) != nil {
+		return nil
+	}
+	ids, refund := lawPayCandidates(body)
+	st, err := s.lawPaySettings(ctx)
+	if err != nil {
+		return err
+	}
+	var tx adapters.Transaction
+	for _, id := range ids {
+		tx, err = s.gateway(st).Transaction(ctx, id)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		if adapters.NotFound(err) {
+			return nil
+		}
+		return errors.New("LawPay transaction verification unavailable")
+	}
+	if tx.ID == "" {
+		return nil
+	}
+	if refund && !strings.EqualFold(tx.Type, "REFUND") {
+		return nil
+	}
+	sum := sha256.Sum256(raw)
+	key := domain.ID(hex.EncodeToString(sum[:]))
+	var receipt lawPayReceipt
+	if s.d.Store.Get(ctx, "lawpay_hook", string(key), &receipt) == nil && receipt.Status == tx.Status {
+		return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			if err := s.lockPay(t.ctx, key); err != nil {
+				return err
+			}
+			var current lawPayReceipt
+			if err := s.d.Store.Get(t.ctx, "lawpay_hook", string(key), &current); err != nil {
+				return err
+			}
+			current.DuplicateCount++
+			return t.put("lawpay_hook", key, current)
+		})
+	}
+	if err := s.reconcileLawPay(ctx, st, tx); err != nil {
+		return err
+	}
+	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+		if err := t.put("lawpay_hook", key, lawPayReceipt{TransactionID: tx.ID, Status: tx.Status, Verified: true}); err != nil {
+			return err
+		}
+		return t.event("payment.webhook_verified", "payment", key, "", "Verified payment webhook", false)
+	})
+}
+
+type lawPayReceipt struct {
+	TransactionID  string `json:"transaction_id"`
+	Status         string `json:"verified_status"`
+	Verified       bool   `json:"verified"`
+	DuplicateCount int    `json:"duplicate_count"`
+}
+
+func lawPayCandidates(m map[string]any) ([]string, bool) {
+	var ids []string
+	refund := false
+	var walk func(map[string]any)
+	walk = func(v map[string]any) {
+		for _, k := range []string{"type", "event", "event_type"} {
+			if s, ok := v[k].(string); ok && strings.Contains(strings.ToUpper(s), "REFUND") {
+				refund = true
+			}
+		}
+		if value, ok := v["charge_id"]; ok && value != nil && value != "" {
+			refund = true
+		}
+		for _, k := range []string{"data", "transaction", "resource", "object", "payload"} {
+			if nested, ok := v[k].(map[string]any); ok {
+				walk(nested)
+			}
+		}
+		for _, k := range []string{"refund_id", "transaction_id", "id"} {
+			switch value := v[k].(type) {
+			case string:
+				if value != "" {
+					ids = append(ids, value)
+				}
+			case json.Number:
+				ids = append(ids, value.String())
+			}
+		}
+
+	}
+	walk(m)
+	return ids, refund
+}
+
+// ValidatePaymentProcessor is installed on the settings registry by the composed core.
+func (s *Service) ValidatePaymentProcessor(ctx context.Context, id string) error {
+	if id == BuiltinLawPay {
+		return nil
+	}
+	if s.processors == nil {
+		return domain.Invalid("payments.processor", "choose an installed and enabled payment processor")
+	}
+	scopes, _, ok, err := s.processors.Processor(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !ok || !scopes["payments:write"] {
+		return domain.Invalid("payments.processor", "choose an installed and enabled payment processor")
+	}
+	return nil
+}

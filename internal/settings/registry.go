@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,6 +32,7 @@ const (
 	TabSecurity   = "security"
 	TabPractice   = "practice"
 	TabBilling    = "time_billing"
+	TabPayments   = "payments"
 	TabMigration  = "migration"
 	TabTrust      = "trust"
 	TabCalendar   = "calendar"
@@ -120,10 +122,11 @@ type Auditor interface {
 
 // Registry reads and writes settings. Get always reads the store, so a change applies on the next request.
 type Registry struct {
-	store Store
-	audit Auditor
-	now   func() time.Time
-	byKey map[string]Definition
+	store                    Store
+	audit                    Auditor
+	now                      func() time.Time
+	byKey                    map[string]Definition
+	ValidatePaymentProcessor func(context.Context, string) error
 }
 
 // New builds a registry. audit and store are required.
@@ -272,6 +275,11 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	// PATCH or a reset to its empty default, would send a finished install back to setup.
 	if def.Special == "required" && strings.TrimSpace(value) == "" {
 		return Change{}, fmt.Errorf("%w: %s is required", ErrInvalid, key)
+	}
+	if key == "payments.processor" && r.ValidatePaymentProcessor != nil {
+		if err := r.ValidatePaymentProcessor(ctx, value); err != nil {
+			return Change{}, err
+		}
 	}
 	if key == keyCaseExamples {
 		return r.setCaseExamples(ctx, def, value, who)
@@ -516,6 +524,15 @@ func validateSpecial(def Definition, value string) error {
 	switch def.Special {
 	case "":
 		return nil
+	case "https_url":
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+			return fmt.Errorf("%w: %s requires an HTTPS address", ErrInvalid, def.Key)
+		}
+	case "webhook_token":
+		if len(value) < 32 {
+			return fmt.Errorf("%w: %s needs at least 32 random characters", ErrInvalid, def.Key)
+		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
 	case "naming_pattern":

@@ -418,6 +418,7 @@ class ContractTest(unittest.TestCase):
             "getSetup",
             "login",
             "postInboundWebhook",
+            "receiveLawPayWebhook",
             "requestPasswordReset",
             "startTotpEnrollment",
             "verifyRecoveryCode",

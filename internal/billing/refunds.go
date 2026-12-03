@@ -61,6 +61,19 @@ type RefundInput struct {
 // only. A trust payment also needs trust:withdraw. Zero or over-remaining amount is
 // refund_exceeds_payment. Pending delivers refund_authorization to the payment's source module.
 func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, paymentID domain.ID, in RefundInput) (Refund, error) {
+	pay, err := s.Payment(ctx, p, paymentID)
+	if err != nil {
+		return Refund{}, err
+	}
+	if pay.Source == BuiltinLawPay {
+		return s.RefundLawPay(ctx, p, paymentID, in)
+	}
+	return s.createPaymentRefund(ctx, p, paymentID, in)
+}
+
+// createPaymentRefund only records the core reservation/posting; the built-in
+// processor calls it after choosing the external workflow, avoiding recursive dispatch.
+func (s *Service) createPaymentRefund(ctx context.Context, p domain.Principal, paymentID domain.ID, in RefundInput) (Refund, error) {
 	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
 		return Refund{}, domain.Forbidden("only an attorney or admin may refund a payment")
 	}
@@ -121,7 +134,7 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 			row.Source = pay.Source
 		}
 		secret := make([]byte, sha256.Size)
-		if status == RefundPending && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
+		if status == RefundPending && pay.Source != BuiltinLawPay && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
 			if _, err := rand.Read(secret); err != nil {
 				return err
 			}

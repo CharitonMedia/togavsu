@@ -463,6 +463,28 @@ SETTINGS: list[dict] = [
 ]
 
 
+SETTINGS.extend([
+    _s("lawpay.hosted_fields_url", "string", "payments", "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", "LawPay hosted fields script address."),
+    _s('payments.processor', 'string', "payments", 'lawpay', 'LawPay (built in), or the id of an installed and enabled payment processor module.'),
+    _s('lawpay.secret_key', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.public_key', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.operating_account', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.trust_account', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.webhook_token', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.core_trust_account', 'string', "payments", '', 'Active Togavsu trust account that receives LawPay trust deposits.'),
+    _s('lawpay.api_url', 'string', "payments", 'https://api.8am.com/v1', 'LawPay API address. Requires HTTPS.'),
+    _s('lawpay.invoice_pay_destination', 'string', "payments", 'trust', 'Client invoice payments land in trust until staff apply them, or operating reduces the invoice.'),
+    _s('lawpay.min_charge_cents', 'integer', "payments", 100, 'Smallest Charge.'),
+    _s('lawpay.max_charge_cents', 'integer', "payments", 5000000, 'Largest Charge.'),
+    _s('lawpay.pay_intent_minutes', 'integer', "payments", 30, 'Pay Page Minutes.'),
+    _s('lawpay.attempts_per_window', 'integer', "payments", 3, 'Card Attempts per Window.'),
+    _s('lawpay.attempt_window_minutes', 'integer', "payments", 10, 'Card Attempt Window Minutes.'),
+    _s('lawpay.reconcile_interval_minutes', 'integer', "payments", 60, 'Reconciliation Minutes.'),
+    _s('lawpay.retry_limit', 'integer', "payments", 3, 'Retries Before Exception.'),
+    _s('lawpay.pending_check_days', 'integer', "payments", 14, 'Pending ACH Check Days.'),
+])
+
+
 def setting_keys() -> list[str]:
     keys = [item["key"] for item in SETTINGS]
     if len(keys) != len(set(keys)):
