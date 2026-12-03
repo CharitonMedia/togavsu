@@ -634,7 +634,12 @@ func writeErr(w http.ResponseWriter, err error) {
 	if errors.As(err, &api) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(status(err))
-		_ = json.NewEncoder(w).Encode(api)
+		// Keep the HTTP status in the problem body too: MCP forwards this body
+		// inside an HTTP 200 tool result, where the route's status is otherwise lost.
+		_ = json.NewEncoder(w).Encode(struct {
+			*domain.APIError
+			Status int `json:"status"`
+		}{api, status(err)})
 		return
 	}
 	if errors.Is(err, context.Canceled) {
