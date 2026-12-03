@@ -21,19 +21,61 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
-func TestSetupCodeLegacyInstall(t *testing.T) {
+func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 	for _, finished := range []bool{true, false} {
 		t.Run(fmt.Sprintf("finished=%t", finished), func(t *testing.T) {
 			ctx := context.Background()
 			dsn := testDSN(t)
-			if err := Migrate(ctx, dsn); err != nil {
+			ms, err := migrations()
+			if err != nil {
 				t.Fatal(err)
+			}
+			var batch2 []db.Migration
+			var setup db.Migration
+			for _, m := range ms {
+				if strings.HasSuffix(m.Name, "_setup_code") {
+					setup = m
+					continue
+				}
+				if m.Version > 1700 {
+					t.Fatalf("batch2 fixture contains a migration after 1700: %s", m.Name)
+				}
+				batch2 = append(batch2, m)
+			}
+			if setup.Version != 1750 {
+				t.Fatalf("setup-code migration must follow batch2 at 1750, got %d", setup.Version)
 			}
 			pool, err := db.OpenPostgres(dsn, "core")
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer pool.Close()
+			// Apply the complete batch2 migration set before the setup-code table exists.
+			if err := db.Apply(ctx, pool, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: batch2}); err != nil {
+				t.Fatal(err)
+			}
+			assertVersion := func(want int) {
+				t.Helper()
+				var version int
+				if err := pool.QueryRow(`SELECT max(version) FROM schema_migrations WHERE owner = 'core'`).Scan(&version); err != nil {
+					t.Fatal(err)
+				}
+				if version != want {
+					t.Fatalf("migration head = %d, want %d", version, want)
+				}
+			}
+			assertNoSetupTable := func() {
+				t.Helper()
+				var absent bool
+				if err := pool.QueryRow(`SELECT to_regclass('core.core_setup_code') IS NULL`).Scan(&absent); err != nil {
+					t.Fatal(err)
+				}
+				if !absent {
+					t.Fatal("batch2 must not have a setup-code table")
+				}
+			}
+			assertVersion(1700)
+			assertNoSetupTable()
 			if err := audit.InstallPrivileges(ctx, pool); err != nil {
 				t.Fatal(err)
 			}
@@ -71,12 +113,32 @@ func TestSetupCodeLegacyInstall(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// Reproduce the old number through the real provider: it must reject the
+			// missing lower version rather than applying it on an upgraded install.
+			old := setup
+			old.Version, old.Name = 1257, "1257_setup_code"
+			oldSet := append(append([]db.Migration(nil), batch2...), old)
+			n, err := db.ApplyCount(ctx, pool, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: oldSet})
+			if err == nil || !strings.Contains(err.Error(), "missing (out-of-order)") || !strings.Contains(err.Error(), "version 1257") || n != 0 {
+				t.Fatalf("old migration number: applied=%d, error=%v", n, err)
+			}
+			t.Logf("old migration rejected: %v", err)
+			assertVersion(1700)
+			assertNoSetupTable()
+			// Upgrade using the production path. Only the new migration should run.
+			if n, err := MigrateCount(ctx, dsn); err != nil || n != 1 {
+				t.Fatalf("upgrade: applied=%d, error=%v", n, err)
+			}
+			assertVersion(1750)
+			if n, err := MigrateCount(ctx, dsn); err != nil || n != 0 {
+				t.Fatalf("repeat upgrade: applied=%d, error=%v", n, err)
+			}
 			// Do not open the core or fabricate a completion marker to seed this fixture.
-			// Migration 1257 must leave the legacy installation unmarked and hashless.
+			// Migration 1750 must leave the legacy installation unmarked and hashless.
 			fixture := &App{Pool: pool}
 			hash, guesses, complete := codeState(t, fixture)
 			if hash != nil || guesses != 0 || complete != 0 {
-				t.Fatal("legacy fixture does not match migration 1257's initial state")
+				t.Fatal("legacy fixture does not match migration 1750's initial state")
 			}
 			app, srv := start(t, dsn)
 			hash, guesses, complete = codeState(t, app)

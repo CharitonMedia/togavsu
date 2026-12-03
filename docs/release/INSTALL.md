@@ -29,6 +29,8 @@ First, read the setup code in the install log with `docker compose logs core`. E
 
 The code changes whenever the core starts before setup is complete, and after five wrong guesses from any source. Read the new code from the log if the old one stops working. Setup codes and guesses never appear in the app or its audit log. The stored hash is deleted when setup finishes.
 
+Existing installs receive the setup-code table through migration 1750, after batch2 migration 1700. A firm that already has its name and first admin keeps its completed setup; the upgrade does not print or require a setup code.
+
 First-run setup asks for:
 
 - the firm name and time zone,
