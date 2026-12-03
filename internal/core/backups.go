@@ -231,9 +231,7 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func problem(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(domain.APIError{Code: code, Message: msg})
+	writeProblem(w, status, &domain.APIError{Code: code, Message: msg})
 }
 
 // admin is the caller for every route here: an admin session, or a token with

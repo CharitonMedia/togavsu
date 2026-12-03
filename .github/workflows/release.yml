@@ -71,7 +71,6 @@ jobs:
     name: Publish release images
     if: github.event_name == 'push' || github.event.inputs.operation == 'publish'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     permissions:
       contents: write
       packages: write
@@ -154,7 +153,6 @@ jobs:
     name: Attach a release signature
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.operation == 'attach-signature'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
     permissions:
       # contents: write only so GITHUB_TOKEN can see the tag's release while it is still a
       # draft (a read-only token gets "release not found"); this job writes no repository content.

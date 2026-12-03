@@ -633,15 +633,24 @@ func status(err error) int {
 func writeErr(w http.ResponseWriter, err error) {
 	var api *domain.APIError
 	if errors.As(err, &api) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(status(err))
-		_ = json.NewEncoder(w).Encode(api)
+		writeProblem(w, status(err), api)
 		return
 	}
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeProblem(w, http.StatusInternalServerError, &domain.APIError{Code: "internal", Message: "internal error"})
+}
+
+// writeProblem keeps the HTTP status in the problem body too: MCP forwards this
+// body inside an HTTP 200 tool result, where the route's status is otherwise lost.
+func writeProblem(w http.ResponseWriter, code int, api *domain.APIError) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(struct {
+		*domain.APIError
+		Status int `json:"status"`
+	}{api, code})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
