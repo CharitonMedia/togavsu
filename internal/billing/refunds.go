@@ -66,6 +66,9 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 		return Refund{}, err
 	}
 	if pay.Source == BuiltinLawPay {
+		if in.Status != "" && in.Status != RefundPending && in.Status != RefundCompleted {
+			return Refund{}, domain.Invalid("status", "must be pending or completed")
+		}
 		return s.RefundLawPay(ctx, p, paymentID, in)
 	}
 	return s.createPaymentRefund(ctx, p, paymentID, in)
@@ -239,6 +242,12 @@ func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Princi
 		out = row
 		if row.Status == status {
 			return nil
+		}
+		if pay.Source == BuiltinLawPay && status == RefundCompleted {
+			var recovery lawPayRefund
+			if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(row.ID), &recovery); err != nil || recovery.TransactionID == "" || (recovery.State != "processor_done" && recovery.State != "posted") {
+				return domain.Forbidden("LawPay has not verified this refund")
+			}
 		}
 		if row.Status != RefundPending {
 			return domain.Conflict("a " + row.Status + " refund cannot change status")

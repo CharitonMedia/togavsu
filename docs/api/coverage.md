@@ -480,6 +480,7 @@ It does not claim the handlers or the MCP server are implemented.
 | domain-replacement | `GET` | `/api/v1/domain-handlers` | `listDomainHandlers` | required:listDomainHandlers | admin | modules:read |
 | domain-replacement | `PUT` | `/api/v1/domain-handlers/{domain}` | `putDomainHandler` | required:putDomainHandler | admin | modules:write |
 | modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
+| payments | `POST` | `/api/v1/payments/connection-check` | `testPaymentConnection` | required:testPaymentConnection | admin | settings:write |
 | payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/issue-refund` | `issueProposedProcessorRefund` | required:issueProposedProcessorRefund | admin, attorney | payments:write, trust:withdraw |
 | payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/record-payment` | `recordUnknownPayment` | required:recordUnknownPayment | admin, attorney | payments:write, trust:write |
 | payments | `POST` | `/api/v1/payment-exceptions/{exception_id}/post-refund` | `postExternalProcessorRefund` | required:postExternalProcessorRefund | admin, attorney | payments:write, trust:withdraw |
@@ -496,4 +497,4 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `POST` | `/api/v1/payments/reconcile` | `reconcilePayments` | required:reconcilePayments | admin | payments:write |
 | payments | `POST` | `/hooks/lawpay/{token}` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 490.
+Operations: 491.

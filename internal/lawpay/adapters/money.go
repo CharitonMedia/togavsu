@@ -55,3 +55,6 @@ func leftPad(s string) string {
 	}
 	return s
 }
+
+// FormatDollars displays integer cents without a floating-point conversion.
+func FormatDollars(c int64) string { return "$" + plainDollars(c) }

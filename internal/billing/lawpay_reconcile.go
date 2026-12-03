@@ -418,6 +418,11 @@ func (s *Service) ReopenOnlinePayment(ctx context.Context, p domain.Principal, i
 			return err
 		}
 		for _, c := range rows {
+			var err error
+			c, err = s.projectPayIntent(t.ctx, c)
+			if err != nil {
+				return err
+			}
 			if c.InvoiceID == id && c.Destination == DestTrust && c.State == "recorded_completed" {
 				c.InvoiceID = ""
 				if err := t.put(kindLawPayIntent, c.ID, c); err != nil {

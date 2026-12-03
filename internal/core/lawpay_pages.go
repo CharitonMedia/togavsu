@@ -13,14 +13,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
 
-var payScreen = template.Must(template.New("pay").Parse(`<p><a href="/portal/pay/help">Payment help</a></p>{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}{{if .Intent}}<p>{{.Intent.Message}}</p><p>Amount: {{.Amount}} cents. Destination: {{.Intent.Destination}}.</p>{{if eq .Intent.State "intent"}}<form id="pay-form" method="post" action="{{.SubmitAction}}" data-public-key="{{.Public}}" data-hosted-fields="{{.HostedFields}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="intent_id" value="{{.Intent.ID}}"><input type="hidden" name="return_to" value="{{.Return}}"><input type="hidden" name="token"><label>Credit card number<div id="card-number"></div></label><label>Expiration<div id="card-exp"></div></label><label>Security code<div id="card-cvv"></div></label><p id="pay-error" role="alert"></p><button type="submit">Pay</button></form>{{else}}<p>Transaction: {{.Intent.TransactionID}}</p>{{end}}{{else}}<form method="post" action="/portal/pay"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $key,$value:=.Fields}}<input type="hidden" name="{{$key}}" value="{{$value}}">{{end}}{{if .EnterAmount}}<label>Deposit amount in cents <input type="number" name="amount_cents" min="1" required></label>{{end}}<button>Continue to payment</button></form>{{end}}<p><a href="{{.Return}}">Return to your account</a></p>`))
+var payScreen = template.Must(template.New("pay").Parse(`<p><a href="/portal/pay/help">Payment help</a></p>{{if .Error}}<p role="alert">{{.Error}}</p>{{end}}{{if .Intent}}<p>{{.Intent.Message}}</p><p>Amount: {{.AmountText}}. Destination: {{.Intent.Destination}}.</p>{{if eq .Intent.State "intent"}}<form id="pay-form" method="post" action="{{.SubmitAction}}" data-public-key="{{.Public}}" data-hosted-fields="{{.HostedFields}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="intent_id" value="{{.Intent.ID}}"><input type="hidden" name="return_to" value="{{.Return}}"><input type="hidden" name="token"><label>Payment method <select id="payment-method"><option value="card">Credit card</option><option value="bank">Bank transfer (ACH)</option></select></label><fieldset id="card-fields"><legend>Credit card</legend><label>Card number<div id="card-number"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" autocomplete="cc-exp-month"></label><label>Expiration year <input id="exp-year" inputmode="numeric" autocomplete="cc-exp-year"></label><label>Security code<div id="card-cvv"></div></label><label>Billing street <input id="billing-address" autocomplete="billing address-line1"></label><label>Billing ZIP <input id="billing-postal" autocomplete="billing postal-code"></label></fieldset><fieldset id="bank-fields" hidden><legend>Bank transfer (ACH)</legend><label>Routing number<div id="bank-routing"></div></label><label>Account number<div id="bank-number"></div></label><label>Account type <select id="bank-type"><option value="checking">Checking</option><option value="savings">Savings</option></select></label><label>Account holder <select id="bank-holder"><option value="individual">Individual</option><option value="business">Business</option></select></label><label>First name <input id="bank-given"></label><label>Last name <input id="bank-surname"></label><label>Business name <input id="bank-business"></label><p>I authorize {{.Firm}} to debit the account shown once for this payment. I confirm I can authorize this debit. This authorization ends when the debit is processed or I cancel it by contacting the firm.</p></fieldset><p id="pay-error" role="alert"></p><button type="submit">Pay</button></form>{{else}}<p>Transaction: {{.Intent.TransactionID}}</p>{{end}}{{else}}<form method="post" action="/portal/pay"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $key,$value:=.Fields}}<input type="hidden" name="{{$key}}" value="{{$value}}">{{end}}{{if .EnterAmount}}<label>Deposit amount <input inputmode="decimal" name="amount" required></label>{{end}}<button>Continue to payment</button></form>{{end}}<p><a href="{{.Return}}">Return to your account</a></p>`))
 
 type payScreenView struct {
-	CSRF, Error, Public, Return, SubmitAction, HostedFields string
-	Intent                                                  *billing.PayIntent
-	Amount                                                  domain.Cents
-	Fields                                                  map[string]string
-	EnterAmount                                             bool
+	CSRF, Error, Public, Return, SubmitAction, HostedFields, Firm, AmountText string
+	Intent                                                                    *billing.PayIntent
+	Amount                                                                    domain.Cents
+	Fields                                                                    map[string]string
+	EnterAmount                                                               bool
 }
 
 func payReturn(raw string) string {
@@ -43,7 +43,7 @@ func (a *App) payPageRoutes(m *http.ServeMux) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Open Pay beside your invoice, or Make a deposit on your account. The firm decides the amount of an invoice or replenishment request. Other deposits accept an amount in cents. Credit card details go directly to LawPay hosted fields. Bank transfers may remain processing for a few business days.</p><p>Invoice payments normally go to trust; staff apply those funds to the invoice later. If you see a transaction number with a recording error, contact the firm with that number before trying again. Refunds are handled by the firm.</p><a href="/portal">Return to portal</a>`))
+		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Open Pay beside your invoice, or Make a deposit on your account. The firm decides the amount of an invoice or replenishment request. Other deposits accept an amount in cents. Card and bank account details go directly to LawPay hosted fields. Bank transfers may remain processing for a few business days.</p><p>Invoice payments normally go to trust; staff apply those funds to the invoice later. If you see a transaction number with a recording error, contact the firm with that number before trying again. Refunds are handled by the firm.</p><a href="/portal">Return to portal</a>`))
 	})
 	m.HandleFunc("GET /portal/pay/hostedfields.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
@@ -97,8 +97,8 @@ func (a *App) payPageStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cents := int64(0)
-	if raw := r.FormValue("amount_cents"); raw != "" {
-		cents, err = adapters.ParseCents(raw)
+	if raw := r.FormValue("amount"); raw != "" {
+		cents, err = adapters.ParseDollars(raw)
 		if err != nil {
 			writeErr(w, domain.Invalid("amount_cents", "enter whole cents"))
 			return
@@ -121,9 +121,10 @@ func (a *App) renderPayIntent(w http.ResponseWriter, r *http.Request, row billin
 	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
 	hosted, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	firm, _ := a.Settings.Get(r.Context(), "firm.name")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Public: public, HostedFields: hosted, SubmitAction: action, Intent: &row, Amount: row.AmountCents, Return: returnPath}, "Make a payment", !strings.HasPrefix(r.URL.Path, "/billing/"))
+	writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Public: public, HostedFields: hosted, Firm: firm, AmountText: adapters.FormatDollars(int64(row.AmountCents)), SubmitAction: action, Intent: &row, Amount: row.AmountCents, Return: returnPath}, "Make a payment", !strings.HasPrefix(r.URL.Path, "/billing/"))
 }
 func (a *App) payPageSubmit(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write", "trust:write")
@@ -175,6 +176,8 @@ func (a *App) paymentReconciliationPost(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	switch r.FormValue("action") {
+	case "test_connection":
+		err = a.Billing.TestLawPayConnection(r.Context(), p)
 	case "reconcile":
 		if !p.HasRole(domain.RoleAdmin) {
 			writeErr(w, domain.Forbidden("admin required"))
@@ -207,7 +210,62 @@ func (a *App) paymentReconciliationPost(w http.ResponseWriter, r *http.Request) 
 }
 
 // Hosted fields are provider-owned iframes; only their one-time token reaches core.
-const payHostedFields = `(function(){var form=document.getElementById("pay-form");if(!form)return;var out=document.getElementById("pay-error");form.addEventListener("submit",function(e){if(!form.elements.token.value)e.preventDefault();});var script=document.createElement("script");script.src=form.getAttribute("data-hosted-fields");script.onload=function(){var fields=window.AffiniPay.HostedFields.initializeFields({publicKey:form.getAttribute("data-public-key"),fields:[{selector:"#card-number",input:{type:"credit_card_number"}},{selector:"#card-exp",input:{type:"credit_card_expiration"}},{selector:"#card-cvv",input:{type:"credit_card_cvv"}}]},function(){});form.addEventListener("submit",function(e){if(form.elements.token.value)return;e.preventDefault();fields.getPaymentToken({}).then(function(t){form.elements.token.value=t.id;form.submit();}).catch(function(){out.textContent="Check the card details and try again.";});});};script.onerror=function(){out.textContent="The payment form could not load. Try again later.";};document.head.appendChild(script);})();`
+// Field types and token metadata follow the provider's hosted-fields contract.
+// Sensitive field inputs are provider iframes; metadata inputs have no form names.
+const payHostedFields = `(function () {
+  var form = document.getElementById("pay-form");
+  if (!form) return;
+  var out = document.getElementById("pay-error");
+  var method = document.getElementById("payment-method");
+  var card, bank, busy = false;
+  function value(id) { return document.getElementById(id).value; }
+  function changeMethod() {
+    document.getElementById("card-fields").hidden = method.value !== "card";
+    document.getElementById("bank-fields").hidden = method.value !== "bank";
+  }
+  method.addEventListener("change", changeMethod);
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (busy) return;
+    if (!card || !bank) { out.textContent = "The payment fields are still loading."; return; }
+    var fields = card, data;
+    if (method.value === "bank") {
+      fields = bank;
+      data = {account_holder_type: value("bank-holder"), account_type: value("bank-type")};
+      if (data.account_holder_type === "business") data.name = value("bank-business");
+      else { data.given_name = value("bank-given"); data.surname = value("bank-surname"); }
+    } else {
+      data = {exp_month: value("exp-month"), exp_year: value("exp-year"), postal_code: value("billing-postal"), address1: value("billing-address")};
+    }
+    busy = true;
+    fields.getPaymentToken(data).then(function (token) {
+      // Submit exactly the core identifiers, CSRF and the one-time provider token.
+      var request = document.createElement("form");
+      request.method = "post"; request.action = form.action;
+      ["csrf", "intent_id", "return_to"].forEach(function (name) {
+        var input = document.createElement("input"); input.type = "hidden"; input.name = name; input.value = form.elements[name].value; request.appendChild(input);
+      });
+      var input = document.createElement("input"); input.type = "hidden"; input.name = "token"; input.value = token.id; request.appendChild(input);
+      document.body.appendChild(request); request.submit();
+    }).catch(function () { busy = false; out.textContent = "Check the payment details and try again."; });
+  });
+  var script = document.createElement("script"); script.src = form.getAttribute("data-hosted-fields");
+  script.onload = function () {
+    var key = form.getAttribute("data-public-key");
+    try {
+      card = window.AffiniPay.HostedFields.initializeFields({publicKey: key, fields: [
+        {selector: "#card-number", input: {type: "credit_card_number"}},
+        {selector: "#card-cvv", input: {type: "cvv"}}
+      ]}, function () {});
+      bank = window.AffiniPay.HostedFields.initializeFields({publicKey: key, fields: [
+        {selector: "#bank-number", input: {type: "bank_account_number"}},
+        {selector: "#bank-routing", input: {type: "routing_number"}}
+      ]}, function () {});
+    } catch (_) { out.textContent = "The payment form could not load. Try again later."; }
+  };
+  script.onerror = function () { out.textContent = "The payment form could not load. Try again later."; };
+  document.head.appendChild(script); changeMethod();
+})();`
 
 var staffPayScreen = template.Must(template.New("staff-pay").Parse(`<p><a href="/help/topics/admin-payments">Payment help</a></p><form method="post" action="/billing/take-payment"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>Matter <input name="matter_id" value="{{.Matter}}" required></label><label>Client <input name="contact_id" value="{{.Contact}}"></label><label>Invoice (operating payments only) <input name="invoice_id" value="{{.Invoice}}"></label><label>Amount <input name="amount" inputmode="decimal" required></label><label>Destination <select name="destination"><option value="operating">Operating</option><option value="trust">Trust</option></select></label><button>Continue to payment</button></form><a href="/billing/payments">Back to payments</a>`))
 

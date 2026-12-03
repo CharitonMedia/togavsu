@@ -430,6 +430,7 @@
     "submitPayIntent",
     "testBackupDestination",
     "testMail",
+    "testPaymentConnection",
     "testStorageBackend",
     "trashFile",
     "uninstallModule",

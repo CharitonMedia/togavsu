@@ -117,7 +117,7 @@ Sign in with your email and password, then the six-digit two-factor code if two-
 
 Open **Administrative > Payments** to select the payment processor. **LawPay (built in)** is the default. To override it, enter the id of an installed, enabled payment processor module with approved payment permissions. Switching applies to new payment intents. Refunds always use the processor that took the payment.
 
-Enter the LawPay secret key, hosted-fields public key, operating account and trust account at runtime. They are stored sealed and display as redacted. Choose the active Togavsu trust account for trust deposits. Set a long random webhook URL token (at least 32 characters); register `https://YOUR-TOGAVSU-ADDRESS/hooks/lawpay/YOUR-TOKEN` with LawPay. The receiver verifies every transaction with LawPay before making a change.
+Enter the LawPay secret key, hosted-fields public key, operating account and trust account at runtime. They are stored sealed and display as redacted. Choose the active Togavsu trust account for trust deposits. Use **Test LawPay connection** to check the merchant credentials without making a charge. Set a long random webhook URL token (at least 32 characters); register `https://YOUR-TOGAVSU-ADDRESS/hooks/lawpay/YOUR-TOKEN` with LawPay. The receiver verifies every transaction with LawPay before making a change.
 
 Invoice payments go to trust by default. The invoice balance stays unchanged until staff apply the trust funds. Choosing operating applies the payment to the invoice immediately. Card payments complete at once; ACH can remain pending until verified settlement. Do not retry an uncertain charge: contact the firm with its transaction number.
 

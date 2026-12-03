@@ -70,6 +70,8 @@ func lpHook(t *testing.T, x *ext, token string, raw []byte) int {
 
 func TestLawPayCoreChargesRefundsWebhook(t *testing.T) {
 	x, f := lawPayFixture(t)
+	x.admin.must(200, "POST", "/api/v1/payments/connection-check", map[string]any{})
+	x.staff.must(403, "POST", "/api/v1/payments/connection-check", map[string]any{})
 	ctx := context.Background()
 	matter, contact := x.matter("Synthetic LawPay estate", "lawpay@example.test", nil)
 	x.staff.must(200, "GET", "/billing/take-payment?matter_id="+matter, nil)
@@ -339,7 +341,19 @@ func TestLawPayCoreClientOwnershipAndProcessorSwitch(t *testing.T) {
 	if grant == "" {
 		t.Fatal("no module grant")
 	}
+	modulePay, err := x.app.Billing.CreateProcessorPayment(context.Background(), domain.Principal{Source: domain.SourceModule, ModuleID: "pay-proc"}, grant, billing.PaymentInput{MatterID: domain.ID(matter), ContactID: domain.ID(contact), AmountCents: 10000, Destination: billing.DestOperating, Method: "card", Status: billing.PayCompleted, ReferenceNumber: "synthetic-module-charge"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := x.staff.must(200, "GET", "/api/v1/pay-intents/"+str(t, module.json, "id"), nil); r.json["state"] != "recorded_completed" {
+		t.Fatal(r.body)
+	}
 	x.admin.must(200, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "lawpay"})
+	moduleRefund := x.atty.must(201, "POST", "/api/v1/payments/"+string(modulePay.ID)+"/refunds", map[string]any{"amount_cents": 1000, "reason": "Original module after switch back"})
+	if moduleRefund.json["source"] != "pay-proc" || moduleRefund.json["status"] != "pending" || f.RefundCalls != 1 {
+		t.Fatal(moduleRefund.body)
+	}
+
 	lpSubmit(t, x.staff, lpIntent(t, x, x.staff, matter, contact, "operating", 1000), fake.CardToken)
 	if f.ChargeCalls != 2 {
 		t.Fatalf("built-in charge calls %d", f.ChargeCalls)

@@ -5820,6 +5820,7 @@ def _payments(api: Contract) -> None:
                  "getInvoicePayability": invoice_payability, "getMatterPayability": matter_payability,
                  "resolvePaymentException": ok_result, "reopenOnlinePayment": ok_result, "reconcilePayments": ok_result}
     operations = [
+        ("post", "/api/v1/payments/connection-check", "testPaymentConnection", "Test runtime LawPay credentials without charging", ADMIN, ["settings:write"], obj({}), "200"),
         ("post", "/api/v1/payment-exceptions/{exception_id}/issue-refund", "issueProposedProcessorRefund", "Issue an attorney-approved no-go refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),
         ("post", "/api/v1/payment-exceptions/{exception_id}/record-payment", "recordUnknownPayment", "Record a verified unknown LawPay charge", ATTORNEY, ["payments:write", "trust:write"], obj({"matter_id":ident,"contact_id":ident}, ["matter_id","contact_id"]), "200"),
         ("post", "/api/v1/payment-exceptions/{exception_id}/post-refund", "postExternalProcessorRefund", "Post a verified dashboard refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),

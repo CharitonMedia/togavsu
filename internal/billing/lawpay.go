@@ -266,6 +266,29 @@ func (s *Service) PayIntent(ctx context.Context, p domain.Principal, id domain.I
 	if err = s.payAccess(ctx, p, c.MatterID, c.ContactID); err != nil {
 		return PayIntent{}, err
 	}
+	return s.projectPayIntent(ctx, c)
+}
+
+// A module records its reserved payment through the existing grant seam. Reads
+// project that payment's live status without changing which processor owns it.
+func (s *Service) projectPayIntent(ctx context.Context, c PayIntent) (PayIntent, error) {
+	if c.Processor == BuiltinLawPay || c.State != "module_authorized" {
+		return c, nil
+	}
+	pay, err := s.payment(ctx, c.PaymentID)
+	if err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Code == domain.CodeNotFound {
+			return c, nil
+		}
+		return c, err
+	}
+	if pay.Source != c.Processor {
+		return c, domain.Conflict("The reserved payment belongs to a different processor.")
+	}
+	c.State = "recorded_" + pay.Status
+	c.Method = pay.Method
+	c.TransactionID = pay.ReferenceNumber
 	return c, nil
 }
 
@@ -503,6 +526,14 @@ func (s *Service) InvoicePayability(ctx context.Context, p domain.Principal, id 
 		return v, err
 	}
 	for _, c := range rows {
+		var err error
+		c, err = s.projectPayIntent(ctx, c)
+		if err != nil {
+			return v, err
+		}
+		if c.State == "module_authorized" && s.now().Before(c.ExpiresAt) {
+			c.State = "charging"
+		}
 		if c.InvoiceID == id && (c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "recorded_completed" && c.Destination == DestTrust) {
 			v.InProgressCents += c.AmountCents
 		}
@@ -680,6 +711,24 @@ func (s *Service) ValidatePaymentProcessor(ctx context.Context, id string) error
 	}
 	if !ok || !scopes["payments:write"] {
 		return domain.Invalid("payments.processor", "choose an installed and enabled payment processor")
+	}
+	return nil
+}
+
+func (s *Service) TestLawPayConnection(ctx context.Context, p domain.Principal) error {
+	if !p.HasRole(domain.RoleAdmin) {
+		return domain.Forbidden("only admins test payment settings")
+	}
+	st, err := s.lawPaySettings(ctx)
+	if err != nil {
+		return err
+	}
+	checker, ok := s.gateway(st).(interface{ Check(context.Context) error })
+	if !ok {
+		return domain.Conflict("The processor does not support a connection check.")
+	}
+	if err := checker.Check(ctx); err != nil {
+		return domain.Conflict("LawPay did not confirm the connection. Check the payment settings.")
 	}
 	return nil
 }

@@ -109,6 +109,7 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/payment-exceptions/{exception_id}/resolve", a.resolvePaymentExceptionJSON)
 	m.HandleFunc("POST /api/v1/invoices/{invoice_id}/reopen-online-payment", a.reopenOnlinePaymentJSON)
 	m.HandleFunc("POST /api/v1/payments/reconcile", a.reconcilePaymentsJSON)
+	m.HandleFunc("POST /api/v1/payments/connection-check", a.paymentConnectionCheckJSON)
 	m.HandleFunc("POST /api/v1/payment-exceptions/{exception_id}/record-payment", a.recordUnknownPaymentJSON)
 	m.HandleFunc("POST /api/v1/payment-exceptions/{exception_id}/post-refund", a.postExternalRefundJSON)
 	m.HandleFunc("POST /api/v1/payment-exceptions/{exception_id}/issue-refund", a.issueProposedRefundJSON)
@@ -442,4 +443,17 @@ func filterLawPayTransactions(v billing.LawPayReconciliation, state, kind string
 	}
 	v.Refunds = refunds
 	return v
+}
+
+func (a *App) paymentConnectionCheckJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "settings:write")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if err := a.Billing.TestLawPayConnection(r.Context(), p); err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }

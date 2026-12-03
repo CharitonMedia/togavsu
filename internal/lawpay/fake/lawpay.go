@@ -204,3 +204,13 @@ func (f *LawPay) Update(id string, fn func(*adapters.Transaction)) {
 	fn(&tx)
 	f.txs[id] = tx
 }
+
+// Check is the fake merchant connection check; it never opens a connection.
+func (f *LawPay) Check(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.take("network") == "network" {
+		return ErrNetwork
+	}
+	return nil
+}

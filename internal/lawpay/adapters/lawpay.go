@@ -164,3 +164,23 @@ func (l *LawPayHTTP) Refund(ctx context.Context, chargeID string, cents int64) (
 func (l *LawPayHTTP) Transaction(ctx context.Context, id string) (Transaction, error) {
 	return l.do(ctx, http.MethodGet, "/transactions/"+url.PathEscape(id), nil)
 }
+
+// Check verifies the runtime merchant credentials without making a charge. It never
+// returns the merchant body, which can contain account identifiers.
+func (l *LawPayHTTP) Check(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.Base+"/merchant", nil)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(l.SecretKey, "")
+	req.Header.Set("Accept", "application/json")
+	res, err := l.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
+		return &LawPayError{HTTPStatus: res.StatusCode, Message: "LawPay did not accept the connection check."}
+	}
+	return nil
+}

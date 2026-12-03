@@ -127,3 +127,35 @@ func TestLawPayMismatchedChargeCannotPostOnSweep(t *testing.T) {
 		t.Fatalf("exceptions %+v %v", es, err)
 	}
 }
+
+func TestLawPayRefundCompletionNeedsProviderConfirmation(t *testing.T) {
+	f := newFx(t)
+	m, contact := f.matter("Synthetic uncertain refund", "hourly", 0, 0)
+	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
+	defer restore()
+	gateway := fake.NewLawPay()
+	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
+	c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway.Script("network")
+	if _, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic refund"}); err == nil {
+		t.Fatal("unconfirmed refund reported success")
+	}
+	rs, err := f.svc.ListPaymentRefunds(f.ctx, f.attorney, c.PaymentID)
+	if err != nil || len(rs) != 1 {
+		t.Fatalf("refunds %+v %v", rs, err)
+	}
+	if _, err := f.svc.UpdatePaymentRefundStatus(f.ctx, f.attorney, c.PaymentID, rs[0].ID, RefundCompleted, ""); err == nil {
+		t.Fatal("unverified refund posted through generic status endpoint")
+	}
+	pay, err := f.svc.Payment(f.ctx, f.attorney, c.PaymentID)
+	if err != nil || pay.RefundedCents != 0 {
+		t.Fatalf("unverified refund changed payment %+v %v", pay, err)
+	}
+}

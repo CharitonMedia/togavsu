@@ -128,6 +128,8 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 	const missing = "0193a000-0000-7000-8000-000000000000"
 
 	staffScreens := map[string]string{
+		"/admin/payments/reconciliation":      "/admin/payments/reconciliation",
+		"/billing/take-payment":               "/billing/take-payment",
 		"/":                                   "/",
 		"/admin":                              "/admin",
 		"/admin/users/{user_id}":              "/admin/users/" + e.atty.id,
