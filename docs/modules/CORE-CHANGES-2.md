@@ -2,7 +2,7 @@
 
 The core and marketplace parts of the approved batch 2 modules PRD (approved by Patrick on 2026-11-16), copied unchanged: its fixed decisions that bind the core, section 4 (module API update 2, CORE-30 to CORE-37), section 5 (shared module rules the coretest harness serves), section 6 (migration import: opening invoices, core PRD section 8.22), the license bullet of section 15.5 (the key the provider issues and the paid module checks), section 17 (marketplace listings, with no selling or billing in Togavsu) and sections 18.3 and 18.4 (tests and review gate). The nine modules build in their own repositories, CharitonMedia/togavsu-<id>, from the public kit only; keep every name in this file exactly as given, because those repositories are written against it. This file outranks docs/modules/CORE-CHANGES.md where they differ for CORE-30 onward.
 
-Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90aba431483aa97e843c400082d72a2a35b286a72e3fb41, with Patrick's 2026-11-17 ruling that selling, billing and licensing belong to each module's provider, his 2026-11-21 ruling on walled-matter occupancy, and his 2026-11-24 approval of the batch 2 calendar gap fixes (core update 2i) (below).
+Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90aba431483aa97e843c400082d72a2a35b286a72e3fb41, with Patrick's 2026-11-17 ruling that selling, billing and licensing belong to each module's provider, his 2026-11-21 ruling on walled-matter occupancy, and his 2026-11-24 approval of the batch 2 calendar gap fixes (core update 2i), which he confirmed on 2026-12-02 to include calendar video metadata and linked module navigation (below).
 
 ## Fixed decisions that bind the core
 
@@ -64,6 +64,21 @@ CU2-06 After the billing move, every invoice, payment and expense reads the same
 CU2-07 matter-clock and the five batch 1 modules install, run and uninstall on the updated core with no change to their packages.
 
 CU2-08 The update applies overnight with no failed requests during the core's update load test, and a fresh install reaches first-run setup with no module installed.
+
+### 4.5 Core update 2i: batch 2 calendar gap fixes
+
+Patrick approved these on 2026-11-24 and confirmed them on 2026-12-02. They are one held core update, core-update-2i, with schema migrations in 1700-1749. Nothing else is added.
+
+- **All-day occupancy.** Every service occupancy interval, walled or not, and every per-user view=busy interval carries all_day beside starts_at and ends_at. all_day is the only field added to the times-only shape.
+- **Active-attendee assignment.** On the service occupancy read an event counts as assigned only while at least one of its attendee users is active, so a walled event whose attendee users are all deactivated is treated as unassigned (section 1, Access comes from the core). The per-user view=busy read keeps its requested-user attendee filter and never includes unassigned walled events.
+- **Calendar video metadata.** Calendar events take an optional video object, {requested, provider, host_user_id, provider_meeting_id}, on createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents, on REST and /mcp, under the existing calendar scopes and CORE-30 rules. On update an omitted video is kept, null clears it, and an object merges only the fields it supplies. provider is null or a module id; host_user_id is null or a core user, and a new or changed host must be active; provider_meeting_id is null or an opaque string of at most 200 characters. The join link stays in location. Invalid video fields answer the existing validation problem code. Occupancy and busy reads disclose none of it.
+- **Linked navigation.** A staff module frame may open a declared staff tab of another enabled module when an admin-approved contract link (CORE-31) connects the two in either direction, through the authenticated staff route GET /modules/{module_id}/navigate. Only params the target tab declares pass, plus matter_id for a matter tab the viewer may read. Unlinked, disabled or missing modules, client tabs, another module's widgets and external paths are refused.
+
+Core update 2i is measured by CU2-02 (with the all-day and active-attendee refinements above) and by these two criteria:
+
+CU2-09 A calendar event's optional video object is accepted and returned by createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents on REST and /mcp under the existing calendar scopes and refused without them; on update an omitted video is kept, null clears it and an object merges only the fields it supplies; an invalid provider, host or provider_meeting_id answers the validation problem code naming the field; occupancy and busy reads disclose none of it.
+
+CU2-10 A staff module frame opens a declared staff tab of another enabled module through GET /modules/{module_id}/navigate only while an admin-approved contract link connects the two, passing only the params the tab declares and matter_id only for a matter the viewer may read; an unlinked, disabled or missing module, a client tab, another module's widget or panel, a malformed or external path, an unreadable matter and a non-staff viewer are refused, and unlinking or disabling takes effect on the next navigation.
 
 ## 5. Shared module rules
 

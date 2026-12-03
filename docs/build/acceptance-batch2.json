@@ -32,6 +32,14 @@
     "requirement": "The update applies overnight with no failed requests during the core's update load test, and a fresh install reaches first-run setup with no module installed."
   },
   {
+    "id": "CU2-09",
+    "requirement": "A calendar event's optional video object is accepted and returned by createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents on REST and /mcp under the existing calendar scopes and refused without them; on update an omitted video is kept, null clears it and an object merges only the fields it supplies; an invalid provider, host or provider_meeting_id answers the validation problem code naming the field; occupancy and busy reads disclose none of it."
+  },
+  {
+    "id": "CU2-10",
+    "requirement": "A staff module frame opens a declared staff tab of another enabled module through GET /modules/{module_id}/navigate only while an admin-approved contract link connects the two, passing only the params the tab declares and matter_id only for a matter the viewer may read; an unlinked, disabled or missing module, a client tab, another module's widget or panel, a malformed or external path, an unreadable matter and a non-staff viewer are refused, and unlinking or disabling takes effect on the next navigation."
+  },
+  {
     "id": "IMP-01",
     "requirement": "The form makes a sent invoice with one \"Balance forward as of\" line, its historical number and imported true; the next normal invoice takes the next number in the sequence, unchanged."
   },
