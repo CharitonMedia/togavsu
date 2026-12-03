@@ -54,6 +54,7 @@ func TestCoreUpdate2IVideoRESTAndMCPScopes(t *testing.T) {
 			body := map[string]any{
 				"title": "Scoped video", "kind": "client_meeting", "matter_id": c.Open,
 				"starts_at": "2026-11-24T10:00:00Z", "ends_at": "2026-11-24T11:00:00Z", "video": video,
+				"attendee_user_ids": []string{c.Attorney.ID},
 			}
 			created := call(bot, "createCalendarEvent", "", body, 201)
 			id := str(t, created, "id")
@@ -85,13 +86,65 @@ func TestCoreUpdate2IVideoRESTAndMCPScopes(t *testing.T) {
 					t.Fatalf("%s without %s: %v", op, scope, denied)
 				}
 			}
-			invalid := call(bot, "updateCalendarEvent", id, map[string]any{"video": map[string]any{"provider": "bad_provider"}}, 400)
-			if invalid["code"] != "validation" || invalid["field"] != "video.provider" {
-				t.Fatalf("video validation: %v", invalid)
+			c.Admin.Must(200, "POST", "/api/v1/users/"+c.Staff.ID+"/deactivate", nil)
+			for _, bad := range []struct {
+				field string
+				value any
+			}{
+				{"requested", "yes"},
+				{"provider", "bad_provider"},
+				{"host_user_id", "not-a-user"},
+				{"host_user_id", "019b6968-4600-7001-8000-000000000009"},
+				{"host_user_id", c.Staff.ID},
+				{"provider_meeting_id", strings.Repeat("a", 201)},
+				{"provider_meeting_id", true},
+			} {
+				invalidVideo := map[string]any{"requested": true}
+				invalidVideo[bad.field] = bad.value
+				for _, op := range []string{"createCalendarEvent", "updateCalendarEvent"} {
+					input, target := map[string]any{"video": invalidVideo}, id
+					if op == "createCalendarEvent" {
+						input, target = map[string]any{}, ""
+						for key, value := range body {
+							input[key] = value
+						}
+						input["video"] = invalidVideo
+					}
+					invalid := call(bot, op, target, input, 400)
+					if invalid["code"] != "validation" || invalid["field"] != "video."+bad.field {
+						t.Fatalf("%s invalid %s: %v", op, bad.field, invalid)
+					}
+				}
 			}
 			got = call(bot, "getCalendarEvent", id, nil, 200)
 			if !reflect.DeepEqual(got["video"], video) || c.Count(`SELECT COUNT(*) FROM core.calendar_events`) != 1 {
 				t.Fatalf("refused writes changed events: %v", got)
+			}
+			kept := call(bot, "updateCalendarEvent", id, map[string]any{"title": "Renamed video"}, 200)
+			if !reflect.DeepEqual(kept["video"], video) {
+				t.Fatalf("omitted video changed: %v", kept)
+			}
+			for _, view := range []string{"occupancy", "busy"} {
+				query := map[string]any{"view": view, "from_time": "2026-11-24T00:00:00Z", "to_time": "2026-11-25T00:00:00Z"}
+				path := "/api/v1/calendar-events?view=" + view + "&from_time=2026-11-24T00:00:00Z&to_time=2026-11-25T00:00:00Z"
+				if view == "busy" {
+					query["user_id"] = c.Attorney.ID
+					path += "&user_id=" + c.Attorney.ID
+				}
+				var result map[string]any
+				if transport == "MCP" {
+					result = toolResult2d(t, bot, "listCalendarEvent", map[string]any{"query": query}, false)
+				} else {
+					result = bot.Must(200, "GET", path, nil).JSON
+				}
+				want := []any{map[string]any{"starts_at": created["starts_at"], "ends_at": created["ends_at"], "all_day": false}}
+				if !reflect.DeepEqual(result["data"], want) {
+					t.Fatalf("%s disclosed event metadata: %v", view, result)
+				}
+			}
+			cleared := call(bot, "updateCalendarEvent", id, map[string]any{"video": nil}, 200)
+			if cleared["video"] != nil || call(bot, "getCalendarEvent", id, nil, 200)["video"] != nil {
+				t.Fatalf("null video did not clear: %v", cleared)
 			}
 		})
 	}

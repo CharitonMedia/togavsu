@@ -172,7 +172,7 @@ claimed by the core regression tests.
 
 These four batch 2 gap fixes are the registered, held `core-update-2i` task in
 `docs/build/tasks.json`, approved by Patrick and confirmed on 2026-12-02.
-Its acceptance criteria are CU2-01, CU2-02, CU2-03 and CU2-07; actual results and
+Its acceptance criteria are CU2-01, CU2-02, CU2-07, CU2-09 and CU2-10; actual results and
 pending checks are recorded in `docs/build/reports/core-update-2i.json`.
 Patrick’s 2026-11-24 deactivated-attorney ruling applies to service occupancy
 only (see CORE-CHANGES-2.md section 4.5).
