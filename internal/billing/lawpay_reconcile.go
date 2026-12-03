@@ -357,7 +357,9 @@ func (s *Service) sweepLawPayIntent(ctx context.Context, st lawPaySettings, c Pa
 		if c.State == "recorded_completed" && c.CompletedVerifiedAt != nil {
 			return nil
 		}
-		tx, err := s.gateway(st).Transaction(ctx, c.TransactionID)
+		callCtx, cancel := st.callContext(ctx)
+		tx, err := s.gateway(st).Transaction(callCtx, c.TransactionID)
+		cancel()
 		if err != nil {
 			return nil // An unavailable provider read leaves settlement unconfirmed for a later sweep.
 		}
@@ -373,7 +375,9 @@ func (s *Service) sweepLawPayRefund(ctx context.Context, st lawPaySettings, r la
 		var tx adapters.Transaction
 		var readErr error
 		if r.TransactionID != "" {
-			tx, readErr = s.gateway(st).Transaction(ctx, r.TransactionID)
+			callCtx, cancel := st.callContext(ctx)
+			tx, readErr = s.gateway(st).Transaction(callCtx, r.TransactionID)
+			cancel()
 		}
 		if r.TransactionID != "" && readErr == nil {
 			if err := s.reconcileLawPayRefund(ctx, st, r, tx); err != nil {
@@ -507,7 +511,9 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 		return ref, err
 	}
 	r := lawPayRefund{ID: ref.ID, PaymentID: payment, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: ref.AmountCents, State: "refunding"}
-	tx, err := s.gateway(st).Refund(context.WithoutCancel(ctx), pay.ReferenceNumber, int64(in.AmountCents))
+	callCtx, cancel := st.callContext(context.WithoutCancel(ctx))
+	tx, err := s.gateway(st).Refund(callCtx, pay.ReferenceNumber, int64(in.AmountCents))
+	cancel()
 	if err != nil {
 		if adapters.Declined(err) {
 			_, e := s.UpdatePaymentRefundStatus(ctx, p, payment, ref.ID, RefundFailed, "")

@@ -20,6 +20,7 @@ var expectedLabels = map[string]string{
 	"lawpay.min_charge_cents":                              "Smallest Charge",
 	"lawpay.invoice_pay_destination":                       "Invoice Payment Destination",
 	"lawpay.api_url":                                       "LawPay API Address",
+	"lawpay.request_timeout_seconds":                       "LawPay Request Time Limit",
 	"lawpay.core_trust_account":                            "Togavsu Trust Account",
 	"lawpay.webhook_token":                                 "LawPay Webhook URL Token",
 	"lawpay.trust_account":                                 "LawPay Trust Account",

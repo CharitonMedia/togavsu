@@ -38,7 +38,9 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 	if err != nil {
 		return PayIntent{}, err
 	}
-	tx, err := s.gateway(st).Transaction(ctx, e.TransactionID)
+	callCtx, cancel := st.callContext(ctx)
+	tx, err := s.gateway(st).Transaction(callCtx, e.TransactionID)
+	cancel()
 	if err != nil {
 		return PayIntent{}, domain.Conflict("LawPay could not verify this transaction.")
 	}
@@ -132,7 +134,9 @@ func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Princip
 	if err != nil {
 		return Refund{}, err
 	}
-	tx, err := s.gateway(st).Transaction(ctx, e.TransactionID)
+	callCtx, cancel := st.callContext(ctx)
+	tx, err := s.gateway(st).Transaction(callCtx, e.TransactionID)
+	cancel()
 	if err != nil {
 		return Refund{}, domain.Conflict("LawPay could not verify this refund.")
 	}

@@ -18,7 +18,8 @@ import (
 
 // These are unit conversions, not firm settings. The durations they scale are
 // read from the registry at runtime.
-const lawPayMinute = time.Duration(60 * 1000 * 1000 * 1000)
+const lawPaySecond = time.Duration(1000 * 1000 * 1000)
+const lawPayMinute = 60 * lawPaySecond
 const lawPayDay = 24 * 60 * lawPayMinute
 const BuiltinLawPay = "lawpay"
 const kindLawPayIntent = "lawpay_intent"
@@ -108,10 +109,12 @@ type PayIntent struct {
 type lawPaySettings struct {
 	base, secret, operating, trust string
 	trustID                        domain.ID
+	requestTimeout                 time.Duration
 }
 
 func (s *Service) lawPaySettings(ctx context.Context) (lawPaySettings, error) {
 	st := lawPaySettings{base: s.setting(ctx, "lawpay.api_url"), secret: s.setting(ctx, "lawpay.secret_key"), operating: s.setting(ctx, "lawpay.operating_account"), trust: s.setting(ctx, "lawpay.trust_account"), trustID: domain.ID(s.setting(ctx, "lawpay.core_trust_account"))}
+	st.requestTimeout = time.Duration(s.settingInt(ctx, "lawpay.request_timeout_seconds")) * lawPaySecond
 	if st.secret == "" || st.operating == "" || st.trust == "" || s.setting(ctx, "lawpay.public_key") == "" {
 		return st, domain.Conflict("LawPay is not set up. Open Administrative > Payments.")
 	}
@@ -127,7 +130,13 @@ func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
 	if s.lawpay.Gateway != nil {
 		return s.lawpay.Gateway(st.base, st.secret)
 	}
-	return adapters.NewLawPayHTTP(st.base, st.secret, nil)
+	return adapters.NewLawPayHTTP(st.base, st.secret, nil, st.requestTimeout)
+}
+
+// Bound provider work separately from the durable writes that follow it. In
+// particular, an expired charge context must not prevent saving an uncertain result.
+func (st lawPaySettings) callContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, st.requestTimeout)
 }
 func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	if st.trustID.IsZero() || s.lawpay.TrustAccount == nil {
@@ -428,7 +437,10 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 	// The claim was persisted before calling LawPay. A crash leaves an uncertain charge
 	// for reconciliation; it never automatically sends another charge.
 	bg := context.WithoutCancel(ctx)
-	tx, callErr := s.gateway(st).Charge(bg, adapters.ChargeRequest{AccountID: st.account(c.Destination), TokenID: token, Reference: string(c.ID), AmountCents: int64(c.AmountCents)})
+	callCtx, cancel := st.callContext(bg)
+	tx, callErr := s.gateway(st).Charge(callCtx, adapters.ChargeRequest{AccountID: st.account(c.Destination), TokenID: token, Reference: string(c.ID), AmountCents: int64(c.AmountCents)})
+	cancel()
+	lostClaim := false
 	err = s.write(bg, p, func(t *txn) error {
 		if err := s.lockPay(t.ctx, id); err != nil {
 			return err
@@ -439,6 +451,7 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 			return err
 		}
 		if c.State != "charging" {
+			lostClaim = true
 			return nil
 		}
 		if callErr != nil {
@@ -481,6 +494,16 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 	})
 	if err != nil {
 		return c, err
+	}
+	if lostClaim && callErr == nil && tx.ID != "" {
+		// A release while the call was in flight cannot discard money. Recover
+		// against the original authorization, or retain its transaction for staff.
+		if err := s.recoverLawPayCharge(bg, domain.SystemPrincipal(), st, c, tx); err != nil {
+			if alertErr := s.openLawPayException(bg, c, "charged_unrecorded", tx.ID); alertErr != nil {
+				return c, errors.Join(err, alertErr)
+			}
+		}
+		return s.payIntent(bg, id)
 	}
 	if c.State == "verification_failed" {
 		kind := "account_mismatch"
@@ -711,7 +734,9 @@ func (s *Service) LawPayWebhook(ctx context.Context, token string, raw []byte) e
 	}
 	var tx adapters.Transaction
 	for _, id := range ids {
-		tx, err = s.gateway(st).Transaction(ctx, id)
+		callCtx, cancel := st.callContext(ctx)
+		tx, err = s.gateway(st).Transaction(callCtx, id)
+		cancel()
 		if err == nil {
 			break
 		}
@@ -826,7 +851,9 @@ func (s *Service) TestLawPayConnection(ctx context.Context, p domain.Principal) 
 	if !ok {
 		return domain.Conflict("The processor does not support a connection check.")
 	}
-	if err := checker.Check(ctx); err != nil {
+	callCtx, cancel := st.callContext(ctx)
+	defer cancel()
+	if err := checker.Check(callCtx); err != nil {
 		return domain.Conflict("LawPay did not confirm the connection. Check the payment settings.")
 	}
 	return nil

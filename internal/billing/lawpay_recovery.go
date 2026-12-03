@@ -120,14 +120,18 @@ func (s *Service) sweepInterruptedLawPay(ctx context.Context, st lawPaySettings,
 	var tx adapters.Transaction
 	var err error
 	if c.TransactionID != "" {
-		tx, err = s.gateway(st).Transaction(ctx, c.TransactionID)
+		callCtx, cancel := st.callContext(ctx)
+		tx, err = s.gateway(st).Transaction(callCtx, c.TransactionID)
+		cancel()
 	}
 	if c.TransactionID == "" || adapters.NotFound(err) {
 		lookup, ok := s.gateway(st).(adapters.ReferenceLookup)
 		if !ok {
 			return s.openLawPayException(ctx, c, "charged_unrecorded", c.TransactionID)
 		}
-		tx, err = lookup.TransactionByReference(ctx, string(c.ID))
+		callCtx, cancel := st.callContext(ctx)
+		tx, err = lookup.TransactionByReference(callCtx, string(c.ID))
+		cancel()
 		if adapters.NotFound(err) {
 			return s.releaseLawPayIntent(ctx, domain.SystemPrincipal(), c, "LawPay reference search confirmed no charge after the stale window.")
 		}
@@ -173,7 +177,9 @@ func (s *Service) ResolveLawPayChargeException(ctx context.Context, p domain.Pri
 		if transaction == "" {
 			return domain.Invalid("transaction_id", "is required to settle a charge")
 		}
-		tx, readErr := s.gateway(st).Transaction(ctx, transaction)
+		callCtx, cancel := st.callContext(ctx)
+		tx, readErr := s.gateway(st).Transaction(callCtx, transaction)
+		cancel()
 		if readErr != nil || tx.ID != transaction {
 			return domain.Conflict("LawPay could not verify this transaction.")
 		}

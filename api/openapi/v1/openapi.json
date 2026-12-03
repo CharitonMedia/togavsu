@@ -82613,6 +82613,7 @@
           "lawpay.webhook_token",
           "lawpay.core_trust_account",
           "lawpay.api_url",
+          "lawpay.request_timeout_seconds",
           "lawpay.invoice_pay_destination",
           "lawpay.min_charge_cents",
           "lawpay.max_charge_cents",
@@ -95749,6 +95750,17 @@
       "secret": false,
       "locked": false,
       "help": "LawPay API address. Requires HTTPS."
+    },
+    {
+      "key": "lawpay.request_timeout_seconds",
+      "type": "integer",
+      "tab": "payments",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 300,
+      "help": "Maximum seconds for each LawPay call, including reading its response. Default 30 seconds. A charge that times out remains uncertain until reconciliation verifies its outcome; it is never retried automatically."
     },
     {
       "key": "lawpay.invoice_pay_destination",

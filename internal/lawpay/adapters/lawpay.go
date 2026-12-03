@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // LawPay is the LawPay gateway (Unified's src/lib/lawpay.ts): charge an account, refund all
@@ -73,12 +74,15 @@ type LawPayHTTP struct {
 	HTTP            *http.Client
 }
 
-// NewLawPayHTTP builds the live adapter from settings.
-func NewLawPayHTTP(base, secret string, c *http.Client) *LawPayHTTP {
+// NewLawPayHTTP builds the live adapter with the request timeout from settings.
+// Copy an injected client so its transport is preserved without mutating it.
+func NewLawPayHTTP(base, secret string, c *http.Client, timeout time.Duration) *LawPayHTTP {
 	if c == nil {
 		c = http.DefaultClient
 	}
-	return &LawPayHTTP{Base: strings.TrimRight(base, "/"), SecretKey: secret, HTTP: c}
+	client := *c
+	client.Timeout = timeout
+	return &LawPayHTTP{Base: strings.TrimRight(base, "/"), SecretKey: secret, HTTP: &client}
 }
 
 type lawpayTx struct {

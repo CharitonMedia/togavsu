@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -43,7 +44,7 @@ func TestHTTPGatewayUsesCentsBasicAuthAndProviderErrors(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"ch_1","type":"CHARGE","status":"COMPLETED","account_id":"operating","amount":"12500","reference":"intent","method":{"type":"card"}}`))}, nil
 	})}
-	g := NewLawPayHTTP("https://lawpay.invalid/v1", "synthetic-secret", client)
+	g := NewLawPayHTTP("https://lawpay.invalid/v1", "synthetic-secret", client, time.Minute)
 	tx, err := g.Charge(context.Background(), ChargeRequest{AccountID: "operating", TokenID: "placeholder", Reference: "intent", AmountCents: 12500})
 	if err != nil || tx.AmountCents != 12500 || tx.Reference != "intent" {
 		t.Fatalf("charge %+v %v", tx, err)
@@ -103,7 +104,7 @@ func TestReferenceLookupRequiresCompleteExactSearch(t *testing.T) {
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
 			})}
-			gateway := NewLawPayHTTP("https://lawpay.invalid/v1", "synthetic", client)
+			gateway := NewLawPayHTTP("https://lawpay.invalid/v1", "synthetic", client, time.Minute)
 			tx, err := gateway.TransactionByReference(context.Background(), "intent")
 			switch scenario {
 			case "found":

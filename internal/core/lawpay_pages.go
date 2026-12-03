@@ -44,7 +44,7 @@ func (a *App) payPageRoutes(m *http.ServeMux) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Open Pay beside your invoice, or Make a deposit on your account. The firm decides the amount of an invoice or replenishment request. Other deposits accept an amount in cents. Card and bank account details go directly to LawPay hosted fields. Bank transfers may remain processing for a few business days.</p><p>Invoice payments normally go to trust; staff apply those funds to the invoice later. If you see a transaction number with a recording error, contact the firm with that number before trying again. Refunds are handled by the firm.</p><a href="/portal">Return to portal</a>`))
+		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Open Pay beside your invoice, or Make a deposit on your account. The firm decides the amount of an invoice or replenishment request. Other deposits accept an amount in dollars. Card and bank account details go directly to LawPay hosted fields. Bank transfers may remain processing for a few business days.</p><p>Invoice payments normally go to trust; staff apply those funds to the invoice later. If you see a transaction number with a recording error, contact the firm with that number before trying again. Refunds are handled by the firm.</p><a href="/portal">Return to portal</a>`))
 	})
 	m.HandleFunc("GET /portal/pay/hostedfields.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
@@ -101,7 +101,7 @@ func (a *App) payPageStart(w http.ResponseWriter, r *http.Request) {
 	if raw := r.FormValue("amount"); raw != "" {
 		cents, err = adapters.ParseDollars(raw)
 		if err != nil {
-			writeErr(w, domain.Invalid("amount_cents", "enter whole cents"))
+			writeErr(w, domain.Invalid("amount_cents", "enter dollars and cents"))
 			return
 		}
 	}

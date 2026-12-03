@@ -473,6 +473,7 @@ SETTINGS.extend([
     _s('lawpay.webhook_token', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
     _s('lawpay.core_trust_account', 'string', "payments", '', 'Active Togavsu trust account that receives LawPay trust deposits.'),
     _s('lawpay.api_url', 'string', "payments", 'https://api.8am.com/v1', 'LawPay API address. Requires HTTPS.'),
+    _s('lawpay.request_timeout_seconds', 'integer', "payments", 30, 'Maximum seconds for each LawPay call, including reading its response. Default 30 seconds. A charge that times out remains uncertain until reconciliation verifies its outcome; it is never retried automatically.', minimum=1, maximum=300),
     _s('lawpay.invoice_pay_destination', 'string', "payments", 'trust', 'Client invoice payments land in trust until staff apply them, or operating reduces the invoice.'),
     _s('lawpay.min_charge_cents', 'integer', "payments", 100, 'Smallest Charge.'),
     _s('lawpay.max_charge_cents', 'integer', "payments", 5000000, 'Largest Charge.'),

@@ -54,7 +54,7 @@ func TestNewSettingsMatchTheContract(t *testing.T) {
 	for _, d := range settings.Definitions() {
 		defs[d.Key] = d
 	}
-	for _, key := range []string{"mail.smtp_timeout_seconds", "api.bulk_batch_max"} {
+	for _, key := range []string{"mail.smtp_timeout_seconds", "api.bulk_batch_max", "lawpay.request_timeout_seconds"} {
 		d, ok := defs[key]
 		if !ok {
 			t.Fatalf("%s is not in the settings registry", key)

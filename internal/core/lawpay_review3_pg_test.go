@@ -194,6 +194,8 @@ func TestLawPayInvalidTokensDoNotConsumeWebhookBucket(t *testing.T) {
 
 func TestLawPayBlockedChargeAllowsOtherIntentAndSweep(t *testing.T) {
 	x, gateway := lawPayFixture(t)
+	const providerLimit = 45 * time.Second
+	x.admin.must(200, "PATCH", "/api/v1/settings/lawpay.request_timeout_seconds", map[string]any{"value": "45"})
 	matter, contact := x.matter("Synthetic blocked processor", "blocking@example.test", nil)
 	one := lpIntent(t, x, x.staff, matter, contact, "trust", 1000)
 	two := lpIntent(t, x, x.staff, matter, contact, "trust", 1000)
@@ -201,12 +203,15 @@ func TestLawPayBlockedChargeAllowsOtherIntentAndSweep(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var unblock sync.Once
 	defer unblock.Do(func() { close(release) })
+	started := time.Now()
+	var providerCtx context.Context
 	blocking := &blockingLawPay{LawPay: gateway.LawPay, chargeIntent: one, entered: entered, release: release, check: func(ctx context.Context) {
+		providerCtx = ctx
 		if audit.Tx(ctx, x.app.Pool) != nil {
 			t.Error("transaction held across processor call")
 		}
-		if _, ok := ctx.Deadline(); ok {
-			t.Error("processor deadline added")
+		if deadline, ok := ctx.Deadline(); !ok || deadline.Before(started.Add(providerLimit)) || deadline.After(time.Now().Add(providerLimit)) {
+			t.Error("processor call does not have the configured request deadline")
 		}
 		if x.count(`SELECT count(*) FROM core.billing_records WHERE id=$1 AND body::jsonb->>'state'='charging'`, one) != 1 {
 			t.Error("claim not persisted before charge")
@@ -219,13 +224,16 @@ func TestLawPayBlockedChargeAllowsOtherIntentAndSweep(t *testing.T) {
 		done <- err
 	}()
 	<-entered
-	// Both finish while the first call remains blocked, with no test or processor timeout.
+	// Both finish while the first call remains blocked, before its provider deadline.
 	next, err := x.app.Billing.SubmitPayIntent(context.Background(), p, domain.ID(two), fake.CardToken)
 	if err != nil || next.State != "recorded_completed" {
 		t.Fatalf("other intent: %+v %v", next, err)
 	}
 	if err := x.app.Billing.SweepLawPay(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+	if providerCtx.Err() != nil {
+		t.Fatal("other intent or sweep waited for the blocked provider deadline")
 	}
 	// Same-intent retry observes the durable claim and cannot start another call.
 	retry, err := x.app.Billing.SubmitPayIntent(context.Background(), p, domain.ID(one), fake.CardToken)
