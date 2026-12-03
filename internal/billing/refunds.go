@@ -149,6 +149,15 @@ func (s *Service) createPaymentRefundClaim(ctx context.Context, p domain.Princip
 			// be reconciled before any additional refund can be authorized.
 			for _, r := range rs {
 				if r.PaymentID == paymentID && r.State != "posted" && r.State != "failed" {
+					// Preserve the existing over-balance validation before the new
+					// uncertainty guard, without creating another reservation.
+					pending, err := s.refundedPending(t.ctx, paymentID)
+					if err != nil {
+						return err
+					}
+					if !positive(int64(in.AmountCents)) || in.AmountCents > pay.AmountCents-pay.RefundedCents-pending {
+						return domain.RefundExceeds("the refund exceeds the payment's remaining amount")
+					}
 					return domain.Conflict("A LawPay refund is already in progress. Reconcile it before refunding again.")
 				}
 			}

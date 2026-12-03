@@ -569,3 +569,57 @@ func TestLawPayCachedPaymentActionsRecheckAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestLawPayUnknownChargeTargetIDsRequired(t *testing.T) {
+	f, g, c := review7Fixture(t)
+	tx := g.AddCharge("op", "card", 1000)
+	if err := f.svc.openLawPayException(f.ctx, PayIntent{}, "unknown_transaction", tx.ID); err != nil {
+		t.Fatal(err)
+	}
+	es, err := f.svc.LawPayExceptions(f.ctx, f.admin)
+	if err != nil || len(es) != 1 {
+		t.Fatalf("exception: %+v %v", es, err)
+	}
+	for _, target := range []struct{ matter, contact domain.ID }{
+		{"", c.ContactID}, {c.MatterID, ""}, {c.MatterID, f.id()}, {f.id(), c.ContactID},
+	} {
+		if _, err := f.svc.RecordUnknownLawPay(f.ctx, f.admin, es[0].ID, target.matter, target.contact); err == nil {
+			t.Fatal("missing or unrelated target accepted")
+		}
+	}
+	if g.ReadCalls != 0 {
+		t.Fatal("invalid target reached provider")
+	}
+	rows, err := listOf[PayIntent](f.ctx, f.st, kindLawPayIntent)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("invalid target reserved payment: %+v %v", rows, err)
+	}
+}
+
+func TestLawPayCancelledRecordingFailureKeepsRecovery(t *testing.T) {
+	f, g, c := review7Fixture(t)
+	// Model a provider success whose original core payment transaction rolled back.
+	c.State = "charged_unrecorded"
+	if err := f.svc.savePay(f.ctx, f.admin, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.Delete(f.ctx, kindPayment, string(c.PaymentID)); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.d.Store = failStore{Store: f.st, kind: kindPayment}
+	ctx, cancel := context.WithCancel(f.ctx)
+	cancel()
+	got, err := f.svc.recordLawPay(ctx, c)
+	if err != nil || got.State != "charged_unrecorded" || got.Attempts != 1 {
+		t.Fatalf("lost failed-record counter: %+v %v", got, err)
+	}
+	stored, err := f.svc.payIntent(f.ctx, c.ID)
+	if err != nil || stored.Attempts != 1 || stored.TransactionID != c.TransactionID {
+		t.Fatalf("lost durable recovery: %+v %v", stored, err)
+	}
+	f.svc.d.Store = f.st
+	got, err = f.svc.recordLawPay(f.ctx, stored)
+	if err != nil || got.State != "recorded_completed" || g.ChargeCalls != 1 {
+		t.Fatalf("recovery resent money or failed: %+v %v", got, err)
+	}
+}
