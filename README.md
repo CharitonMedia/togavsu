@@ -30,8 +30,8 @@ The guide also covers updates, backups and restoring an installation.
 ## Modules
 
 Modules add features to the core and run as separate processes.
-Download signed module packages from the [GitHub release](https://github.com/CharitonMedia/togavsu/releases).
-Install them from Administrative > Modules and marketplace, then review and approve their requested permissions.
+Install modules from Administrative > Modules and marketplace, then review and approve their requested permissions.
+Each module's signed package is also attached to that module's own release in its `CharitonMedia/togavsu-<module>` repository.
 
 ## License
 

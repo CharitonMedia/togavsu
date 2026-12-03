@@ -1,6 +1,6 @@
 # Togavsu license in plain English
 
-This summary is not the license; [LICENSE](../../../LICENSE) is.
+This summary is not the license; [LICENSE](LICENSE) is.
 
 - **Your firm can use Togavsu for free.** Download it, install it, run it for real client work and change the code, at no charge, for your own firm's practice.
 - **The source is public, but Togavsu is not open source.** It's source-available: you can read, modify and share the code under these terms.
