@@ -32,13 +32,23 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 			}
 			var batch2 []db.Migration
 			var setup db.Migration
+			// Migrations merged after setup code (for example 1800_lawpay) must
+			// come after 1750; the upgrade applies them with it.
+			later, head := 0, 1750
 			for _, m := range ms {
 				if strings.HasSuffix(m.Name, "_setup_code") {
 					setup = m
 					continue
 				}
 				if m.Version > 1700 {
-					t.Fatalf("batch2 fixture contains a migration after 1700: %s", m.Name)
+					if m.Version <= 1750 {
+						t.Fatalf("migration %s must follow setup code at 1750", m.Name)
+					}
+					later++
+					if int(m.Version) > head {
+						head = int(m.Version)
+					}
+					continue
 				}
 				batch2 = append(batch2, m)
 			}
@@ -125,11 +135,12 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 			t.Logf("old migration rejected: %v", err)
 			assertVersion(1700)
 			assertNoSetupTable()
-			// Upgrade using the production path. Only the new migration should run.
-			if n, err := MigrateCount(ctx, dsn); err != nil || n != 1 {
-				t.Fatalf("upgrade: applied=%d, error=%v", n, err)
+			// Upgrade using the production path. Only the setup-code migration and
+			// the migrations merged after it should run.
+			if n, err := MigrateCount(ctx, dsn); err != nil || n != 1+later {
+				t.Fatalf("upgrade: applied=%d, want %d, error=%v", n, 1+later, err)
 			}
-			assertVersion(1750)
+			assertVersion(head)
 			if n, err := MigrateCount(ctx, dsn); err != nil || n != 0 {
 				t.Fatalf("repeat upgrade: applied=%d, error=%v", n, err)
 			}
