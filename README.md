@@ -14,14 +14,14 @@ The core includes:
 
 ## Alpha warning
 
-Togavsu's first public version is `v1.0.0-alpha.1`.
+Togavsu is in public alpha.
 Test it before trusting it with client data. Keep backups, including a copy off the computer running Togavsu.
 Some work still needs the API; the [install guide](docs/release/INSTALL.md) identifies those limits.
 
 ## Install
 
 Follow [Installing and running Togavsu](docs/release/INSTALL.md). You can also ask Claude Code or Codex to follow it for you; the agent will need your answers about the firm and its passwords.
-Use Windows 11 with Docker Desktop, or Linux with Docker Engine and the Compose plugin.
+The [install guide](docs/release/INSTALL.md) lists the supported systems and what each needs.
 The guide also covers updates, backups and restoring an installation.
 
 ## Modules

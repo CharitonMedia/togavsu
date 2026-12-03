@@ -3,6 +3,6 @@
 To install or set up Togavsu, follow [Installing and running Togavsu](docs/release/INSTALL.md).
 Never invent passwords. Ask the person setting up the installation for them.
 Never turn on Sign In Without a Password.
-Verify image signatures before starting Togavsu.
+When installing the published signed release, verify the core and supervisor image signatures with the cosign command in the install guide before starting Togavsu. A build from source makes local images with no signatures to check; say so instead of reporting a check.
 
 Contributors building the code must read [docs/build/AGENTS.md](docs/build/AGENTS.md).
