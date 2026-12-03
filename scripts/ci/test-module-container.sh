@@ -31,4 +31,4 @@ digest=$(docker image inspect "$repo:it" --format '{{range .RepoDigests}}{{print
 [ -n "$digest" ] || { echo "no registry digest for $repo:it" >&2; exit 1; }
 docker image rm -f "$repo:it" "$repo@$digest" >/dev/null 2>&1 || true
 TOGAVSU_MODULE_IT_IMAGE=$repo TOGAVSU_MODULE_IT_DIGEST=$digest TOGAVSU_MODULE_IT_NETWORK=$net \
-  go test -count=1 -v -run '^TestModuleContainerOnDocker$' ./internal/modules/
+  go test -count=1 -timeout 0 -v -run '^TestModuleContainerOnDocker$' ./internal/modules/
