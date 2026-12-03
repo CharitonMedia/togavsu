@@ -159,3 +159,160 @@ func TestLawPayRefundCompletionNeedsProviderConfirmation(t *testing.T) {
 		t.Fatalf("unverified refund changed payment %+v %v", pay, err)
 	}
 }
+
+// Every ambiguous state is recovered by a read, never by issuing another refund.
+func TestLawPaySweepStaleRefunds(t *testing.T) {
+	for _, state := range []string{"refunding", "uncertain", "unverified"} {
+		for _, status := range []string{"COMPLETED", "FAILED", "PENDING", "missing_id", "read_error"} {
+			t.Run(state+"/"+status, func(t *testing.T) {
+				f := newFx(t)
+				m, contact := f.matter("Synthetic stale refund", "hourly", 0, 0)
+				restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.retry_limit": "2", "lawpay.reconcile_interval_minutes": "5"})
+				defer restore()
+				gateway := fake.NewLawPay()
+				alerts := 0
+				f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }, Alert: func(context.Context, LawPayException) error { alerts++; return nil }})
+				c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
+				if err != nil {
+					t.Fatal(err)
+				}
+				c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ref, err := f.svc.createPaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic recovery", Status: RefundPending})
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx := gateway.DashboardRefund(c.TransactionID, 500)
+				gateway.Settle(tx.ID, status)
+				r := lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: m.ID, Actor: f.attorney.UserID, ChargeID: c.TransactionID, Destination: DestOperating, TransactionID: tx.ID, AmountCents: 500, State: state}
+				if status == "missing_id" {
+					r.TransactionID = ""
+				}
+				if err := f.svc.saveLawPayRefund(f.ctx, r); err != nil {
+					t.Fatal(err)
+				}
+				// A newly ambiguous refund must not alert before the configured window.
+				if status == "read_error" {
+					gateway.Script("read_network", "read_network")
+				}
+				if err := f.svc.SweepLawPay(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+				if alerts != 0 {
+					t.Fatal("alert before retry window")
+				}
+				f.now = f.now.Add(10 * time.Minute)
+				for i := 0; i < 3; i++ {
+					if status == "read_error" {
+						gateway.Script("read_network", "read_network")
+					}
+					if err := f.svc.SweepLawPay(f.ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+				got, err := f.svc.refund(f.ctx, ref.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pay, err := f.svc.Payment(f.ctx, f.admin, c.PaymentID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				es, err := f.svc.LawPayExceptions(f.ctx, f.admin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch status {
+				case "COMPLETED":
+					if got.Status != RefundCompleted || got.ReferenceNumber != tx.ID || pay.RefundedCents != 500 || len(es) != 0 {
+						t.Fatalf("confirmed: refund=%+v payment=%+v exceptions=%+v", got, pay, es)
+					}
+				case "FAILED":
+					if got.Status != RefundFailed || pay.RefundedCents != 0 || len(es) != 0 {
+						t.Fatalf("failed: refund=%+v payment=%+v exceptions=%+v", got, pay, es)
+					}
+				default:
+					if got.Status != RefundPending || pay.RefundedCents != 0 || len(es) != 1 || es[0].Kind != "refund_unconfirmed" || alerts != 1 {
+						t.Fatalf("unknown: refund=%+v exceptions=%+v alerts=%d", got, es, alerts)
+					}
+					if err := f.svc.ResolveLawPayException(f.ctx, f.admin, es[0].ID, "Processor investigation recorded"); err != nil {
+						t.Fatal(err)
+					}
+					if err := f.svc.SweepLawPay(f.ctx); err != nil {
+						t.Fatal(err)
+					}
+					es, err = f.svc.LawPayExceptions(f.ctx, f.admin)
+					if err != nil || len(es) != 1 || es[0].Status != "resolved" || alerts != 1 {
+						t.Fatalf("resolved exception duplicated: %+v %v", es, err)
+					}
+				}
+				if gateway.RefundCalls != 0 {
+					t.Fatal("sweep issued a processor refund")
+				}
+			})
+		}
+	}
+}
+
+func TestLawPaySweepRefundRejectsUnboundConfirmation(t *testing.T) {
+	for _, mismatch := range []string{"id", "type", "account", "charge", "amount"} {
+		t.Run(mismatch, func(t *testing.T) {
+			f := newFx(t)
+			m, contact := f.matter("Synthetic refund mismatch", "hourly", 0, 0)
+			restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
+			defer restore()
+			gateway := fake.NewLawPay()
+			f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
+			c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref, err := f.svc.createPaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic recovery", Status: RefundPending})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx := gateway.DashboardRefund(c.TransactionID, 500)
+			gateway.Update(tx.ID, func(tx *adapters.Transaction) {
+				switch mismatch {
+				case "id":
+					tx.ID = "another-refund"
+				case "type":
+					tx.Type = "CHARGE"
+				case "account":
+					tx.AccountID = "other"
+				case "charge":
+					tx.ChargeID = "other"
+				case "amount":
+					tx.AmountCents++
+				}
+			})
+			r := lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: m.ID, Actor: f.attorney.UserID, ChargeID: c.TransactionID, Destination: DestOperating, TransactionID: tx.ID, AmountCents: 500, State: "unverified"}
+			if err := f.svc.saveLawPayRefund(f.ctx, r); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				if err := f.svc.SweepLawPay(f.ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := f.svc.refund(f.ctx, ref.ID)
+			if err != nil || got.Status != RefundPending {
+				t.Fatalf("unbound refund posted: %+v %v", got, err)
+			}
+			pay, err := f.svc.Payment(f.ctx, f.admin, c.PaymentID)
+			if err != nil || pay.RefundedCents != 0 {
+				t.Fatalf("unbound refund changed payment: %+v %v", pay, err)
+			}
+			es, err := f.svc.LawPayExceptions(f.ctx, f.admin)
+			if err != nil || len(es) != 1 || es[0].Kind != "amount_mismatch" {
+				t.Fatalf("exceptions: %+v %v", es, err)
+			}
+		})
+	}
+}

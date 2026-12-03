@@ -70187,7 +70187,7 @@
       "post": {
         "operationId": "createPayIntent",
         "summary": "Create a payment intent",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Creates an intent without charging the processor. Idempotency-Key is scoped to the caller and operation. The same key and body replay the first stored response without another intent or event; a different body returns idempotency_conflict (409). Keys follow api.idempotency_retention_hours. HTTP and MCP share this behavior. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],

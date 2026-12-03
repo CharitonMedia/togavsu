@@ -33,7 +33,9 @@ type LawPayDeps struct {
 	TrustAccount        func(context.Context, domain.ID) error
 	ReplenishmentAmount func(context.Context, domain.Principal, domain.ID) (domain.Cents, error)
 	DepositsEnabled     func(context.Context, domain.ID) (bool, error)
-	Alert               func(context.Context, LawPayException) error
+	// Alert queues notifications and mail only, joining the billing transaction.
+	Alert         func(context.Context, LawPayException) error
+	DeliverAlerts func(context.Context) error
 }
 
 func (s *Service) SetLawPay(d LawPayDeps) { s.lawpay = d }

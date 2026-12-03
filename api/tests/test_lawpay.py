@@ -27,3 +27,12 @@ class LawPayContractTest(unittest.TestCase):
         self.assertEqual(response['properties']['amount_cents']['type'], 'integer')
         for forbidden in ('secret_key', 'public_key', 'operating_account', 'trust_account', 'webhook_token'):
             self.assertNotIn(forbidden, response['properties'])
+
+    def test_pay_intent_replay_contract_and_mcp_header(self):
+        spec = build_spec()
+        operation = spec['paths']['/api/v1/pay-intents']['post']
+        self.assertIn({'$ref': '#/components/parameters/idempotencyKey'}, operation['parameters'])
+        self.assertIn('idempotency_conflict (409)', operation['description'])
+        self.assertIn('caller', operation['description'])
+        tool = next(t for t in render_mcp(spec)['tools'] if t['name'] == 'createPayIntent')
+        self.assertIn('idempotency_key', tool['transfer']['arguments'])

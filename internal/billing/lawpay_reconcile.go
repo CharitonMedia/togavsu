@@ -32,7 +32,7 @@ func (s *Service) openLawPayException(ctx context.Context, c PayIntent, kind, tx
 			return err
 		}
 		for _, e := range old {
-			if e.Kind == kind && e.IntentID == c.ID && e.TransactionID == txID && e.Status == "open" {
+			if e.Kind == kind && e.IntentID == c.ID && e.TransactionID == txID {
 				return nil
 			}
 		}
@@ -45,9 +45,26 @@ func (s *Service) openLawPayException(ctx context.Context, c PayIntent, kind, tx
 		if err := t.put(kindLawPayException, key, e); err != nil {
 			return err
 		}
-		return t.created(kindLawPayException, key, e, "")
+		if err := t.created(kindLawPayException, key, e, ""); err != nil {
+			return err
+		}
+		return s.queueLawPayAlert(t, e)
 	})
 }
+
+// queueLawPayAlert commits the exception, its notification and pending email together.
+// No delivery is allowed in Alert: the core's outbox worker sends after commit.
+func (s *Service) queueLawPayAlert(t *txn, e LawPayException) error {
+	if e.Alerted || e.Status != "open" || s.lawpay.Alert == nil {
+		return nil
+	}
+	if err := s.lawpay.Alert(t.ctx, e); err != nil {
+		return err
+	}
+	e.Alerted = true
+	return t.put(kindLawPayException, e.ID, e)
+}
+
 func (s *Service) LawPayExceptions(ctx context.Context, p domain.Principal) ([]LawPayException, error) {
 	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
 		return nil, domain.Forbidden("only admins and attorneys read payment exceptions")
@@ -116,10 +133,13 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 				if r.State == "posted" {
 					return nil
 				}
-				if tx.AccountID != st.account(r.Destination) || tx.ChargeID != r.ChargeID || tx.AmountCents != int64(r.AmountCents) {
-					return s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "amount_mismatch", tx.ID)
+				if err := s.reconcileLawPayRefund(ctx, st, r, tx); err != nil {
+					return err
 				}
-				if adapters.Map(tx, false) == adapters.OutcomeRefundDone {
+				if err := s.d.Store.Get(ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
+					return err
+				}
+				if r.State == "processor_done" {
 					return s.finishLawPayRefund(ctx, r)
 				}
 				return nil
@@ -179,6 +199,36 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 	return s.openLawPayException(ctx, PayIntent{}, "unknown_transaction", tx.ID)
 }
 
+// reconcileLawPayRefund accepts only a live, fully bound refund transaction.
+func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, r lawPayRefund, tx adapters.Transaction) error {
+	if tx.ID != r.TransactionID || !strings.EqualFold(tx.Type, "REFUND") || tx.AccountID != st.account(r.Destination) || tx.ChargeID != r.ChargeID || tx.AmountCents != int64(r.AmountCents) {
+		return s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "amount_mismatch", r.TransactionID)
+	}
+	switch {
+	case adapters.Map(tx, false) == adapters.OutcomeRefundDone:
+		r.State = "processor_done"
+		return s.saveLawPayRefund(ctx, r)
+	case strings.EqualFold(tx.Status, "FAILED") || strings.EqualFold(tx.Status, "DECLINED") || strings.EqualFold(tx.Status, "VOIDED"):
+		u, err := s.d.Practice.User(ctx, r.Actor)
+		if err != nil || !u.Active {
+			return domain.Forbidden("refund authorizer is inactive")
+		}
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil {
+			return err
+		}
+		p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceSystem}
+		return s.d.Store.Atomic(ctx, func(ctx context.Context) error {
+			if _, err := s.UpdatePaymentRefundStatus(ctx, p, r.PaymentID, r.ID, RefundFailed, ""); err != nil {
+				return err
+			}
+			r.State = "failed"
+			return s.saveLawPayRefund(ctx, r)
+		})
+	}
+	return nil
+}
+
 // SweepLawPay retries only core writes, never an uncertain external charge or refund.
 // The intent/payment/refund ids are stable across retries and process restarts.
 func (s *Service) SweepLawPay(ctx context.Context) error {
@@ -236,6 +286,33 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 		return err
 	}
 	for _, r := range rs {
+		if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
+			var tx adapters.Transaction
+			var readErr error
+			if r.TransactionID != "" {
+				tx, readErr = s.gateway(st).Transaction(ctx, r.TransactionID)
+			}
+			if r.TransactionID != "" && readErr == nil {
+				if err := s.reconcileLawPayRefund(ctx, st, r, tx); err != nil {
+					return err
+				}
+				if err := s.d.Store.Get(ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
+					return err
+				}
+			}
+			if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
+				ref, err := s.refund(ctx, r.ID)
+				if err != nil {
+					return err
+				}
+				window := time.Duration(s.settingInt(ctx, "lawpay.retry_limit")) * time.Duration(s.settingInt(ctx, "lawpay.reconcile_interval_minutes")) * lawPayMinute
+				if !s.now().Before(ref.CreatedAt.Add(window)) {
+					if err := s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "refund_unconfirmed", r.TransactionID); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if r.State == "processor_done" {
 			if err := s.finishLawPayRefund(ctx, r); err != nil {
 				r.Attempts++
@@ -258,14 +335,24 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 		return err
 	}
 	for _, e := range es {
-		if e.Alerted || e.Status != "open" || s.lawpay.Alert == nil {
+		if e.Alerted || e.Status != "open" {
 			continue
 		}
-		if err := s.lawpay.Alert(ctx, e); err != nil {
+		// Also queue alerts for exceptions created before durable alerting shipped.
+		if err := s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+			if err := s.lockPay(t.ctx, e.ID); err != nil {
+				return err
+			}
+			if err := s.d.Store.Get(t.ctx, kindLawPayException, string(e.ID), &e); err != nil {
+				return err
+			}
+			return s.queueLawPayAlert(t, e)
+		}); err != nil {
 			return err
 		}
-		e.Alerted = true
-		if err := s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error { return t.put(kindLawPayException, e.ID, e) }); err != nil {
+	}
+	if s.lawpay.DeliverAlerts != nil {
+		if err := s.lawpay.DeliverAlerts(ctx); err != nil {
 			return err
 		}
 	}
@@ -351,7 +438,7 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 	if err := s.saveLawPayRefund(ctx, r); err != nil {
 		return ref, err
 	}
-	if tx.ID == "" || tx.AccountID != st.account(pay.Destination) || tx.ChargeID != pay.ReferenceNumber || tx.AmountCents != int64(in.AmountCents) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
+	if tx.ID == "" || !strings.EqualFold(tx.Type, "REFUND") || tx.AccountID != st.account(pay.Destination) || tx.ChargeID != pay.ReferenceNumber || tx.AmountCents != int64(in.AmountCents) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
 		return ref, domain.Conflict("LawPay returned an unexpected refund. Reconcile before retrying.")
 	}
 	r.State = "processor_done"

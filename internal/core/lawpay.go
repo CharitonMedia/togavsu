@@ -61,7 +61,8 @@ func (a *App) openLawPay(gateway func(string, string) adapters.LawPay) {
 			err := a.Pool.QueryRowContext(ctx, `SELECT count(*) FROM core.trust_replenishment_requests WHERE matter_id=$1`, id).Scan(&n)
 			return n > int(0), err
 		},
-		Alert: a.lawPayAlert,
+		Alert:         a.lawPayAlert,
+		DeliverAlerts: func(ctx context.Context) error { _, err := a.DeliverMail(ctx); return err },
 	})
 	a.Settings.ValidatePaymentProcessor = a.Billing.ValidatePaymentProcessor
 }
@@ -92,7 +93,7 @@ func (a *App) lawPayAlert(ctx context.Context, e billing.LawPayException) error 
 		if _, err := a.Trust.SendNotification(ctx, domain.Principal{Source: domain.SourceSystem, Roles: []domain.Role{domain.RoleAdmin}}, u.ID, "payment_exception", title, "/admin/payments/reconciliation"); err != nil {
 			return err
 		}
-		if err := a.sysMail.Send(ctx, billing.Message{To: []string{u.Email}, Subject: "Payment reconciliation exception", Text: title}); err != nil {
+		if err := a.Trust.QueueSystemMail(ctx, "payment_exception", e.ID, u.Email, "Payment reconciliation exception", title); err != nil {
 			return err
 		}
 	}
@@ -172,7 +173,8 @@ func (a *App) createPayIntentJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in billing.PayRequest
-	if err := decodeStrict(r, &in); err != nil {
+	raw, err := readStrict(w, r, &in)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -182,12 +184,29 @@ func (a *App) createPayIntentJSON(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	row, err := a.Billing.CreatePayIntent(r.Context(), p, in)
+	// Creation only reserves identifiers/grants. Processor charges happen on submit,
+	// after this response transaction has committed.
+	res, replay, err := a.idempotentTx(r.Context(), p, "createPayIntent", r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
+		row, err := a.Billing.CreatePayIntent(ctx, p, in)
+		return idemResult{Status: http.StatusCreated, Body: row}, err
+	})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, row)
+	if replay {
+		var original billing.PayIntent
+		if err := json.Unmarshal(res.Body.(json.RawMessage), &original); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if _, err := a.Billing.PayIntent(r.Context(), p, original.ID); err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Idempotent-Replay", "true")
+	}
+	writeJSON(w, res.Status, res.Body)
 }
 func (a *App) payIntentJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:read")

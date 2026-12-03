@@ -21,8 +21,16 @@ import (
 
 type verifyingLawPay struct {
 	*fake.LawPay
-	beforeRead func()
-	alter      func(adapters.Transaction) adapters.Transaction
+	beforeRead   func()
+	beforeCharge func(context.Context)
+	alter        func(adapters.Transaction) adapters.Transaction
+}
+
+func (f *verifyingLawPay) Charge(ctx context.Context, in adapters.ChargeRequest) (adapters.Transaction, error) {
+	if f.beforeCharge != nil {
+		f.beforeCharge(ctx)
+	}
+	return f.LawPay.Charge(ctx, in)
 }
 
 func (f *verifyingLawPay) Transaction(ctx context.Context, id string) (adapters.Transaction, error) {
