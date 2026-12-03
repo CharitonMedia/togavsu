@@ -648,7 +648,7 @@ A small Go service in the same repo (/marketplace), deployed separately: author 
 
 The build runs in Cursor Cloud Agents from start to finish, with GitHub as the canonical source and Codex as the independent checkpoint reviewer. No phase waits for approval. Each phase ends at an automated checkpoint: executable tests and UI QC pass, Codex reviews the integrated revision, the reporter files its report, and ready work in the next phase starts. A failed checkpoint gets fixed inside the phase. The operational workflow is docs/build/WORKFLOW.md; assignments and ownership are in docs/build/tasks.json.
 
-**Where it runs:** the build, its tests and its test installs run in isolated Cursor-hosted cloud VMs and GitHub-hosted CI runners, not on Patrick's machines. Each implementation agent has its own branch and workspace. Render-1 holds the control checkout and launches cloud jobs; no product build or test install runs there. No client data is used anywhere; all tests use generated seed data.
+**Where it runs:** the build, its tests and its test installs run in isolated Cursor-hosted cloud VMs and GitHub-hosted CI runners, not on Patrick's machines. Each implementation agent has its own branch and workspace. The build server holds the control checkout and launches cloud jobs; no product build or test install runs there. No client data is used anywhere; all tests use generated seed data.
 
 **Agents:**
 

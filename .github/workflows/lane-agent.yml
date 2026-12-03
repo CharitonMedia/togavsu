@@ -118,12 +118,12 @@ jobs:
           and explicit paths. The build controller publishes your commits to {os.environ['LANE_BRANCH']} and opens
           or updates its pull request. Before you finish, write the PR title (one line) to
           {out}/pr-title.txt and the complete current PR body to {out}/pr-body.md. The body replaces the
-          previous one, so it must carry all current evidence AGENTS.md and docs/build/WORKFLOW.md require:
+          previous one, so it must carry all current evidence docs/build/AGENTS.md and docs/build/WORKFLOW.md require:
           the tested code revision, test commands and results, and honest pending criteria. If a PR already
           exists, start from its body (gh pr view {os.environ['LANE_BRANCH']} --json body). Wherever the assignment
           asks for a pushed commit SHA, report your final local commit SHA. Never write credentials, tokens
           or environment values into files, commits or the PR body. The controller rejects the whole result if
-          any commit touches a control-plane file (AGENTS.md, scripts/build_controller.py, docs/build/ plan and
+          any commit touches a control-plane file (docs/build/AGENTS.md, scripts/build_controller.py, docs/build/ plan and
           task files, deploy/controller/), adds a symlink or submodule, or changes anything under .github/,
           including CI workflows your assignment owns. If CI needs a new or changed job, put the exact
           workflow change in the PR body under "Proposed CI change"; the integration lead lands it through a

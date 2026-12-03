@@ -655,7 +655,7 @@ The build controller in this repository runs steps 1 and 2. Steps 3 to 5 run out
 ### 12.2 How it runs
 
 - Steps 1 and 2 run the way the core build runs: the build controller (scripts/build_controller.py), lane agents on GitHub-hosted runners or Cursor-hosted VMs, GitHub as the canonical source, docs/build/WORKFLOW.md as the procedure. Lane agents use sub-agents wherever their work splits, so each lane's context stays clear. No phase waits for approval once this PRD is approved.
-- Nothing builds, tests or installs on Patrick's machines. Render-1 holds only the control checkout and launches cloud jobs.
+- Nothing builds, tests or installs on Patrick's machines. The build server holds only the control checkout and launches cloud jobs.
 - Each module build unit writes only its own repository (section 5), and the module-core lane writes only the core repository, where it keeps the module kit working. A module that needs a dependency the core's go.mod doesn't pin proposes it to the integration lead, who pins it in the core by a control change before the module uses it.
 
 ### 12.3 Tests

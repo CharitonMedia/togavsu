@@ -426,7 +426,7 @@
     "review": "Done by hand, since Claude Code hooks do not run here."
   },
   "proposed_shared_changes": [
-    "Place docs/release/license/LICENSE and LICENSE-SUMMARY.md at the repository root (PRD 3); not done on this branch.",
+    "Place LICENSE and LICENSE-SUMMARY.md at the repository root (PRD 3); not done on this branch.",
     "README.md still says the repository contains build setup, not an application; not changed on this branch.",
     "Collapse the twelve per-package writeJSON/writeErr helpers (docs/release/simplification-audit.md); not done on this branch.",
     "Identity contract: give confirmTotpReset a response with user and recovery_codes (PONYTAIL-DEBT.md Identity 8)."

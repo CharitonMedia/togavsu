@@ -14,7 +14,7 @@ Patrick approved splitting the core release on 2026-11-13 (control PR #50):
 - [acceptance-evidence.json](acceptance-evidence.json): each of the 52 PRD 12 criteria, the executable checks that prove it, and any gap no check proves yet. Two release gates sit beside them.
 - [INSTALL.md](INSTALL.md): the firm's install and operations guide (Docker Desktop install, first-run, updates, backups, restore, removal).
 - [simplification-audit.md](simplification-audit.md): the whole-repository simplification review before the release tag.
-- [license/](license/): the LICENSE and LICENSE-SUMMARY.md drafts from PRD 3, for the integration lead to place at the repository root.
+- [LICENSE](../../LICENSE): the license for Togavsu. [License summary](license/LICENSE-SUMMARY.md) explains its terms.
 - The report is [docs/build/reports/release.json](../build/reports/release.json).
 
 ## How acceptance is decided
