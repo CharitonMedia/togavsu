@@ -16,10 +16,8 @@ func (s *Service) lawPayException(ctx context.Context, p domain.Principal, id do
 	if err := s.d.Store.Get(ctx, kindLawPayException, string(id), &e); err != nil || kind != "" && e.Kind != kind {
 		return e, domain.NotFound("payment_exception")
 	}
-	if !e.MatterID.IsZero() {
-		if err := s.readBilling(ctx, p, e.MatterID); err != nil {
-			return e, err
-		}
+	if err := s.lawPayRead(ctx, p, e.MatterID); err != nil {
+		return e, err
 	}
 	return e, nil
 }
@@ -34,6 +32,9 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 	if err := s.payAccess(ctx, p, matter, contact); err != nil {
 		return PayIntent{}, err
 	}
+	if _, err := s.matter(ctx, matter); err != nil {
+		return PayIntent{}, err
+	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
 		return PayIntent{}, err
@@ -44,6 +45,7 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 	if err != nil {
 		return PayIntent{}, domain.Conflict("LawPay could not verify this transaction.")
 	}
+	ctx = context.WithoutCancel(ctx)
 	dest := ""
 	switch tx.AccountID {
 	case st.operating:
@@ -126,7 +128,7 @@ func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Princip
 	if err != nil {
 		return Refund{}, err
 	}
-	c, err := s.payIntent(ctx, e.IntentID)
+	c, err := s.PayIntent(ctx, p, e.IntentID)
 	if err != nil {
 		return Refund{}, err
 	}
@@ -143,6 +145,7 @@ func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Princip
 	if !strings.EqualFold(tx.Type, "REFUND") || tx.ChargeID != c.TransactionID || tx.AccountID != st.account(c.Destination) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
 		return Refund{}, domain.Conflict("LawPay did not confirm a refund on this payment.")
 	}
+	ctx = context.WithoutCancel(ctx)
 	var ref Refund
 	var r lawPayRefund
 	err = s.write(ctx, p, func(t *txn) error {
@@ -273,6 +276,6 @@ func (s *Service) IssueProposedLawPayRefund(ctx context.Context, p domain.Princi
 	if err != nil {
 		return ref, err
 	}
-	err = s.ResolveLawPayException(ctx, p, e.ID, "Issued the proposed LawPay refund.")
+	err = s.ResolveLawPayException(context.WithoutCancel(ctx), p, e.ID, "Issued the proposed LawPay refund.")
 	return ref, err
 }

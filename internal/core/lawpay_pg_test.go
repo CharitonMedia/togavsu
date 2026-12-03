@@ -275,7 +275,8 @@ func TestLawPayCoreRecoveryReconcileSecrets(t *testing.T) {
 	}
 	for _, e := range exceptions {
 		if e.Kind == "unknown_transaction" {
-			recorded := x.atty.must(200, "POST", "/api/v1/payment-exceptions/"+string(e.ID)+"/record-payment", map[string]any{"matter_id": matter, "contact_id": contact})
+			x.atty.must(403, "POST", "/api/v1/payment-exceptions/"+string(e.ID)+"/record-payment", map[string]any{"matter_id": matter, "contact_id": contact})
+			recorded := x.admin.must(200, "POST", "/api/v1/payment-exceptions/"+string(e.ID)+"/record-payment", map[string]any{"matter_id": matter, "contact_id": contact})
 			if recorded.json["state"] != "recorded_completed" {
 				t.Fatal(recorded.body)
 			}

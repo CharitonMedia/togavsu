@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -55,6 +56,8 @@ type RefundInput struct {
 	Reason          string
 	ReferenceNumber string
 	Status          string
+	// IdempotencyKey is supplied by the transport; only its scoped hash is stored.
+	IdempotencyKey string
 }
 
 // CreatePaymentRefund records a refund on a completed payment (CORE-24). Admin and attorney
@@ -77,39 +80,91 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 // createPaymentRefund only records the core reservation/posting; the built-in
 // processor calls it after choosing the external workflow, avoiding recursive dispatch.
 func (s *Service) createPaymentRefund(ctx context.Context, p domain.Principal, paymentID domain.ID, in RefundInput) (Refund, error) {
+	out, _, err := s.createPaymentRefundClaim(ctx, p, paymentID, in)
+	return out, err
+}
+
+func (s *Service) createPaymentRefundClaim(ctx context.Context, p domain.Principal, paymentID domain.ID, in RefundInput) (Refund, bool, error) {
 	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
-		return Refund{}, domain.Forbidden("only an attorney or admin may refund a payment")
+		return Refund{}, false, domain.Forbidden("only an attorney or admin may refund a payment")
 	}
 	if err := viewerless(p); err != nil {
-		return Refund{}, err
+		return Refund{}, false, err
 	}
 	reason := strings.TrimSpace(in.Reason)
 	if reason == "" {
-		return Refund{}, domain.Invalid("reason", "is required")
+		return Refund{}, false, domain.Invalid("reason", "is required")
 	}
 	status := in.Status
 	if status == "" {
 		status = RefundPending
 	}
 	if status != RefundPending && status != RefundCompleted {
-		return Refund{}, domain.Invalid("status", "must be pending or completed")
+		return Refund{}, false, domain.Invalid("status", "must be pending or completed")
 	}
 	var out Refund
+	claimed := false
 	err := s.write(ctx, p, func(t *txn) error {
-		var err error
+		if err := s.lockPay(t.ctx, paymentID); err != nil {
+			return err
+		}
+		pay, err := s.payment(t.ctx, paymentID)
+		if err != nil {
+			return err
+		}
+		if err := s.allowPayment(t.ctx, p, domain.ActionWrite, pay); err != nil {
+			return err
+		}
+		if pay.Destination == DestTrust {
+			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
+				return err
+			}
+		}
+		key, fingerprint := "", ""
+		if pay.Source == BuiltinLawPay {
+			if in.IdempotencyKey != "" {
+				keyBytes, _ := json.Marshal([]string{string(p.UserID), string(p.TokenID), string(paymentID), in.IdempotencyKey})
+				sum := sha256.Sum256(keyBytes)
+				key = hex.EncodeToString(sum[:])
+				input := in
+				input.IdempotencyKey = ""
+				raw, _ := json.Marshal(input)
+				sum = sha256.Sum256(raw)
+				fingerprint = hex.EncodeToString(sum[:])
+			}
+			rs, err := listOf[lawPayRefund](t.ctx, s.d.Store, kindLawPayRefund)
+			if err != nil {
+				return err
+			}
+			for _, r := range rs {
+				if r.PaymentID == paymentID && key != "" && r.RequestKey == key {
+					if r.RequestHash != fingerprint {
+						return &domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different refund"}
+					}
+					out, err = s.refund(t.ctx, r.ID)
+					return err
+				}
+			}
+			// Even without a key (including browser forms), unresolved money must
+			// be reconciled before any additional refund can be authorized.
+			for _, r := range rs {
+				if r.PaymentID == paymentID && r.State != "posted" && r.State != "failed" {
+					return domain.Conflict("A LawPay refund is already in progress. Reconcile it before refunding again.")
+				}
+			}
+		}
 		out, err = s.reservePaymentRefund(t, paymentID, in, reason, status)
 		if err != nil {
 			return err
 		}
-		if pay, err := s.payment(t.ctx, paymentID); err != nil {
-			return err
-		} else if pay.Source == BuiltinLawPay {
-			r := lawPayRefund{ID: out.ID, PaymentID: paymentID, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: out.AmountCents, State: "refunding"}
+		claimed = true
+		if pay.Source == BuiltinLawPay {
+			r := lawPayRefund{ID: out.ID, PaymentID: paymentID, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: out.AmountCents, State: "refunding", RequestKey: key, RequestHash: fingerprint}
 			return t.put(kindLawPayRefund, r.ID, r)
 		}
 		return nil
 	})
-	return out, err
+	return out, claimed, err
 }
 
 func (s *Service) reservePaymentRefund(t *txn, paymentID domain.ID, in RefundInput, reason, status string) (Refund, error) {
@@ -464,7 +519,7 @@ func (s *Service) upsertCoreRefund(ctx context.Context, row Refund) error {
 	conn := audit.Conn(ctx, pg.pool)
 	_, err := conn.ExecContext(ctx, `INSERT INTO payment_refunds (id, created_at, updated_at, created_by, payment_id, amount_cents, reason, reference_number, status, trust_entry_id, source)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, trust_entry_id = EXCLUDED.trust_entry_id`,
+ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, trust_entry_id = EXCLUDED.trust_entry_id, reference_number = EXCLUDED.reference_number`,
 		string(row.ID), row.CreatedAt.UnixMicro(), row.UpdatedAt.UnixMicro(), string(row.CreatedBy),
 		string(row.PaymentID), int64(row.AmountCents), row.Reason, row.ReferenceNumber, row.Status,
 		nullID(row.TrustEntryID), row.Source)

@@ -36,3 +36,18 @@ class LawPayContractTest(unittest.TestCase):
         self.assertIn('caller', operation['description'])
         tool = next(t for t in render_mcp(spec)['tools'] if t['name'] == 'createPayIntent')
         self.assertIn('idempotency_key', tool['transfer']['arguments'])
+
+    def test_refund_reservations_and_matterless_access_contract(self):
+        spec = build_spec()
+        refund = spec['paths']['/api/v1/payments/{payment_id}/refunds']['post']
+        self.assertIn('durable refund reservation', refund['description'])
+        self.assertIn('idempotency_conflict (409)', refund['description'])
+        for path, method in (
+            ('/api/v1/payment-transactions', 'get'),
+            ('/api/v1/payment-exceptions', 'get'),
+            ('/api/v1/payment-exceptions/{exception_id}/resolve', 'post'),
+            ('/api/v1/payment-exceptions/{exception_id}/record-payment', 'post'),
+            ('/api/v1/payment-exceptions/{exception_id}/post-refund', 'post'),
+            ('/api/v1/payment-exceptions/{exception_id}/issue-refund', 'post'),
+        ):
+            self.assertIn('admin-only for reads and actions', spec['paths'][path][method]['description'])

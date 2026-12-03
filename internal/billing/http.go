@@ -1019,11 +1019,38 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 	respond(w, http.StatusOK, paymentView(row), err)
 }
 
+// Cached money responses must pass today's authorization before replay. Built-in
+// LawPay has no module grant; its mutations retain the payment's live matter rule.
+func (h *Handler) writePayment(w http.ResponseWriter, r *http.Request, p domain.Principal, dst any, action domain.Action, refund bool, fn func() (int, any, error)) {
+	pay, err := h.Svc.payment(r.Context(), domain.ID(r.PathValue("payment_id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if pay.Source == BuiltinLawPay {
+		if err := h.Svc.allowPayment(r.Context(), p, action, pay); err != nil {
+			writeErr(w, err)
+			return
+		}
+		if refund && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
+			writeErr(w, domain.Forbidden("only an attorney or admin may update a refund"))
+			return
+		}
+		if refund && pay.Destination == DestTrust {
+			if err := h.scopes(r, "trust:withdraw"); err != nil {
+				writeErr(w, err)
+				return
+			}
+		}
+	}
+	h.write(w, r, p, dst, fn)
+}
+
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		Status string `json:"status"`
 	}
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writePayment(w, r, p, &body, domain.ActionWrite, false, func() (int, any, error) {
 		id := domain.ID(r.PathValue("payment_id"))
 		if grant := r.Header.Get(ProcessorHeader); grant != "" {
 			if err := h.processorScopes(r, p, grant, body.Status == PayCompleted); err != nil {
@@ -1042,7 +1069,7 @@ func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain
 
 func (h *Handler) reversePayment(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body reasonBody
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writePayment(w, r, p, &body, domain.ActionApproveInvoice, false, func() (int, any, error) {
 		row, err := h.Svc.ReversePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")), body.Reason)
 		return http.StatusOK, paymentView(row), err
 	})
@@ -1060,7 +1087,7 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 		ReferenceNumber string        `json:"reference_number"`
 		Status          string        `json:"status"`
 	}
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writePayment(w, r, p, &body, domain.ActionWrite, true, func() (int, any, error) {
 		if body.AmountCents == nil {
 			return 0, nil, domain.Invalid("amount_cents", "is required")
 		}
@@ -1073,7 +1100,7 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 			return 0, nil, err
 		}
 		row, err := h.Svc.CreatePaymentRefund(r.Context(), p, payID, RefundInput{
-			AmountCents: *body.AmountCents, Reason: body.Reason, ReferenceNumber: body.ReferenceNumber, Status: body.Status,
+			AmountCents: *body.AmountCents, Reason: body.Reason, ReferenceNumber: body.ReferenceNumber, Status: body.Status, IdempotencyKey: strings.TrimSpace(r.Header.Get("Idempotency-Key")),
 		})
 		return http.StatusCreated, RefundView(row), err
 	})
@@ -1083,7 +1110,7 @@ func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.
 	var body struct {
 		Status string `json:"status"`
 	}
-	h.write(w, r, p, &body, func() (int, any, error) {
+	h.writePayment(w, r, p, &body, domain.ActionWrite, true, func() (int, any, error) {
 		payID := domain.ID(r.PathValue("payment_id"))
 		refundID := domain.ID(r.PathValue("refund_id"))
 		grant := r.Header.Get(RefundHeader)

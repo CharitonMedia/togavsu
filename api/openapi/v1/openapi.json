@@ -31509,7 +31509,7 @@
       "post": {
         "operationId": "createPaymentRefund",
         "summary": "Create a payment refund",
-        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module. Built-in LawPay payments are refunded through LawPay, then posted as core refunds. Installed processor payments retain the existing module grant workflow.",
+        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. For built-in LawPay, the durable refund reservation owns the key. The same key and refund reuse or reconcile that reservation without a second processor refund, even after cancellation or an uncertain result. A changed refund with the same key is idempotency_conflict (409). Unresolved built-in refunds block additional refunds until reconciled. Every retry rechecks current roles, scopes and matter access. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module. Built-in LawPay payments are refunded through LawPay, then posted as core refunds. Installed processor payments retain the existing module grant workflow.",
         "tags": [
           "Billing"
         ],
@@ -69466,7 +69466,7 @@
       "post": {
         "operationId": "issueProposedProcessorRefund",
         "summary": "Issue an attorney-approved no-go refund",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -69612,7 +69612,7 @@
       "post": {
         "operationId": "recordUnknownPayment",
         "summary": "Record a verified unknown LawPay charge",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -69770,7 +69770,7 @@
       "post": {
         "operationId": "postExternalProcessorRefund",
         "summary": "Post a verified dashboard refund",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -70070,7 +70070,7 @@
       "get": {
         "operationId": "getPaymentTransactions",
         "summary": "Read payment reconciliation transactions",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -71166,7 +71166,7 @@
       "get": {
         "operationId": "listPaymentExceptions",
         "summary": "List payment reconciliation exceptions",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -71290,7 +71290,7 @@
       "post": {
         "operationId": "resolvePaymentException",
         "summary": "Resolve, release or settle a payment exception",
-        "description": "Interrupted charges require resolution=release or resolution=settle and a verified transaction_id. Settlement retains the original invoice and contact and additionally requires trust:write. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "description": "Matterless LawPay records and exceptions are admin-only for reads and actions. Interrupted charges require resolution=release or resolution=settle and a verified transaction_id. Settlement retains the original invoice and contact and additionally requires trust:write. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],

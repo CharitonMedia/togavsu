@@ -79,7 +79,7 @@ func (s *Service) PaymentEventReadable(ctx context.Context, p domain.Principal, 
 			return paymentEventVisibility(err)
 		}
 		// Initialization may precede creation of the reserved payment.
-		return paymentEventVisibility(s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{MatterID: row.MatterID, ContactID: row.ContactID}}))
+		return paymentEventVisibility(s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{MatterID: row.MatterID, ContactID: row.ContactID, Source: row.ProcessorModuleID}}))
 	default:
 		return false, nil
 	}
@@ -643,6 +643,11 @@ func viewerless(p domain.Principal) error {
 // when that contact is subsequently attached to a matter. Existing matter-bound
 // payments continue to use only their own matter's policy.
 func (s *Service) allowPayment(ctx context.Context, p domain.Principal, act domain.Action, row Payment) error {
+	if row.Source == BuiltinLawPay {
+		if err := s.lawPayRead(ctx, p, row.MatterID); err != nil {
+			return err
+		}
+	}
 	if err := s.allow(ctx, p, domain.ResPayment, act, row.MatterID); err != nil {
 		return err
 	}

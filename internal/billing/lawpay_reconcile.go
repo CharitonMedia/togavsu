@@ -24,6 +24,7 @@ type LawPayException struct {
 }
 
 func (s *Service) openLawPayException(ctx context.Context, c PayIntent, kind, txID string) error {
+	ctx = context.WithoutCancel(ctx)
 	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
 		key := domain.ID(kind + ":" + string(c.ID) + ":" + txID)
 		if err := s.lockPay(t.ctx, key); err != nil {
@@ -97,14 +98,9 @@ func (s *Service) ResolveLawPayException(ctx context.Context, p domain.Principal
 		return domain.Invalid("note", "is required")
 	}
 	return s.write(ctx, p, func(t *txn) error {
-		var e LawPayException
-		if err := s.d.Store.Get(t.ctx, kindLawPayException, string(id), &e); err != nil {
-			return domain.NotFound("payment_exception")
-		}
-		if !e.MatterID.IsZero() {
-			if err := s.readBilling(t.ctx, p, e.MatterID); err != nil {
-				return err
-			}
+		e, err := s.lawPayException(t.ctx, p, id, "")
+		if err != nil {
+			return err
 		}
 		if !e.IntentID.IsZero() {
 			if c, err := s.payIntent(t.ctx, e.IntentID); err == nil && interruptedLawPay(c.State) {
@@ -126,6 +122,7 @@ func (s *Service) ResolveLawPayException(ctx context.Context, p domain.Principal
 	})
 }
 func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx adapters.Transaction) error {
+	ctx = context.WithoutCancel(ctx)
 	cs, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
 	if err != nil {
 		return err
@@ -242,6 +239,7 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 
 // reconcileLawPayRefund accepts only a live, fully bound refund transaction.
 func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, r lawPayRefund, tx adapters.Transaction) error {
+	ctx = context.WithoutCancel(ctx)
 	if tx.ID != r.TransactionID || !strings.EqualFold(tx.Type, "REFUND") || tx.AccountID != st.account(r.Destination) || tx.ChargeID != r.ChargeID || tx.AmountCents != int64(r.AmountCents) {
 		return s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "amount_mismatch", r.TransactionID)
 	}
@@ -273,6 +271,7 @@ func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, 
 // SweepLawPay retries only core writes, never an uncertain external charge or refund.
 // The intent/payment/refund ids are stable across retries and process restarts.
 func (s *Service) SweepLawPay(ctx context.Context) error {
+	ctx = context.WithoutCancel(ctx)
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
 		return nil
@@ -410,6 +409,7 @@ func (s *Service) sweepLawPayRefund(ctx context.Context, st lawPaySettings, r la
 // Keep failed rows retryable, counting each failed sweep against the current row.
 // The exception key remains stable even after resolution, so retries never spam.
 func (s *Service) lawPaySweepFailure(ctx context.Context, c PayIntent, refund bool, cause error) error {
+	ctx = context.WithoutCancel(ctx)
 	kind := "reconciliation_failed"
 	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if refund {
@@ -456,9 +456,12 @@ type lawPayRefund struct {
 	AmountCents   domain.Cents `json:"amount_cents"`
 	State         string       `json:"state"`
 	Attempts      int          `json:"attempts"`
+	RequestKey    string       `json:"request_key,omitempty"`
+	RequestHash   string       `json:"request_hash,omitempty"`
 }
 
 func (s *Service) saveLawPayRefund(ctx context.Context, r lawPayRefund) error {
+	ctx = context.WithoutCancel(ctx)
 	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
 		if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
 			return err
@@ -506,17 +509,37 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 	// CreatePaymentRefund checks roles, walls, pending reservations and remaining cents
 	// before any external call. It never sends a module grant for the built-in source.
 	in.Status = RefundPending
-	ref, err := s.createPaymentRefund(ctx, p, payment, in)
+	ref, claimed, err := s.createPaymentRefundClaim(ctx, p, payment, in)
 	if err != nil {
 		return ref, err
 	}
-	r := lawPayRefund{ID: ref.ID, PaymentID: payment, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: ref.AmountCents, State: "refunding"}
-	callCtx, cancel := st.callContext(context.WithoutCancel(ctx))
+	bg := context.WithoutCancel(ctx)
+	var r lawPayRefund
+	if err := s.d.Store.Get(bg, kindLawPayRefund, string(ref.ID), &r); err != nil {
+		return ref, err
+	}
+	if !claimed {
+		// A durable reservation, rather than the HTTP success cache, owns this
+		// operation. A retry may finish core writes, but never sends money again.
+		if err := s.sweepLawPayRefund(bg, st, r); err != nil {
+			return ref, err
+		}
+		ref, err = s.refund(bg, ref.ID)
+		if err == nil && ref.Status == RefundPending {
+			err = domain.Conflict("LawPay has not confirmed this refund. Reconcile before retrying.")
+		}
+		return ref, err
+	}
+	callCtx, cancel := st.callContext(bg)
 	tx, err := s.gateway(st).Refund(callCtx, pay.ReferenceNumber, int64(in.AmountCents))
 	cancel()
+	r.TransactionID = tx.ID
 	if err != nil {
 		if adapters.Declined(err) {
-			_, e := s.UpdatePaymentRefundStatus(ctx, p, payment, ref.ID, RefundFailed, "")
+			e := s.write(bg, domain.SystemPrincipal(), func(t *txn) error {
+				_, err := s.updatePaymentRefund(t, payment, ref.ID, RefundFailed)
+				return err
+			})
 			if e != nil {
 				return ref, e
 			}
@@ -524,29 +547,29 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 		} else {
 			r.State = "uncertain"
 		}
-		if e := s.saveLawPayRefund(ctx, r); e != nil {
+		if e := s.saveLawPayRefund(bg, r); e != nil {
 			return ref, e
 		}
 		return ref, domain.Conflict("LawPay did not confirm the refund. Check the processor before trying again.")
 	}
-	r.TransactionID = tx.ID
 	r.State = "unverified"
-	if err := s.saveLawPayRefund(ctx, r); err != nil {
+	if err := s.saveLawPayRefund(bg, r); err != nil {
 		return ref, err
 	}
 	if tx.ID == "" || !strings.EqualFold(tx.Type, "REFUND") || tx.AccountID != st.account(pay.Destination) || tx.ChargeID != pay.ReferenceNumber || tx.AmountCents != int64(in.AmountCents) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
 		return ref, domain.Conflict("LawPay returned an unexpected refund. Reconcile before retrying.")
 	}
 	r.State = "processor_done"
-	if err := s.saveLawPayRefund(ctx, r); err != nil {
+	if err := s.saveLawPayRefund(bg, r); err != nil {
 		return ref, err
 	}
-	if err := s.finishLawPayRefund(ctx, r); err != nil {
+	if err := s.finishLawPayRefund(bg, r); err != nil {
 		return ref, err
 	}
-	return s.refund(ctx, ref.ID)
+	return s.refund(bg, ref.ID)
 }
 func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error {
+	ctx = context.WithoutCancel(ctx)
 	// The refund was authorized before the processor call; verified settlement is
 	// a system write, independent of the original author's current roles or wall.
 	return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
@@ -567,6 +590,9 @@ func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error 
 			return err
 		}
 		ref.ReferenceNumber = r.TransactionID
+		if err := s.upsertCoreRefund(t.ctx, ref); err != nil {
+			return err
+		}
 		if err := t.put(kindRefund, ref.ID, ref); err != nil {
 			return err
 		}
@@ -594,6 +620,11 @@ func (s *Service) ReopenOnlinePayment(ctx context.Context, p domain.Principal, i
 	inv, err := s.Invoice(ctx, p, id)
 	if err != nil {
 		return err
+	}
+	if inv.MatterID.IsZero() {
+		if err := s.lawPayRead(ctx, p, inv.MatterID); err != nil {
+			return err
+		}
 	}
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, inv.MatterID); err != nil {
 		return err
@@ -651,7 +682,7 @@ func (s *Service) LawPayTransactions(ctx context.Context, p domain.Principal) (L
 		return out, err
 	}
 	for _, c := range cs {
-		if c.Processor == BuiltinLawPay && c.State != "intent" && s.readBilling(ctx, p, c.MatterID) == nil {
+		if c.Processor == BuiltinLawPay && c.State != "intent" && s.lawPayRead(ctx, p, c.MatterID) == nil {
 			if c.State == "recorded_completed" && c.Destination == DestTrust && s.d.Trust != nil {
 				pay, err := s.Payment(ctx, p, c.PaymentID)
 				if err != nil {
@@ -680,7 +711,8 @@ func (s *Service) LawPayTransactions(ctx context.Context, p domain.Principal) (L
 		return out, err
 	}
 	for _, r := range rs {
-		if s.readBilling(ctx, p, r.MatterID) == nil {
+		if s.lawPayRead(ctx, p, r.MatterID) == nil {
+			r.RequestKey, r.RequestHash = "", ""
 			out.Refunds = append(out.Refunds, r)
 		}
 	}

@@ -145,7 +145,21 @@ func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }
 
+// lawPayRead applies the same matterless rule to every staff LawPay read and action.
+func (s *Service) lawPayRead(ctx context.Context, p domain.Principal, matter domain.ID) error {
+	if matter.IsZero() && !p.HasRole(domain.RoleAdmin) && p.Source != domain.SourceSystem {
+		return domain.Forbidden("only admins access matterless LawPay records")
+	}
+	return s.readBilling(ctx, p, matter)
+}
+
 func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, contact domain.ID) error {
+	if matter.IsZero() {
+		return s.lawPayRead(ctx, p, matter)
+	}
+	if contact.IsZero() || !s.isParty(matter, contact) {
+		return domain.NotFound("contact")
+	}
 	if ClientOnly(p) {
 		if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter, SharedWithClient: true}); err != nil {
 			return err
@@ -354,6 +368,9 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 	if c.State != "intent" {
 		return c, nil
 	}
+	if c.MatterID.IsZero() || c.ContactID.IsZero() {
+		return c, domain.Conflict("A charge requires a matter and contact.")
+	}
 	if token == "" {
 		return c, domain.Invalid("token", "a hosted fields token is required")
 	}
@@ -525,6 +542,7 @@ func (s *Service) savePay(ctx context.Context, p domain.Principal, c PayIntent) 
 // The durable intent retains its original authorizer. Posting a verified charge is
 // system recovery of that authorization, even if the person's access later changes.
 func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, error) {
+	ctx = context.WithoutCancel(ctx)
 	p := domain.SystemPrincipal()
 	err := s.write(ctx, p, func(t *txn) error {
 		if err := s.lockPay(t.ctx, c.ID); err != nil {
@@ -573,6 +591,7 @@ func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, err
 }
 
 func (s *Service) failedLawPayRecord(ctx context.Context, c PayIntent) (PayIntent, error) {
+	ctx = context.WithoutCancel(ctx)
 	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if err := s.lockPay(t.ctx, c.ID); err != nil {
 			return err
@@ -604,6 +623,11 @@ func (s *Service) InvoicePayability(ctx context.Context, p domain.Principal, id 
 	inv, err := s.Invoice(ctx, p, id)
 	if err != nil {
 		return InvoicePayability{}, err
+	}
+	if inv.MatterID.IsZero() {
+		if err := s.lawPayRead(ctx, p, inv.MatterID); err != nil {
+			return InvoicePayability{}, err
+		}
 	}
 	if inv.Status == StatusVoid || inv.Status == StatusDraft {
 		return InvoicePayability{}, domain.NotFound("invoice_payability")
@@ -753,6 +777,9 @@ func (s *Service) LawPayWebhook(ctx context.Context, token string, raw []byte) e
 	if refund && !strings.EqualFold(tx.Type, "REFUND") {
 		return nil
 	}
+	// Verification has observed money; commit reconciliation and its receipt even
+	// when the webhook sender disconnects. Provider reads keep their own deadline.
+	ctx = context.WithoutCancel(ctx)
 	sum := sha256.Sum256(raw)
 	key := domain.ID(hex.EncodeToString(sum[:]))
 	var receipt lawPayReceipt

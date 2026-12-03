@@ -35,6 +35,7 @@ func (s *Service) verifyLawPayCharge(ctx context.Context, st lawPaySettings, c P
 }
 
 func (s *Service) recoverLawPayCharge(ctx context.Context, p domain.Principal, st lawPaySettings, c PayIntent, tx adapters.Transaction) error {
+	ctx = context.WithoutCancel(ctx)
 	err := s.write(ctx, p, func(t *txn) error {
 		if err := s.lockPay(t.ctx, c.ID); err != nil {
 			return err
@@ -160,7 +161,7 @@ func (s *Service) ResolveLawPayChargeException(ctx context.Context, p domain.Pri
 	if err != nil {
 		return err
 	}
-	if err := s.readBilling(ctx, p, c.MatterID); err != nil {
+	if err := s.lawPayRead(ctx, p, c.MatterID); err != nil {
 		return err
 	}
 	if c.Processor != BuiltinLawPay {
@@ -186,6 +187,7 @@ func (s *Service) ResolveLawPayChargeException(ctx context.Context, p domain.Pri
 		if adapters.Map(tx, false) != adapters.OutcomeCompleted && adapters.Map(tx, false) != adapters.OutcomePending {
 			return domain.Conflict("LawPay has not confirmed a successful charge.")
 		}
+		ctx = context.WithoutCancel(ctx)
 		err = s.recoverLawPayCharge(ctx, p, st, c, tx)
 	default:
 		return domain.Invalid("resolution", "choose release or settle")
@@ -193,5 +195,5 @@ func (s *Service) ResolveLawPayChargeException(ctx context.Context, p domain.Pri
 	if err != nil {
 		return err
 	}
-	return s.ResolveLawPayException(ctx, p, id, note)
+	return s.ResolveLawPayException(context.WithoutCancel(ctx), p, id, note)
 }
