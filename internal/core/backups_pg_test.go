@@ -263,6 +263,56 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 	}
 }
 
+// Backup failures that are not denials keep their REST status in the MCP
+// problem body too: a supervisor failure (502) and a validation refusal (422).
+func TestBackupMCPFailuresPreserveRESTStatus(t *testing.T) {
+	sup := (&fakeSupervisor{dests: map[string]map[string]any{}}).handler(t)
+	supSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/restores/hold" {
+			sup.ServeHTTP(w, r)
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "boom", "message": "synthetic supervisor failure"})
+	}))
+	defer supSrv.Close()
+	dsn := testDSN(t)
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	defer func() { srv.Close(); _ = app.Close() }()
+	admin := firstRun(t, srv.URL)
+
+	for _, tc := range []struct {
+		tool, method, path string
+		args               map[string]any
+		status             int
+		code               string
+	}{
+		{"listBackup", "GET", "/api/v1/backups", map[string]any{}, http.StatusBadGateway, ""},
+		{"createRestore", "POST", "/api/v1/restores", map[string]any{"body": map[string]any{}}, http.StatusUnprocessableEntity, "validation_failed"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			var body any
+			if b, ok := tc.args["body"]; ok {
+				body = b
+			}
+			rest := admin.do(tc.method, tc.path, body)
+			if rest.code != tc.status || rest.json["status"] != float64(tc.status) || (tc.code != "" && rest.json["code"] != tc.code) {
+				t.Fatalf("REST: want %d %s with status in body, got %d %s", tc.status, tc.code, rest.code, rest.body)
+			}
+			call := mcpCall(admin, tc.tool, tc.args)
+			result, _ := call.json["result"].(map[string]any)
+			problem, _ := result["structuredContent"].(map[string]any)
+			if call.code != http.StatusOK || result["isError"] != true || problem["status"] != float64(tc.status) || problem["code"] != rest.json["code"] {
+				t.Fatalf("MCP: want %d %v, got %d %s", tc.status, rest.json["code"], call.code, call.body)
+			}
+		})
+	}
+}
+
 // TestBackupsAreAdminOnlyAuditedAndOnMCP covers the core's front of the
 // supervisor's backup API (AC-018) and the supervisor's file-bytes route
 // (AC-040, AC-050).
