@@ -1,19 +1,20 @@
 {
   "task_id": "core-update-2i",
   "status": "pending",
-  "tested_revision": "0599d36843e9e0b908e81084f1cc1e758fb4fdc2",
-  "revision_policy": "This is the committed source/test/documentation revision used for all checks listed in tests. Only this report changes afterward in the repository; the requested stage report is written outside the checkout.",
-  "assignment": "Registered held core-update-2i task in docs/build/tasks.json; approved scope is docs/modules/CORE-CHANGES-2.md section 4.5. PR targets batch2.",
-  "registration_base_revision": "02c850dfa70f03fdee00213c9e7924f37df893c2",
-  "batch2_side_revision": "0603835bb5a9d3e1728581bbcd35803a2140d22d",
+  "tested_revision": "3a3bc25991b2d0604265d9c0a7034c05d884b92f",
+  "revision_policy": "All checks listed below ran on this committed source/test/documentation revision. Only this report changes afterward in the repository; the requested stage report is outside the checkout.",
+  "assignment": "Final registered held core-update-2i assignment in docs/build/tasks.json and CORE-CHANGES-2.md section 4.5, measured by CU2-01, CU2-02, CU2-07, CU2-09 and CU2-10. PR targets batch2.",
+  "review_base_revision": "64dd683d34cb0139c1a2736cb512572c3626818e",
+  "trusted_control_revision": "1fe222de3ba0dcc89d7fdb2b533f6fef076f06ca",
+  "batch2_side_revision": "317cd0b4f1308815a1a778353bbd90abd26e421d",
   "environment": {
     "go_version": "go1.22.12 linux/amd64",
     "database_A": "pga:5432/togavsu (synthetic Postgres)",
     "database_B": "pgb:5432/togavsu (synthetic Postgres)",
-    "harness": "scripts/ci/core2g-check.py; TOGAVSU_TEST_DATABASE_URL and TOGAVSU_TEST_DATABASE_URL_B supplied from the task, with A/B swapping as the harness defines.",
-    "go_checks": "go test -timeout 0 -race -count=1 -p 1 -json; no new deadlines or limits.",
-    "batch1": "TOGAVSU_BATCH1_MODS was unset. The test cloned the five public repositories read-only at main, built them unchanged, and installed, ran and uninstalled them plus matter-clock.",
-    "artifacts": "Initial checks used .build-state/registered-2i/checks. Rechecks use the actual directory .build-state/.git/registered-2i-final-checks so generated sources are excluded from source-policy scans and backup paths have no symlink ancestor."
+    "harness": "scripts/ci/core2g-check.py with the task-supplied TOGAVSU_TEST_DATABASE_URL and TOGAVSU_TEST_DATABASE_URL_B; B swaps A/B exactly as the harness defines.",
+    "go_checks": "go test -timeout 0 -race -count=1 -p 1 -json; no new timeouts or limits.",
+    "batch1": "TOGAVSU_BATCH1_MODS was unset. The existing test cloned the five public repositories read-only at main, built unchanged packages and installed, ran and uninstalled them plus matter-clock.",
+    "artifacts": ".build-state/.git/rebind-2i/checks is an actual excluded directory with no symlink ancestor. Go cache, copied dependencies and other writable harness paths stayed inside this checkout. The copied dependency cache was removed after the Go checks, before the final formatting recheck."
   },
   "tests": [
     {
@@ -21,38 +22,66 @@
       "command": "python3 scripts/ci/core2g-check.py api-mcp-scopes A go test -timeout 0 -race -count=1 -p 1 -json ./...",
       "exit_code": 1,
       "database": "A",
-      "evidence": ".build-state/registered-2i/checks/api-mcp-scopes.log",
+      "evidence": ".build-state/.git/rebind-2i/checks/api-mcp-scopes.log",
       "top_level_tests": {
-        "pass": 1324,
-        "fail": 25,
+        "pass": 1343,
+        "fail": 6,
         "skip": 45
       },
       "failed_tests": [
-        "github.com/CharitonMedia/togavsu/internal/settings.TestModuleClean",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestDeleteRetriesAfterRemoteFailure",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestDeleteWaitsForBlockedCopy",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestPathDeleteMissingIsIdempotentAndPermissionIsNot",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPathReadStaysTrackedUntilTheSyscallReturns",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPathRestoreRestartsWriters",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestPendingUploadReconcileDoesNotTouchOtherInstallations",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestPathSymlinkCannotEscapeTheDestination",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestConfirmedReceiptRemovalFailureKeepsTheDeletingRecord",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestDeleteSkipsUnreceiptedDestinations",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestDestinationRemovalKeepsTheOwnedLocation",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestPathPutSyncsNewAndExistingDirectories",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestArchiveDirectorySyncFailureStaysUncertain",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestSidecarDirectorySyncFailureDoesNotConfirmTheArchive",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestNewDirectorySyncFailurePublishesNothing",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestParentDirectorySyncIsRetriedBeforeTheCopyIsConfirmed",
-        "github.com/CharitonMedia/togavsu/internal/supervisor.TestDeleteDirectorySyncFailureKeepsTheReceipt",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestCaddyConsecutiveSwitchesPreserveAdmin",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestTwoComposeProjectsStaySeparate",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledSSHHandshakeRestartsWriters",
         "github.com/CharitonMedia/togavsu/internal/supervisor.TestOpenSSHNamespaceFirstUseAndStoreDelete"
+      ],
+      "skipped_tests": [
+        "github.com/CharitonMedia/togavsu/internal/core.TestDocumentsLawCraftEditor",
+        "github.com/CharitonMedia/togavsu/internal/core.TestDocumentsScreens",
+        "github.com/CharitonMedia/togavsu/internal/core.TestExtensionsScreens",
+        "github.com/CharitonMedia/togavsu/internal/core.TestReleasePerfP95",
+        "github.com/CharitonMedia/togavsu/internal/dashboard/compose.TestUIVisualQC",
+        "github.com/CharitonMedia/togavsu/internal/doctender.TestWriteCorpus",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGDocxOpensAndSavesAsANewWordCompatibleVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGOtherFormatsSaveAsDocx",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSaveRefusesExportsAndBrokenPackages",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSecondUserSeesTheLockUntilItLapses",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGLockTimeoutFollowsTheDocumentEditorTab",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGOnlyTheHolderOrAnAdminReleasesAndAdminReleasesAreAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorAccessFollowsTheFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFillsItsCaptionFromTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFollowsTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGDocumentEditorTabShowsThePinnedCommit",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunFillsMergeFieldsAsANewVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunCanSaveANewFileWithTheSourcesAccess",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunThatReadsALocalFileIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunFailuresAreReportedAndAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGConversionToPDFIsANewLinkedFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGConversionsToEveryFormatAndTheirRestrictions",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGTrackChangesAndCommentsSurviveARun",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGPDFPreviewForEachEditableVersion",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPinnedCommandListIsFiltered",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestBrowserEditPageE2E",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestEditPageSendsEachOpenCommandAsItsOwnJob",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorAPIOverHTTP",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditPageOpensSavesAndShowsTheLock",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGNewPleadingFormMakesAFileAndOpensIt",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestEditorBuildAtThePinIsServable",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfilesStayUnverifiedUntilAPersonApproves",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfilesAreCheckedByLawCraft",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunsApplyTheFirmsCourtProfiles",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditContextGivesLawCraftTheFirmAndTheMatter",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGCourtProfileBodyCannotMakeLawCraftReadAFile",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGEditorRunGivenAnAddressIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGRunsAndConversionsThatFailAfterLawCraftAreAudited",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGSaveHoldsTheLockUntilTheVersionIsIn",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGLockHolderIsHiddenFromThoseWhoCannotEdit",
+        "github.com/CharitonMedia/togavsu/internal/editor.TestPGRunIntoAVersionUnderYourOwnEditorIsRefused",
+        "github.com/CharitonMedia/togavsu/internal/modules.TestBannerBridgeRejectsOriginFilter",
+        "github.com/CharitonMedia/togavsu/internal/modules.TestModuleContainerOnDocker",
+        "github.com/CharitonMedia/togavsu/internal/storage.TestLiveS3Compatible",
+        "github.com/CharitonMedia/togavsu/pkg/modulekit/forms.TestOpaqueOriginOfflineQueueJS"
       ]
     },
     {
@@ -60,9 +89,21 @@
       "command": "python3 scripts/ci/core2g-check.py service-call-walls B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./internal/core ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2I|TestCoreUpdate2H|TestCoreUpdate2G.*Occupancy|TestCoreUpdate2FBusyAcrossWalls|TestCoreUpdate2D(ServiceWallsEveryRecord|ReadsWallsMailSettingsAndPhone)|TestCORE30)'",
       "exit_code": 0,
       "database": "B",
-      "evidence": ".build-state/registered-2i/checks/service-call-walls.log",
+      "evidence": ".build-state/.git/rebind-2i/checks/service-call-walls.log",
       "top_level_tests": {
         "pass": 30,
+        "fail": 0,
+        "skip": 0
+      }
+    },
+    {
+      "name": "calendar-video",
+      "command": "python3 scripts/ci/core2g-check.py calendar-video B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./pkg/modulekit/coretest -run '^(TestCoreUpdate2IVideo|TestCoreUpdate2IAllDayOccupancy|TestCoreUpdate2IMigrationAllocation)'",
+      "exit_code": 0,
+      "database": "B",
+      "evidence": ".build-state/.git/rebind-2i/checks/calendar-video.log",
+      "top_level_tests": {
+        "pass": 8,
         "fail": 0,
         "skip": 0
       }
@@ -72,7 +113,7 @@
       "command": "python3 scripts/ci/core2g-check.py linked-navigation B go test -timeout 0 -race -count=1 -p 1 -json ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2ILinkedNavigation|TestCoreUpdate2IFrameBridges|Test.*FrameBridge|TestBridgeNavigateURL)'",
       "exit_code": 0,
       "database": "B",
-      "evidence": ".build-state/registered-2i/checks/linked-navigation.log",
+      "evidence": ".build-state/.git/rebind-2i/checks/linked-navigation.log",
       "top_level_tests": {
         "pass": 7,
         "fail": 0,
@@ -84,7 +125,7 @@
       "command": "python3 scripts/ci/core2g-check.py batch1-unchanged B go test -timeout 0 -race -count=1 -p 1 -json ./internal/core -run '^TestCU207Batch1ModulesUnchanged$'",
       "exit_code": 0,
       "database": "B",
-      "evidence": ".build-state/registered-2i/checks/batch1-unchanged.log",
+      "evidence": ".build-state/.git/rebind-2i/checks/batch1-unchanged.log",
       "top_level_tests": {
         "pass": 1,
         "fail": 0,
@@ -96,91 +137,60 @@
       "command": "python3 scripts/ci/core2g-check.py api-contract A sh api/check.sh",
       "exit_code": 0,
       "database": "A",
-      "evidence": ".build-state/registered-2i/checks/api-contract.log"
+      "evidence": ".build-state/.git/rebind-2i/checks/api-contract.log"
     },
     {
       "name": "setup",
       "command": "python3 scripts/ci/core2g-check.py setup A python3 scripts/check_setup.py",
       "exit_code": 0,
       "database": "A",
-      "evidence": ".build-state/registered-2i/checks/setup.log"
+      "evidence": ".build-state/.git/rebind-2i/checks/setup.log"
     },
     {
-      "name": "vet",
-      "command": "python3 scripts/ci/core2g-check.py vet A go vet ./...",
+      "name": "formatting-with-dependency-cache",
+      "command": "python3 scripts/ci/core2g-check.py formatting A gofmt -l .",
       "exit_code": 0,
       "database": "A",
-      "evidence": ".build-state/registered-2i/checks/vet.log"
-    },
-    {
-      "name": "debt-audit",
-      "command": "python3 scripts/ci/core2g-check.py debt-audit A python3 scripts/release/check_debt.py",
-      "exit_code": 0,
-      "database": "A",
-      "evidence": ".build-state/registered-2i/checks/debt-audit.log"
-    },
-    {
-      "name": "report-and-validation-integrity",
-      "command": "python3 scripts/ci/core2g-check.py report-and-validation-integrity A python3 -c 'from pathlib import Path; import subprocess; expected=subprocess.check_output(['\"'\"'git'\"'\"','\"'\"'show'\"'\"','\"'\"'0603835:docs/build/reports/core-update-2h.json'\"'\"']); assert Path('\"'\"'docs/build/reports/core-update-2h.json'\"'\"').read_bytes()==expected; result=subprocess.run(['\"'\"'rg'\"'\"','\"'\"'-n'\"'\"','\"'\"'invalid_input'\"'\"','\"'\"'internal/calendar'\"'\"','\"'\"'internal/domain/apierr.go'\"'\"','\"'\"'api/contract'\"'\"','\"'\"'api/openapi/v1'\"'\"','\"'\"'docs/api/modules.md'\"'\"','\"'\"'docs/contracts/README.md'\"'\"','\"'\"'pkg/modulekit/calendar.go'\"'\"'],capture_output=True,text=True); assert result.returncode==1,result.stdout+result.stderr; print('\"'\"'2h report matches batch2 exactly; no invalid_input in calendar code or contracts'\"'\"')'",
-      "exit_code": 0,
-      "database": "A",
-      "evidence": ".build-state/registered-2i/checks/report-and-validation-integrity.log"
-    },
-    {
-      "name": "artifact-path-recheck",
-      "command": "python3 scripts/ci/core2g-check.py artifact-path-recheck A go test -timeout 0 -race -count=1 -p 1 -json ./internal/supervisor -run '^(TestDeleteRetriesAfterRemoteFailure|TestDeleteWaitsForBlockedCopy|TestPathDeleteMissingIsIdempotentAndPermissionIsNot|TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership|TestStalledPathReadStaysTrackedUntilTheSyscallReturns|TestStalledPathRestoreRestartsWriters|TestPendingUploadReconcileDoesNotTouchOtherInstallations|TestPathSymlinkCannotEscapeTheDestination|TestConfirmedReceiptRemovalFailureKeepsTheDeletingRecord|TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes|TestDeleteSkipsUnreceiptedDestinations|TestDestinationRemovalKeepsTheOwnedLocation|TestPathPutSyncsNewAndExistingDirectories|TestArchiveDirectorySyncFailureStaysUncertain|TestSidecarDirectorySyncFailureDoesNotConfirmTheArchive|TestNewDirectorySyncFailurePublishesNothing|TestParentDirectorySyncIsRetriedBeforeTheCopyIsConfirmed|TestDeleteDirectorySyncFailureKeepsTheReceipt)$'",
-      "exit_code": 0,
-      "database": "A",
-      "evidence": ".build-state/.git/registered-2i-final-checks/artifact-path-recheck.log",
-      "top_level_tests": {
-        "pass": 18,
-        "fail": 0,
-        "skip": 0
-      }
-    },
-    {
-      "name": "stalled-cleanup-recheck",
-      "command": "python3 scripts/ci/core2g-check.py stalled-cleanup-recheck A go test -timeout 0 -race -count=1 -p 1 -json ./internal/supervisor -run '^TestStalledPostgresCleanupStillRestartsWriters$'",
-      "exit_code": 1,
-      "database": "A",
-      "evidence": ".build-state/.git/registered-2i-final-checks/stalled-cleanup-recheck.log",
-      "top_level_tests": {
-        "pass": 0,
-        "fail": 1,
-        "skip": 0
-      }
-    },
-    {
-      "name": "final-source-policy",
-      "command": "python3 scripts/ci/core2g-check.py final-source-policy A go test -timeout 0 -race -count=1 -p 1 -json ./internal/settings -run '^TestModuleClean$'",
-      "exit_code": 0,
-      "database": "A",
-      "evidence": ".build-state/.git/registered-2i-final-checks/final-source-policy.log",
-      "top_level_tests": {
-        "pass": 1,
-        "fail": 0,
-        "skip": 0
-      }
+      "evidence": ".build-state/.git/rebind-2i/checks/formatting-with-dependency-cache.log",
+      "clean": false,
+      "result": "Exited 0 but listed 47 files, all under the copied ignored dependency cache; this was not a clean formatting result. Original output is preserved. No tracked source was changed."
     },
     {
       "name": "formatting",
       "command": "python3 scripts/ci/core2g-check.py formatting A gofmt -l .",
       "exit_code": 0,
       "database": "A",
-      "evidence": ".build-state/.git/registered-2i-final-checks/formatting.log"
+      "evidence": ".build-state/.git/rebind-2i/checks/formatting.log",
+      "clean": true,
+      "result": "Rerun after removing only the copied dependency cache; returned no paths."
+    },
+    {
+      "name": "vet",
+      "command": "python3 scripts/ci/core2g-check.py vet A go vet ./...",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/rebind-2i/checks/vet.log"
+    },
+    {
+      "name": "debt-audit",
+      "command": "python3 scripts/ci/core2g-check.py debt-audit A python3 scripts/release/check_debt.py",
+      "exit_code": 0,
+      "database": "A",
+      "evidence": ".build-state/.git/rebind-2i/checks/debt-audit.log"
     },
     {
       "name": "diff-check",
       "command": "python3 scripts/ci/core2g-check.py diff-check A git diff --check",
       "exit_code": 0,
       "database": "A",
-      "evidence": ".build-state/.git/registered-2i-final-checks/diff-check.log"
+      "evidence": ".build-state/.git/rebind-2i/checks/diff-check.log"
     }
   ],
   "passed_acceptance_ids": [
     "CU2-02",
-    "CU2-03",
-    "CU2-07"
+    "CU2-07",
+    "CU2-09",
+    "CU2-10"
   ],
   "pending_acceptance_ids": [
     "CU2-01"
@@ -205,12 +215,21 @@
       ]
     },
     {
+      "id": "calendar-video",
+      "status": "pass",
+      "command": "python3 scripts/ci/core2g-check.py calendar-video B go test -timeout 0 -race -count=1 -p 1 -json ./internal/calendar ./pkg/modulekit/coretest -run '^(TestCoreUpdate2IVideo|TestCoreUpdate2IAllDayOccupancy|TestCoreUpdate2IMigrationAllocation)'",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "CU2-09"
+      ]
+    },
+    {
       "id": "linked-navigation",
       "status": "pass",
       "command": "python3 scripts/ci/core2g-check.py linked-navigation B go test -timeout 0 -race -count=1 -p 1 -json ./internal/modules ./pkg/modulekit/coretest -run '^(TestCoreUpdate2ILinkedNavigation|TestCoreUpdate2IFrameBridges|Test.*FrameBridge|TestBridgeNavigateURL)'",
       "exit_code": 0,
       "acceptance_ids": [
-        "CU2-03"
+        "CU2-10"
       ]
     },
     {
@@ -230,109 +249,83 @@
     "Linked navigation checks enabled source and target, staff/attorney/admin viewer, a current approved contract link in either direction, declared staff tabs and readable matter context. Both frame implementations resolve cross-module navigation through the live staff route."
   ],
   "changes_this_pass": [
-    "Restored docs/build/reports/core-update-2h.json byte-for-byte from 0603835bb5a9d3e1728581bbcd35803a2140d22d. No code or documentation depends on the reverted edit; current 2i semantics come from the registered assignment and section 4.5.",
-    "Corrected CONTRIBUTOR-GAPS.md to identify the registered held assignment and its four acceptance IDs.",
-    "Added explicit missing-source, missing-target, cross-module panel and disabled-source refusal cases to linked-navigation tests, retaining next-read target disable/enable and unlink checks.",
-    "Added bridge wiring assertions for both shipped scripts and real-Postgres video create/update/get/list tests on REST and MCP, including missing read/write scope refusals and field-specific validation."
+    "Compared the final CU2-09 and CU2-10 wording and trusted task prompt with the actual runtime code and tests. No runtime behavior gap was found, so runtime code is unchanged.",
+    "Filled the named CU2-09 coverage gap: both REST and MCP now assert the validation code and exact field for invalid requested/provider/host/meeting-id inputs on create and update, including nonexistent and inactive hosts. Refused writes leave the event unchanged.",
+    "The same transport-paired test now explicitly checks omitted-video preservation, null clearing and occupancy/busy interval shapes while a complete video object exists. Existing merge and concurrent-lock tests remain covered.",
+    "Corrected CONTRIBUTOR-GAPS.md to list the final five acceptance IDs. Navigation and bridge tests already cover the named CU2-10 cases and were unchanged."
   ],
   "earlier_occupancy_test_changes": [
     "TestCoreUpdate2GFirmOccupancy and the 2g/2h API contract tests now require all_day as the sole added interval field.",
     "TestCoreUpdate2HUnassignedOccupancy now expects occupancy when the sole attendee is deactivated, while retaining wall/window/paging/refusal assertions.",
     "TestCoreUpdate2FBusyAcrossWalls remains covered; requested-user busy filtering is unchanged."
   ],
-  "restored_other_report": {
-    "path": "docs/build/reports/core-update-2h.json",
-    "restored_from": "0603835bb5a9d3e1728581bbcd35803a2140d22d",
-    "byte_for_byte_verified": true,
-    "depends_on_reverted_edit": false,
-    "current_authority": "The registered 2i prompt and CORE-CHANGES-2.md section 4.5 specify current behavior; the 2h report remains historical evidence for its own tested SHA."
-  },
   "full_suite_result": {
     "exit_code": 1,
     "top_level_tests": {
-      "pass": 1324,
-      "fail": 25,
+      "pass": 1343,
+      "fail": 6,
       "skip": 45
     },
-    "status": "failed; CU2-01 pending",
-    "corrected_artifact_failures": {
-      "count": 19,
-      "source_policy": "TestModuleClean read generated cgo files from the in-repository Go temporary directory. final-source-policy passes with a real excluded temporary directory after the full run.",
-      "backup_path_tests": [
-        "TestDeleteRetriesAfterRemoteFailure",
-        "TestDeleteWaitsForBlockedCopy",
-        "TestPathDeleteMissingIsIdempotentAndPermissionIsNot",
-        "TestStalledPathPutReleasesTheGateAndKeepsPendingOwnership",
-        "TestStalledPathReadStaysTrackedUntilTheSyscallReturns",
-        "TestStalledPathRestoreRestartsWriters",
-        "TestPendingUploadReconcileDoesNotTouchOtherInstallations",
-        "TestPathSymlinkCannotEscapeTheDestination",
-        "TestConfirmedReceiptRemovalFailureKeepsTheDeletingRecord",
-        "TestTimedOutUploadDeleteKeepsOwnershipUntilTheWriterFinishes",
-        "TestDeleteSkipsUnreceiptedDestinations",
-        "TestDestinationRemovalKeepsTheOwnedLocation",
-        "TestPathPutSyncsNewAndExistingDirectories",
-        "TestArchiveDirectorySyncFailureStaysUncertain",
-        "TestSidecarDirectorySyncFailureDoesNotConfirmTheArchive",
-        "TestNewDirectorySyncFailurePublishesNothing",
-        "TestParentDirectorySyncIsRetriedBeforeTheCopyIsConfirmed",
-        "TestDeleteDirectorySyncFailureKeepsTheReceipt"
-      ],
-      "backup_path_cause": "Moving the live check directory behind a symlink caused secure backup-path checks to reject it. The live directory was restored; all 18 affected tests passed separately with an actual excluded temporary directory.",
-      "rechecks": [
-        "artifact-path-recheck",
-        "final-source-policy"
-      ]
-    },
+    "status": "pending; the full command did not establish CU2-01",
     "unresolved_failures": [
       {
-        "test": "TestCaddyConsecutiveSwitchesPreserveAdmin",
-        "error": "Caddy admin did not start. Caddy failed loading its local CA: mkdir /home/patrick/.local: permission denied."
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestCaddyConsecutiveSwitchesPreserveAdmin",
+        "reason": "caddy_test.go:100: Caddy admin did not start (connection refused). Caddy could not save its local CA root certificate because mkdir /home/patrick/.local returned permission denied."
       },
       {
-        "test": "TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
-        "error": "Caddy rejected the load with 400 Bad Request: mkdir /home/patrick/.local: permission denied. Three DATA RACE diagnostics report the Supervisor test log strings.Builder being read while its subprocess output writer writes it.",
-        "race_location": "internal/supervisor/caddy_test.go:586"
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired",
+        "reason": "caddy_test.go:586: Caddy rejected the load with 400 Bad Request because mkdir /home/patrick/.local returned permission denied; autosave under /home/patrick/.config also failed. Three DATA RACE diagnostics report strings.Builder reads at caddy_test.go:586 racing with the subprocess output writer installed at caddy_test.go:547. The test failed with race detected during execution of test."
       },
       {
-        "test": "TestTwoComposeProjectsStaySeparate",
-        "error": "docker_test.go:451: firma config: exec: \"sudo\": executable file not found in $PATH"
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestTwoComposeProjectsStaySeparate",
+        "reason": "docker_test.go:451: firma config failed because exec: \"sudo\": executable file not found in $PATH."
       },
       {
-        "test": "TestStalledPostgresCleanupStillRestartsWriters",
-        "error": "lifecycle_test.go:2030: cleanup did not start: stat .../001/dropped: no such file or directory",
-        "recheck": "stalled-cleanup-recheck",
-        "recheck_exit_code": 1,
-        "note": "Reproduced using an actual excluded temporary directory, without changing the existing deadlines. Cause remains unresolved."
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledPostgresCleanupStillRestartsWriters",
+        "reason": "lifecycle_test.go:2030: cleanup did not start: stat .../TestStalledPostgresCleanupStillRestartsWriters.../001/dropped: no such file or directory. This recurred with an actual excluded temporary directory and unchanged existing deadlines; its underlying cause remains unresolved."
       },
       {
-        "test": "TestStalledSSHHandshakeRestartsWriters",
-        "error": "lifecycle_test.go:2073: key: exit status 255 No user exists for uid 1000"
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestStalledSSHHandshakeRestartsWriters",
+        "reason": "lifecycle_test.go:2073: key: exit status 255 No user exists for uid 1000."
       },
       {
-        "test": "TestOpenSSHNamespaceFirstUseAndStoreDelete",
-        "error": "sftp_test.go:327: real sshd is required"
+        "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestOpenSSHNamespaceFirstUseAndStoreDelete",
+        "reason": "sftp_test.go:327: real sshd is required."
       }
     ],
-    "recording_policy": "The original full-run exit 1, all 25 failures and all 45 skips remain recorded. Passing rechecks do not turn the full run or CU2-01 into a pass. The complete suite was not rerun after correcting artifact placement; six unrelated Supervisor/host test failures still block it."
+    "recording_policy": "This is the new complete ./... run on tested_revision. Its original exit code, failures and skips are preserved. Passing focused selections do not turn the full run or skipped tests into a pass. No unrelated test, deadline or expectation was weakened."
   },
-  "setup_correction": "Before the tested commit, the API preflight failed because copied Go dependency sources included historical contract-test fixtures inside the scanned tree. Isolating dependency sources under an excluded local .git directory resolved this; api-contract passed all 148 Python tests, both OpenAPI validators and the generated-artifact diff. Copied dependency sources were removed before gofmt -l ., which returned no paths.",
+  "formatting_recheck": "The initial gofmt -l . command exited 0 but listed 47 dependency-source paths in the copied ignored cache. Its non-clean output is retained in tests. After removing only that cache, the same command returned no paths on the same tracked revision. No dependency or tracked source was reformatted.",
   "simplification": {
-    "scope": "This registration/completion pass against registration_base_revision; reports excluded from line counts.",
-    "added_excluding_reports": 144,
-    "removed_excluding_reports": 5,
-    "net_excluding_reports": 139,
+    "scope": "This rebind pass against review_base_revision, excluding reports.",
+    "added_excluding_reports": 57,
+    "removed_excluding_reports": 4,
+    "net_excluding_reports": 53,
     "debt_entries": 70,
     "debt_markers": 113,
     "new_debt_this_pass": 0,
     "new_dependencies_this_pass": 0,
     "new_migrations_this_pass": 0,
-    "review": "Reused existing coretest installation, request and MCP helpers, embedded bridge assets and service policies. Required refusal coverage and registration notes were added without a new runtime abstraction or shortcut. Existing migration 1700 and its allocated range are retained."
+    "review": "Reused the existing transport-paired test, request/MCP helpers and CI harness. Added only criterion-named coverage and the corrected contributor mapping; no runtime abstraction or shortcut was needed.",
+    "previous_completion_result": {
+      "tested_revision": "0599d36843e9e0b908e81084f1cc1e758fb4fdc2",
+      "registration_base_revision": "02c850dfa70f03fdee00213c9e7924f37df893c2",
+      "scope": "This registration/completion pass against registration_base_revision; reports excluded from line counts.",
+      "added_excluding_reports": 144,
+      "removed_excluding_reports": 5,
+      "net_excluding_reports": 139,
+      "debt_entries": 70,
+      "debt_markers": 113,
+      "new_debt_this_pass": 0,
+      "new_dependencies_this_pass": 0,
+      "new_migrations_this_pass": 0,
+      "review": "Reused existing coretest installation, request and MCP helpers, embedded bridge assets and service policies. Required refusal coverage and registration notes were added without a new runtime abstraction or shortcut. Existing migration 1700 and its allocated range are retained."
+    }
   },
   "limitations": [
-    "Independent exact-base/head review and equipped-host product CI remain separate requirements; this implementation report is not a passing independent checkpoint.",
-    "Frame tests assert both shipped bridges' live-route wiring and exercise the authenticated route against Postgres. No browser execution or visual-QC pass is claimed.",
-    "Session-memory files were unavailable locally; SSH startup read failed with 'No user exists for uid 1000'. No LLM wiki tool or repository codebase-memory index was available, and no Ready claim was made."
+    "Independent exact-base/head review and equipped-host product CI remain separate requirements. This implementation/test report is not a passing independent checkpoint.",
+    "Navigation tests assert both shipped bridges' live-route wiring and exercise the authenticated route against real Postgres. No browser execution or visual-QC pass is claimed.",
+    "The local session-memory directory and a repository codebase-memory index were unavailable. The task's /work restriction was retained and no Ready claim was made."
   ],
   "independent_review": "pending; this is implementation/test evidence, not a passing independent checkpoint"
 }
