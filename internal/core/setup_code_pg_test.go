@@ -11,9 +11,136 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
+
+func TestSetupCodeLegacyInstall(t *testing.T) {
+	for _, finished := range []bool{true, false} {
+		t.Run(fmt.Sprintf("finished=%t", finished), func(t *testing.T) {
+			ctx := context.Background()
+			dsn := testDSN(t)
+			if err := Migrate(ctx, dsn); err != nil {
+				t.Fatal(err)
+			}
+			pool, err := db.OpenPostgres(dsn, "core")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pool.Close()
+			if err := audit.InstallPrivileges(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+			aud, err := audit.New(audit.NewPostgres(pool), time.Now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sealed, err := settings.NewSealingStore(db.SettingsStore{DB: pool, Dialect: "postgres"}, testKey,
+				func(key string) bool { return key == "backups.passphrase" })
+			if err != nil {
+				t.Fatal(err)
+			}
+			reg, err := settings.New(sealed, aud)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if finished {
+				// The previous release called identity.Setup without a setup-code gate.
+				pg := identity.NewPG(pool)
+				ids, err := identity.New(identity.Deps{
+					Users: pg.Users(), Sessions: pg.Sessions(), Passwords: pg.Passwords(),
+					TOTP: pg.TOTP(), Recovery: pg.Recovery(), Tokens: pg.Tokens(),
+					Audit: aud, Settings: reg, Key: testKey,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := ids.Setup(ctx, (setupBody{FirmName: "Legacy Firm", TimeZone: "UTC", AdminName: "Legacy Admin",
+					AdminEmail: "legacy@example.test", Password: adminPassword, BackupPassphrase: "legacy-backup-passphrase"}).input()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				who := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}, Source: domain.SourceUI}
+				if _, err := reg.Set(ctx, "firm.name", "Unfinished Firm", who); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Do not open the core or fabricate a completion marker to seed this fixture.
+			// Migration 1257 must leave the legacy installation unmarked and hashless.
+			fixture := &App{Pool: pool}
+			hash, guesses, complete := codeState(t, fixture)
+			if hash != nil || guesses != 0 || complete != 0 {
+				t.Fatal("legacy fixture does not match migration 1257's initial state")
+			}
+			app, srv := start(t, dsn)
+			hash, guesses, complete = codeState(t, app)
+			c := newClient(t, srv.URL)
+			if !finished {
+				if !matchesSetupCode(hash, testkit.SetupCode(t)) || guesses != 0 || complete != 0 {
+					t.Fatal("firm name without an admin closed setup instead of generating a code")
+				}
+				status := c.must(http.StatusOK, "GET", "/api/v1/setup", nil)
+				if status.json["ready"] != false || status.json["setup_code_required"] != true {
+					t.Fatal(status.body)
+				}
+				return
+			}
+			if testkit.SetupLogText(t) != "" || hash != nil || guesses != 0 || complete != 1 {
+				t.Fatal("legacy completed install printed a code or failed to persist completion without a hash")
+			}
+			// Compare contents, not just counts: refusals must not overwrite the firm,
+			// credentials or any existing account/audit row.
+			snapshot := func() string {
+				t.Helper()
+				var rows []string
+				for _, table := range []string{"users", "password_credentials", "sessions", "totp_secrets", "settings", "audit_log", "core_setup_code"} {
+					var data string
+					if err := pool.QueryRow(`SELECT coalesce(string_agg(row_to_json(r)::text, '' ORDER BY row_to_json(r)::text), '') FROM ` + table + ` r`).Scan(&data); err != nil {
+						t.Fatal(err)
+					}
+					rows = append(rows, table+":"+data)
+				}
+				return strings.Join(rows, "\n")
+			}
+			before := snapshot()
+			for _, path := range []string{"/setup", "/api/v1/setup"} {
+				input := setupRequest("")
+				var body any = input
+				if path == "/setup" {
+					form := url.Values{}
+					for key, value := range input {
+						form.Set(key, value)
+					}
+					body = form
+				}
+				r := c.must(http.StatusConflict, "POST", path, body)
+				if path == "/api/v1/setup" {
+					if str(t, r.json, "code") != "already_set_up" {
+						t.Fatal(r.body)
+					}
+				} else if !strings.Contains(r.body, errSetupComplete.Message) {
+					t.Fatal("HTML setup did not show the already_set_up error")
+				}
+				if snapshot() != before {
+					t.Fatalf("%s refusal changed stored setup data", path)
+				}
+			}
+			var out bytes.Buffer
+			if err := RegenerateSetupCode(ctx, dsn, &out); !errors.Is(err, errSetupComplete) || out.Len() != 0 {
+				t.Fatal("legacy install allowed setup-code", err)
+			}
+			if snapshot() != before || testkit.SetupLogText(t) != "" {
+				t.Fatal("legacy setup refusal changed stored data or printed a code")
+			}
+		})
+	}
+}
 
 func setupRequest(code string) map[string]string {
 	return map[string]string{"setup_code": code, "firm_name": "Synthetic Firm", "time_zone": "UTC", "admin_name": "Synthetic Admin",

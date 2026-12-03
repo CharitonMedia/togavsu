@@ -58,4 +58,21 @@ func TestSetupCodeCommand(t *testing.T) {
 	if exit := setupCode(ctx, &out, &errs); exit != 1 || out.Len() != 0 || !strings.Contains(errs.String(), "Setup is already complete.") {
 		t.Fatalf("completed setup-code exit %d stdout %q stderr %q", exit, out.String(), errs.String())
 	}
+	// An upgrade leaves the identity.Setup records above but adds an unmarked
+	// singleton. The command must recognize that legacy state without a core restart.
+	if _, err := app.Pool.Exec(`UPDATE core_setup_code SET complete = 0, code_hash = NULL, failures = 0`); err != nil {
+		t.Fatal(err)
+	}
+	errs.Reset()
+	if exit := setupCode(ctx, &out, &errs); exit != 1 || out.Len() != 0 || errs.String() != "already_set_up: Setup is already complete.\n" {
+		t.Fatalf("legacy setup-code exit %d stdout %q stderr %q", exit, out.String(), errs.String())
+	}
+	var complete int
+	var hash []byte
+	if err := app.Pool.QueryRow(`SELECT complete, code_hash FROM core_setup_code WHERE singleton = 1`).Scan(&complete, &hash); err != nil {
+		t.Fatal(err)
+	}
+	if complete != 1 || hash != nil {
+		t.Fatal("legacy setup-code did not persist completion without a hash")
+	}
 }
