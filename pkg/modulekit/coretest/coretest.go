@@ -145,7 +145,7 @@ func New(t *testing.T) *Core {
 	c.Converter = NewConverter()
 	c.DocTender = newDocTender(c)
 	c.SupervisorMailOutbox = filepath.Join(t.TempDir(), "mail-outbox.jsonl")
-	app, err := core.Open(context.Background(), core.Config{DatabaseURL: c.DatabaseURL, Key: testKey, Domain: "firm.example",
+	app, err := core.Open(context.Background(), core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: c.DatabaseURL, Key: testKey, Domain: "firm.example",
 		WordcraftCLI: filepath.Join(t.TempDir(), "wordcraft-cli-not-installed"), DocumentConverter: c.Converter.Convert, MailEvery: -time.Nanosecond, DataDir: t.TempDir(), SupervisorMailOutbox: c.SupervisorMailOutbox,
 		ModuleRuntime: c.Runtime, ModuleBackups: c.Backups, NoBackground: true, DocTenderAdapters: c.DocTender.adapters})
 	if err != nil {

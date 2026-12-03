@@ -15,6 +15,9 @@ func TestScanSource(t *testing.T) {
 		src  string
 		bad  bool
 	}{
+		{"internal/core/setup_code.go", "package core\nfunc matchesSetupCode() int { return 1 }\n", false},
+		{"internal/core/setup_code.go", "package core\nfunc unrelatedLimit() int { return 25 }\n", true},
+		{"cmd/core/main.go", "package main\nfunc setupCode() int { return 2 }\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ os.Getenv(\"TOGAVSU_DATABASE_URL\") }\n", true},
 		{"cmd/core/alias.go", "package main\nimport env \"os\"\nfunc f(){ env.Getenv(\"X\") }\n", true},
 		{"cmd/core/syscall.go", "package main\nimport sys \"syscall\"\nfunc f(){ sys.Getenv(\"X\") }\n", true},

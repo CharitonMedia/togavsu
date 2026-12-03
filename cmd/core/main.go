@@ -8,6 +8,7 @@
 //	                  core.MigrateSealed), verify the seal,
 //	                  print migrated=true|false, and exit; Compose's migrate one-shot and the
 //	                  supervisor's update migrator run it
+//	core setup-code   replace the first-run code and print it; refuse a finished install
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
 package main
 
@@ -40,6 +41,8 @@ func main() {
 			os.Exit(bootstrap.Run(os.Args, os.Stdout, os.Stderr))
 		case "healthcheck":
 			os.Exit(healthcheck(healthURL, os.Stderr))
+		case "setup-code":
+			os.Exit(setupCode(context.Background(), os.Stdout, os.Stderr))
 		case "migrate":
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -118,6 +121,20 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	shut, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	return 0
+}
+
+// setupCode shares the serving core's database without opening another core process.
+func setupCode(ctx context.Context, stdout, stderr io.Writer) int {
+	dsn, err := bootstrap.SetupDatabaseURL()
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 2
+	}
+	if err := core.RegenerateSetupCode(ctx, dsn, stdout); err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
 	}

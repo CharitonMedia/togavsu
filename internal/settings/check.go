@@ -522,7 +522,13 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
-		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck"
+		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode"
+	case strings.HasSuffix(slash, "internal/core/setup_code.go"):
+		// The requested 12-character credential and five-guess retirement rule are
+		// fixed security rules, not firm tunables. Other functions remain checked.
+		// Generation uses group offsets; comparison uses subtle's equality bit;
+		// the row lock uses 0/1 for persistent completion and two required settings.
+		return fn == "newSetupCode" || fn == "matchesSetupCode" || fn == "lockSetupCode" || fn == "setupWithCode"
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload

@@ -55,7 +55,7 @@ wait_health() {
 }
 wait_health
 cd "$root"
-python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
+compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 
 psql_as() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -U togavsu -d togavsu -Atc "$1"

@@ -197,7 +197,7 @@ compose exec -T -u 65532 core sh -c \
   'touch /var/lib/togavsu-mail/zz && mv /var/lib/togavsu-mail/zz /var/lib/togavsu-mail/zz2 && rm /var/lib/togavsu-mail/zz2' \
   || fail "core user cannot rename on mail outbox volume (CORE-05)"
 echo "CORE-05 core uid 65532 can rename on mail outbox volume"
-(cd "$root" && python3 -m tests.e2e.first_run setup "$base" "$work/state.json")
+compose exec -T core /usr/local/bin/core setup-code | (cd "$root" && python3 -m tests.e2e.first_run setup "$base" "$work/state.json")
 
 version() { curl -skf --max-time 10 "$base/api/v1/health" 2>/dev/null | json 'd["version"]' 2>/dev/null || echo unreachable; }
 v_before=$(version)
