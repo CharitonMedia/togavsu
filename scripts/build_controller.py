@@ -645,7 +645,7 @@ class ActionsRemote(Remote):
             modes = meta.lstrip(":").split()[:2]
             if any(m in {"120000", "160000"} for m in modes):
                 raise LaneRejected("Lane commits add a symlink or submodule: " + path)
-            if path in PROTECTED or path.startswith(("deploy/controller/", ".git/")) or path == ".gitmodules":
+            if path in PROTECTED or path.startswith(("deploy/controller/", ".cursor/", ".git/")) or path == ".gitmodules":
                 raise LaneRejected("Lane commits change a protected control-plane file: " + path)
             if path.startswith(".github/"):
                 raise LaneRejected("Lane commits change a GitHub workflow or setting file; propose it in the PR instead: " + path)
@@ -1316,7 +1316,7 @@ class Controller:
             return False
         for file in changed_files:
             paths = {file["filename"], file.get("previous_filename", "")}
-            if paths & PROTECTED or any(p.startswith("deploy/controller/") for p in paths):
+            if paths & PROTECTED or any(p.startswith(("deploy/controller/", ".cursor/")) for p in paths):
                 self.halt(task, record, "Worker changed protected control-plane file; requires independent control-plane review")
                 return False
         if pr.get("draft"):

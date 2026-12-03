@@ -2325,6 +2325,17 @@ class ControllerTests(unittest.TestCase):
         self.process()
         self.assertTrue(self.record["halted"])
 
+    def test_cursor_files_block_merge(self):
+        for filename in (".cursor/rules/togavsu.mdc", ".cursor/other.mdc"):
+            for field in ("filename", "previous_filename"):
+                with self.subTest(filename=filename, field=field):
+                    self.setUp()
+                    self.remote.changed_files = lambda n: [{"filename": "other.mdc", field: filename}]
+                    self.process()
+                    self.assertIn("protected control-plane file", self.record["halted"])
+                    self.assertNotIn("completed", self.record)
+                    self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
     def test_missing_required_ci_is_sent_back_after_grace(self):
         spec = dict(SPEC, required_checks=["Core tests"])
         self.record["check_wait"] = {"head": HEAD, "since": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=16)).isoformat()}
@@ -3430,6 +3441,8 @@ class LaneBackendTests(unittest.TestCase):
             "review gate": {".github/workflows/codex-checkpoint.yml": safe},
             "controller": {"scripts/build_controller.py": "pass\n"},
             "installer": {"deploy/controller/run_controller.py": "pass\n"},
+            "Cursor rules": {".cursor/rules/togavsu.mdc": "agent rules\n"},
+            "other Cursor file": {".cursor/other.mdc": "agent rules\n"},
             "symlink": {"internal/one/link": None},
             "owned read-only workflow": {".github/workflows/product-ci.yml": safe},
             "escaped write scope": {".github/workflows/product-ci.yml": safe.replace("read", '"wr\\x69te"')},
