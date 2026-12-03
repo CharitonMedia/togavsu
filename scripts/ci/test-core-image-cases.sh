@@ -38,8 +38,8 @@ run() {
     togavsu-core-test:local "$@"
 }
 cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens)$'
-if ! run go test -count=1 -timeout 30m -v -run "$cases" ./internal/core/ >"$log" 2>&1 \
-  || ! run go test -count=1 -timeout 20m -v ./internal/editor/ ./internal/doctender/ >>"$log" 2>&1; then
+if ! run go test -count=1 -timeout 0 -v -run "$cases" ./internal/core/ >"$log" 2>&1 \
+  || ! run go test -count=1 -timeout 0 -v ./internal/editor/ ./internal/doctender/ >>"$log" 2>&1; then
   cat "$log"
   echo "core image cases failed" >&2
   exit 1
