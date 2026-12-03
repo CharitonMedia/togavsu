@@ -71,7 +71,7 @@ func TestDollarsAreParsedWithoutFloatingPoint(t *testing.T) {
 }
 
 func TestReferenceLookupRequiresCompleteExactSearch(t *testing.T) {
-	for _, scenario := range []string{"found", "absent", "unavailable", "incomplete", "truncated_last_page", "ambiguous"} {
+	for _, scenario := range []string{"found", "absent", "unavailable", "unsupported", "incomplete", "truncated_last_page", "ambiguous"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
 			client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
@@ -92,6 +92,8 @@ func TestReferenceLookupRequiresCompleteExactSearch(t *testing.T) {
 					raw = `{"page":1,"page_size":20,"total_entries":0,"results":[]}`
 				case "unavailable":
 					return &http.Response{StatusCode: 503, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+				case "unsupported":
+					return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
 				case "incomplete":
 					raw = `{"results":[]}`
 				case "truncated_last_page":

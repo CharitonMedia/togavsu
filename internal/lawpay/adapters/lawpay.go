@@ -214,6 +214,11 @@ func (l *LawPayHTTP) TransactionByReference(ctx context.Context, reference strin
 			PageSize int        `json:"page_size"`
 		}
 		if err := l.request(ctx, http.MethodGet, "/transactions?"+q.Encode(), nil, &result); err != nil {
+			// Only a successful complete search can report an absent charge.
+			// A 404 from the search endpoint can mean search is unsupported.
+			if NotFound(err) {
+				return Transaction{}, errors.New("LawPay reference search is unavailable")
+			}
 			return Transaction{}, err
 		}
 		if result.Total == nil || result.Page != page || result.PageSize < firstReferencePage || *result.Total < zeroReferencePages {
