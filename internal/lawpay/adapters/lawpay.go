@@ -85,6 +85,33 @@ func NewLawPayHTTP(base, secret string, c *http.Client, timeout time.Duration) *
 	return &LawPayHTTP{Base: strings.TrimRight(base, "/"), SecretKey: secret, HTTP: &client}
 }
 
+// Retain our own context: Client.Timeout's internal context is not exposed to
+// the caller, and its body wrapper deliberately preserves even a late EOF.
+func (l *LawPayHTTP) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if l.HTTP.Timeout > 0 {
+		return context.WithTimeout(ctx, l.HTTP.Timeout)
+	}
+	return context.WithCancel(ctx)
+}
+
+type lawpayTimeoutError struct{ cause error }
+
+func (e *lawpayTimeoutError) Error() string   { return "LawPay request timed out: " + e.cause.Error() }
+func (e *lawpayTimeoutError) Unwrap() error   { return e.cause }
+func (e *lawpayTimeoutError) Timeout() bool   { return true }
+func (e *lawpayTimeoutError) Temporary() bool { return true }
+
+func lawpayContextError(ctx context.Context, err error) error {
+	if cause := ctx.Err(); cause != nil {
+		return &lawpayTimeoutError{cause: cause}
+	}
+	// The deadline can pass before the context's timer goroutine gets to run.
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return &lawpayTimeoutError{cause: context.DeadlineExceeded}
+	}
+	return err
+}
+
 type lawpayTx struct {
 	ID        string          `json:"id"`
 	Type      string          `json:"type"`
@@ -107,7 +134,11 @@ func (t lawpayTx) transaction() (Transaction, error) {
 		ChargeID: t.ChargeID, Reference: t.Reference, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents}, nil
 }
 
-func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (Transaction, error) {
+func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (_ Transaction, err error) {
+	ctx, cancel := l.requestContext(ctx)
+	defer cancel()
+	defer func() { err = lawpayContextError(ctx, err) }()
+
 	var tx lawpayTx
 	if err := l.request(ctx, method, path, body, &tx); err != nil {
 		return Transaction{}, err
@@ -176,7 +207,11 @@ func (l *LawPayHTTP) Transaction(ctx context.Context, id string) (Transaction, e
 
 // Check verifies the runtime merchant credentials without making a charge. It never
 // returns the merchant body, which can contain account identifiers.
-func (l *LawPayHTTP) Check(ctx context.Context) error {
+func (l *LawPayHTTP) Check(ctx context.Context) (err error) {
+	ctx, cancel := l.requestContext(ctx)
+	defer cancel()
+	defer func() { err = lawpayContextError(ctx, err) }()
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.Base+"/merchant", nil)
 	if err != nil {
 		return err
@@ -188,6 +223,9 @@ func (l *LawPayHTTP) Check(ctx context.Context) error {
 		return err
 	}
 	defer res.Body.Close()
+	if _, err := io.Copy(io.Discard, res.Body); err != nil {
+		return err
+	}
 	if res.StatusCode < http.StatusOK || res.StatusCode >= http.StatusMultipleChoices {
 		return &LawPayError{HTTPStatus: res.StatusCode, Message: "LawPay did not accept the connection check."}
 	}
@@ -202,7 +240,11 @@ type ReferenceLookup interface {
 
 // TransactionByReference uses the provider's field search across all merchant accounts.
 // Search is prefix-based, so require an exact reference and inspect every page.
-func (l *LawPayHTTP) TransactionByReference(ctx context.Context, reference string) (Transaction, error) {
+func (l *LawPayHTTP) TransactionByReference(ctx context.Context, reference string) (_ Transaction, err error) {
+	ctx, cancel := l.requestContext(ctx)
+	defer cancel()
+	defer func() { err = lawpayContextError(ctx, err) }()
+
 	var found Transaction
 	// Page numbering and valid counts are protocol constants, not firm settings.
 	const (
