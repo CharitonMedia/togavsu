@@ -20,10 +20,7 @@ Some work still needs the API; the [install guide](docs/release/INSTALL.md) iden
 
 ## Install
 
-Tell Claude Code or Codex to set up Togavsu using the [setup instructions](skills/togavsu-setup/SKILL.md).
-The agent will need your answers about the firm and its passwords.
-
-To install by hand, follow [Installing and running Togavsu](docs/release/INSTALL.md).
+Follow [Installing and running Togavsu](docs/release/INSTALL.md). You can also ask Claude Code or Codex to follow it for you; the agent will need your answers about the firm and its passwords.
 Use Windows 11 with Docker Desktop, or Linux with Docker Engine and the Compose plugin.
 The guide also covers updates, backups and restoring an installation.
 
