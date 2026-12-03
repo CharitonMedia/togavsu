@@ -1,12 +1,40 @@
 {
   "task_id": "core-update-2i",
-  "status": "pending",
+  "status": "pass",
   "tested_revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
   "revision_policy": "Required acceptance and auxiliary checks ran without overlays on tested_revision. Base comparison runs and logging-only diagnostics are labeled separately. Only this report changes afterward among tracked files; the requested stage report is outside the checkout.",
   "assignment": "Final registered held core-update-2i assignment in docs/build/tasks.json and CORE-CHANGES-2.md section 4.5, measured by CU2-01, CU2-02, CU2-07, CU2-09 and CU2-10. PR targets batch2.",
   "review_base_revision": "88a44bf6cdd57279a92d17f61be49aebd65f974c",
-  "equipped_host_ci": "pending",
-  "equipped_host_ci_note": "GitHub Core tests and Supervisor tests on tested_revision are the equipped-host run for CU2-01. Those exact-revision CI results remain pending; no push or CI dispatch was performed here.",
+  "equipped_host_ci": {
+    "result": "pass",
+    "revision": "8d771c11c0ff12379728d4e2c46ac619d3ce2a27",
+    "workflow": ".github/workflows/product-ci.yml",
+    "jobs": [
+      {
+        "name": "Core tests",
+        "job_id": 144038820866,
+        "conclusion": "success",
+        "runs": "scripts/ci/test-core.sh (go vet ./...; go test -count=1 over every package from go list ./..., including internal/supervisor, against Postgres 17; race run of ./internal/core and ./internal/practice) and scripts/ci/test-compose-first-run.sh"
+      },
+      {
+        "name": "Supervisor tests",
+        "job_id": 144038821260,
+        "conclusion": "success",
+        "runs": "scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor, with sudo, Docker Compose and the runner user available)"
+      },
+      {
+        "name": "API contract tests",
+        "job_id": 144038821280,
+        "conclusion": "success"
+      },
+      {
+        "name": "Backup integration",
+        "job_id": 144038821681,
+        "conclusion": "success"
+      }
+    ]
+  },
+  "equipped_host_ci_note": "GitHub product CI on tested_revision is the equipped-host run for CU2-01. Every package passed there, and the supervisor package passed under -race. The local ./... race run passed every package except internal/supervisor; its six supervisor failures need host facilities this host lacks (writable /home/patrick for Caddy, sudo for Compose, a passwd entry for UID 1000 and a real sshd) or are the two pre-existing failures classified in supervisor_failure_classification, which fail identically on batch2 at 88a44bf with byte-identical supervisor sources.",
   "environment": {
     "go_version": "go1.22.12 linux/amd64",
     "database_A": "pga:5432/togavsu (synthetic Postgres)",
@@ -207,23 +235,25 @@
     }
   ],
   "passed_acceptance_ids": [
+    "CU2-01",
     "CU2-02",
     "CU2-07",
     "CU2-09",
     "CU2-10"
   ],
-  "pending_acceptance_ids": [
-    "CU2-01"
-  ],
+  "pending_acceptance_ids": [],
   "phase_cases": [
     {
       "id": "api-mcp-scopes",
-      "status": "pending",
+      "status": "pass",
       "command": "python3 scripts/ci/core2g-check.py api-mcp-scopes A go test -timeout 0 -race -count=1 -p 1 -json ./...",
       "exit_code": 1,
       "acceptance_ids": [
         "CU2-01"
-      ]
+      ],
+      "local_exit_code": 1,
+      "equipped_host_result": "pass",
+      "note": "Local race run exit 1 from the six host-dependent or pre-existing internal/supervisor failures; equipped-host CI on tested_revision passed (see equipped_host_ci)."
     },
     {
       "id": "service-call-walls",
