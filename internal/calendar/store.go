@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -13,6 +14,9 @@ import (
 // Store is the calendar persistence seam. Memory satisfies it; a Postgres store
 // over calendar_events, calendar_event_attendees and deadlines is the upgrade path.
 type Store interface {
+	// WithEventLock serializes read/merge/write for one event. Postgres holds the
+	// row lock through the audit transaction's commit or rollback.
+	WithEventLock(context.Context, domain.ID, func(context.Context) error) error
 	PutEvent(ctx context.Context, row Event) error
 	DeleteEvent(ctx context.Context, id domain.ID) error
 	Event(ctx context.Context, id domain.ID) (Event, error)
@@ -21,7 +25,8 @@ type Store interface {
 	// callers still apply the exact window test.
 	EventsBetween(ctx context.Context, from, to time.Time) ([]Event, error)
 	// OccupancyCandidates projects EventsBetween into intervals and the inputs to
-	// the service's occupancy wall policy. It uses the same start/id order.
+	// the service's occupancy wall policy, including current active-user assignment.
+	// User lookup failures fail the read. It uses the same start/id order.
 	OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error)
 	// EventsAfter is EventsBetween in start order from just after the event at (start,
 	// id) (zero after: from the first), at most limit events.
@@ -68,6 +73,8 @@ type IdemRecord struct {
 
 // Memory is the in-process Store.
 type Memory struct {
+	users     Users
+	updateMu  sync.Mutex
 	mu        sync.RWMutex
 	events    map[domain.ID]Event
 	deadlines map[domain.ID]Deadline
@@ -80,18 +87,25 @@ type Memory struct {
 
 var _ Store = (*Memory)(nil)
 
-// NewMemory returns an empty store.
-func NewMemory() *Memory {
-	return &Memory{
+// NewMemory returns an empty store using the current in-memory user state.
+func NewMemory(users Users) *Memory {
+	return &Memory{users: users,
 		events: map[domain.ID]Event{}, deadlines: map[domain.ID]Deadline{}, feeds: map[domain.ID]Feed{},
 		sent: map[string]bool{}, idem: map[string]IdemRecord{},
 	}
+}
+
+func (m *Memory) WithEventLock(ctx context.Context, _ domain.ID, fn func(context.Context) error) error {
+	m.updateMu.Lock()
+	defer m.updateMu.Unlock()
+	return fn(ctx)
 }
 
 func (m *Memory) PutEvent(_ context.Context, row Event) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	row.Attendees = append([]domain.ID(nil), row.Attendees...)
+	row.Video = row.Video.Clone()
 	m.events[row.ID] = row
 	return nil
 }
@@ -114,6 +128,7 @@ func (m *Memory) Event(_ context.Context, id domain.ID) (Event, error) {
 		return Event{}, repository.ErrNotFound
 	}
 	row.Attendees = append([]domain.ID(nil), row.Attendees...)
+	row.Video = row.Video.Clone()
 	return row, nil
 }
 
@@ -147,8 +162,25 @@ func (m *Memory) OccupancyCandidates(ctx context.Context, from, to time.Time) ([
 		return nil, err
 	}
 	var out []OccupancyCandidate
+	active := map[domain.ID]bool{}
 	for _, row := range rows {
-		out = append(out, OccupancyCandidate{StartsAt: row.StartsAt, EndsAt: row.EndsAt, MatterID: row.MatterID, HasAttendees: len(row.Attendees) > 0})
+		candidate := OccupancyCandidate{StartsAt: row.StartsAt, EndsAt: row.EndsAt, MatterID: row.MatterID, AllDay: row.AllDay}
+		for _, id := range row.Attendees {
+			assigned, ok := active[id]
+			if !ok {
+				u, err := m.users.Get(ctx, id)
+				if err != nil && !errors.Is(err, repository.ErrNotFound) && !isCode(err, domain.CodeNotFound) {
+					return nil, err
+				}
+				assigned = err == nil && u.Active
+				active[id] = assigned
+			}
+			if assigned {
+				candidate.HasActiveAttendee = true
+				break
+			}
+		}
+		out = append(out, candidate)
 	}
 	return out, nil
 }
@@ -159,6 +191,7 @@ func (m *Memory) Events(context.Context) ([]Event, error) {
 	out := make([]Event, 0, len(m.events))
 	for _, row := range m.events {
 		row.Attendees = append([]domain.ID(nil), row.Attendees...)
+		row.Video = row.Video.Clone()
 		out = append(out, row)
 	}
 	sort.Slice(out, func(i, j int) bool {
