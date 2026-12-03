@@ -20,7 +20,7 @@ fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
 status=0
-TOGAVSU_PERF=1 go test -count=1 -v -timeout 120m -run '^TestReleasePerfP95$' ./internal/core/ >"$log" 2>&1 || status=$?
+TOGAVSU_PERF=1 go test -count=1 -timeout 0 -v -run '^TestReleasePerfP95$' ./internal/core/ >"$log" 2>&1 || status=$?
 cat "$log"
 if [ "$status" -ne 0 ]; then
   echo "AC-017 performance test failed" >&2

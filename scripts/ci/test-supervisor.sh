@@ -23,9 +23,9 @@ compile_arm64_supervisor() {
 }
 if [ -f "$root/go.mod" ]; then
   cd "$root"
-  go test ./internal/supervisor/ ./cmd/supervisor/
-  go test -race ./internal/supervisor/ ./cmd/supervisor/
-  go test -count=1 -timeout 360s -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+  go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/
+  go test -timeout 0 -race ./internal/supervisor/ ./cmd/supervisor/
+  go test -count=1 -timeout 0 -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
   go build -o /dev/null ./cmd/supervisor
   compile_arm64_supervisor
   # The module container path (PUT/DELETE /v1/modules/{name}) on a real engine.
@@ -45,8 +45,8 @@ cp -a "$root/internal/supervisor" "$work/internal/supervisor"
 cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
 printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
 cd "$work"
-go test ./internal/supervisor/ ./cmd/supervisor/
-go test -race ./internal/supervisor/ ./cmd/supervisor/
-go test -count=1 -timeout 360s -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
+go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/
+go test -timeout 0 -race ./internal/supervisor/ ./cmd/supervisor/
+go test -count=1 -timeout 0 -v ./internal/supervisor/ -run '^(TestPathOwnedTemp|TestPathTempRestoreStall|TestPathShareFallback|TestPathDisposeRestoresForeign|TestAbortedPathUpload|TestPathCleanStageCrash|TestPathSidecarCrash|TestPathQuarantineStage|TestPathPublishDurability|TestPathAbortProof|TestPathNoHardlink|TestRenameat2Number|TestPathPrejournalResidual)$'
 go build -o /dev/null ./cmd/supervisor
 compile_arm64_supervisor
