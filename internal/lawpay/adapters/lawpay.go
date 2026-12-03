@@ -88,7 +88,8 @@ func NewLawPayHTTP(base, secret string, c *http.Client, timeout time.Duration) *
 // Retain our own context: Client.Timeout's internal context is not exposed to
 // the caller, and its body wrapper deliberately preserves even a late EOF.
 func (l *LawPayHTTP) requestContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	if l.HTTP.Timeout > 0 {
+	var unset time.Duration
+	if l.HTTP.Timeout > unset {
 		return context.WithTimeout(ctx, l.HTTP.Timeout)
 	}
 	return context.WithCancel(ctx)
