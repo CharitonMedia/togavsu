@@ -190,7 +190,7 @@ func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
 	}))
 	defer supSrv.Close()
 	dsn := testDSN(t)
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)
