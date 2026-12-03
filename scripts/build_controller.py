@@ -2110,6 +2110,9 @@ def main():
             or args.adopt_protection) and not args.operator:
         parser.error("--reconcile-intent, --rehome, --resume, --note, --clear-notes and --adopt-protection require --operator")
     plan = json.loads(Path(args.plan).read_text())
+    to = alert_email(plan)
+    if not to and (not args.dry_run or args.test_alert):
+        raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "controller.lock", "w") as lock:
@@ -2121,9 +2124,6 @@ def main():
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
         if args.test_alert:
-            to = alert_email(plan)
-            if not to:
-                raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
             if args.dry_run:
                 print("WOULD email a test alert to " + to, flush=True)
                 return
