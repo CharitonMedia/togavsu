@@ -11,6 +11,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -46,6 +47,8 @@ var Version = "dev"
 
 // Config is what bootstrap supplies. Nothing here is a tunable; tunables are settings.
 type Config struct {
+	// SetupLog receives setup credentials and refusals. Nil uses the core log.
+	SetupLog    io.Writer
 	DatabaseURL string
 	Key         []byte
 	Domain      string
@@ -96,6 +99,7 @@ type Config struct {
 
 // App is one running core.
 type App struct {
+	setupLog io.Writer
 	Pool     *sql.DB
 	Audit    *audit.Service
 	Settings *settings.Registry
@@ -313,6 +317,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app := &App{
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
+	}
+	if err := app.startSetupCode(ctx, cfg.SetupLog); err != nil {
+		return fail(err)
 	}
 	app.sysMail = sysMail
 	app.supervisorMailOutbox = cfg.SupervisorMailOutbox

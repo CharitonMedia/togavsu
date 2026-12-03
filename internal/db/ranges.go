@@ -34,6 +34,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "core-update-2g", Min: 1600, Max: 1649},
 		{Task: "core-update-2h", Min: 1650, Max: 1699},
 		{Task: "core-update-2i", Min: 1700, Max: 1749},
+		{Task: "alpha-setupcode", Min: 1750, Max: 1799},
 	}
 }
 

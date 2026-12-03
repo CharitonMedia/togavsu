@@ -6,7 +6,7 @@ Togavsu is practice management for a small law firm: contacts, matters, time and
 <!-- tutorial: admin | where: Help & Training > Getting started > Admin | path: /help/topics/tutorial-admin | keywords: first run, setup, two-factor, admin tabs -->
 Your first day as the firm's admin:
 
-1. **First-run setup.** On a new install the browser opens /setup. Enter the firm name and the first admin's name, email and password, then either scan the two-factor QR code with an authenticator app and type the six-digit code, or skip two-factor and sign in. Two-factor is optional for every role until an admin turns it on under Administrative > Security.
+1. **First-run setup.** On a new install the browser opens /setup. First enter the setup code from `docker compose logs core`. For a new code, run `docker compose exec core /usr/local/bin/core setup-code`. Use the newest code; restarting the core or five wrong guesses replaces it while setup is open. Letter case, spaces and hyphens do not matter. Enter the firm name and the first admin's name, email and password, then either scan the two-factor QR code with an authenticator app and type the six-digit code, or skip two-factor and sign in. Two-factor is optional for every role until an admin turns it on under Administrative > Security.
 2. **Sign in.** Go to /login and enter your email and password. If two-factor is on for you, enter the current code too.
 3. **Home screen.** You land on Home (sidebar > Home). It shows the admin role's default widgets. Click a widget's title to open the full page behind it, or a row to open that record.
 4. **Firm profile.** Open Administrative > Firm profile and set the firm name, short name (shown at the top of the sidebar), address, phone and time zone.

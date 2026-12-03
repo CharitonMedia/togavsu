@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // These tests need TOGAVSU_TEST_DATABASE_URL (a superuser on a disposable Postgres 17).
@@ -276,7 +277,7 @@ func (e *env) open() {
 	t := e.t
 	t.Helper()
 	ctx := context.Background()
-	app, err := core.Open(ctx, core.Config{DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir})
+	app, err := core.Open(ctx, core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: e.dsn, Key: testKey, Domain: "firm.example", MailEvery: -1, DataDir: e.dataDir})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,7 +321,7 @@ func (e *env) firstRun() *client {
 	t := e.t
 	admin := newClient(t, e.srv.URL)
 	admin.must(http.StatusCreated, "POST", "/api/v1/setup", map[string]string{
-		"firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": "Avery Admin",
+		"setup_code": testkit.SetupCode(t), "firm_name": "Synthetic Firm LLP", "time_zone": "America/Chicago", "admin_name": "Avery Admin",
 		"admin_email": "avery@firm.example", "password": adminPassword, "backup_passphrase": "synthetic-backup-passphrase",
 	})
 	// Two-factor is optional by default. These UI tests cover the firm that requires it for

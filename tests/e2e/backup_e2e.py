@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from tests.e2e.first_run import Client, totp
+from tests.e2e.first_run import Client, totp, read_setup_code
 
 PASSPHRASE = "backup-e2e-synthetic-passphrase"
 ADMIN = {"email": "avery@firm.example", "password": "backup-e2e-admin-password", "name": "Avery Admin"}
@@ -113,10 +113,10 @@ def sign_in(base, user, secret=None):
 
 def first_run(base, admin):
     c = Client(base)
-    if c.must(200, "GET", "/api/v1/setup") != {"ready": False}:
+    if c.must(200, "GET", "/api/v1/setup") != {"ready": False, "setup_code_required": True}:
         fail("the install is not waiting for first-run setup")
     enroll = c.must(201, "POST", "/api/v1/setup", {
-        "firm_name": "Backup Synthetic Firm", "time_zone": "America/Chicago", "admin_name": admin["name"],
+        "setup_code": read_setup_code(), "firm_name": "Backup Synthetic Firm", "time_zone": "America/Chicago", "admin_name": admin["name"],
         "admin_email": admin["email"], "password": admin["password"], "backup_passphrase": PASSPHRASE})
     done = c.must(200, "POST", "/api/v1/auth/totp/confirm",
                   {"enrollment_token": enroll["enrollment_token"], "code": totp(enroll["secret"])})

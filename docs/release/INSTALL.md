@@ -25,13 +25,19 @@ Nothing else is needed. If `docker compose up` stops with an error, run `docker 
 
 ## First-run setup
 
+First, read the setup code in the install log with `docker compose logs core`. Enter it in the Setup code field. To replace it, run `docker compose exec core /usr/local/bin/core setup-code`. Use the newest code. Letter case, spaces and hyphens do not matter.
+
+The code changes whenever the core starts before setup is complete, and after five wrong guesses from any source. Read the new code from the log if the old one stops working. Setup codes and guesses never appear in the app or its audit log. The stored hash is deleted when setup finishes.
+
+Existing installs receive the setup-code table through migration 1750, after batch2 migration 1700. A firm that already has its name and first admin keeps its completed setup; the upgrade does not print or require a setup code.
+
 First-run setup asks for:
 
 - the firm name and time zone,
 - the first admin's name, email and password (at least 12 characters),
 - the backup passphrase. Every backup archive is encrypted with it (AES-256), and restore asks for it. Write it down and keep it somewhere other than this computer: without it no backup can be restored.
 
-Then it shows a two-factor code. Scan it with an authenticator app and enter the six-digit code; two-factor is always required for the admin. Save the recovery codes it shows once.
+Then it offers two-factor sign-in. You can skip it and sign in with your password, or scan the QR code with an authenticator app and enter the six-digit code. If you turn it on, save the recovery codes it shows once. Two-factor is optional for every role by default; an admin can require it under Administrative > Security.
 
 After setup, follow Help & Training > Getting started > Admin, which walks through every admin tab. The two settings to do first are Administrative > Notifications and mail (SMTP, so trust flags, reminders, invoices and password resets can be emailed) and Administrative > AI and inference (a provider key, so Doc Tender starts processing files; until then it stores and lists every file and waits).
 

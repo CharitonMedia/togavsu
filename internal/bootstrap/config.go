@@ -2,9 +2,11 @@ package bootstrap
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -105,4 +107,26 @@ func RunFrom(_ []string, getenv func(string) string, stdout, stderr io.Writer) i
 	}
 	fmt.Fprintf(stdout, "togavsu core: bootstrap configuration accepted; domain=%s; check only: HTTP service and migrations are not started\n", cfg.Domain)
 	return 0
+}
+
+// SetupDatabaseURL lets docker compose exec core core setup-code read the same
+// database URL as the entrypoint. An exec process does not inherit the environment
+// the entrypoint exported to the serving core. No installer file is changed.
+func SetupDatabaseURL() (string, error) {
+	if raw := strings.TrimSpace(os.Getenv("TOGAVSU_DATABASE_URL")); raw != "" {
+		return raw, nil
+	}
+	dir := os.Getenv("TOGAVSU_SECRETS_DIR")
+	if dir == "" {
+		dir = "/appsecrets"
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "database_url"))
+	if err != nil {
+		return "", fmt.Errorf("setup-code: cannot read the installed database address: %w", err)
+	}
+	dsn := strings.TrimSpace(string(raw))
+	if dsn == "" {
+		return "", errors.New("setup-code: the installed database address is empty")
+	}
+	return dsn, nil
 }

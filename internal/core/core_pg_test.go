@@ -42,7 +42,7 @@ func dataDir(t *testing.T, dsn string) string {
 
 func start(t *testing.T, dsn string) (*App, *httptest.Server) {
 	t.Helper()
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn)})
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +168,7 @@ func TestFirstRunGate(t *testing.T) {
 	if r := anon.must(http.StatusOK, "GET", "/healthz", nil); r.json["status"] != "ok" {
 		t.Fatal(r.body)
 	}
-	bad := anon.do("POST", "/api/v1/setup", map[string]string{"firm_name": "X", "time_zone": "America/Chicago", "admin_name": "A", "admin_email": "a@firm.example", "password": "short", "backup_passphrase": "short"})
+	bad := anon.do("POST", "/api/v1/setup", map[string]string{"setup_code": testkit.SetupCode(t), "firm_name": "X", "time_zone": "America/Chicago", "admin_name": "A", "admin_email": "a@firm.example", "password": "short", "backup_passphrase": "short"})
 	if bad.code != http.StatusBadRequest {
 		t.Fatalf("short password: %d %s", bad.code, bad.body)
 	}
@@ -238,7 +238,7 @@ func enrollUserNoTOTP(t *testing.T, app *App, base string, admin, c *client, nam
 func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 	_, srv := start(t, testDSN(t))
 	b := newClient(t, srv.URL)
-	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
+	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
 	if !strings.Contains(r.body, `href="/login">Skip two-factor and sign in</a>`) {
 		t.Fatal("no skip link", r.body)
@@ -262,7 +262,7 @@ func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 func TestBrowserSetupAndSignIn(t *testing.T) {
 	_, srv := start(t, testDSN(t))
 	b := newClient(t, srv.URL)
-	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
+	r := b.must(http.StatusOK, "POST", "/setup", url.Values{"setup_code": {testkit.SetupCode(t)}, "firm_name": {"Form Firm"}, "time_zone": {"America/Chicago"}, "admin_name": {"Fran Form"},
 		"admin_email": {"fran@firm.example"}, "password": {adminPassword}, "backup_passphrase": {"synthetic-backup-passphrase"}})
 	token := between(r.body, `name="enrollment_token" value="`, `"`)
 	secret := between(r.body, "Enter this key in the app instead: <code>", "</code>")

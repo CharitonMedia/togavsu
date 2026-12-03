@@ -356,7 +356,7 @@ def _platform(api: Contract) -> None:
         "/api/v1/setup",
         operation_id="getSetup",
         summary="First-run status",
-        description="Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored.",
+        description="Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored. setup_code_required is true while setup is open. This status never returns the code or its hash.",
         tag="Platform",
         features=["setup"],
         roles=None,
@@ -371,7 +371,8 @@ def _platform(api: Contract) -> None:
         operation_id="createSetup",
         summary="Run first-run setup",
         description=(
-            "Creates the firm and the first admin, then returns an enrollment challenge with otpauth_uri and the TOTP secret. "
+            "Requires the current one-time setup_code from the core log or core setup-code command. A missing or wrong code returns 403 setup_code_invalid before any firm or account write. Five wrong guesses across all clients replace the code and print the new one in the core log. "
+            "Creates the firm and the first admin, deletes the stored code hash, then returns an enrollment challenge with otpauth_uri and the TOTP secret. "
             "No session cookie is set. Setup is complete at this point. Two-factor is optional unless security.totp_required.admin is on: "
             "the next call is confirmTotpEnrollment to turn it on, or login to skip it. A later setup call returns already_set_up."
         ),
@@ -383,7 +384,8 @@ def _platform(api: Contract) -> None:
         body="SetupRequest",
         response="EnrollmentChallenge",
         success="201",
-        error_codes=["already_set_up"],
+        error_codes=["already_set_up", "setup_code_invalid"],
+        extra_responses={"403": {"$ref": "#/components/responses/Forbidden"}},
         events=["user.created"],
     )
     api.spec["paths"]["/api/v1/setup"]["post"]["x-togavsu-next"] = "confirmTotpEnrollment"
