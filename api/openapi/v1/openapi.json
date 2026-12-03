@@ -70249,6 +70249,13 @@
                     "destination": {
                       "type": "string"
                     },
+                    "online_reopened": {
+                      "type": "boolean"
+                    },
+                    "completed_verified_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "state": {
                       "type": "string"
                     },
@@ -70508,6 +70515,13 @@
                     "destination": {
                       "type": "string"
                     },
+                    "online_reopened": {
+                      "type": "boolean"
+                    },
+                    "completed_verified_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
                     "state": {
                       "type": "string"
                     },
@@ -70709,6 +70723,13 @@
                     },
                     "destination": {
                       "type": "string"
+                    },
+                    "online_reopened": {
+                      "type": "boolean"
+                    },
+                    "completed_verified_at": {
+                      "type": "string",
+                      "format": "date-time"
                     },
                     "state": {
                       "type": "string"
@@ -71268,8 +71289,8 @@
     "/api/v1/payment-exceptions/{exception_id}/resolve": {
       "post": {
         "operationId": "resolvePaymentException",
-        "summary": "Resolve a payment exception with a note",
-        "description": "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
+        "summary": "Resolve, release or settle a payment exception",
+        "description": "Interrupted charges require resolution=release or resolution=settle and a verified transaction_id. Settlement retains the original invoice and contact and additionally requires trust:write. Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
         "tags": [
           "Billing"
         ],
@@ -71411,6 +71432,16 @@
                 "type": "object",
                 "properties": {
                   "note": {
+                    "type": "string"
+                  },
+                  "resolution": {
+                    "type": "string",
+                    "enum": [
+                      "release",
+                      "settle"
+                    ]
+                  },
+                  "transaction_id": {
                     "type": "string"
                   }
                 },
@@ -96385,6 +96416,7 @@
     "payment.created",
     "payment.exception_resolved",
     "payment.intent_created",
+    "payment.intent_released",
     "payment.online_reopened",
     "payment.options_updated",
     "payment.processor_authorized",

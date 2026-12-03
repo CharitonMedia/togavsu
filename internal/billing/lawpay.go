@@ -44,7 +44,7 @@ func PaymentActionScopes(action, destination string) []string {
 	switch action {
 	case "test_connection":
 		return []string{"settings:write"}
-	case "record_payment":
+	case "record_payment", "settle_charge":
 		return []string{"payments:write", "trust:write"}
 	case "post_refund", "issue_refund":
 		return []string{"payments:write", "trust:withdraw"}
@@ -81,26 +81,28 @@ func payMetaOf(m domain.Meta) payMeta { return payMeta{m.ID, m.CreatedAt, m.Crea
 
 type PayIntent struct {
 	payMeta
-	Processor        string       `json:"processor"`
-	MatterID         domain.ID    `json:"matter_id"`
-	ContactID        domain.ID    `json:"contact_id"`
-	InvoiceID        domain.ID    `json:"invoice_id,omitempty"`
-	CoreInvoiceID    domain.ID    `json:"core_invoice_id,omitempty"`
-	ReplenishmentID  domain.ID    `json:"replenishment_request_id,omitempty"`
-	TrustAccountID   domain.ID    `json:"trust_account_id,omitempty"`
-	InitializationID domain.ID    `json:"initialization_id"`
-	PaymentID        domain.ID    `json:"payment_id"`
-	AmountCents      domain.Cents `json:"amount_cents"`
-	Destination      string       `json:"destination"`
-	State            string       `json:"state"`
-	Method           string       `json:"method,omitempty"`
-	TransactionID    string       `json:"transaction_id,omitempty"`
-	Status           string       `json:"processor_status,omitempty"`
-	Code             string       `json:"code,omitempty"`
-	Message          string       `json:"message,omitempty"`
-	Attempts         int          `json:"attempts"`
-	ExpiresAt        time.Time    `json:"expires_at"`
-	RefundWarning    string       `json:"refund_warning,omitempty"`
+	Processor           string       `json:"processor"`
+	MatterID            domain.ID    `json:"matter_id"`
+	ContactID           domain.ID    `json:"contact_id"`
+	InvoiceID           domain.ID    `json:"invoice_id,omitempty"`
+	CoreInvoiceID       domain.ID    `json:"core_invoice_id,omitempty"`
+	ReplenishmentID     domain.ID    `json:"replenishment_request_id,omitempty"`
+	TrustAccountID      domain.ID    `json:"trust_account_id,omitempty"`
+	InitializationID    domain.ID    `json:"initialization_id"`
+	PaymentID           domain.ID    `json:"payment_id"`
+	AmountCents         domain.Cents `json:"amount_cents"`
+	Destination         string       `json:"destination"`
+	State               string       `json:"state"`
+	Method              string       `json:"method,omitempty"`
+	TransactionID       string       `json:"transaction_id,omitempty"`
+	Status              string       `json:"processor_status,omitempty"`
+	Code                string       `json:"code,omitempty"`
+	Message             string       `json:"message,omitempty"`
+	Attempts            int          `json:"attempts"`
+	ExpiresAt           time.Time    `json:"expires_at"`
+	OnlineReopened      bool         `json:"online_reopened,omitempty"`
+	CompletedVerifiedAt *time.Time   `json:"completed_verified_at,omitempty"`
+	RefundWarning       string       `json:"refund_warning,omitempty"`
 }
 
 type lawPaySettings struct {
@@ -625,7 +627,7 @@ func (s *Service) invoicePayInProgress(ctx context.Context, invoice, exclude dom
 		if c.State == "module_authorized" && s.now().Before(c.ExpiresAt) {
 			c.State = "charging"
 		}
-		if c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "verification_failed" || c.State == "recorded_completed" && c.Destination == DestTrust {
+		if c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "verification_failed" || c.State == "recorded_completed" && c.Destination == DestTrust && !c.OnlineReopened {
 			progress, err = sum(progress, c.AmountCents)
 			if err != nil {
 				return 0, err

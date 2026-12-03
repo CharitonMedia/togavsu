@@ -344,13 +344,26 @@ func (a *App) resolvePaymentExceptionJSON(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in struct {
-		Note string `json:"note"`
+		Note          string `json:"note"`
+		Resolution    string `json:"resolution"`
+		TransactionID string `json:"transaction_id"`
 	}
 	if err := decodeStrict(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	if err := a.Billing.ResolveLawPayException(r.Context(), p, domain.ID(r.PathValue("exception_id")), in.Note); err != nil {
+	if in.Resolution == "settle" {
+		if err := a.scopes(r, billing.PaymentActionScopes("settle_charge", "")...); err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	if in.Resolution == "" {
+		err = a.Billing.ResolveLawPayException(r.Context(), p, domain.ID(r.PathValue("exception_id")), in.Note)
+	} else {
+		err = a.Billing.ResolveLawPayChargeException(r.Context(), p, domain.ID(r.PathValue("exception_id")), in.Note, in.Resolution, in.TransactionID)
+	}
+	if err != nil {
 		writeErr(w, err)
 		return
 	}

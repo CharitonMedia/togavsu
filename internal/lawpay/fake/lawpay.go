@@ -85,7 +85,7 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 	case "network":
 		return adapters.Transaction{}, ErrNetwork
 	}
-	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", AccountID: r.AccountID, AmountCents: r.AmountCents}
+	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", AccountID: r.AccountID, Reference: r.Reference, AmountCents: r.AmountCents}
 	if r.TokenID == BankToken {
 		tx.MethodType, tx.Status = "bank", "AUTHORIZED"
 	} else {
@@ -213,4 +213,27 @@ func (f *LawPay) Check(context.Context) error {
 		return ErrNetwork
 	}
 	return nil
+}
+
+// TransactionByReference models a complete merchant-wide reference search.
+func (f *LawPay) TransactionByReference(_ context.Context, reference string) (adapters.Transaction, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ReadCalls++
+	if f.take("read_network") == "read_network" {
+		return adapters.Transaction{}, ErrNetwork
+	}
+	var found adapters.Transaction
+	for _, tx := range f.txs {
+		if tx.Reference == reference && tx.Type == "CHARGE" {
+			if found.ID != "" {
+				return adapters.Transaction{}, errors.New("fake: ambiguous reference")
+			}
+			found = tx
+		}
+	}
+	if found.ID == "" {
+		return adapters.Transaction{}, &adapters.LawPayError{HTTPStatus: http.StatusNotFound}
+	}
+	return found, nil
 }

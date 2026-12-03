@@ -13,7 +13,7 @@ func (s *Service) lawPayException(ctx context.Context, p domain.Principal, id do
 		return LawPayException{}, domain.Forbidden("only admins and attorneys reconcile payments")
 	}
 	var e LawPayException
-	if err := s.d.Store.Get(ctx, kindLawPayException, string(id), &e); err != nil || e.Kind != kind {
+	if err := s.d.Store.Get(ctx, kindLawPayException, string(id), &e); err != nil || kind != "" && e.Kind != kind {
 		return e, domain.NotFound("payment_exception")
 	}
 	if !e.MatterID.IsZero() {
@@ -73,7 +73,10 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 			return err
 		}
 		for _, existing := range cs {
-			if existing.TransactionID == tx.ID {
+			if existing.TransactionID == tx.ID || tx.Reference == string(existing.ID) {
+				if existing.Processor != BuiltinLawPay || existing.TransactionID != "" && existing.TransactionID != tx.ID && !interruptedLawPay(existing.State) {
+					return domain.Conflict("The transaction does not match the original LawPay payment.")
+				}
 				if existing.MatterID != matter || existing.ContactID != contact {
 					return domain.Conflict("The transaction already belongs to a different payment.")
 				}
@@ -94,6 +97,15 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 	})
 	if err != nil {
 		return c, err
+	}
+	if interruptedLawPay(c.State) || c.State == "released" {
+		if err := s.recoverLawPayCharge(ctx, p, st, c, tx); err != nil {
+			return c, err
+		}
+		c, err = s.payIntent(ctx, c.ID)
+		if err != nil {
+			return c, err
+		}
 	}
 	c, err = s.recordLawPay(ctx, c)
 	if err != nil {

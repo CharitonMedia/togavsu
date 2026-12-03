@@ -106,6 +106,12 @@ func (s *Service) ResolveLawPayException(ctx context.Context, p domain.Principal
 				return err
 			}
 		}
+		if !e.IntentID.IsZero() {
+			if c, err := s.payIntent(t.ctx, e.IntentID); err == nil && interruptedLawPay(c.State) {
+				return domain.Conflict("Choose release or settle for this interrupted charge.")
+			}
+		}
+
 		before := e
 		e.Status = "resolved"
 		e.Note = strings.TrimSpace(note)
@@ -155,7 +161,17 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 		return s.openLawPayException(ctx, PayIntent{}, "unknown_transaction", tx.ID)
 	}
 	for _, c := range cs {
-		if c.TransactionID == tx.ID {
+		if c.Processor == BuiltinLawPay && (c.TransactionID == tx.ID || tx.Reference == string(c.ID)) {
+			if interruptedLawPay(c.State) || c.State == "released" {
+				if err := s.verifyLawPayCharge(ctx, st, c, tx); err != nil {
+					return s.openLawPayException(ctx, c, "charge_mismatch", tx.ID)
+				}
+				return s.recoverLawPayCharge(ctx, domain.SystemPrincipal(), st, c, tx)
+			}
+
+			if c.TransactionID != tx.ID || !strings.EqualFold(tx.Type, "CHARGE") {
+				return s.openLawPayException(ctx, c, "charge_mismatch", tx.ID)
+			}
 			if tx.AccountID != st.account(c.Destination) {
 				return s.openLawPayException(ctx, c, "account_mismatch", tx.ID)
 			}
@@ -198,10 +214,25 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 				})
 			}
 			if c.State == "recorded_completed" {
+				if adapters.Map(tx, false) != adapters.OutcomeCompleted {
+					return s.openLawPayException(ctx, c, "charge_mismatch", tx.ID)
+				}
 				pay, err := s.payment(ctx, c.PaymentID)
-				if err != nil || pay.AmountCents != c.AmountCents || pay.ReferenceNumber != tx.ID || pay.Destination != c.Destination || pay.Status != PayCompleted {
+				if err != nil || pay.AmountCents != c.AmountCents || pay.ReferenceNumber != tx.ID || pay.Destination != c.Destination || pay.Status != PayCompleted || pay.ContactID != c.ContactID || pay.MatterID != c.MatterID || pay.InvoiceID != c.CoreInvoiceID {
 					return s.openLawPayException(ctx, c, "core_mismatch", tx.ID)
 				}
+				return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+					if err := s.lockPay(t.ctx, c.ID); err != nil {
+						return err
+					}
+					current, err := s.payIntent(t.ctx, c.ID)
+					if err != nil {
+						return err
+					}
+					now := s.now()
+					current.CompletedVerifiedAt = &now
+					return t.put(kindLawPayIntent, c.ID, current)
+				})
 			}
 			return nil
 		}
@@ -300,12 +331,8 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 
 func (s *Service) sweepLawPayIntent(ctx context.Context, st lawPaySettings, c PayIntent) error {
 	switch c.State {
-	case "charging", "uncertain":
-		if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pay_intent_minutes")) * lawPayMinute)) {
-			if err := s.openLawPayException(ctx, c, "charged_unrecorded", c.TransactionID); err != nil {
-				return err
-			}
-		}
+	case "charging", "uncertain", "verification_failed":
+		return s.sweepInterruptedLawPay(ctx, st, c)
 	case "charged_unrecorded":
 		next, err := s.recordLawPay(ctx, c)
 		if err != nil {
@@ -327,6 +354,9 @@ func (s *Service) sweepLawPayIntent(ctx context.Context, st lawPaySettings, c Pa
 		}
 		fallthrough
 	case "recorded_completed":
+		if c.State == "recorded_completed" && c.CompletedVerifiedAt != nil {
+			return nil
+		}
 		tx, err := s.gateway(st).Transaction(ctx, c.TransactionID)
 		if err != nil {
 			return nil // An unavailable provider read leaves settlement unconfirmed for a later sweep.
@@ -563,6 +593,9 @@ func (s *Service) ReopenOnlinePayment(ctx context.Context, p domain.Principal, i
 		return err
 	}
 	return s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, id); err != nil {
+			return err
+		}
 		rows, err := listOf[PayIntent](t.ctx, s.d.Store, kindLawPayIntent)
 		if err != nil {
 			return err
@@ -574,7 +607,19 @@ func (s *Service) ReopenOnlinePayment(ctx context.Context, p domain.Principal, i
 				return err
 			}
 			if c.InvoiceID == id && c.Destination == DestTrust && c.State == "recorded_completed" {
-				c.InvoiceID = ""
+				if err := s.lockPay(t.ctx, c.ID); err != nil {
+					return err
+				}
+				c, err = s.payIntent(t.ctx, c.ID)
+				if err != nil {
+					return err
+				}
+				before := c
+				c.OnlineReopened = true
+				c.UpdatedAt = s.now()
+				if err := t.diff(kindLawPayIntent, c.ID, before, c, "Online payment reopened after trust funding"); err != nil {
+					return err
+				}
 				if err := t.put(kindLawPayIntent, c.ID, c); err != nil {
 					return err
 				}

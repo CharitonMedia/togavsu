@@ -35,8 +35,8 @@ type ChargeRequest struct {
 // Transaction is a LawPay transaction as the module needs it. Type is CHARGE or REFUND;
 // MethodType is card or bank; ChargeID is set on a refund.
 type Transaction struct {
-	ID, Type, Status, AccountID, ChargeID, MethodType string
-	AmountCents                                       int64
+	ID, Type, Status, AccountID, ChargeID, MethodType, Reference string
+	AmountCents                                                  int64
 }
 
 // LawPayError is a non-2xx LawPay answer: LawPay's message and code, and the HTTP status.
@@ -87,6 +87,7 @@ type lawpayTx struct {
 	Status    string          `json:"status"`
 	AccountID string          `json:"account_id"`
 	ChargeID  string          `json:"charge_id"`
+	Reference string          `json:"reference"`
 	Amount    json.RawMessage `json:"amount"`
 	Method    struct {
 		Type string `json:"type"`
@@ -99,21 +100,29 @@ func (t lawpayTx) transaction() (Transaction, error) {
 		return Transaction{}, err
 	}
 	return Transaction{ID: t.ID, Type: strings.ToUpper(t.Type), Status: strings.ToUpper(t.Status), AccountID: t.AccountID,
-		ChargeID: t.ChargeID, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents}, nil
+		ChargeID: t.ChargeID, Reference: t.Reference, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents}, nil
 }
 
 func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (Transaction, error) {
+	var tx lawpayTx
+	if err := l.request(ctx, method, path, body, &tx); err != nil {
+		return Transaction{}, err
+	}
+	return tx.transaction()
+}
+
+func (l *LawPayHTTP) request(ctx context.Context, method, path string, body, result any) error {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return Transaction{}, err
+			return err
 		}
 		rd = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, l.Base+path, rd)
 	if err != nil {
-		return Transaction{}, err
+		return err
 	}
 	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(l.SecretKey+":")))
 	req.Header.Set("Accept", "application/json")
@@ -122,12 +131,12 @@ func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (Tra
 	}
 	resp, err := l.HTTP.Do(req)
 	if err != nil {
-		return Transaction{}, err
+		return err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return Transaction{}, err
+		return err
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		var e struct {
@@ -140,13 +149,9 @@ func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (Tra
 		if json.Unmarshal(raw, &e) == nil && len(e.Messages) > 0 {
 			le.Code, le.Message = e.Messages[0].Code, e.Messages[0].Message
 		}
-		return Transaction{}, le
+		return le
 	}
-	var tx lawpayTx
-	if err := json.Unmarshal(raw, &tx); err != nil {
-		return Transaction{}, err
-	}
-	return tx.transaction()
+	return json.Unmarshal(raw, result)
 }
 
 // Charge charges AmountCents to AccountID with the hosted fields token.
@@ -183,4 +188,65 @@ func (l *LawPayHTTP) Check(ctx context.Context) error {
 		return &LawPayError{HTTPStatus: res.StatusCode, Message: "LawPay did not accept the connection check."}
 	}
 	return nil
+}
+
+// ReferenceLookup is optional for gateways that can exhaustively search charges.
+// A missing transaction is reported only after a successful, complete search.
+type ReferenceLookup interface {
+	TransactionByReference(context.Context, string) (Transaction, error)
+}
+
+// TransactionByReference uses the provider's field search across all merchant accounts.
+// Search is prefix-based, so require an exact reference and inspect every page.
+func (l *LawPayHTTP) TransactionByReference(ctx context.Context, reference string) (Transaction, error) {
+	var found Transaction
+	// Page numbering and valid counts are protocol constants, not firm settings.
+	const (
+		zeroReferencePages = iota
+		firstReferencePage
+	)
+	for page := firstReferencePage; ; page++ {
+		q := url.Values{"qf": {"reference:" + reference, "type:CHARGE"}, "page": {strconv.Itoa(page)}}
+		var result struct {
+			Results  []lawpayTx `json:"results"`
+			Total    *int       `json:"total_entries"`
+			Page     int        `json:"page"`
+			PageSize int        `json:"page_size"`
+		}
+		if err := l.request(ctx, http.MethodGet, "/transactions?"+q.Encode(), nil, &result); err != nil {
+			return Transaction{}, err
+		}
+		if result.Total == nil || result.Page != page || result.PageSize < firstReferencePage || *result.Total < zeroReferencePages {
+			return Transaction{}, errors.New("LawPay reference search is incomplete")
+		}
+
+		expected := result.PageSize
+		remaining := *result.Total - (page-firstReferencePage)*result.PageSize
+		if remaining < expected {
+			expected = remaining
+		}
+		if expected < zeroReferencePages || len(result.Results) != expected {
+			return Transaction{}, errors.New("LawPay reference search is incomplete")
+		}
+		for _, row := range result.Results {
+			if row.Reference != reference || !strings.EqualFold(row.Type, "CHARGE") {
+				continue
+			}
+			tx, err := row.transaction()
+			if err != nil {
+				return Transaction{}, err
+			}
+			if tx.ID == "" || found.ID != "" {
+				return Transaction{}, errors.New("LawPay reference is ambiguous")
+			}
+			found = tx
+		}
+		if page*result.PageSize >= *result.Total {
+			break
+		}
+	}
+	if found.ID == "" {
+		return Transaction{}, &LawPayError{HTTPStatus: http.StatusNotFound, Message: "No charge for reference"}
+	}
+	return found, nil
 }
