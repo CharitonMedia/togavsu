@@ -34,7 +34,7 @@ func auditPanel(t *testing.T, c *client) string {
 }
 
 // TestUISystemTabAuditScope: the System tab's audit rows keep the practice read scope
-// of GET /api/v1/audit-log (PRD 4 walls, attorney-only redaction; AGENTS.md access
+// of GET /api/v1/audit-log (PRD 4 walls, attorney-only redaction; docs/build/AGENTS.md access
 // rules). An admin not named on a wall sees none of that matter's rows; a principal
 // without attorney-only access gets a conflict reason redacted; an admin on the wall
 // and with attorney-only access still sees both.

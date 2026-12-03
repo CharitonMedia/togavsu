@@ -9,7 +9,7 @@
     "core-update-2h",
     "core-update-2i"
   ],
-  "alert_email": "pnolan@nemolegal.com",
+  "alert_email": "",
   "idle_alert_seconds": 3600,
   "active_run_timeout_seconds": 18900,
   "tasks": [
