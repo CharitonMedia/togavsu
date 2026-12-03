@@ -234,6 +234,21 @@ func (s *Service) CreatePayIntent(ctx context.Context, p domain.Principal, in Pa
 			}
 		}
 	}
+	if !in.InvoiceID.IsZero() {
+		inv, err := s.Invoice(ctx, p, in.InvoiceID)
+		if err != nil {
+			return PayIntent{}, err
+		}
+		if inv.MatterID != in.MatterID {
+			return PayIntent{}, domain.Invalid("invoice_id", "must belong to the payment matter")
+		}
+		if !inv.Open() {
+			return PayIntent{}, domain.Conflict("This invoice is no longer open for payment.")
+		}
+		if in.AmountCents > inv.BalanceDueCents {
+			return PayIntent{}, domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+		}
+	}
 	coreInvoice := in.InvoiceID
 	if in.Destination == DestTrust {
 		coreInvoice = ""
@@ -345,6 +360,11 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 		if err := s.lockPay(t.ctx, c.ContactID); err != nil {
 			return err
 		}
+		if !c.InvoiceID.IsZero() {
+			if err := s.lockPay(t.ctx, c.InvoiceID); err != nil {
+				return err
+			}
+		}
 		if err := s.lockPay(t.ctx, id); err != nil {
 			return err
 		}
@@ -374,6 +394,25 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 			}
 			if n >= s.settingInt(ctx, "lawpay.attempts_per_window") {
 				return &domain.APIError{Code: "rate_limited", Message: "Too many payment attempts. Try again later."}
+			}
+		}
+		if !c.InvoiceID.IsZero() {
+			inv, err := s.invoice(t.ctx, c.InvoiceID)
+			if err != nil {
+				return err
+			}
+			if !inv.Open() {
+				return domain.Conflict("This invoice is no longer open for payment.")
+			}
+			progress, err := s.invoicePayInProgress(t.ctx, c.InvoiceID, c.ID)
+			if err != nil {
+				return err
+			}
+			if positive(int64(progress)) {
+				return domain.Conflict("Another payment is already in progress for this invoice. Contact the firm before trying again.")
+			}
+			if c.AmountCents > inv.BalanceDueCents-progress {
+				return domain.Conflict("The invoice balance has changed. Open a new payment page for the current balance.")
 			}
 		}
 		claimed = true
@@ -457,31 +496,12 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 func (s *Service) savePay(ctx context.Context, p domain.Principal, c PayIntent) error {
 	return s.write(ctx, p, func(t *txn) error { return t.put(kindLawPayIntent, c.ID, c) })
 }
-func (s *Service) lawPayActor(ctx context.Context, c PayIntent) (domain.Principal, error) {
-	u, err := s.d.Practice.User(ctx, c.CreatedBy)
-	if err != nil || !u.Active {
-		return domain.Principal{}, domain.Forbidden("payment authorizer is inactive")
-	}
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil {
-		return domain.Principal{}, err
-	}
-	p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI}
-	if err := s.payAccess(ctx, p, c.MatterID, c.ContactID); err != nil {
-		return p, err
-	}
-	if ClientOnly(p) {
-		p.Roles = nil
-		p.Source = domain.SourceSystem
-	}
-	return p, nil
-}
+
+// The durable intent retains its original authorizer. Posting a verified charge is
+// system recovery of that authorization, even if the person's access later changes.
 func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, error) {
-	p, err := s.lawPayActor(ctx, c)
-	if err != nil {
-		return s.failedLawPayRecord(ctx, c)
-	}
-	err = s.write(ctx, p, func(t *txn) error {
+	p := domain.SystemPrincipal()
+	err := s.write(ctx, p, func(t *txn) error {
 		if err := s.lockPay(t.ctx, c.ID); err != nil {
 			return err
 		}
@@ -575,28 +595,44 @@ func (s *Service) InvoicePayability(ctx context.Context, p domain.Principal, id 
 			return v, nil
 		}
 	}
-	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	v.InProgressCents, err = s.invoicePayInProgress(ctx, id, "")
 	if err != nil {
 		return v, err
-	}
-	for _, c := range rows {
-		var err error
-		c, err = s.projectPayIntent(ctx, c)
-		if err != nil {
-			return v, err
-		}
-		if c.State == "module_authorized" && s.now().Before(c.ExpiresAt) {
-			c.State = "charging"
-		}
-		if c.InvoiceID == id && (c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "recorded_completed" && c.Destination == DestTrust) {
-			v.InProgressCents += c.AmountCents
-		}
 	}
 	if positive(int64(v.InProgressCents)) {
 		v.Payable = false
 		v.Reason = "in_progress"
 	}
 	return v, nil
+}
+
+// Unsubmitted pages do not reserve money. The claim transaction serializes pages
+// on the invoice and counts every state that may already have moved money.
+func (s *Service) invoicePayInProgress(ctx context.Context, invoice, exclude domain.ID) (domain.Cents, error) {
+	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	if err != nil {
+		return 0, err
+	}
+	var progress domain.Cents
+	for _, c := range rows {
+		if c.InvoiceID != invoice || c.ID == exclude {
+			continue
+		}
+		c, err = s.projectPayIntent(ctx, c)
+		if err != nil {
+			return 0, err
+		}
+		if c.State == "module_authorized" && s.now().Before(c.ExpiresAt) {
+			c.State = "charging"
+		}
+		if c.State == "charging" || c.State == "charged_unrecorded" || c.State == "recorded_pending" || c.State == "uncertain" || c.State == "verification_failed" || c.State == "recorded_completed" && c.Destination == DestTrust {
+			progress, err = sum(progress, c.AmountCents)
+			if err != nil {
+				return 0, err
+			}
+		}
+	}
+	return progress, nil
 }
 
 type MatterPayability struct {

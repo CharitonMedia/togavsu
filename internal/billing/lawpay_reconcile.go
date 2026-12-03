@@ -2,7 +2,9 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -176,11 +178,7 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 				if status == "" {
 					return nil
 				}
-				p, err := s.lawPayActor(ctx, c)
-				if err != nil {
-					return err
-				}
-				return s.write(ctx, p, func(t *txn) error {
+				return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 					if err := s.lockPay(t.ctx, c.ID); err != nil {
 						return err
 					}
@@ -221,16 +219,7 @@ func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, 
 		r.State = "processor_done"
 		return s.saveLawPayRefund(ctx, r)
 	case strings.EqualFold(tx.Status, "FAILED") || strings.EqualFold(tx.Status, "DECLINED") || strings.EqualFold(tx.Status, "VOIDED"):
-		u, err := s.d.Practice.User(ctx, r.Actor)
-		if err != nil || !u.Active {
-			return domain.Forbidden("refund authorizer is inactive")
-		}
-		roles, err := domain.ParseRoles(u.Roles)
-		if err != nil {
-			return err
-		}
-		p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceSystem}
-		return s.write(ctx, p, func(t *txn) error {
+		return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 			if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
 				return err
 			}
@@ -257,107 +246,39 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 	if err != nil {
 		return nil
 	}
-	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
-	if err != nil {
-		return err
+	var failures []error
+	collect := func(err error) {
+		if err != nil {
+			failures = append(failures, err)
+		}
 	}
+	rows, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
+	collect(err)
 	for _, c := range rows {
 		if c.Processor != BuiltinLawPay {
 			continue
 		}
-		switch c.State {
-		case "charging", "uncertain":
-			if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pay_intent_minutes")) * lawPayMinute)) {
-				if err := s.openLawPayException(ctx, c, "charged_unrecorded", c.TransactionID); err != nil {
-					return err
-				}
-			}
-		case "charged_unrecorded":
-			next, err := s.recordLawPay(ctx, c)
-			if err != nil {
-				return err
-			}
-			if next.State == "charged_unrecorded" && next.Attempts > s.settingInt(ctx, "lawpay.retry_limit") {
-				if err := s.openLawPayException(ctx, next, "charged_unrecorded", c.TransactionID); err != nil {
-					return err
-				}
-			}
-		case "recorded_pending":
-			if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pending_check_days")) * lawPayDay)) {
-				if err := s.openLawPayException(ctx, c, "pending_ach_stale", c.TransactionID); err != nil {
-					return err
-				}
-			}
-			fallthrough
-		case "recorded_completed":
-			tx, err := s.gateway(st).Transaction(ctx, c.TransactionID)
-			if err != nil {
-				continue
-			}
-			if err := s.reconcileLawPay(ctx, st, tx); err != nil {
-				return err
-			}
+		if err := s.sweepLawPayIntent(ctx, st, c); err != nil {
+			collect(s.lawPaySweepFailure(ctx, c, false, err))
 		}
 	}
 	rs, err := listOf[lawPayRefund](ctx, s.d.Store, kindLawPayRefund)
-	if err != nil {
-		return err
-	}
+	collect(err)
 	for _, r := range rs {
-		if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
-			var tx adapters.Transaction
-			var readErr error
-			if r.TransactionID != "" {
-				tx, readErr = s.gateway(st).Transaction(ctx, r.TransactionID)
-			}
-			if r.TransactionID != "" && readErr == nil {
-				if err := s.reconcileLawPayRefund(ctx, st, r, tx); err != nil {
-					return err
-				}
-				if err := s.d.Store.Get(ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
-					return err
-				}
-			}
-			if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
-				ref, err := s.refund(ctx, r.ID)
-				if err != nil {
-					return err
-				}
-				window := time.Duration(s.settingInt(ctx, "lawpay.retry_limit")) * time.Duration(s.settingInt(ctx, "lawpay.reconcile_interval_minutes")) * lawPayMinute
-				if !s.now().Before(ref.CreatedAt.Add(window)) {
-					if err := s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "refund_unconfirmed", r.TransactionID); err != nil {
-						return err
-					}
-				}
-			}
-		}
-		if r.State == "processor_done" {
-			if err := s.finishLawPayRefund(ctx, r); err != nil {
-				r.Attempts++
-				if e := s.saveLawPayRefund(ctx, r); e != nil {
-					return e
-				}
-				if r.Attempts >= s.settingInt(ctx, "lawpay.retry_limit") {
-					if e := s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "refund_unposted", r.TransactionID); e != nil {
-						return e
-					}
-				}
-			}
+		if err := s.sweepLawPayRefund(ctx, st, r); err != nil {
+			c := PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID, TransactionID: r.TransactionID}
+			collect(s.lawPaySweepFailure(ctx, c, true, err))
 		}
 	}
-	if err := s.sweepNoGoPayments(ctx); err != nil {
-		return err
-	}
+	collect(s.sweepNoGoPayments(ctx))
 	es, err := listOf[LawPayException](ctx, s.d.Store, kindLawPayException)
-	if err != nil {
-		return err
-	}
+	collect(err)
 	for _, e := range es {
 		if e.Alerted || e.Status != "open" {
 			continue
 		}
 		// Also queue alerts for exceptions created before durable alerting shipped.
-		if err := s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+		err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 			if err := s.lockPay(t.ctx, e.ID); err != nil {
 				return err
 			}
@@ -365,18 +286,129 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 				return err
 			}
 			return s.queueLawPayAlert(t, e)
-		}); err != nil {
-			return err
-		}
+		})
+		collect(err)
 	}
 	if s.lawpay.DeliverAlerts != nil {
-		if err := s.lawpay.DeliverAlerts(ctx); err != nil {
+		collect(s.lawpay.DeliverAlerts(ctx))
+	}
+	collect(s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		return t.event("payment.reconciliation_completed", "payment_reconciliation", "", "", "Payment reconciliation completed", false)
+	}))
+	return errors.Join(failures...)
+}
+
+func (s *Service) sweepLawPayIntent(ctx context.Context, st lawPaySettings, c PayIntent) error {
+	switch c.State {
+	case "charging", "uncertain":
+		if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pay_intent_minutes")) * lawPayMinute)) {
+			if err := s.openLawPayException(ctx, c, "charged_unrecorded", c.TransactionID); err != nil {
+				return err
+			}
+		}
+	case "charged_unrecorded":
+		next, err := s.recordLawPay(ctx, c)
+		if err != nil {
+			return err
+		}
+		if next.State == "charged_unrecorded" {
+			// recordLawPay already counted the failed core write. Surface it once
+			// without hiding the payer's charged-but-unrecorded response.
+			log.Printf("billing: LawPay recording failed for row %s", c.ID)
+			if err := s.openLawPayException(ctx, next, "charged_unrecorded", c.TransactionID); err != nil {
+				return err
+			}
+		}
+	case "recorded_pending":
+		if c.CreatedAt.Before(s.now().Add(-time.Duration(s.settingInt(ctx, "lawpay.pending_check_days")) * lawPayDay)) {
+			if err := s.openLawPayException(ctx, c, "pending_ach_stale", c.TransactionID); err != nil {
+				return err
+			}
+		}
+		fallthrough
+	case "recorded_completed":
+		tx, err := s.gateway(st).Transaction(ctx, c.TransactionID)
+		if err != nil {
+			return nil // An unavailable provider read leaves settlement unconfirmed for a later sweep.
+		}
+		if err := s.reconcileLawPay(ctx, st, tx); err != nil {
 			return err
 		}
 	}
-	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
-		return t.event("payment.reconciliation_completed", "payment_reconciliation", "", "", "Payment reconciliation completed", false)
+	return nil
+}
+
+func (s *Service) sweepLawPayRefund(ctx context.Context, st lawPaySettings, r lawPayRefund) error {
+	if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
+		var tx adapters.Transaction
+		var readErr error
+		if r.TransactionID != "" {
+			tx, readErr = s.gateway(st).Transaction(ctx, r.TransactionID)
+		}
+		if r.TransactionID != "" && readErr == nil {
+			if err := s.reconcileLawPayRefund(ctx, st, r, tx); err != nil {
+				return err
+			}
+			if err := s.d.Store.Get(ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
+				return err
+			}
+		}
+		if r.State == "refunding" || r.State == "uncertain" || r.State == "unverified" {
+			ref, err := s.refund(ctx, r.ID)
+			if err != nil {
+				return err
+			}
+			window := time.Duration(s.settingInt(ctx, "lawpay.retry_limit")) * time.Duration(s.settingInt(ctx, "lawpay.reconcile_interval_minutes")) * lawPayMinute
+			if !s.now().Before(ref.CreatedAt.Add(window)) {
+				if err := s.openLawPayException(ctx, PayIntent{payMeta: payMeta{ID: r.ID}, MatterID: r.MatterID}, "refund_unconfirmed", r.TransactionID); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if r.State == "processor_done" {
+		return s.finishLawPayRefund(ctx, r)
+	}
+
+	return nil
+}
+
+// Keep failed rows retryable, counting each failed sweep against the current row.
+// The exception key remains stable even after resolution, so retries never spam.
+func (s *Service) lawPaySweepFailure(ctx context.Context, c PayIntent, refund bool, cause error) error {
+	kind := "reconciliation_failed"
+	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		if refund {
+			var r lawPayRefund
+			if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(c.ID), &r); err != nil {
+				return err
+			}
+			if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
+				return err
+			}
+			if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(c.ID), &r); err != nil {
+				return err
+			}
+			r.Attempts++
+			return t.put(kindLawPayRefund, r.ID, r)
+		}
+		if err := s.lockPay(t.ctx, c.ID); err != nil {
+			return err
+		}
+		current, err := s.payIntent(t.ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		current.Attempts++
+		return t.put(kindLawPayIntent, c.ID, current)
 	})
+	if refund {
+		kind = "refund_unposted"
+	}
+	alertErr := s.openLawPayException(ctx, c, kind, c.TransactionID)
+	// Do not log provider bodies, credentials or other untrusted error values.
+	log.Printf("billing: LawPay reconciliation failed for row %s (%s)", c.ID, kind)
+	return errors.Join(cause, err, alertErr)
 }
 
 type lawPayRefund struct {
@@ -479,16 +511,9 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 	return s.refund(ctx, ref.ID)
 }
 func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error {
-	u, err := s.d.Practice.User(ctx, r.Actor)
-	if err != nil || !u.Active {
-		return domain.Forbidden("refund authorizer is inactive")
-	}
-	roles, err := domain.ParseRoles(u.Roles)
-	if err != nil {
-		return err
-	}
-	p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI}
-	return s.write(ctx, p, func(t *txn) error {
+	// The refund was authorized before the processor call; verified settlement is
+	// a system write, independent of the original author's current roles or wall.
+	return s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
 			return err
 		}
@@ -516,7 +541,9 @@ func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error 
 
 func (s *Service) RunLawPay(ctx context.Context) {
 	for {
-		_ = s.SweepLawPay(ctx)
+		if err := s.SweepLawPay(ctx); err != nil {
+			log.Print("billing: LawPay sweep completed with reconciliation errors")
+		}
 		t := time.NewTimer(time.Duration(s.settingInt(ctx, "lawpay.reconcile_interval_minutes")) * lawPayMinute)
 		select {
 		case <-ctx.Done():
