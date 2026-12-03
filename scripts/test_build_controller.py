@@ -4,6 +4,7 @@ import datetime as dt
 import io
 import json
 import os
+import runpy
 import stat
 import subprocess
 import sys
@@ -401,7 +402,7 @@ class ControllerTests(unittest.TestCase):
 
     def test_adopt_protection_cli_requires_an_operator(self):
         plan_path = Path(self.temp.name) / "plan.json"
-        plan_path.write_text(json.dumps({"tasks": [SPEC]}))
+        plan_path.write_text(json.dumps({"tasks": [SPEC], "alert_email": "lead@example.com"}))
         argv = ["build_controller.py", "--plan", str(plan_path), "--state", str(Path(self.temp.name) / "state"),
                 "--adopt-protection"]
         with patch.object(sys, "argv", argv), self.assertRaises(SystemExit):
@@ -1347,7 +1348,8 @@ class ControllerTests(unittest.TestCase):
         self.record["intent"] = intent
         self.controller.save()
         plan = Path(self.temp.name) / "plan.json"
-        plan.write_text(json.dumps(dict(self.controller.plan, worker_backend="cursor-cloud")))  # A Cloud Agents record.
+        plan.write_text(json.dumps(dict(self.controller.plan, worker_backend="cursor-cloud",
+            alert_email="lead@example.com")))  # A Cloud Agents record.
         base = ["build_controller.py", "--plan", str(plan), "--state", self.temp.name, "--reconcile-intent", "one", "R3"]
         with patch("sys.argv", base), patch("sys.stderr", io.StringIO()), self.assertRaises(SystemExit):
             build_controller.main()
@@ -2262,6 +2264,16 @@ class ControllerTests(unittest.TestCase):
         self.assertTrue(self.record["halted"])
         self.assertNotIn("completed", self.record)
 
+    def test_worker_cannot_change_build_or_setup_instructions(self):
+        for name in ("AGENTS.md", "docs/build/AGENTS.md"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.remote.changed_files = lambda n, name=name: [{"filename": name}]
+                self.process()
+                self.assertTrue(self.record["halted"])
+                self.assertNotIn("completed", self.record)
+                self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
+
     def test_worker_cannot_change_module_scope_files(self):
         for name in ("togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/quickbooks/SPEC.md"):
             with self.subTest(name):
@@ -2312,6 +2324,17 @@ class ControllerTests(unittest.TestCase):
         self.remote.changed_files = lambda n: [{"filename": "other.py", "previous_filename": "scripts/build_controller.py"}]
         self.process()
         self.assertTrue(self.record["halted"])
+
+    def test_cursor_files_block_merge(self):
+        for filename in (".cursor/rules/togavsu.mdc", ".cursor/other.mdc"):
+            for field in ("filename", "previous_filename"):
+                with self.subTest(filename=filename, field=field):
+                    self.setUp()
+                    self.remote.changed_files = lambda n: [{"filename": "other.mdc", field: filename}]
+                    self.process()
+                    self.assertIn("protected control-plane file", self.record["halted"])
+                    self.assertNotIn("completed", self.record)
+                    self.assertFalse(any(c[1].endswith("/merge") for c in self.remote.calls))
 
     def test_missing_required_ci_is_sent_back_after_grace(self):
         spec = dict(SPEC, required_checks=["Core tests"])
@@ -2695,9 +2718,43 @@ class StallAlertTests(unittest.TestCase):
     def test_no_alert_email_configured_sends_nothing(self):
         self.plan.pop("alert_email")
         self.record["halted"] = "PR is already assigned to another task"
-        self.tick(0)
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}):
+            self.tick(0)
         self.assertFalse(self.mailer.sent)
         self.assertNotIn("alerts_sent", self.controller.state)
+
+    def test_alert_uses_environment_when_plan_address_is_empty_or_missing(self):
+        self.record["halted"] = "PR is already assigned to another task"
+        for plan_address in ("", None):
+            with self.subTest(plan_address=plan_address):
+                if plan_address is None:
+                    self.plan.pop("alert_email", None)
+                else:
+                    self.plan["alert_email"] = plan_address
+                self.controller.state.pop("alerts_sent", None)
+                self.mailer.sent.clear()
+                with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+                    self.tick(0)
+                self.assertEqual(len(self.mailer.sent), 1)
+                self.assertEqual(self.mailer.sent[0][0], "build@example.com")
+
+    def test_plan_alert_address_takes_precedence_over_environment(self):
+        self.record["halted"] = "PR is already assigned to another task"
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+            self.tick(0)
+        self.assertEqual(len(self.mailer.sent), 1)
+        self.assertEqual(self.mailer.sent[0][0], "lead@example.com")
+
+    def test_stage_report_uses_environment_when_plan_address_is_empty(self):
+        self.plan["alert_email"] = ""
+        self.plan["tasks"] = [dict(SPEC, stage_report=True)]
+        self.record["completed"] = {"pr": 7, "merge_sha": BASE, "head": HEAD, "report": "pr"}
+        self.remote.pr["body"] = "## Stage report\nThe stage is complete."
+        with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+            self.controller.stage_reports()
+        self.assertEqual(len(self.mailer.sent), 1)
+        self.assertEqual(self.mailer.sent[0][0], "build@example.com")
+        self.assertIn("stage_report_sent", self.record)
 
     def test_dry_run_sends_no_alert(self):
         self.record["halted"] = "PR is already assigned to another task"
@@ -2705,11 +2762,129 @@ class StallAlertTests(unittest.TestCase):
         self.tick(0)
         self.assertFalse(self.mailer.sent)
 
-    def test_pinned_plan_alerts_and_stops_on_second_repeat(self):
-        plan = json.loads((Path(__file__).resolve().parents[1] / "docs/build/controller-plan.json").read_text())
-        self.assertTrue(plan["alert_email"])
-        self.assertEqual(plan["max_repairs"], 1)
-        self.assertGreaterEqual(plan["active_run_timeout_seconds"], 300 * 60)
+    def test_pinned_plans_alert_from_environment_and_stop_on_second_repeat(self):
+        for name in ("controller-plan.json", "batch2-plan.json"):
+            with self.subTest(plan=name):
+                plan = json.loads((Path(__file__).resolve().parents[1] / "docs/build" / name).read_text())
+                self.assertEqual(plan["alert_email"], "")
+                with patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}):
+                    self.assertEqual(build_controller.alert_email(plan), "build@example.com")
+                self.assertEqual(plan["max_repairs"], 1)
+                self.assertGreaterEqual(plan["active_run_timeout_seconds"], 300 * 60)
+
+
+class ControllerEnvironmentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.plan = self.root / "plan.json"
+        self.state = self.root / "state"
+        self.remote = FakeRemote()
+        self.mailer = FakeMailer()
+
+    def run_controller(self, plan_address="", env_address="", dry=False):
+        self.plan.write_text(json.dumps({"tasks": [SPEC], "max_repairs": 1,
+            "max_implementation_agents": 4, "alert_email": plan_address}))
+        args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
+        if dry:
+            args.append("--dry-run")
+        with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": env_address}), \
+                patch("build_controller.select_remote", return_value=self.remote) as select, \
+                patch("build_controller.Mailer", return_value=self.mailer), \
+                patch("sys.stdout", new_callable=io.StringIO) as output:
+            build_controller.main()
+        select.assert_called_once()
+        return output.getvalue()
+
+    def test_real_run_without_alert_address_stops_before_any_state_change(self):
+        for existing in (False, True):
+            with self.subTest(existing_state=existing):
+                self.state = self.root / ("existing-state" if existing else "fresh-state")
+                if existing:
+                    self.state.mkdir()
+                    (self.state / "controller.json").write_text('{"tasks": {}, "events": [], "tick": 17}')
+                    (self.state / "controller.lock").write_text("existing lock")
+                before = {p.name: p.read_bytes() for p in self.state.iterdir()} if existing else None
+                self.plan.write_text(json.dumps({"tasks": [SPEC], "alert_email": ""}))
+                args = ["build_controller.py", "--plan", str(self.plan), "--state", str(self.state)]
+                with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}), \
+                        patch("build_controller.select_remote") as select, \
+                        patch("build_controller.Controller") as controller, \
+                        self.assertRaisesRegex(SystemExit, "alert_email.*TOGAVSU_ALERT_EMAIL"):
+                    build_controller.main()
+                select.assert_not_called()
+                controller.assert_not_called()
+                if existing:
+                    self.assertEqual({p.name: p.read_bytes() for p in self.state.iterdir()}, before)
+                else:
+                    self.assertFalse(self.state.exists())
+
+    def test_real_run_with_plan_alert_address_alone_dispatches(self):
+        self.run_controller(plan_address="lead@example.com")
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "/agents")]), 1)
+        self.assertEqual(json.loads((self.state / "controller.json").read_text())["tick"], 1)
+
+    def test_real_run_with_env_alert_address_alone_dispatches(self):
+        self.run_controller(env_address="build@example.com")
+        self.assertEqual(len([c for c in self.remote.calls if c[:2] == ("POST", "/agents")]), 1)
+        self.assertEqual(json.loads((self.state / "controller.json").read_text())["tick"], 1)
+
+    def test_dry_run_without_alert_address_works(self):
+        output = self.run_controller(dry=True)
+        self.assertIn("WOULD launch one", output)
+        self.assertFalse([c for c in self.remote.calls if c[0] in {"POST", "PATCH", "PUT", "DELETE"}])
+        self.assertFalse((self.state / "controller.json").exists())
+        self.assertFalse(self.mailer.sent)
+
+    def test_entrypoint_reads_selected_env_file_and_preserves_process_values(self):
+        entrypoint = Path(__file__).resolve().parents[1] / "deploy/controller/run_controller.py"
+        run_entrypoint = runpy.run_path
+        home = Path("/controller-home")
+        contents = 'CURSOR_API_KEY="file-key"\nexport TOGAVSU_ALERT_EMAIL="file@example.com"\nUNRELATED=unused\n'
+        cases = (
+            ({}, home / ".env", "file-key", "file@example.com"),
+            ({"TOGAVSU_CONTROLLER_ENV": "/controller-config"}, Path("/controller-config"), "file-key", "file@example.com"),
+            ({"CURSOR_API_KEY": "process-key"}, home / ".env", "process-key", "file@example.com"),
+            ({"TOGAVSU_ALERT_EMAIL": "process@example.com"}, home / ".env", "file-key", "process@example.com"),
+        )
+        for environment, env_path, key, address in cases:
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True), \
+                    patch.object(sys, "argv", [str(entrypoint)]), patch("pathlib.Path.home", return_value=home), \
+                    patch("pathlib.Path.exists", lambda path: path == env_path), \
+                    patch("pathlib.Path.read_text", return_value=contents) as read_env, \
+                    patch("runpy.run_path") as launch:
+                run_entrypoint(str(entrypoint), run_name="__main__")
+                self.assertEqual(os.environ["CURSOR_API_KEY"], key)
+                self.assertEqual(os.environ["TOGAVSU_ALERT_EMAIL"], address)
+                self.assertNotIn("UNRELATED", os.environ)
+                read_env.assert_called_once_with()
+                launch.assert_called_once_with(str(entrypoint.with_name("build_controller.py")), run_name="__main__")
+
+    def test_test_alert_uses_environment_and_refuses_a_missing_address(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            plan = root / "plan.json"
+            plan.write_text(json.dumps({"tasks": [], "alert_email": ""}))
+            args = ["build_controller.py", "--plan", str(plan), "--state", str(root / "state"), "--test-alert"]
+            mailer = FakeMailer()
+            with patch.object(sys, "argv", args), patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": "build@example.com"}), \
+                    patch("build_controller.select_remote", return_value=FakeRemote()), \
+                    patch("build_controller.Mailer", return_value=mailer):
+                build_controller.main()
+                self.assertEqual(len(mailer.sent), 1)
+                self.assertEqual(mailer.sent[0][0], "build@example.com")
+                mailer.sent.clear()
+                with patch.object(sys, "argv", args + ["--dry-run"]), patch("sys.stdout", new_callable=io.StringIO) as output:
+                    build_controller.main()
+                    self.assertIn("WOULD email a test alert to build@example.com", output.getvalue())
+                self.assertFalse(mailer.sent)
+                for flags in ([], ["--dry-run"]):
+                    with self.subTest(flags=flags), patch.object(sys, "argv", args + flags), \
+                            patch.dict(os.environ, {"TOGAVSU_ALERT_EMAIL": ""}), \
+                            self.assertRaisesRegex(SystemExit, "alert_email.*TOGAVSU_ALERT_EMAIL"):
+                        build_controller.main()
+                self.assertFalse(mailer.sent)
 
 
 class ReviewDataTests(unittest.TestCase):
@@ -3266,6 +3441,8 @@ class LaneBackendTests(unittest.TestCase):
             "review gate": {".github/workflows/codex-checkpoint.yml": safe},
             "controller": {"scripts/build_controller.py": "pass\n"},
             "installer": {"deploy/controller/run_controller.py": "pass\n"},
+            "Cursor rules": {".cursor/rules/togavsu.mdc": "agent rules\n"},
+            "other Cursor file": {".cursor/other.mdc": "agent rules\n"},
             "symlink": {"internal/one/link": None},
             "owned read-only workflow": {".github/workflows/product-ci.yml": safe},
             "escaped write scope": {".github/workflows/product-ci.yml": safe.replace("read", '"wr\\x69te"')},

@@ -1,10 +1,46 @@
 # Togavsu
 
-Practice management core for solo and small law firms. Approved scope: [core PRD](togavsu-core-prd.md).
+Togavsu is a source-available practice-management system for solo and small law firms.
+Your firm runs its own installation with Docker and a Postgres database.
+Staff work in a browser.
 
-Build setup: Cursor Cloud Agents implement bounded assignments; GitHub holds branches, CI and recovery points; Codex independently reviews checkpoints.
+The core includes:
 
-Read [build workflow](docs/build/WORKFLOW.md) and [agent instructions](AGENTS.md).
-The repository currently contains build setup, not a completed application. Source is public as specified in the PRD; release licensing and distribution follow its terms.
+- Contacts, matters, notes and conflict checks.
+- Time entries, expenses, invoices and payments.
+- Trust ledgers, balances and reconciliation.
+- Calendars, deadlines and reminders.
+- Matter files, file versions and a document editor.
 
-[Build tracking](docs/build/TRACKING.md) links the initial assignments and seven-phase tracking issue. All 52 acceptance criteria are indexed; product implementation and acceptance remain pending.
+## Alpha warning
+
+Togavsu is in public alpha.
+Test it before trusting it with client data. Keep backups, including a copy off the computer running Togavsu.
+Some work still needs the API; the [install guide](docs/release/INSTALL.md) identifies those limits.
+
+## Install
+
+Follow [Installing and running Togavsu](docs/release/INSTALL.md). You can also ask Claude Code or Codex to follow it for you; the agent will need your answers about the firm and its passwords.
+The [install guide](docs/release/INSTALL.md) lists the supported systems and what each needs.
+The guide also covers updates, backups and restoring an installation.
+
+## Modules
+
+Modules add features to the core and run as separate processes.
+Install modules from Administrative > Modules and marketplace, then review and approve their requested permissions.
+Each module's signed package is also attached to that module's own release in its `CharitonMedia/togavsu-<module>` repository.
+
+## License
+
+Togavsu is free for a firm's own practice.
+Hosting it for others needs a commercial license from Chariton Media; see [LICENSE](LICENSE).
+
+## Report a bug
+
+Open a [GitHub issue](https://github.com/CharitonMedia/togavsu/issues) with what you tried, what happened and your Togavsu version.
+Leave out client information, passwords and other private details.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for feature requests and the alpha contribution policy.
+
+## Report a security problem
+
+Follow [SECURITY.md](SECURITY.md) to report it privately.

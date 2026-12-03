@@ -56,7 +56,7 @@ CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
 PROTECTED = {
-    "AGENTS.md", "togavsu-core-prd.md", ".cursor/rules/togavsu.mdc",
+    "AGENTS.md", "docs/build/AGENTS.md", "togavsu-core-prd.md",
     ".github/workflows/codex-checkpoint.yml", ".github/workflows/setup-checks.yml", ".github/workflows/lane-agent.yml",
     "scripts/build_controller.py", "scripts/test_build_controller.py", "scripts/cursor_agents.py",
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
@@ -160,7 +160,7 @@ PROGRESS_FIELDS = ("agent_status", "pr", "last_submission", "last_dispatched_run
 
 
 class Mailer:
-    """Sends alerts the way Render-1's Doc Tender report does: SMTP over SSL, SMTP_* from the environment."""
+    """Sends alerts the way the build server's Doc Tender report does: SMTP over SSL, SMTP_* from the environment."""
     def send(self, to, subject, body):
         host, user, password = (os.environ.get(k, "") for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS"))
         if not (host and user and password):
@@ -174,6 +174,10 @@ class Mailer:
             refused = server.send_message(message)
         if refused:
             raise RuntimeError("Mail server refused " + ", ".join(refused))
+
+
+def alert_email(plan):
+    return plan.get("alert_email") or os.environ.get("TOGAVSU_ALERT_EMAIL")
 
 
 NOTE_LIMIT = 4000  # Characters of one operator note.
@@ -641,7 +645,7 @@ class ActionsRemote(Remote):
             modes = meta.lstrip(":").split()[:2]
             if any(m in {"120000", "160000"} for m in modes):
                 raise LaneRejected("Lane commits add a symlink or submodule: " + path)
-            if path in PROTECTED or path.startswith(("deploy/controller/", ".git/")) or path == ".gitmodules":
+            if path in PROTECTED or path.startswith(("deploy/controller/", ".cursor/", ".git/")) or path == ".gitmodules":
                 raise LaneRejected("Lane commits change a protected control-plane file: " + path)
             if path.startswith(".github/"):
                 raise LaneRejected("Lane commits change a GitHub workflow or setting file; propose it in the PR instead: " + path)
@@ -1312,7 +1316,7 @@ class Controller:
             return False
         for file in changed_files:
             paths = {file["filename"], file.get("previous_filename", "")}
-            if paths & PROTECTED or any(p.startswith("deploy/controller/") for p in paths):
+            if paths & PROTECTED or any(p.startswith(("deploy/controller/", ".cursor/")) for p in paths):
                 self.halt(task, record, "Worker changed protected control-plane file; requires independent control-plane review")
                 return False
         if pr.get("draft"):
@@ -1646,7 +1650,7 @@ class Controller:
         self.occupied += 1
         record = self.tasks.setdefault(task, {"agent_id": "bc-" + str(uuid.uuid4()), "starting_sha": main, "repair_count": 0})
         self.save()
-        prompt = ("Implement Togavsu assignment " + task + ". Read AGENTS.md, the full togavsu-core-prd.md, "
+        prompt = ("Implement Togavsu assignment " + task + ". Read docs/build/AGENTS.md, the full togavsu-core-prd.md, "
             "docs/build/WORKFLOW.md and docs/build/AUTOMATION.md. "
             + (MODULES_PRD if spec.get("module_prd_sections") else "") + "Your exact approved assignment follows. "
             "Work in your isolated hosted workspace (a Cursor-hosted VM or a GitHub-hosted lane runner) on your own branch using synthetic data only. "
@@ -1872,7 +1876,7 @@ class Controller:
         if self.dry:
             return
         specs = {spec["id"]: spec for spec in self.plan.get("tasks", [])}
-        to = self.plan.get("alert_email")
+        to = alert_email(self.plan)
         for task, rec in self.tasks.items():
             done = rec.get("completed")
             if not done or not specs.get(task, {}).get("stage_report") or rec.get("stage_report_sent"):
@@ -1907,7 +1911,7 @@ class Controller:
 
     def alert(self):
         # Never raises: a failed alert is recorded and shown as needs_attention, then retried later.
-        to = self.plan.get("alert_email")
+        to = alert_email(self.plan)
         if not to or self.dry:
             return
         try:
@@ -2106,6 +2110,9 @@ def main():
             or args.adopt_protection) and not args.operator:
         parser.error("--reconcile-intent, --rehome, --resume, --note, --clear-notes and --adopt-protection require --operator")
     plan = json.loads(Path(args.plan).read_text())
+    to = alert_email(plan)
+    if not to and (not args.dry_run or args.test_alert):
+        raise SystemExit("Set alert_email in the plan or TOGAVSU_ALERT_EMAIL in the environment")
     state = Path(args.state)
     state.mkdir(parents=True, exist_ok=True)
     with open(state / "controller.lock", "w") as lock:
@@ -2117,12 +2124,10 @@ def main():
         remote = select_remote(plan, state, args.dry_run)
         controller = Controller(remote, plan, state, args.dry_run, Mailer())
         if args.test_alert:
-            if not plan.get("alert_email"):
-                raise SystemExit("Plan has no alert_email")
             if args.dry_run:
-                print("WOULD email a test alert to " + plan["alert_email"], flush=True)
+                print("WOULD email a test alert to " + to, flush=True)
                 return
-            controller.mailer.send(plan["alert_email"], "Togavsu build controller: test alert",
+            controller.mailer.send(to, "Togavsu build controller: test alert",
                 "This is a test of the Togavsu build controller's stall alerts. No action is needed.\n")
         elif args.reconcile_intent:
             controller.reconcile_intent(*args.reconcile_intent, args.operator)

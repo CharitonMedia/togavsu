@@ -2,7 +2,7 @@
 
 This is the firm's install and operations guide for the Togavsu core (PRD sections 2, 6 and 12). The in-app user guide at /help covers every screen and admin tab; this page covers what happens outside the app: installing with Docker Desktop, first-run setup, updates, backups, restore and removal.
 
-Status: the tagged, signed release is not published yet. Until it is, the install below builds the images from this repository's source on your computer. See [README.md](README.md) for what is still pending before the release.
+Status: the tagged, signed release is not published yet. Until it is, build the images from this repository's source on your computer. See [README.md](README.md) for what is still pending before the release.
 
 ## What you need
 
@@ -13,7 +13,7 @@ Status: the tagged, signed release is not published yet. Until it is, the instal
 
 ## Install
 
-1. Get the release. For the signed release: download `compose.yaml` and the `deploy/` folder from the release page for your version. Before the release is published: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`.
+1. Until the signed release is published, build from source: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`. Once it is published, download `compose.yaml` and the `deploy/` folder from the release page for your version.
 2. Open a terminal in that folder.
 3. Start the stack, naming the domain staff will use (leave it out for `localhost`):
    - macOS or Linux: `TOGAVSU_DOMAIN=togavsu.firm.example docker compose up -d --wait`
