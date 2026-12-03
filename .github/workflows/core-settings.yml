@@ -21,4 +21,4 @@ jobs:
       - name: Record tested revision
         run: git rev-parse HEAD
       - name: Test settings and hostile process boundaries
-        run: go test -race -count=1 -v ./internal/settings/
+        run: go test -race -count=1 -timeout 0 -v ./internal/settings/

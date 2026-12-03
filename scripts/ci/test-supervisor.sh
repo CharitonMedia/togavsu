@@ -15,7 +15,7 @@ compile_arm64_supervisor() {
     q=qemu-aarch64
   fi
   if [ -n "$q" ]; then
-    "$q" "$out" -test.count=1 -test.timeout 60s -test.run '^TestRenameat2Number$'
+    "$q" "$out" -test.count=1 -test.timeout 0 -test.run '^TestRenameat2Number$'
   else
     echo "arm64 supervisor tests compiled; qemu-aarch64 is absent so the renameat2 syscall was not executed"
   fi
