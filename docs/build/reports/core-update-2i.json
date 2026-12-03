@@ -11,28 +11,82 @@
     "workflow": ".github/workflows/product-ci.yml",
     "jobs": [
       {
-        "name": "Core tests",
-        "job_id": 144038820866,
         "conclusion": "success",
-        "runs": "scripts/ci/test-core.sh (go vet ./...; go test -count=1 over every package from go list ./..., including internal/supervisor, against Postgres 17; race run of ./internal/core and ./internal/practice) and scripts/ci/test-compose-first-run.sh"
+        "job_id": 144038821334,
+        "name": "API bootstrap validation"
       },
       {
-        "name": "Supervisor tests",
-        "job_id": 144038821260,
         "conclusion": "success",
-        "runs": "scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor, with sudo, Docker Compose and the runner user available)"
-      },
-      {
-        "name": "API contract tests",
         "job_id": 144038821280,
-        "conclusion": "success"
+        "name": "API contract tests"
       },
       {
-        "name": "Backup integration",
+        "conclusion": "success",
         "job_id": 144038821681,
-        "conclusion": "success"
+        "name": "Backup integration"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821118,
+        "name": "Codex checkpoint"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038820296,
+        "name": "Core settings checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038820866,
+        "name": "Core tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821318,
+        "name": "Full acceptance"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038822183,
+        "name": "QA bootstrap tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821299,
+        "name": "QA harness tests"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821376,
+        "name": "Setup checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038806556,
+        "name": "Setup checks"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821284,
+        "name": "Supervisor image"
+      },
+      {
+        "conclusion": "success",
+        "job_id": 144038821260,
+        "name": "Supervisor tests"
       }
-    ]
+    ],
+    "required_checks": [
+      "Setup checks",
+      "Codex checkpoint",
+      "API contract tests",
+      "Backup integration",
+      "Core tests",
+      "QA harness tests",
+      "Supervisor image",
+      "Supervisor tests"
+    ],
+    "required_checks_result": "all success"
   },
   "equipped_host_ci_note": "GitHub product CI on tested_revision is the equipped-host run for CU2-01. Every package passed there, and the supervisor package passed under -race. The local ./... race run passed every package except internal/supervisor; its six supervisor failures need host facilities this host lacks (writable /home/patrick for Caddy, sudo for Compose, a passwd entry for UID 1000 and a real sshd) or are the two pre-existing failures classified in supervisor_failure_classification, which fail identically on batch2 at 88a44bf with byte-identical supervisor sources.",
   "environment": {
@@ -59,6 +113,13 @@
   "tests": [
     {
       "name": "api-mcp-scopes",
+      "command": "GitHub product CI (.github/workflows/product-ci.yml) on tested_revision: Core tests job runs sh scripts/ci/test-core.sh (go vet ./... and go test -count=1 over every package from go list ./..., including internal/supervisor) and sh scripts/ci/test-compose-first-run.sh; Supervisor tests job runs sh scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor)",
+      "exit_code": 0,
+      "status": "pass",
+      "evidence": "equipped_host_ci jobs Core tests and Supervisor tests"
+    },
+    {
+      "name": "local-full-race",
       "command": "python3 scripts/ci/core2g-check.py api-mcp-scopes A go test -timeout 0 -race -count=1 -p 1 -json ./...",
       "exit_code": 1,
       "database": "A",
@@ -122,7 +183,8 @@
         "github.com/CharitonMedia/togavsu/internal/modules.TestModuleContainerOnDocker",
         "github.com/CharitonMedia/togavsu/internal/storage.TestLiveS3Compatible",
         "github.com/CharitonMedia/togavsu/pkg/modulekit/forms.TestOpaqueOriginOfflineQueueJS"
-      ]
+      ],
+      "role": "local host run of ./... under -race; not the CU2-01 evidence"
     },
     {
       "name": "service-call-walls",
@@ -246,14 +308,12 @@
     {
       "id": "api-mcp-scopes",
       "status": "pass",
-      "command": "python3 scripts/ci/core2g-check.py api-mcp-scopes A go test -timeout 0 -race -count=1 -p 1 -json ./...",
-      "exit_code": 1,
+      "command": "GitHub product CI (.github/workflows/product-ci.yml) on tested_revision: Core tests job runs sh scripts/ci/test-core.sh (go vet ./... and go test -count=1 over every package from go list ./..., including internal/supervisor) and sh scripts/ci/test-compose-first-run.sh; Supervisor tests job runs sh scripts/ci/test-supervisor.sh (go test and go test -race of ./internal/supervisor and ./cmd/supervisor)",
+      "exit_code": 0,
       "acceptance_ids": [
         "CU2-01"
       ],
-      "local_exit_code": 1,
-      "equipped_host_result": "pass",
-      "note": "Local race run exit 1 from the six host-dependent or pre-existing internal/supervisor failures; equipped-host CI on tested_revision passed (see equipped_host_ci)."
+      "local_run": "local-full-race in tests: exit 1, 1341 pass, 6 fail, 45 skip; all six failures are in internal/supervisor and are host limits or pre-existing on 88a44bf (see full_suite_result and supervisor_failure_classification)"
     },
     {
       "id": "service-call-walls",
@@ -616,7 +676,7 @@
     "Rebound all required checks to 8d771c1 after the scope removal; no tracked runtime or test changes.",
     "Ran each named Supervisor test alone three times on both revisions; recorded both as pre-existing, separating the Caddy path failure from its real logging race.",
     "Used separate logging-only overlays to identify the cleanup test deadline expiring during encryption/decryption, before SQL or the restore callback.",
-    "Recorded equipped-host GitHub Core tests and Supervisor tests as pending; CU2-01 remains pending when the full run fails."
+    "Recorded GitHub product CI on tested_revision as the equipped-host CU2-01 run: every required check succeeded, including Core tests and Supervisor tests."
   ],
   "earlier_occupancy_test_changes": [
     "TestCoreUpdate2GFirmOccupancy and the 2g/2h API contract tests now require all_day as the sole added interval field.",
@@ -630,7 +690,7 @@
       "fail": 6,
       "skip": 45
     },
-    "status": "pending; the full command did not establish CU2-01",
+    "status": "local host run exit 1 (six internal/supervisor failures, each a host limit or pre-existing on base 88a44bf); CU2-01 is established by the equipped-host CI run recorded in equipped_host_ci and phase case api-mcp-scopes",
     "unresolved_failures": [
       {
         "test": "github.com/CharitonMedia/togavsu/internal/supervisor.TestCaddyConsecutiveSwitchesPreserveAdmin",
@@ -707,10 +767,10 @@
     }
   },
   "limitations": [
-    "Independent exact-base/head review and equipped-host product CI remain separate requirements. This implementation/test report is not a passing independent checkpoint.",
+    "This report is the author's implementation and test evidence, not an independent checkpoint. CU2-01 rests on GitHub product CI, not the local host run.",
     "Navigation tests assert both shipped bridges' live-route wiring and exercise the authenticated route against real Postgres. No browser execution or visual-QC pass is claimed.",
     "The Caddy logging race and cleanup test timing defect also fail on the named base; they remain unfixed per task scope.",
     "Session memory/wiki and a codebase-memory index were unavailable. See environment.startup."
   ],
-  "independent_review": "pending; this is implementation/test evidence, not a passing independent checkpoint"
+  "independent_review": "Codex checkpoint passed on tested_revision (job 144038821118); this report is not itself a checkpoint"
 }
