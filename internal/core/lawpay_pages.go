@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"github.com/CharitonMedia/togavsu/internal/frame"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -10,6 +9,8 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
 
@@ -84,7 +85,7 @@ func (a *App) payPage(w http.ResponseWriter, r *http.Request) {
 		fields[k] = q.Get(k)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Return: payReturn(q.Get("return_to")), Fields: fields, EnterAmount: purpose == "trust_deposit" && q.Get("replenishment_request_id") == ""}, "Make a payment", true)
+	a.writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Return: payReturn(q.Get("return_to")), Fields: fields, EnterAmount: purpose == "trust_deposit" && q.Get("replenishment_request_id") == ""}, "Make a payment", true)
 }
 func (a *App) payPageStart(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write", "trust:write")
@@ -124,7 +125,7 @@ func (a *App) renderPayIntent(w http.ResponseWriter, r *http.Request, row billin
 	firm, _ := a.Settings.Get(r.Context(), "firm.name")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Public: public, HostedFields: hosted, Firm: firm, AmountText: adapters.FormatDollars(int64(row.AmountCents)), SubmitAction: action, Intent: &row, Amount: row.AmountCents, Return: returnPath}, "Make a payment", !strings.HasPrefix(r.URL.Path, "/billing/"))
+	a.writePaymentScreen(w, r, payScreen, payScreenView{CSRF: csrfOf(r), Public: public, HostedFields: hosted, Firm: firm, AmountText: adapters.FormatDollars(int64(row.AmountCents)), SubmitAction: action, Intent: &row, Amount: row.AmountCents, Return: returnPath}, "Make a payment", !strings.HasPrefix(r.URL.Path, "/billing/"))
 }
 func (a *App) payPageSubmit(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write", "trust:write")
@@ -163,14 +164,14 @@ func (a *App) paymentReconciliationPage(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writePaymentScreen(w, r, reconciliationScreen, struct {
+	a.writePaymentScreen(w, r, reconciliationScreen, struct {
 		CSRF         string
 		Exceptions   []billing.LawPayException
 		Transactions billing.LawPayReconciliation
 	}{csrfOf(r), rows, filterLawPayTransactions(txs, r.URL.Query().Get("state"), r.URL.Query().Get("kind"))}, "Payment reconciliation", false)
 }
 func (a *App) paymentReconciliationPost(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write")
+	p, err := a.paymentActionCaller(r, r.FormValue("action"))
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -280,7 +281,7 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	writePaymentScreen(w, r, staffPayScreen, struct{ CSRF, Matter, Contact, Invoice string }{csrfOf(r), r.URL.Query().Get("matter_id"), r.URL.Query().Get("contact_id"), r.URL.Query().Get("invoice_id")}, "Take payment", false)
+	a.writePaymentScreen(w, r, staffPayScreen, struct{ CSRF, Matter, Contact, Invoice string }{csrfOf(r), r.URL.Query().Get("matter_id"), r.URL.Query().Get("contact_id"), r.URL.Query().Get("invoice_id")}, "Take payment", false)
 }
 func (a *App) staffPayStart(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write")
@@ -332,7 +333,25 @@ func (a *App) staffPaySubmit(w http.ResponseWriter, r *http.Request) {
 	a.renderPayIntent(w, r, row)
 }
 
-func writePaymentScreen(w http.ResponseWriter, r *http.Request, t *template.Template, data any, title string, client bool) {
+func (a *App) writePaymentScreen(w http.ResponseWriter, r *http.Request, t *template.Template, data any, title string, client bool) {
+	if t == payScreen || t == staffPayScreen {
+		policy := help.CSP
+		sources := "'self'"
+		hosted, err := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		u, err := url.Parse(hosted)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") {
+			writeErr(w, domain.Invalid("lawpay.hosted_fields_url", "must be an HTTPS script URL"))
+			return
+		}
+		sources += " " + u.Scheme + "://" + u.Host
+		policy = strings.ReplaceAll(policy, "script-src 'self'", "script-src "+sources)
+		w.Header().Set("Content-Security-Policy", policy+"; frame-src "+sources)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
 	var body bytes.Buffer
 	if err := t.Execute(&body, data); err != nil {
 		writeErr(w, err)

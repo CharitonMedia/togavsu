@@ -180,12 +180,24 @@ func (s *Service) reconcileLawPay(ctx context.Context, st lawPaySettings, tx ada
 				if err != nil {
 					return err
 				}
-				if _, err := s.UpdatePaymentStatus(ctx, p, c.PaymentID, status); err != nil {
-					return err
-				}
-				c.State = "recorded_" + status
-				c.Status = tx.Status
-				return s.savePay(ctx, p, c)
+				return s.write(ctx, p, func(t *txn) error {
+					if err := s.lockPay(t.ctx, c.ID); err != nil {
+						return err
+					}
+					current, err := s.payIntent(t.ctx, c.ID)
+					if err != nil {
+						return err
+					}
+					if current.State != "recorded_pending" {
+						return nil
+					}
+					if _, err := s.updatePaymentStatus(t, c.PaymentID, status); err != nil {
+						return err
+					}
+					current.State = "recorded_" + status
+					current.Status = tx.Status
+					return t.put(kindLawPayIntent, current.ID, current)
+				})
 			}
 			if c.State == "recorded_completed" {
 				pay, err := s.payment(ctx, c.PaymentID)
@@ -218,12 +230,21 @@ func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, 
 			return err
 		}
 		p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceSystem}
-		return s.d.Store.Atomic(ctx, func(ctx context.Context) error {
-			if _, err := s.UpdatePaymentRefundStatus(ctx, p, r.PaymentID, r.ID, RefundFailed, ""); err != nil {
+		return s.write(ctx, p, func(t *txn) error {
+			if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
+				return err
+			}
+			if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
+				return err
+			}
+			if r.State == "posted" || r.State == "failed" || r.State == "processor_done" {
+				return nil
+			}
+			if _, err := s.updatePaymentRefund(t, r.PaymentID, r.ID, RefundFailed); err != nil {
 				return err
 			}
 			r.State = "failed"
-			return s.saveLawPayRefund(ctx, r)
+			return t.put(kindLawPayRefund, r.ID, r)
 		})
 	}
 	return nil
@@ -232,8 +253,6 @@ func (s *Service) reconcileLawPayRefund(ctx context.Context, st lawPaySettings, 
 // SweepLawPay retries only core writes, never an uncertain external charge or refund.
 // The intent/payment/refund ids are stable across retries and process restarts.
 func (s *Service) SweepLawPay(ctx context.Context) error {
-	s.lawpayMu.Lock()
-	defer s.lawpayMu.Unlock()
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
 		return nil
@@ -268,7 +287,6 @@ func (s *Service) SweepLawPay(ctx context.Context) error {
 				if err := s.openLawPayException(ctx, c, "pending_ach_stale", c.TransactionID); err != nil {
 					return err
 				}
-				continue
 			}
 			fallthrough
 		case "recorded_completed":
@@ -375,11 +393,24 @@ type lawPayRefund struct {
 }
 
 func (s *Service) saveLawPayRefund(ctx context.Context, r lawPayRefund) error {
-	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error { return t.put(kindLawPayRefund, r.ID, r) })
+	return s.write(ctx, domain.Principal{Source: domain.SourceSystem}, func(t *txn) error {
+		if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
+			return err
+		}
+		var current lawPayRefund
+		if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(r.ID), &current); err != nil {
+			return err
+		}
+		if current.State == "posted" || current.State == "failed" {
+			return nil
+		}
+		if current.State == "processor_done" && r.State != "posted" && r.State != "processor_done" {
+			return nil
+		}
+		return t.put(kindLawPayRefund, r.ID, r)
+	})
 }
 func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment domain.ID, in RefundInput) (Refund, error) {
-	s.lawpayMu.Lock()
-	defer s.lawpayMu.Unlock()
 	pay, err := s.Payment(ctx, p, payment)
 	if err != nil {
 		return Refund{}, err
@@ -414,9 +445,6 @@ func (s *Service) RefundLawPay(ctx context.Context, p domain.Principal, payment 
 		return ref, err
 	}
 	r := lawPayRefund{ID: ref.ID, PaymentID: payment, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: ref.AmountCents, State: "refunding"}
-	if err = s.saveLawPayRefund(ctx, r); err != nil {
-		return ref, err
-	}
 	tx, err := s.gateway(st).Refund(context.WithoutCancel(ctx), pay.ReferenceNumber, int64(in.AmountCents))
 	if err != nil {
 		if adapters.Declined(err) {
@@ -460,22 +488,30 @@ func (s *Service) finishLawPayRefund(ctx context.Context, r lawPayRefund) error 
 		return err
 	}
 	p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceUI}
-	// Keep the provider reference on the core refund as well as its recovery row.
-	if err := s.write(ctx, p, func(t *txn) error {
-		ref, err := s.refund(t.ctx, r.ID)
+	return s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, r.PaymentID); err != nil {
+			return err
+		}
+		if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(r.ID), &r); err != nil {
+			return err
+		}
+		if r.State == "posted" {
+			return nil
+		}
+		if r.State != "processor_done" {
+			return domain.Conflict("LawPay has not verified this refund")
+		}
+		ref, err := s.updatePaymentRefund(t, r.PaymentID, r.ID, RefundCompleted)
 		if err != nil {
 			return err
 		}
 		ref.ReferenceNumber = r.TransactionID
-		return t.put(kindRefund, ref.ID, ref)
-	}); err != nil {
-		return err
-	}
-	if _, err := s.UpdatePaymentRefundStatus(ctx, p, r.PaymentID, r.ID, RefundCompleted, ""); err != nil {
-		return err
-	}
-	r.State = "posted"
-	return s.saveLawPayRefund(ctx, r)
+		if err := t.put(kindRefund, ref.ID, ref); err != nil {
+			return err
+		}
+		r.State = "posted"
+		return t.put(kindLawPayRefund, r.ID, r)
+	})
 }
 
 func (s *Service) RunLawPay(ctx context.Context) {

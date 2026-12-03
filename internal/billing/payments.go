@@ -362,59 +362,67 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
-		row, err := s.payment(t.ctx, id)
-		if err != nil {
-			return err
-		}
-		if err := s.allowPayment(t.ctx, p, domain.ActionWrite, row); err != nil {
-			return err
-		}
-		out = row
-		if row.Status == status {
-			return nil
-		}
-		if row.Status != PayPending {
-			return domain.Conflict("a " + row.Status + " payment cannot change status; reverse it instead")
-		}
-		if row.Destination == DestTrust && status == PayCompleted {
-			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustDeposit, row.MatterID); err != nil {
-				return err
-			}
-			if s.d.Trust == nil {
-				return ErrTrustUnavailable
-			}
-		}
-		before := row
-		row.Status = status
-		row.UpdatedAt = s.now()
-		if status == PayCompleted {
-			if !row.InvoiceID.IsZero() {
-				inv, err := s.invoice(t.ctx, row.InvoiceID)
-				if err != nil {
-					return err
-				}
-				if !inv.Open() {
-					return domain.Conflict("the invoice no longer has a balance")
-				}
-			}
-			if err := s.complete(t, &row); err != nil {
-				return err
-			}
-		}
-		if err := t.put(kindPayment, id, row); err != nil {
-			return err
-		}
-		out = row
-		if err := t.diff("payment", id, before, row, ""); err != nil {
-			return err
-		}
-		action := "payment.updated"
-		if status == PayCompleted {
-			action = "payment.completed"
-		}
-		return t.event(action, "payment", id, row.MatterID, "Payment "+status, false)
+		var err error
+		out, err = s.updatePaymentStatus(t, id, status)
+		return err
 	})
 	return out, err
+}
+
+func (s *Service) updatePaymentStatus(t *txn, id domain.ID, status string) (Payment, error) {
+	p := t.p
+	if err := s.lockPay(t.ctx, id); err != nil {
+		return Payment{}, err
+	}
+	row, err := s.payment(t.ctx, id)
+	if err != nil {
+		return Payment{}, err
+	}
+	if err := s.allowPayment(t.ctx, p, domain.ActionWrite, row); err != nil {
+		return Payment{}, err
+	}
+	if row.Status == status {
+		return row, nil
+	}
+	if row.Status != PayPending {
+		return Payment{}, domain.Conflict("a " + row.Status + " payment cannot change status; reverse it instead")
+	}
+	if row.Destination == DestTrust && status == PayCompleted {
+		if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustDeposit, row.MatterID); err != nil {
+			return Payment{}, err
+		}
+		if s.d.Trust == nil {
+			return Payment{}, ErrTrustUnavailable
+		}
+	}
+	before := row
+	row.Status = status
+	row.UpdatedAt = s.now()
+	if status == PayCompleted {
+		if !row.InvoiceID.IsZero() {
+			inv, err := s.invoice(t.ctx, row.InvoiceID)
+			if err != nil {
+				return Payment{}, err
+			}
+			if !inv.Open() {
+				return Payment{}, domain.Conflict("the invoice no longer has a balance")
+			}
+		}
+		if err := s.complete(t, &row); err != nil {
+			return Payment{}, err
+		}
+	}
+	if err := t.put(kindPayment, id, row); err != nil {
+		return Payment{}, err
+	}
+	if err := t.diff("payment", id, before, row, ""); err != nil {
+		return Payment{}, err
+	}
+	action := "payment.updated"
+	if status == PayCompleted {
+		action = "payment.completed"
+	}
+	return row, t.event(action, "payment", id, row.MatterID, "Payment "+status, false)
 }
 
 // ReversePayment reverses a completed payment. The payment row keeps its amount; its status

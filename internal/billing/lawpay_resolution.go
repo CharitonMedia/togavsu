@@ -27,8 +27,6 @@ func (s *Service) lawPayException(ctx context.Context, p domain.Principal, id do
 // RecordUnknownLawPay uses a fresh provider read, never an amount from the webhook
 // or browser, and records it through the same core payment/trust transaction.
 func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, exception, matter, contact domain.ID) (PayIntent, error) {
-	s.lawpayMu.Lock()
-	defer s.lawpayMu.Unlock()
 	e, err := s.lawPayException(ctx, p, exception, "unknown_transaction")
 	if err != nil {
 		return PayIntent{}, err
@@ -61,32 +59,40 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 			return PayIntent{}, err
 		}
 	}
-	cs, err := listOf[PayIntent](ctx, s.d.Store, kindLawPayIntent)
-	if err != nil {
-		return PayIntent{}, err
-	}
-	for _, c := range cs {
-		if c.TransactionID == tx.ID {
-			if c.MatterID != matter || c.ContactID != contact {
-				return PayIntent{}, domain.Conflict("The transaction already belongs to a different payment.")
-			}
-			return c, nil
-		}
-	}
 	in := ProcessorInput{ProcessorModuleID: BuiltinLawPay, MatterID: matter, ContactID: contact, AmountCents: domain.Cents(tx.AmountCents), Destination: dest}
 	if dest == DestTrust {
 		in.TrustAccountID = st.trustID
 	}
-	init, err := s.initiateProcessorPayment(ctx, p, in, true)
+	var c PayIntent
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, domain.ID("transaction:"+tx.ID)); err != nil {
+			return err
+		}
+		cs, err := listOf[PayIntent](t.ctx, s.d.Store, kindLawPayIntent)
+		if err != nil {
+			return err
+		}
+		for _, existing := range cs {
+			if existing.TransactionID == tx.ID {
+				if existing.MatterID != matter || existing.ContactID != contact {
+					return domain.Conflict("The transaction already belongs to a different payment.")
+				}
+				c = existing
+				return nil
+			}
+		}
+		init, err := s.initializeProcessorPayment(t, in, true)
+		if err != nil {
+			return err
+		}
+		meta, err := s.meta(p)
+		if err != nil {
+			return err
+		}
+		c = PayIntent{payMeta: payMetaOf(meta), Processor: BuiltinLawPay, MatterID: matter, ContactID: contact, AmountCents: in.AmountCents, Destination: dest, TrustAccountID: in.TrustAccountID, InitializationID: init.ID, PaymentID: init.PaymentID, Method: adapters.Method(tx.MethodType), TransactionID: tx.ID, Status: tx.Status, State: "charged_unrecorded", ExpiresAt: init.ExpiresAt}
+		return t.put(kindLawPayIntent, c.ID, c)
+	})
 	if err != nil {
-		return PayIntent{}, err
-	}
-	meta, err := s.meta(p)
-	if err != nil {
-		return PayIntent{}, err
-	}
-	c := PayIntent{payMeta: payMetaOf(meta), Processor: BuiltinLawPay, MatterID: matter, ContactID: contact, AmountCents: in.AmountCents, Destination: dest, TrustAccountID: in.TrustAccountID, InitializationID: init.ID, PaymentID: init.PaymentID, Method: adapters.Method(tx.MethodType), TransactionID: tx.ID, Status: tx.Status, State: "charged_unrecorded", ExpiresAt: init.ExpiresAt}
-	if err := s.savePay(ctx, p, c); err != nil {
 		return c, err
 	}
 	c, err = s.recordLawPay(ctx, c)
@@ -102,8 +108,6 @@ func (s *Service) RecordUnknownLawPay(ctx context.Context, p domain.Principal, e
 // PostExternalLawPayRefund records a refund already made in the provider dashboard.
 // Pending reservations and remaining cents are still checked by the core.
 func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Principal, id domain.ID) (Refund, error) {
-	s.lawpayMu.Lock()
-	defer s.lawpayMu.Unlock()
 	e, err := s.lawPayException(ctx, p, id, "external_refund")
 	if err != nil {
 		return Refund{}, err
@@ -123,29 +127,30 @@ func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Princip
 	if !strings.EqualFold(tx.Type, "REFUND") || tx.ChargeID != c.TransactionID || tx.AccountID != st.account(c.Destination) || adapters.Map(tx, false) != adapters.OutcomeRefundDone {
 		return Refund{}, domain.Conflict("LawPay did not confirm a refund on this payment.")
 	}
-	rs, err := listOf[lawPayRefund](ctx, s.d.Store, kindLawPayRefund)
-	if err != nil {
-		return Refund{}, err
-	}
-	for _, r := range rs {
-		if r.TransactionID == tx.ID {
-			if r.State != "posted" {
-				if err := s.finishLawPayRefund(ctx, r); err != nil {
-					return Refund{}, err
-				}
-			}
-			if err := s.ResolveLawPayException(ctx, p, e.ID, "Posted the verified dashboard refund."); err != nil {
-				return Refund{}, err
-			}
-			return s.refund(ctx, r.ID)
+	var ref Refund
+	var r lawPayRefund
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, c.PaymentID); err != nil {
+			return err
 		}
-	}
-	ref, err := s.createPaymentRefund(ctx, p, c.PaymentID, RefundInput{AmountCents: domain.Cents(tx.AmountCents), Reason: "Verified LawPay dashboard refund", ReferenceNumber: tx.ID, Status: RefundPending})
+		rs, err := listOf[lawPayRefund](t.ctx, s.d.Store, kindLawPayRefund)
+		if err != nil {
+			return err
+		}
+		for _, existing := range rs {
+			if existing.TransactionID == tx.ID {
+				r = existing
+				return nil
+			}
+		}
+		ref, err = s.reservePaymentRefund(t, c.PaymentID, RefundInput{AmountCents: domain.Cents(tx.AmountCents), ReferenceNumber: tx.ID}, "Verified LawPay dashboard refund", RefundPending)
+		if err != nil {
+			return err
+		}
+		r = lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: c.MatterID, Actor: p.UserID, ChargeID: c.TransactionID, Destination: c.Destination, TransactionID: tx.ID, AmountCents: domain.Cents(tx.AmountCents), State: "processor_done"}
+		return t.put(kindLawPayRefund, r.ID, r)
+	})
 	if err != nil {
-		return ref, err
-	}
-	r := lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: c.MatterID, Actor: p.UserID, ChargeID: c.TransactionID, Destination: c.Destination, TransactionID: tx.ID, AmountCents: domain.Cents(tx.AmountCents), State: "processor_done"}
-	if err := s.saveLawPayRefund(ctx, r); err != nil {
 		return ref, err
 	}
 	if err := s.finishLawPayRefund(ctx, r); err != nil {
@@ -154,7 +159,7 @@ func (s *Service) PostExternalLawPayRefund(ctx context.Context, p domain.Princip
 	if err := s.ResolveLawPayException(ctx, p, e.ID, "Posted the verified dashboard refund."); err != nil {
 		return ref, err
 	}
-	return s.refund(ctx, ref.ID)
+	return s.refund(ctx, r.ID)
 }
 
 type matterPaymentOptions struct {

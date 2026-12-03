@@ -38,6 +38,24 @@ type LawPayDeps struct {
 	DeliverAlerts func(context.Context) error
 }
 
+// PaymentActionScopes is the bearer policy shared by API and reconciliation forms.
+// Services separately enforce roles, walls and accounting permissions.
+func PaymentActionScopes(action, destination string) []string {
+	switch action {
+	case "test_connection":
+		return []string{"settings:write"}
+	case "record_payment":
+		return []string{"payments:write", "trust:write"}
+	case "post_refund", "issue_refund":
+		return []string{"payments:write", "trust:withdraw"}
+	case "refund":
+		if destination == DestTrust {
+			return []string{"payments:write", "trust:withdraw"}
+		}
+	}
+	return []string{"payments:write"}
+}
+
 func (s *Service) SetLawPay(d LawPayDeps) { s.lawpay = d }
 
 // PayRequest carries identifiers and integer cents. For client invoices and named
@@ -303,8 +321,6 @@ func (s *Service) lockPay(ctx context.Context, id domain.ID) error {
 	return nil
 }
 func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id domain.ID, token string) (PayIntent, error) {
-	s.lawpayMu.Lock()
-	defer s.lawpayMu.Unlock()
 	c, err := s.PayIntent(ctx, p, id)
 	if err != nil {
 		return c, err
@@ -372,48 +388,72 @@ func (s *Service) SubmitPayIntent(ctx context.Context, p domain.Principal, id do
 	// for reconciliation; it never automatically sends another charge.
 	bg := context.WithoutCancel(ctx)
 	tx, callErr := s.gateway(st).Charge(bg, adapters.ChargeRequest{AccountID: st.account(c.Destination), TokenID: token, Reference: string(c.ID), AmountCents: int64(c.AmountCents)})
-	if callErr != nil {
-		c.State = "uncertain"
-		c.Code = "PAY-CHRG-UNKNOWN"
-		c.Message = "LawPay did not confirm the charge. Contact the firm before trying again."
-		if adapters.Declined(callErr) {
+	err = s.write(bg, p, func(t *txn) error {
+		if err := s.lockPay(t.ctx, id); err != nil {
+			return err
+		}
+		var err error
+		c, err = s.payIntent(t.ctx, id)
+		if err != nil {
+			return err
+		}
+		if c.State != "charging" {
+			return nil
+		}
+		if callErr != nil {
+			c.State = "uncertain"
+			c.Code = "PAY-CHRG-UNKNOWN"
+			c.Message = "LawPay did not confirm the charge. Contact the firm before trying again."
+			if adapters.Declined(callErr) {
+				c.State = "declined"
+				c.Code = "PAY-CHRG-DECLINED"
+				c.Message = "Card declined"
+			}
+			return t.put(kindLawPayIntent, c.ID, c)
+		}
+		c.TransactionID, c.Status, c.Method = tx.ID, tx.Status, adapters.Method(tx.MethodType)
+		c.State = "charged_unrecorded"
+		c.Code = "PAY-CHRG-UNRECORDED"
+		c.Message = fmt.Sprintf("LawPay transaction %s was charged but could not be recorded. Contact the firm.", tx.ID)
+		if err := t.put(kindLawPayIntent, c.ID, c); err != nil {
+			return err
+		}
+		if tx.ID == "" || tx.AccountID != st.account(c.Destination) || tx.AmountCents != int64(c.AmountCents) || strings.EqualFold(tx.Type, "REFUND") {
+			c.State = "verification_failed"
+			if err := t.put(kindLawPayIntent, c.ID, c); err != nil {
+				return err
+			}
+			return nil
+		}
+		switch adapters.Map(tx, false) {
+		case adapters.OutcomeDeclined, adapters.OutcomeFailed:
 			c.State = "declined"
 			c.Code = "PAY-CHRG-DECLINED"
 			c.Message = "Card declined"
+			return t.put(kindLawPayIntent, c.ID, c)
+		case adapters.OutcomePending, adapters.OutcomeCompleted:
+		default:
+			c.State = "uncertain"
+			return t.put(kindLawPayIntent, c.ID, c)
 		}
-		return c, s.savePay(bg, p, c)
-	}
-	c.TransactionID, c.Status, c.Method = tx.ID, tx.Status, adapters.Method(tx.MethodType)
-	c.State = "charged_unrecorded"
-	c.Code = "PAY-CHRG-UNRECORDED"
-	c.Message = fmt.Sprintf("LawPay transaction %s was charged but could not be recorded. Contact the firm.", tx.ID)
-	if err := s.savePay(bg, p, c); err != nil {
+		return nil
+	})
+	if err != nil {
 		return c, err
 	}
-	if tx.ID == "" || tx.AccountID != st.account(c.Destination) || tx.AmountCents != int64(c.AmountCents) || strings.EqualFold(tx.Type, "REFUND") {
-		c.State = "verification_failed"
-		if err := s.savePay(bg, p, c); err != nil {
-			return c, err
-		}
+	if c.State == "verification_failed" {
 		kind := "account_mismatch"
 		if tx.AmountCents != int64(c.AmountCents) {
 			kind = "amount_mismatch"
 		}
 		return c, s.openLawPayException(bg, c, kind, tx.ID)
 	}
-	switch adapters.Map(tx, false) {
-	case adapters.OutcomeDeclined, adapters.OutcomeFailed:
-		c.State = "declined"
-		c.Code = "PAY-CHRG-DECLINED"
-		c.Message = "Card declined"
-		return c, s.savePay(bg, p, c)
-	case adapters.OutcomePending, adapters.OutcomeCompleted:
-	default:
-		c.State = "uncertain"
-		return c, s.savePay(bg, p, c)
+	if c.State == "charged_unrecorded" {
+		return s.recordLawPay(bg, c)
 	}
-	return s.recordLawPay(bg, c)
+	return c, nil
 }
+
 func (s *Service) savePay(ctx context.Context, p domain.Principal, c PayIntent) error {
 	return s.write(ctx, p, func(t *txn) error { return t.put(kindLawPayIntent, c.ID, c) })
 }
@@ -439,11 +479,7 @@ func (s *Service) lawPayActor(ctx context.Context, c PayIntent) (domain.Principa
 func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, error) {
 	p, err := s.lawPayActor(ctx, c)
 	if err != nil {
-		c.Attempts++
-		if saveErr := s.savePay(ctx, domain.SystemPrincipal(), c); saveErr != nil {
-			return c, saveErr
-		}
-		return c, nil
+		return s.failedLawPayRecord(ctx, c)
 	}
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := s.lockPay(t.ctx, c.ID); err != nil {
@@ -457,6 +493,7 @@ func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, err
 			c = current
 			return nil
 		}
+		c = current
 		status := PayCompleted
 		if adapters.Map(adapters.Transaction{Type: "CHARGE", Status: c.Status, MethodType: func() string {
 			if c.Method == "ach" {
@@ -485,13 +522,28 @@ func (s *Service) recordLawPay(ctx context.Context, c PayIntent) (PayIntent, err
 		return t.put(kindLawPayIntent, c.ID, c)
 	})
 	if err != nil {
-		c.Attempts++
-		if saveErr := s.savePay(ctx, p, c); saveErr != nil {
-			return c, saveErr
-		}
-		return c, nil
+		return s.failedLawPayRecord(ctx, c)
 	}
 	return c, nil
+}
+
+func (s *Service) failedLawPayRecord(ctx context.Context, c PayIntent) (PayIntent, error) {
+	err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		if err := s.lockPay(t.ctx, c.ID); err != nil {
+			return err
+		}
+		var err error
+		c, err = s.payIntent(t.ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if c.State != "charged_unrecorded" {
+			return nil
+		}
+		c.Attempts++
+		return t.put(kindLawPayIntent, c.ID, c)
+	})
+	return c, err
 }
 
 // InvoicePayability is the core read the portal consumes; the core remains the source
@@ -596,10 +648,17 @@ func (s *Service) MatterPayability(ctx context.Context, p domain.Principal, id d
 
 // Webhook accepts only a valid URL token. Verification happens before any receipt or
 // business write. Bodies are represented by hashes, avoiding card data and secrets in storage.
-func (s *Service) LawPayWebhook(ctx context.Context, token string, raw []byte) error {
+// ValidateLawPayWebhookToken also gates the public receiver's rate bucket.
+func (s *Service) ValidateLawPayWebhookToken(ctx context.Context, token string) error {
 	expected := s.setting(ctx, "lawpay.webhook_token")
 	if len(expected) < sha256.Size || !hmac.Equal([]byte(token), []byte(expected)) {
 		return &domain.APIError{Code: "unauthenticated", Message: "Invalid webhook token"}
+	}
+	return nil
+}
+func (s *Service) LawPayWebhook(ctx context.Context, token string, raw []byte) error {
+	if err := s.ValidateLawPayWebhookToken(ctx, token); err != nil {
+		return err
 	}
 	var body map[string]any
 	d := json.NewDecoder(strings.NewReader(string(raw)))

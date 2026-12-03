@@ -1069,10 +1069,8 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 		if err != nil {
 			return 0, nil, err
 		}
-		if pay.Destination == DestTrust {
-			if err := h.scopes(r, "trust:withdraw"); err != nil {
-				return 0, nil, err
-			}
+		if err := h.scopes(r, PaymentActionScopes("refund", pay.Destination)...); err != nil {
+			return 0, nil, err
 		}
 		row, err := h.Svc.CreatePaymentRefund(r.Context(), p, payID, RefundInput{
 			AmountCents: *body.AmountCents, Reason: body.Reason, ReferenceNumber: body.ReferenceNumber, Status: body.Status,

@@ -90,6 +90,17 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 }
 
 func (s *Service) initiateProcessorPayment(ctx context.Context, p domain.Principal, in ProcessorInput, builtin bool) (ProcessorInit, error) {
+	var row ProcessorInit
+	err := s.write(ctx, p, func(t *txn) error {
+		var err error
+		row, err = s.initializeProcessorPayment(t, in, builtin)
+		return err
+	})
+	return row, err
+}
+
+func (s *Service) initializeProcessorPayment(t *txn, in ProcessorInput, builtin bool) (ProcessorInit, error) {
+	ctx, p := t.ctx, t.p
 	if p.UserID.IsZero() {
 		return ProcessorInit{}, domain.Forbidden("a signed-in user authorizes a payment processor")
 	}
@@ -254,27 +265,22 @@ func (s *Service) initiateProcessorPayment(ctx context.Context, p domain.Princip
 		AuthorizedBy: p.UserID,
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
-	err = s.write(ctx, p, func(t *txn) error {
-		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
-			return err
-		}
-		if err := t.created("processor_initialization", row.ID, ProcessorInitView(row), "authorized "+row.ProcessorModuleID); err != nil {
-			return err
-		}
-		if err := t.event(ProcessorEvent, "processor_initialization", row.ID, row.MatterID,
-			"Payment processor "+row.ProcessorModuleID+" authorized for "+money(row.AmountCents), false); err != nil {
-			return err
-		}
-		ev := t.events[len(t.events)-1]
-		if builtin {
-			return nil
-		}
-		return s.processors.DeliverGrant(t.ctx, row.ProcessorModuleID, ev, "processor_authorization", authorizationView(row), credential)
-	})
-	if err != nil {
+
+	if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 		return ProcessorInit{}, err
 	}
-	return row, nil
+	if err := t.created("processor_initialization", row.ID, ProcessorInitView(row), "authorized "+row.ProcessorModuleID); err != nil {
+		return ProcessorInit{}, err
+	}
+	if err := t.event(ProcessorEvent, "processor_initialization", row.ID, row.MatterID,
+		"Payment processor "+row.ProcessorModuleID+" authorized for "+money(row.AmountCents), false); err != nil {
+		return ProcessorInit{}, err
+	}
+	ev := t.events[len(t.events)-1]
+	if builtin {
+		return row, nil
+	}
+	return row, s.processors.DeliverGrant(t.ctx, row.ProcessorModuleID, ev, "processor_authorization", authorizationView(row), credential)
 }
 
 // processorGrant resolves a grant a processor module presents. The module token must be the

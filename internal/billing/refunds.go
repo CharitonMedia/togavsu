@@ -96,104 +96,128 @@ func (s *Service) createPaymentRefund(ctx context.Context, p domain.Principal, p
 	}
 	var out Refund
 	err := s.write(ctx, p, func(t *txn) error {
-		pay, err := s.payment(t.ctx, paymentID)
+		var err error
+		out, err = s.reservePaymentRefund(t, paymentID, in, reason, status)
 		if err != nil {
 			return err
 		}
-		if err := s.allowPayment(t.ctx, p, domain.ActionWrite, pay); err != nil {
+		if pay, err := s.payment(t.ctx, paymentID); err != nil {
 			return err
+		} else if pay.Source == BuiltinLawPay {
+			r := lawPayRefund{ID: out.ID, PaymentID: paymentID, MatterID: pay.MatterID, Actor: p.UserID, ChargeID: pay.ReferenceNumber, Destination: pay.Destination, AmountCents: out.AmountCents, State: "refunding"}
+			return t.put(kindLawPayRefund, r.ID, r)
 		}
-		if pay.Status != PayCompleted {
-			return domain.Conflict("only a completed payment can be refunded")
-		}
-		if pay.Destination == DestTrust {
-			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
-				return err
-			}
-			if s.d.Trust == nil {
-				return ErrTrustUnavailable
-			}
-		}
-		remaining := pay.AmountCents - pay.RefundedCents
-		// Count pending refunds against the remaining balance.
-		pending, err := s.refundedPending(t.ctx, pay.ID)
-		if err != nil {
-			return err
-		}
-		remaining -= pending
-		if !positive(int64(in.AmountCents)) || in.AmountCents > remaining {
-			return domain.RefundExceeds("the refund exceeds the payment's remaining amount")
-		}
-		meta, err := s.meta(p)
-		if err != nil {
-			return err
-		}
-		row := Refund{
-			Meta: meta, PaymentID: pay.ID, AmountCents: in.AmountCents, Reason: reason,
-			ReferenceNumber: strings.TrimSpace(in.ReferenceNumber), Status: status,
-			Source: sourceOf(p, ""),
-		}
-		if moduleIDPattern.MatchString(pay.Source) {
-			row.Source = pay.Source
-		}
-		secret := make([]byte, sha256.Size)
-		if status == RefundPending && pay.Source != BuiltinLawPay && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
-			if _, err := rand.Read(secret); err != nil {
-				return err
-			}
-			sum := sha256.Sum256(secret)
-			lifetime, err := time.ParseDuration(s.setting(t.ctx, "billing.processor_authorization_lifetime"))
-			if err != nil {
-				return err
-			}
-			row.SecretHash = hex.EncodeToString(sum[:])
-			row.ExpiresAt = s.now().Add(lifetime)
-		}
-		if status == RefundCompleted {
-			if err := s.completeRefund(t, &pay, &row); err != nil {
-				return err
-			}
-		}
-		if err := t.put(kindPayment, pay.ID, pay); err != nil {
-			return err
-		}
-		if err := t.put(kindRefund, row.ID, row); err != nil {
-			return err
-		}
-		// SQL payment_refunds / payments columns are the module-linkable mirror (CORE-22/24).
-		if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
-			return err
-		}
-		if err := s.upsertCoreRefund(t.ctx, row); err != nil {
-			return err
-		}
-		if err := t.created("payment_refund", row.ID, RefundView(row), ""); err != nil {
-			return err
-		}
-		if err := t.event(RefundEventCreated, "payment_refund", row.ID, pay.MatterID,
-			"Refund "+money(row.AmountCents)+" created", false); err != nil {
-			return err
-		}
-		if status == RefundCompleted {
-			if err := t.event(RefundEventCompleted, "payment_refund", row.ID, pay.MatterID,
-				"Refund "+money(row.AmountCents)+" completed", false); err != nil {
-				return err
-			}
-		} else if row.SecretHash != "" && s.processors != nil {
-			if err := t.event(RefundEventAuthorized, "payment_refund", row.ID, pay.MatterID,
-				"Refund authorization for "+row.Source, false); err != nil {
-				return err
-			}
-			ev := t.events[len(t.events)-1]
-			cred := refundGrantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
-			if err := s.processors.DeliverGrant(t.ctx, row.Source, ev, "refund_authorization", refundAuthView(row, pay), cred); err != nil {
-				return err
-			}
-		}
-		out = row
 		return nil
 	})
 	return out, err
+}
+
+func (s *Service) reservePaymentRefund(t *txn, paymentID domain.ID, in RefundInput, reason, status string) (Refund, error) {
+	p := t.p
+	if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) {
+		return Refund{}, domain.Forbidden("only an attorney or admin may refund a payment")
+	}
+	if err := viewerless(p); err != nil {
+		return Refund{}, err
+	}
+	if err := s.lockPay(t.ctx, paymentID); err != nil {
+		return Refund{}, err
+	}
+	pay, err := s.payment(t.ctx, paymentID)
+	if err != nil {
+		return Refund{}, err
+	}
+	if err := s.allowPayment(t.ctx, p, domain.ActionWrite, pay); err != nil {
+		return Refund{}, err
+	}
+	if pay.Status != PayCompleted {
+		return Refund{}, domain.Conflict("only a completed payment can be refunded")
+	}
+	if pay.Destination == DestTrust {
+		if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
+			return Refund{}, err
+		}
+		if s.d.Trust == nil {
+			return Refund{}, ErrTrustUnavailable
+		}
+	}
+	remaining := pay.AmountCents - pay.RefundedCents
+	// Count pending refunds against the remaining balance.
+	pending, err := s.refundedPending(t.ctx, pay.ID)
+	if err != nil {
+		return Refund{}, err
+	}
+	remaining -= pending
+	if !positive(int64(in.AmountCents)) || in.AmountCents > remaining {
+		return Refund{}, domain.RefundExceeds("the refund exceeds the payment's remaining amount")
+	}
+	meta, err := s.meta(p)
+	if err != nil {
+		return Refund{}, err
+	}
+	row := Refund{
+		Meta: meta, PaymentID: pay.ID, AmountCents: in.AmountCents, Reason: reason,
+		ReferenceNumber: strings.TrimSpace(in.ReferenceNumber), Status: status,
+		Source: sourceOf(p, ""),
+	}
+	if moduleIDPattern.MatchString(pay.Source) {
+		row.Source = pay.Source
+	}
+	secret := make([]byte, sha256.Size)
+	if status == RefundPending && pay.Source != BuiltinLawPay && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
+		if _, err := rand.Read(secret); err != nil {
+			return Refund{}, err
+		}
+		sum := sha256.Sum256(secret)
+		lifetime, err := time.ParseDuration(s.setting(t.ctx, "billing.processor_authorization_lifetime"))
+		if err != nil {
+			return Refund{}, err
+		}
+		row.SecretHash = hex.EncodeToString(sum[:])
+		row.ExpiresAt = s.now().Add(lifetime)
+	}
+	if status == RefundCompleted {
+		if err := s.completeRefund(t, &pay, &row); err != nil {
+			return Refund{}, err
+		}
+	}
+	if err := t.put(kindPayment, pay.ID, pay); err != nil {
+		return Refund{}, err
+	}
+	if err := t.put(kindRefund, row.ID, row); err != nil {
+		return Refund{}, err
+	}
+	// SQL payment_refunds / payments columns are the module-linkable mirror (CORE-22/24).
+	if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
+		return Refund{}, err
+	}
+	if err := s.upsertCoreRefund(t.ctx, row); err != nil {
+		return Refund{}, err
+	}
+	if err := t.created("payment_refund", row.ID, RefundView(row), ""); err != nil {
+		return Refund{}, err
+	}
+	if err := t.event(RefundEventCreated, "payment_refund", row.ID, pay.MatterID,
+		"Refund "+money(row.AmountCents)+" created", false); err != nil {
+		return Refund{}, err
+	}
+	if status == RefundCompleted {
+		if err := t.event(RefundEventCompleted, "payment_refund", row.ID, pay.MatterID,
+			"Refund "+money(row.AmountCents)+" completed", false); err != nil {
+			return Refund{}, err
+		}
+	} else if row.SecretHash != "" && s.processors != nil {
+		if err := t.event(RefundEventAuthorized, "payment_refund", row.ID, pay.MatterID,
+			"Refund authorization for "+row.Source, false); err != nil {
+			return Refund{}, err
+		}
+		ev := t.events[len(t.events)-1]
+		cred := refundGrantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
+		if err := s.processors.DeliverGrant(t.ctx, row.Source, ev, "refund_authorization", refundAuthView(row, pay), cred); err != nil {
+			return Refund{}, err
+		}
+	}
+	return row, nil
 }
 
 // UpdatePaymentRefundStatus moves pending to completed or failed (CORE-24). Same status replays.
@@ -225,72 +249,80 @@ func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Princi
 	}
 	var out Refund
 	err = s.write(ctx, dp, func(t *txn) error {
-		row, err := s.refund(t.ctx, refundID)
-		if err != nil {
-			return err
-		}
-		if row.PaymentID != paymentID {
-			return domain.NotFound("payment_refund")
-		}
-		pay, err := s.payment(t.ctx, paymentID)
-		if err != nil {
-			return err
-		}
-		if err := s.allowPayment(t.ctx, dp, domain.ActionWrite, pay); err != nil {
-			return err
-		}
-		out = row
-		if row.Status == status {
-			return nil
-		}
-		if pay.Source == BuiltinLawPay && status == RefundCompleted {
-			var recovery lawPayRefund
-			if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(row.ID), &recovery); err != nil || recovery.TransactionID == "" || (recovery.State != "processor_done" && recovery.State != "posted") {
-				return domain.Forbidden("LawPay has not verified this refund")
-			}
-		}
-		if row.Status != RefundPending {
-			return domain.Conflict("a " + row.Status + " refund cannot change status")
-		}
-		if status == RefundPending {
-			return nil
-		}
-		before := row
-		row.Status = status
-		row.UpdatedAt = s.now()
-		if status == RefundCompleted {
-			if pay.Destination == DestTrust {
-				if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
-					return err
-				}
-			}
-			if err := s.completeRefund(t, &pay, &row); err != nil {
-				return err
-			}
-		}
-		if err := t.put(kindPayment, pay.ID, pay); err != nil {
-			return err
-		}
-		if err := t.put(kindRefund, row.ID, row); err != nil {
-			return err
-		}
-		if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
-			return err
-		}
-		if err := s.upsertCoreRefund(t.ctx, row); err != nil {
-			return err
-		}
-		out = row
-		if err := t.diff("payment_refund", row.ID, before, row, ""); err != nil {
-			return err
-		}
-		ev := RefundEventFailed
-		if status == RefundCompleted {
-			ev = RefundEventCompleted
-		}
-		return t.event(ev, "payment_refund", row.ID, pay.MatterID, "Refund "+status, false)
+		var err error
+		out, err = s.updatePaymentRefund(t, paymentID, refundID, status)
+		return err
 	})
 	return out, err
+}
+
+func (s *Service) updatePaymentRefund(t *txn, paymentID, refundID domain.ID, status string) (Refund, error) {
+	dp := t.p
+	if err := s.lockPay(t.ctx, paymentID); err != nil {
+		return Refund{}, err
+	}
+	row, err := s.refund(t.ctx, refundID)
+	if err != nil {
+		return Refund{}, err
+	}
+	if row.PaymentID != paymentID {
+		return Refund{}, domain.NotFound("payment_refund")
+	}
+	pay, err := s.payment(t.ctx, paymentID)
+	if err != nil {
+		return Refund{}, err
+	}
+	if err := s.allowPayment(t.ctx, dp, domain.ActionWrite, pay); err != nil {
+		return Refund{}, err
+	}
+	if row.Status == status {
+		return row, nil
+	}
+	if pay.Source == BuiltinLawPay && status == RefundCompleted {
+		var recovery lawPayRefund
+		if err := s.d.Store.Get(t.ctx, kindLawPayRefund, string(row.ID), &recovery); err != nil || recovery.TransactionID == "" || (recovery.State != "processor_done" && recovery.State != "posted") {
+			return Refund{}, domain.Forbidden("LawPay has not verified this refund")
+		}
+	}
+	if row.Status != RefundPending {
+		return Refund{}, domain.Conflict("a " + row.Status + " refund cannot change status")
+	}
+	if status == RefundPending {
+		return row, nil
+	}
+	before := row
+	row.Status = status
+	row.UpdatedAt = s.now()
+	if status == RefundCompleted {
+		if pay.Destination == DestTrust {
+			if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
+				return Refund{}, err
+			}
+		}
+		if err := s.completeRefund(t, &pay, &row); err != nil {
+			return Refund{}, err
+		}
+	}
+	if err := t.put(kindPayment, pay.ID, pay); err != nil {
+		return Refund{}, err
+	}
+	if err := t.put(kindRefund, row.ID, row); err != nil {
+		return Refund{}, err
+	}
+	if err := s.syncCorePaymentRefund(t.ctx, pay); err != nil {
+		return Refund{}, err
+	}
+	if err := s.upsertCoreRefund(t.ctx, row); err != nil {
+		return Refund{}, err
+	}
+	if err := t.diff("payment_refund", row.ID, before, row, ""); err != nil {
+		return Refund{}, err
+	}
+	ev := RefundEventFailed
+	if status == RefundCompleted {
+		ev = RefundEventCompleted
+	}
+	return row, t.event(ev, "payment_refund", row.ID, pay.MatterID, "Refund "+status, false)
 }
 
 // ListPaymentRefunds lists refunds on a payment the caller may read.

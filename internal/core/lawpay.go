@@ -121,6 +121,10 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	var count int
 	m.HandleFunc("POST /hooks/lawpay/{token}", func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
+		if err := a.Billing.ValidateLawPayWebhookToken(ctx, r.PathValue("token")); err != nil {
+			writeErr(w, err)
+			return
+		}
 		maxText, err := a.Settings.Get(ctx, "modules.inbound_webhook_max_bytes")
 		if err != nil {
 			writeErr(w, err)
@@ -165,6 +169,23 @@ func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal
 		return p, err
 	}
 	return p, a.scopes(r, scopes...)
+}
+
+// paymentActionCaller is shared by form and API mutations so bearer scopes agree.
+func (a *App) paymentActionCaller(r *http.Request, action string) (domain.Principal, error) {
+	destination := ""
+	if action == "refund" {
+		p, err := a.paymentCaller(r, "payments:write")
+		if err != nil {
+			return p, err
+		}
+		pay, err := a.Billing.Payment(r.Context(), p, domain.ID(r.FormValue("payment_id")))
+		if err != nil {
+			return p, err
+		}
+		destination = pay.Destination
+	}
+	return a.paymentCaller(r, billing.PaymentActionScopes(action, destination)...)
 }
 func (a *App) createPayIntentJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write")
@@ -379,7 +400,7 @@ func (a *App) paymentTransactionsJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) recordUnknownPaymentJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write", "trust:write")
+	p, err := a.paymentActionCaller(r, "record_payment")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -400,7 +421,7 @@ func (a *App) recordUnknownPaymentJSON(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, row)
 }
 func (a *App) postExternalRefundJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write", "trust:withdraw")
+	p, err := a.paymentActionCaller(r, "post_refund")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -433,7 +454,7 @@ func (a *App) clientDepositOptionsJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) issueProposedRefundJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "payments:write", "trust:withdraw")
+	p, err := a.paymentActionCaller(r, "issue_refund")
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -465,7 +486,7 @@ func filterLawPayTransactions(v billing.LawPayReconciliation, state, kind string
 }
 
 func (a *App) paymentConnectionCheckJSON(w http.ResponseWriter, r *http.Request) {
-	p, err := a.paymentCaller(r, "settings:write")
+	p, err := a.paymentActionCaller(r, "test_connection")
 	if err != nil {
 		writeErr(w, err)
 		return
