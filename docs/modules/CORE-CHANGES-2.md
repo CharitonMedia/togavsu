@@ -173,7 +173,7 @@ The public marketplace deployment, and the marketplace address that replaces the
 
 ### 17.5 Signing and release
 
-Each module repo gets a release workflow, as batch 1 PRD section 11 describes: build the image, push it to ghcr.io/charitonmedia/togavsu-{id}, sign it with Cosign on the core's release signing path, write the digest into the manifest, sign the package with the Chariton Media author key kept as a secret in each repo, attach the signed package to the module's GitHub release, and upload it to the marketplace. Releases are drafts and images are private until Patrick says otherwise.
+Each module repo gets a release workflow, as batch 1 PRD section 11 describes: build the image and push it to ghcr.io/charitonmedia/togavsu-{id}. Signing happens off GitHub on Render-1: the separate Cosign release key and the one Chariton Media Ed25519 author key for all 12 alpha modules stay on the signing machine, never in GitHub Actions secrets, and no workflow signs. Image signatures return through the attach-signature job; the image digest is pinned in the manifest before the package is signed. Each module's GitHub release carries `<id>.signed.json`, listed in `modules.json` on the core release, for marketplace upload or local install. Core embeds the module public key, trusted by default; the firm admin can remove it and restore it. The [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) replaces per-repo secret signing. Releases are drafts and images are private until Patrick says otherwise.
 
 ### 17.6 Acceptance
 

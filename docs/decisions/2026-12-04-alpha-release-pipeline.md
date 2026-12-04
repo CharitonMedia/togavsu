@@ -1,0 +1,22 @@
+# Alpha release pipeline (Dec 4, 2026)
+
+Decision owner: Patrick Nolan, product owner.
+
+## Decision
+
+GitHub Actions builds and pushes all 14 alpha images (core, supervisor and the 12 modules) and never signs. The release key (Cosign) and the one Chariton Media module key (Ed25519) used for all 12 modules stay off GitHub on Render-1, the signing machine; the module key has an encrypted backup on the NLF925. No GitHub Actions secret holds either private key. Image signatures return through the release workflow's attach-signature job, which verifies them before attaching them.
+
+Each module repository's release carries its `<id>.signed.json` package, with the image digest pinned before signing. The core release lists all 12 in `modules.json`. The core embeds the Chariton Media module public key and trusts it by default, so installing these packages needs no key step. The firm admin can remove that trust and restore it through Admin > Modules and the API; removal survives restarts and upgrades, both actions are audited, and the built-in key's name and public key stay fixed. An ordinary local key row with the same public key stays visible and removable.
+
+The `release-index` branch holds `release-index.json` for the public channel and `candidate-index.json` for rc builds. The public channel advances forward only, with an unchanged-digest rerun allowed; candidate builds use the candidate channel. Publishing either index verifies the core image's signature first. Release compose files pin the images by digest and point the supervisor at the matching index; its signature check still guards every update.
+
+Each core release carries `togavsu-setup-skill.zip`, archived from `skills/togavsu-setup` at the release tag. The pipeline is pull request 104 and merges first; the setup skill lands in its own pull request, 106, right after, and both merge before any release tag. Publishing refuses a tag without the skill on purpose. Publish `v1.0.0-alpha.1` as a prerelease with signatures, digests, module packages, the skill zip and release notes attached. Module packages attach to their module releases and are listed on the core release through `modules.json`.
+
+The Release checks workflow (`.github/workflows/release-checks.yml`) runs the release test scripts on pull requests and pushes to batch2 and main, using committed fixtures under `scripts/ci/testdata/`. These checks cover workflows, compose rendering, skill packaging, signing and signature attachment.
+
+This decision replaces the per-module-repository GitHub Actions secret signing described in initial modules PRD section 11.1 and docs/modules/CORE-CHANGES-2.md section 17.5. Core PRD sections 8.7, 9.3 and 11.1 record the admin control, accepted signers and release requirements; REL-01 through REL-14 are indexed in docs/build/acceptance-release.json.
+
+## Record
+
+- Dec 3, 2026, 1:14 AM CT: Patrick approved the Togavsu public alpha release plan ("approved."). Its release lines: "Signed module packages attach to the GitHub release. Core ships the Chariton Media module key as trusted, so installing needs no key step." "Images are signed on Render-1 with the release key that never touches GitHub, the same flow that worked on Nov 15." "Module packages are signed with a new Chariton Media module key, also kept only on Render-1, with an encrypted backup on the NLF925." "The release workflow publishes release-index.json on a release-index branch; compose points the supervisor at it. The signature check still guards every update." "Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, module packages, the skill zip and release notes attached."
+- Dec 4, 2026, 3:52 PM CT: Patrick: "merge 104 and 106 when green".
