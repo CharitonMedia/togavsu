@@ -10,6 +10,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // restoreHold keeps users out of a core that may have been started by a restore
@@ -20,7 +22,7 @@ import (
 // held, serves only its health check and the supervisor's file import, and
 // opens once the supervisor says no restore holds it (GET /v1/restores/hold).
 // It fails closed: until the supervisor answers, the core stays held. A core
-// with no supervisor configured never holds.
+// with no supervisor configured, or a public demo build, never holds.
 type restoreHold struct {
 	held   atomic.Bool
 	b      *backups
@@ -31,7 +33,9 @@ type restoreHold struct {
 
 func newRestoreHold(b *backups) *restoreHold {
 	h := &restoreHold{b: b}
-	h.held.Store(b != nil && b.secret != "")
+	// A public demo build never talks to the supervisor and has no restores, so
+	// nothing can hold it.
+	h.held.Store(!demo.Enabled && b != nil && b.secret != "")
 	return h
 }
 
