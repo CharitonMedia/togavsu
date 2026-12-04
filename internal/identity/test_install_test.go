@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -55,12 +56,12 @@ func TestSetupTestInstall(t *testing.T) {
 	if !ready || err != nil {
 		t.Fatal(ready, err)
 	}
-	login, err := b.svc.Login(ctx, in.AdminEmail, "")
+	login, err := b.svc.LoginFrom(ctx, in.AdminEmail, "", netip.MustParseAddr("127.0.0.1"))
 	if err != nil || login.SessionToken == "" {
 		t.Fatal(login, err)
 	}
 	for _, typed := range []string{"", "anything"} {
-		r, err := b.svc.Login(ctx, in.AdminEmail, typed)
+		r, err := b.svc.LoginFrom(ctx, in.AdminEmail, typed, netip.MustParseAddr("127.0.0.1"))
 		if err != nil || r.SessionToken == "" {
 			t.Fatal(r, err)
 		}
@@ -70,7 +71,7 @@ func TestSetupTestInstall(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, typed := range []string{"", "anything", pass} {
-		if _, err := b.svc.Login(ctx, in.AdminEmail, typed); err == nil {
+		if _, err := b.svc.LoginFrom(ctx, in.AdminEmail, typed, netip.MustParseAddr("127.0.0.1")); err == nil {
 			t.Fatal("password sign-in succeeded", typed)
 		}
 	}

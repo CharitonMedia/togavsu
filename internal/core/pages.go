@@ -261,7 +261,7 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) loginPost(w http.ResponseWriter, r *http.Request) {
 	email := r.FormValue("email")
-	res, err := a.Identity.Login(r.Context(), email, r.FormValue("password"))
+	res, err := a.Identity.LoginFrom(r.Context(), email, r.FormValue("password"), loginClientIP(r))
 	if err != nil {
 		a.renderLogin(w, r, status(err), message(err), map[string]string{"email": email})
 		return

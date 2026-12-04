@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"net/netip"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -12,6 +13,12 @@ import (
 // Login checks the password. No session is opened until TOTP is confirmed
 // when the role requires it or a secret is already enrolled.
 func (s *Service) Login(ctx context.Context, email, password string) (LoginResult, error) {
+	return s.LoginFrom(ctx, email, password, netip.Addr{})
+}
+
+// LoginFrom applies the test-install network restriction using a client address
+// verified by the transport. An unknown address cannot skip a test password.
+func (s *Service) LoginFrom(ctx context.Context, email, password string, client netip.Addr) (LoginResult, error) {
 	if err := ctx.Err(); err != nil {
 		return LoginResult{}, err
 	}
@@ -26,13 +33,24 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 	if password == "" && !optional {
 		return LoginResult{}, domain.Invalid("email", "email and password are required")
 	}
+	skipPassword := optional
+	if optional {
+		testInstall, err := s.flag(ctx, "install.test_install")
+		if err != nil {
+			return LoginResult{}, err
+		}
+		if testInstall {
+			client = client.Unmap()
+			skipPassword = client.IsLoopback() || client.IsPrivate() || client.IsLinkLocalUnicast() || netip.MustParsePrefix("100.64.0.0/10").Contains(client)
+		}
+	}
 	user, lookupErr := s.userByEmail(ctx, email)
 	if lookupErr != nil && !errors.Is(lookupErr, repository.ErrNotFound) {
 		return LoginResult{}, lookupErr
 	}
 	passwordSkipped := false
 	ok := false
-	if optional && lookupErr == nil && user.Active {
+	if skipPassword && lookupErr == nil && user.Active {
 		roles, rerr := rolesOf(user)
 		if rerr != nil {
 			return LoginResult{}, rerr

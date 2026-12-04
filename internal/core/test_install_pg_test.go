@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -78,7 +79,7 @@ func TestCoreSetupTestInstallRetiresCodeAndSyncsBackup(t *testing.T) {
 	if err := a.Pool.QueryRow(`SELECT value FROM settings WHERE key='backups.passphrase'`).Scan(&stored); err != nil || stored == pass {
 		t.Fatal("backup passphrase not sealed", err)
 	}
-	if _, err := a.Identity.Login(ctx, "admin@example.test", ""); err != nil {
+	if _, err := a.Identity.LoginFrom(ctx, "admin@example.test", "", netip.MustParseAddr("127.0.0.1")); err != nil {
 		t.Fatal(err)
 	}
 	if err := a.SetupTestInstall(ctx, identity.TestInstallInput{FirmName: "Other", TimeZone: "UTC", AdminName: "Other", AdminEmail: "other@example.test"}); !errors.Is(err, errSetupComplete) {
@@ -94,6 +95,63 @@ func TestCoreSetupTestInstallRetiresCodeAndSyncsBackup(t *testing.T) {
 		if _, err := a.Identity.Login(ctx, "admin@example.test", password); err == nil {
 			t.Fatal("password login accepted")
 		}
+	}
+}
+
+func TestTestInstallHTTPPasswordlessNetworks(t *testing.T) {
+	for _, path := range []string{"/api/v1/auth/login", "/login"} {
+		t.Run(path, func(t *testing.T) {
+			a := sampleApp(t)
+			admin := setupSample(t, a)
+			for _, tc := range []struct {
+				name, peer, forwarded string
+				allow                 bool
+			}{
+				{"private", "192.168.1.2:1234", "", true},
+				{"loopback", "127.0.0.1:1234", "", true},
+				{"public", "8.8.8.8:1234", "", false},
+				{"direct spoof", "8.8.8.8:1234", "192.168.1.2", false},
+				{"proxy public", "127.0.0.1:1234", "8.8.8.8", false},
+				{"proxy private", "127.0.0.1:1234", "192.168.1.2", true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					// Each failure still counts toward lockout. Isolate cases by
+					// raising the existing setting rather than bypassing accounting.
+					if _, err := a.Settings.Set(context.Background(), "security.lockout_attempts", "20", admin); err != nil {
+						t.Fatal(err)
+					}
+					for _, password := range []string{"", "wrong-password"} {
+						body, _ := json.Marshal(map[string]string{"email": "admin@example.test", "password": password})
+						contentType := "application/json"
+						if path == "/login" {
+							body = []byte(url.Values{"email": {"admin@example.test"}, "password": {password}}.Encode())
+							contentType = "application/x-www-form-urlencoded"
+						}
+						r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+						r.RemoteAddr = tc.peer
+						r.Header.Set("Content-Type", contentType)
+						if tc.forwarded != "" {
+							r.Header.Set("X-Forwarded-For", tc.forwarded)
+						}
+						w := httptest.NewRecorder()
+						a.Handler().ServeHTTP(w, r)
+						want := http.StatusUnauthorized
+						if tc.allow {
+							want = http.StatusOK
+							if path == "/login" {
+								want = http.StatusSeeOther
+							}
+						}
+						if w.Code != want {
+							t.Fatalf("status %d want %d: %s", w.Code, want, w.Body.String())
+						}
+						if !tc.allow && (!strings.Contains(w.Body.String(), "wrong email or password") || len(w.Result().Cookies()) != 0) {
+							t.Fatalf("ordinary failure expected: %s", w.Body.String())
+						}
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -184,7 +242,7 @@ func TestLoadSampleFirmOnSealedPostgres(t *testing.T) {
 		if err != nil || cred.Argon2Hash != "" {
 			t.Fatal("sample user has usable password", u.Email, err)
 		}
-		if _, err := a.Identity.Login(ctx, u.Email, ""); err != nil {
+		if _, err := a.Identity.LoginFrom(ctx, u.Email, "", netip.MustParseAddr("127.0.0.1")); err != nil {
 			t.Fatal(u.Email, err)
 		}
 	}

@@ -107,9 +107,18 @@ docker compose exec core /usr/local/bin/core setup-test-install \
 docker compose exec core /usr/local/bin/core load-sample-firm
 ```
 
-A test install lets **anyone who knows an account email sign in** at `/login` with
-that email alone. It must **never hold real client data**. These commands are for
+A test install lets anyone who knows an account email sign in at `/login` with
+that email alone **from loopback or a private-network client**: RFC 1918, IPv6
+ULA, unicast link-local or `100.64.0.0/10`. Public clients must pass the normal
+password check; the test admin has no usable password, so its sign-in is refused
+with the ordinary failed sign-in message. Caddy supplies the client address and
+overwrites forwarded headers; the core trusts those headers only from Caddy or
+loopback. Direct clients cannot choose their address with a forwarded header.
+Caddy also blocks the host-only `/internal/v1/*` command paths.
+
+A test install must **never hold real client data**. These commands are for
 fictional data only; normal first-run setup stays available for real firms.
+Non-test installs keep today's Sign In Without a Password setting behavior.
 
 `setup-test-install` refuses a finished installation. It sets `install.test_install`
 and `security.password_optional`, creates the admin without a usable password or

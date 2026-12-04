@@ -768,7 +768,7 @@ func (a *App) loginJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	a.finish(w, r)(a.Identity.Login(r.Context(), body.Email, body.Password))
+	a.finish(w, r)(a.Identity.LoginFrom(r.Context(), body.Email, body.Password, loginClientIP(r)))
 }
 
 func (a *App) totpJSON(w http.ResponseWriter, r *http.Request) {

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -218,6 +219,56 @@ func TestSwitchKeepsIPHandshakeAndSetupLogRedaction(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusBadGateway {
 		t.Fatalf("proxy status: %d", res.StatusCode)
+	}
+	// Exercise the shipped edge rules with a live upstream before and after
+	// an updater switch. Even a loopback proxy and valid bearer cannot forward
+	// the host-only commands; client-supplied forwarding headers are overwritten.
+	var calls atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		io.WriteString(w, r.Header.Get("X-Forwarded-For"))
+	}))
+	defer backend.Close()
+	for _, upstream := range []string{strings.TrimPrefix(backend.URL, "http://"), strings.TrimPrefix(backend.URL, "http://")} {
+		if err := proxy.Switch(context.Background(), upstream); err != nil {
+			t.Fatal(err)
+		}
+		for _, base := range []string{"http://127.0.0.1:" + httpPort, "https://127.0.0.1:" + httpsPort} {
+			for _, path := range []string{"/internal/v1/setup-test-install", "/internal/v1/load-sample-firm", "/internal/v1/anything", "/internal/v1/%73etup-test-install"} {
+				req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(`{}`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Authorization", "Bearer synthetic-supervisor-secret")
+				req.Header.Set("X-Forwarded-For", "127.0.0.1")
+				res, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				res.Body.Close()
+				if res.StatusCode != http.StatusNotFound {
+					t.Fatalf("edge forwarded %s%s: %s", base, path, res.Status)
+				}
+			}
+		}
+		if got := calls.Load(); got != 0 {
+			t.Fatalf("internal requests reached core: %d", got)
+		}
+		req, err := http.NewRequest(http.MethodGet, "https://127.0.0.1:"+httpsPort+"/client", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", "192.168.1.2, 8.8.8.8")
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || string(body) != "127.0.0.1" {
+			t.Fatalf("Caddy trusted spoofed header: %q %v", body, err)
+		}
+		calls.Store(0)
 	}
 	cmd.Process.Kill()
 	cmd.Wait()
