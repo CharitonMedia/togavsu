@@ -63,7 +63,7 @@ type Package struct {
 // Signer is the key a verified package was signed with.
 type Signer struct {
 	KeyID  string
-	Source string // "local" or "marketplace": where the key is published
+	Source string // "local", "marketplace" or "builtin": where the key is trusted
 	Name   string
 }
 

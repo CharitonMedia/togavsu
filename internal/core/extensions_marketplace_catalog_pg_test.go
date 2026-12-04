@@ -71,7 +71,7 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	// Compose http note.
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": "http://togavsu-marketplace:8090"})
 	compose := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(compose.body, "only your trusted local keys can approve an install") || !strings.Contains(compose.body, `href="#trusted-keys"`) {
+	if !strings.Contains(compose.body, "only the built-in Chariton Media key and your trusted local keys can approve an install") || !strings.Contains(compose.body, `href="#trusted-keys"`) {
 		t.Fatalf("compose http note: %s", compose.body)
 	}
 	keysHint := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
