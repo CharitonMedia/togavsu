@@ -44,7 +44,7 @@ func (a *App) payPageRoutes(m *http.ServeMux) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Use Deposit to trust in your client account. Enter your card, address, ZIP and expiry yourself. Deposits range from $1 to $50,000. If your card was charged but the deposit could not be recorded, contact the firm with the transaction number shown. Staff handle refunds in the LawPay console.</p><a href="/portal">Return to portal</a>`))
+		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Use Deposit to trust in your client account. Enter your card, address, ZIP and expiry yourself. The firm sets the minimum and maximum deposit in Administrative > Payments. If your card was charged but the deposit could not be recorded, contact the firm with the transaction number shown. Staff handle refunds in the LawPay console.</p><a href="/portal">Return to portal</a>`))
 	})
 }
 func (a *App) payPage(w http.ResponseWriter, r *http.Request) {

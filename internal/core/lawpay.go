@@ -2,8 +2,12 @@ package core
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"io"
+	"mime"
 	"net/http"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -14,6 +18,7 @@ import (
 
 func (a *App) openLawPay(gateway func(string, string) adapters.LawPay, key []byte) {
 	a.Billing.SetLawPay(billing.LawPayDeps{Gateway: gateway, SigningKey: key,
+		Users: func(ctx context.Context) ([]domain.User, error) { return ListUsers(ctx, a) },
 		TrustAccount: func(ctx context.Context, id domain.ID) error {
 			acct, err := a.Trust.Account(ctx, domain.SystemPrincipal(), id)
 			if err != nil {
@@ -53,10 +58,30 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/invoices/{invoice_id}/payability", a.invoicePayabilityJSON)
 	m.HandleFunc("GET /api/v1/matters/{matter_id}/payability", a.matterPayabilityJSON)
 	m.HandleFunc("POST /hooks/lawpay", func(w http.ResponseWriter, r *http.Request) {
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-		if raw, err := io.ReadAll(r.Body); err == nil {
-			a.Billing.LawPayWebhook(r.Context(), raw)
+		token, err := a.Settings.Get(r.Context(), "lawpay.webhook_token")
+		expected := sha256.Sum256([]byte(token))
+		provided := sha256.Sum256([]byte(r.URL.Query().Get("token")))
+		if !hmac.Equal(expected[:], provided[:]) || err != nil || token == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" {
+			w.WriteHeader(http.StatusUnsupportedMediaType)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			var over *http.MaxBytesError
+			if errors.As(err, &over) {
+				w.WriteHeader(http.StatusRequestEntityTooLarge)
+			} else {
+				w.WriteHeader(http.StatusBadRequest)
+			}
+			return
+		}
+		a.Billing.LawPayWebhook(r.Context(), raw)
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)
@@ -135,10 +160,11 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		TokenID   string    `json:"token_id"`
-		FeeType   string    `json:"fee_type"`
-		MatterID  domain.ID `json:"matter_id"`
-		ContactID domain.ID `json:"contact_id"`
+		IgnoredAmount json.RawMessage `json:"amount_cents"`
+		TokenID       string          `json:"token_id"`
+		FeeType       string          `json:"fee_type"`
+		MatterID      domain.ID       `json:"matter_id"`
+		ContactID     domain.ID       `json:"contact_id"`
 	}
 	if err = decodeStrict(r, &in); err != nil {
 		writeErr(w, err)

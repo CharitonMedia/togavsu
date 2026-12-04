@@ -15,9 +15,6 @@ func (s *Service) NoGoConsultPayment(ctx context.Context, matter domain.ID) (*pr
 	var latest *Payment
 	for i := range rows {
 		row := &rows[i]
-		if row.Destination != DestOperating || row.FeeType != "standard_consultation" && row.FeeType != "emergency_consultation" && row.FeeType != "pro_bono" {
-			continue
-		}
 		if latest == nil || row.CreatedAt.After(latest.CreatedAt) {
 			latest = row
 		}
@@ -25,11 +22,25 @@ func (s *Service) NoGoConsultPayment(ctx context.Context, matter domain.ID) (*pr
 	if latest == nil {
 		return nil, nil
 	}
-	transaction := ""
-	if latest.Source == BuiltinLawPay {
-		transaction = latest.ReferenceNumber
+	result := &practice.NoGoPayment{ID: latest.ID, AmountCents: latest.AmountCents, Method: latest.Method, IsProBono: latest.IsProBono}
+	switch {
+	case latest.IsProBono || latest.FeeType == "pro_bono":
+		result.IsProBono = true
+		result.SkipReason = "Latest completed payment is pro bono; not refunded"
+	case latest.Method != "card":
+		result.SkipReason = "Latest completed payment was paid by " + latest.Method + "; not refunded"
+	case latest.Source != BuiltinLawPay:
+		result.SkipReason = "Latest completed payment was not charged through LawPay; not refunded"
+	case latest.Destination != DestOperating:
+		result.SkipReason = "Latest completed payment is to " + latest.Destination + ", not operating; not refunded"
+	case latest.FeeType != "standard_consultation" && latest.FeeType != "emergency_consultation":
+		result.SkipReason = "Latest completed payment is not a standard or emergency consultation fee; not refunded"
+	case latest.ReferenceNumber == "":
+		result.SkipReason = "Latest completed payment has no LawPay transaction id; not refunded"
+	default:
+		result.TransactionID = latest.ReferenceNumber
 	}
-	return &practice.NoGoPayment{ID: latest.ID, AmountCents: latest.AmountCents, Method: latest.Method, TransactionID: transaction, IsProBono: latest.IsProBono}, nil
+	return result, nil
 }
 
 // RefundNoGoConsult is used only by the conflicts No-Go sequence. There is no
@@ -53,6 +64,7 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 		}
 		now := s.now()
 		row.Status = PayReversed
+		row.ReverseReason = "Conflict No-Go refund"
 		row.RefundedAt = &now
 		row.RefundConfirmationID = tx.ID
 		row.RefundedCents = row.AmountCents

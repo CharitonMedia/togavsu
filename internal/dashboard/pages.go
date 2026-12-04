@@ -1040,6 +1040,7 @@ type roleLayoutView struct {
 type adminView struct {
 	Tabs             []struct{ ID, Label string }
 	Tab              string
+	LawPayWebhookURL string
 	Settings         []settingRow
 	Advanced         []settingRow
 	AdvancedOpen     bool
@@ -1081,6 +1082,20 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		tab = adminTabs[0].ID
 	}
 	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if tab == settings.TabPayments {
+		w.Header().Set("Cache-Control", "no-store")
+		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
+		if err != nil {
+			return "", "", nil, err
+		}
+		if token != "" {
+			scheme := "http"
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				scheme = "https"
+			}
+			v.LawPayWebhookURL = scheme + "://" + r.Host + "/hooks/lawpay?" + url.Values{"token": {token}}.Encode()
+		}
+	}
 	entries, err := h.Svc.d.Settings.List(ctx)
 	if err != nil {
 		return "", "", nil, err

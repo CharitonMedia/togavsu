@@ -24,14 +24,27 @@ class LawPayContractTest(unittest.TestCase):
     def test_secrets_and_deposit_and_fee_contract(self):
         spec = build_spec()
         settings = {s['key']: s for s in spec['x-togavsu-settings']}
-        for key in ('secret_key', 'public_key', 'operating_account', 'trust_account'):
+        for key in ('secret_key', 'public_key', 'operating_account', 'trust_account', 'webhook_token'):
             self.assertTrue(settings['lawpay.' + key]['secret'])
             self.assertEqual(settings['lawpay.' + key]['default'], '')
         self.assertEqual(settings['payments.processor']['default'], 'lawpay')
         self.assertNotIn('lawpay.request_timeout_seconds', settings)
         schema = spec['paths']['/api/v1/portal/pay']['post']['requestBody']['content']['application/json']['schema']
-        self.assertEqual(schema['properties']['amount_cents']['minimum'], 100)
-        self.assertEqual(schema['properties']['amount_cents']['maximum'], 5000000)
+        self.assertIn('Admin > Payments', schema['properties']['amount_cents']['description'])
+        self.assertNotIn('maximum', schema['properties']['amount_cents'])
         operating = spec['paths']['/api/v1/operating/pay']['post']['requestBody']['content']['application/json']['schema']
-        self.assertNotIn('amount_cents', operating['properties'])
+        self.assertIn('Ignored', operating['properties']['amount_cents']['description'])
         self.assertNotIn('card_number', schema['properties'])
+
+    def test_webhook_gate_and_settings_contract(self):
+        spec = build_spec()
+        hook = spec['paths']['/hooks/lawpay']['post']
+        for code in ('401', '413', '415', '200'):
+            self.assertIn(code, hook['responses'])
+        token = next(p for p in hook['parameters'] if p.get('name') == 'token')
+        self.assertEqual(token['in'], 'query')
+        self.assertTrue(token['required'])
+        self.assertIn('Completed, failed and reversed payments remain untouched', hook['description'])
+        settings = {s['key']: s for s in spec['x-togavsu-settings']}
+        for key, default in {'emergency_fee_cents': 50000, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
+            self.assertEqual(settings['lawpay.' + key]['default'], default)

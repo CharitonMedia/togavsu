@@ -134,12 +134,8 @@ func HighTierCategories() []string {
 	}
 }
 
-// LawPay PMS wire limits and deposit policy, fixed by the owner's port decision.
+// LawPay PMS diagnostic field limits.
 const (
-	LawPayMinDepositCents       = 100
-	LawPayMaxDepositCents       = 5000000
-	LawPayPaySessionMinutes     = 30
-	LawPayEmergencyFeeCents     = 50000
 	PaymentErrorCodeMaxChars    = 16
 	PaymentErrorMessageMaxChars = 2000
 	PaymentErrorContextMaxChars = 1000

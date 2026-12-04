@@ -9,6 +9,13 @@ import (
 // expectedLabels are the desk-fix plain names from docs/build/desk-fixes/settings-labels.md,
 // word for word. Every catalog key must carry exactly this label.
 var expectedLabels = map[string]string{
+	"lawpay.emergency_fee_cents":       "Emergency Consultation Fee",
+	"lawpay.min_deposit_cents":         "Minimum Deposit",
+	"lawpay.max_deposit_cents":         "Maximum Deposit",
+	"lawpay.pay_session_minutes":       "Pay Session Length",
+	"lawpay.webhook_token":             "Webhook Token",
+	"lawpay.missed_charge_email_extra": "Extra Missed-Charge Recipients",
+
 	"lawpay.consult_fee_cents":                             "Consultation Fee",
 	"lawpay.hosted_fields_url":                             "LawPay Hosted Fields Script",
 	"lawpay.api_url":                                       "LawPay API Address",

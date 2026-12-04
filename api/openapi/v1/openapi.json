@@ -69331,7 +69331,7 @@
       "post": {
         "operationId": "initPortalPay",
         "summary": "Sign a portal trust-deposit session",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69473,7 +69473,7 @@
                   "amount_cents": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 5000000
+                    "description": "Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."
                   }
                 },
                 "required": [
@@ -69491,7 +69491,7 @@
       "post": {
         "operationId": "chargePortalPay",
         "summary": "Charge a portal trust deposit and record it atomically",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69627,8 +69627,8 @@
                   },
                   "amount_cents": {
                     "type": "integer",
-                    "minimum": 100,
-                    "maximum": 5000000
+                    "minimum": 1,
+                    "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."
                   }
                 },
                 "required": [
@@ -69646,7 +69646,7 @@
       "post": {
         "operationId": "logPaymentClientError",
         "summary": "Log a browser payment error; silently ignore callers without a portal client session",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69765,7 +69765,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the server-authoritative consultation fee",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69901,6 +69901,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "Ignored; the current consultation fee setting supplies the charge amount."
+                  },
                   "token_id": {
                     "type": "string"
                   },
@@ -69933,7 +69937,7 @@
       "get": {
         "operationId": "getPaymentHostedFields",
         "summary": "Read staff Hosted Fields configuration and consultation fees",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -70046,7 +70050,7 @@
       "get": {
         "operationId": "getInvoicePayability",
         "summary": "Read core invoice payability",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -70159,7 +70163,7 @@
       "get": {
         "operationId": "getMatterPayability",
         "summary": "Read core matter payability",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -70271,13 +70275,22 @@
       "post": {
         "operationId": "receiveLawPayWebhook",
         "summary": "Log every LawPay webhook",
-        "description": "Always returns 200. Saves the raw payload first; only existing pending payments can become completed or failed. Otherwise attaches the payload. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.",
+        "description": "Requires the admin-entered URL token. Unset, missing or wrong tokens receive 401 with no storage or changes. Only application/json is accepted (415 otherwise); bodies over 1 MiB receive 413. Accepted deliveries return 200. Saves the raw payload first; only known pending LawPay payments can become completed or failed. Completed, failed and reversed payments remain untouched. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.",
         "tags": [
           "Billing"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Sealed runtime webhook token from Admin > Payments."
           }
         ],
         "responses": {
@@ -70311,6 +70324,15 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "401": {
+            "description": "Webhook token unset, missing or wrong; no storage or changes."
+          },
+          "413": {
+            "description": "Body exceeds 1 MiB."
+          },
+          "415": {
+            "description": "Content-Type must be application/json."
           }
         },
         "x-togavsu-features": [
@@ -70322,7 +70344,7 @@
           "public": true,
           "matter_wall": false,
           "client": "public",
-          "event_exemption": "Raw delivery log and existing payment payload/status only; never a ledger or event-producing payment completion.",
+          "event_exemption": "Raw delivery log and known pending payment payload/status only; never a ledger or event-producing payment completion.",
           "events_on_failure": "none"
         },
         "x-togavsu-events": [],
@@ -81127,6 +81149,12 @@
           "modules.staff_banner_order",
           "lawpay.hosted_fields_url",
           "lawpay.consult_fee_cents",
+          "lawpay.emergency_fee_cents",
+          "lawpay.min_deposit_cents",
+          "lawpay.max_deposit_cents",
+          "lawpay.pay_session_minutes",
+          "lawpay.webhook_token",
+          "lawpay.missed_charge_email_extra",
           "payments.processor",
           "lawpay.secret_key",
           "lawpay.public_key",
@@ -94219,6 +94247,60 @@
       "secret": false,
       "locked": false,
       "help": "Server-authoritative standard consultation fee in cents."
+    },
+    {
+      "key": "lawpay.emergency_fee_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 50000,
+      "secret": false,
+      "locked": false,
+      "help": "Server-authoritative emergency consultation fee in cents."
+    },
+    {
+      "key": "lawpay.min_deposit_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 100,
+      "secret": false,
+      "locked": false,
+      "help": "Smallest client trust deposit in cents."
+    },
+    {
+      "key": "lawpay.max_deposit_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 5000000,
+      "secret": false,
+      "locked": false,
+      "help": "Largest client trust deposit in cents."
+    },
+    {
+      "key": "lawpay.pay_session_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "help": "Minutes a signed pay session remains valid."
+    },
+    {
+      "key": "lawpay.webhook_token",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Admin-entered URL token; sealed and redacted."
+    },
+    {
+      "key": "lawpay.missed_charge_email_extra",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Extra missed-charge recipients; admins and responsible attorney always receive mail."
     },
     {
       "key": "payments.processor",

@@ -10,11 +10,13 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// NoGoPayment is the latest completed consultation fee, never a trust deposit.
+// NoGoPayment is the latest completed payment overall. TransactionID is set only
+// when it is a LawPay operating consultation eligible for the No-Go refund.
 type NoGoPayment struct {
 	ID                    domain.ID
 	AmountCents           domain.Cents
 	Method, TransactionID string
+	SkipReason            string
 	IsProBono             bool
 }
 type NoGoDeps struct {
@@ -44,6 +46,8 @@ type NoGoAudit struct {
 	RefundAmountCents                                     domain.Cents
 	RefundError                                           string
 	EmailSentAt, DataPurgeAt                              time.Time
+	AccountLockStatus                                     string
+	Advisories                                            []string
 	AccountLockedAt                                       *time.Time
 	FieldsDeleted, FieldsRetained                         []string
 }
@@ -89,8 +93,10 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		record.RefundError = err.Error()
 	} else if payment == nil {
 		record.RefundError = "No confirmed payment found for matter"
+	} else if payment.SkipReason != "" {
+		record.RefundError = payment.SkipReason
 	} else if payment.IsProBono || payment.Method != "card" || payment.TransactionID == "" {
-		record.RefundError = "Cannot auto-refund " + payment.Method + " payment; handle manually"
+		record.RefundError = "Latest completed payment is not an eligible LawPay operating card consultation (method: " + payment.Method + "); not refunded"
 	} else {
 		id, e := s.noGo.Refund(ctx, *payment)
 		if id != "" {
@@ -160,9 +166,12 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		if locked {
 			at := s.clock()
 			record.AccountLockedAt = &at
+			record.AccountLockStatus = "locked"
 		} else {
-			result.Errors = append(result.Errors, "Client portal account not found; lock skipped")
+			record.AccountLockStatus = "not locked"
+			result.Errors = append(result.Errors, "Client portal account not found; not locked")
 		}
+		record.Advisories = append([]string{}, result.Errors...)
 		raw, err := json.Marshal(record)
 		if err != nil {
 			return err

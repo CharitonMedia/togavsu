@@ -2,7 +2,10 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +216,206 @@ func TestGenericPaymentRejectsReservedLawPaySource(t *testing.T) {
 	}
 	if countKind(t, f, kindPayment) != 0 {
 		t.Fatal("reserved source created a payment")
+	}
+}
+
+func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
+	f, g, client, m, _, _ := pmsFixture(t)
+	reg := f.svc.d.Settings
+	for key, value := range map[string]string{"lawpay.min_deposit_cents": "250", "lawpay.max_deposit_cents": "800", "lawpay.consult_fee_cents": "21234", "lawpay.emergency_fee_cents": "65432", "lawpay.pay_session_minutes": "2"} {
+		if _, err := reg.Set(f.ctx, key, value, f.admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	init := pmsInit(t, f, client, m)
+	for _, amount := range []domain.Cents{249, 801} {
+		if _, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "trust_deposit", MatterID: m, AmountCents: amount}); err == nil {
+			t.Fatal("init accepted outside settings")
+		}
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+			t.Fatal("charge accepted outside settings")
+		}
+	}
+	v, err := f.svc.MatterPayability(f.ctx, client, m)
+	if err != nil || v.Minimum != 250 {
+		t.Fatalf("payability %+v %v", v, err)
+	}
+	for _, amount := range []domain.Cents{250, 800} {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, fee := range []string{"standard_consultation", "emergency_consultation"} {
+		if _, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, fee); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g.Charges[2].AmountCents != 21234 || g.Charges[3].AmountCents != 65432 {
+		t.Fatalf("fees %+v", g.Charges)
+	}
+	f.now = f.now.Add(3 * time.Minute)
+	amount := domain.Cents(250)
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+		t.Fatal("session outlived configured length")
+	}
+	if _, err := reg.Set(f.ctx, "lawpay.pay_session_minutes", "4", f.admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err != nil {
+		t.Fatal("setting did not apply on next request", err)
+	}
+}
+
+func TestLawPayTerminalWebhookPaymentsAreUntouched(t *testing.T) {
+	for _, status := range []string{PayCompleted, PayFailed, PayReversed} {
+		t.Run(status, func(t *testing.T) {
+			f, g, _, m, c, _ := pmsFixture(t)
+			pay, err := f.svc.buildPayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 100, Destination: DestOperating, Method: "card", Status: PayCompleted, ReferenceNumber: "terminal"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			pay.Source = BuiltinLawPay
+			pay.Status = status
+			pay.WebhookPayload = "previous"
+			if err := f.st.Put(f.ctx, kindPayment, string(pay.ID), pay); err != nil {
+				t.Fatal(err)
+			}
+			before, _ := json.Marshal(pay)
+			for _, reported := range []string{"COMPLETED", "FAILED", "PENDING"} {
+				f.svc.LawPayWebhook(f.ctx, []byte(`{"id":"terminal","status":"`+reported+`"}`))
+			}
+			got, err := f.svc.Payment(f.ctx, f.staff, pay.ID)
+			after, _ := json.Marshal(got)
+			if err != nil || string(after) != string(before) {
+				t.Fatalf("terminal row changed: %s => %s %v", before, after, err)
+			}
+			if countKind(t, f, "lawpay_webhook_log") != 3 || countKind(t, f, "fake_trust") != 0 || g.Calls() != 0 {
+				t.Fatal("webhook side effects")
+			}
+		})
+	}
+}
+
+func TestLawPayMissedChargeEmailRecipientsAndContent(t *testing.T) {
+	for _, dest := range []string{DestTrust, DestOperating} {
+		t.Run(dest, func(t *testing.T) {
+			f, g, client, m, c, st := pmsFixture(t)
+			adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+			staffRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleStaff})
+			f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+				return []domain.User{
+					{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles},
+					{Meta: domain.Meta{ID: f.attorney.UserID}, Email: "attorney@example.test"},
+					{Meta: domain.Meta{ID: f.id()}, Email: "admin2@example.test", Roles: adminRoles},
+					{Meta: domain.Meta{ID: f.staff.UserID}, Email: "staff@example.test", Roles: staffRoles},
+				}, nil
+			}
+			if _, err := f.svc.d.Settings.Set(f.ctx, "lawpay.missed_charge_email_extra", "extra@example.test; admin@example.test", f.admin); err != nil {
+				t.Fatal(err)
+			}
+			st.fail = true
+			var err error
+			if dest == DestTrust {
+				init := pmsInit(t, f, client, m)
+				amount := domain.Cents(12345)
+				_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, "")
+			} else {
+				tx, e := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "emergency_consultation")
+				if e != nil {
+					t.Fatal(e)
+				}
+				_, err = f.svc.RecordConsultPayment(f.ctx, f.staff, c, m, "emergency_consultation", tx)
+			}
+			var pe *PaymentError
+			if !errors.As(err, &pe) || pe.TransactionID == "" || !strings.Contains(pe.Message, "contact the firm") {
+				t.Fatalf("charged failure %v", err)
+			}
+			if len(f.mail.sent) != 1 {
+				t.Fatalf("sent %d messages", len(f.mail.sent))
+			}
+			msg := f.mail.sent[0]
+			want := []string{"admin2@example.test", "admin@example.test", "attorney@example.test", "extra@example.test"}
+			sort.Strings(msg.To)
+			if !reflect.DeepEqual(msg.To, want) {
+				t.Fatalf("recipients %v", msg.To)
+			}
+			for _, part := range []string{"Cora Client", string(c), "PMS deposit", string(m), dest, pe.TransactionID, f.now.UTC().Format(time.RFC3339)} {
+				if !strings.Contains(msg.Text, part) {
+					t.Fatalf("missing %q in %s", part, msg.Text)
+				}
+			}
+			amount := "$123.45"
+			if dest == DestOperating {
+				amount = "$500.00"
+			}
+			if !strings.Contains(msg.Text, amount) || g.ChargeCalls != 1 || countKind(t, f, kindPayment) != 0 || countKind(t, f, "fake_trust") != 0 || countKind(t, f, "payment_error_log") != 1 {
+				t.Fatal("email content or post-charge behavior", msg.Text)
+			}
+		})
+	}
+}
+
+func TestNoGoSelectsLatestCompletedPaymentOverall(t *testing.T) {
+	for _, scenario := range []string{"trust", "other_fee", "manual", "cash", "pro_bono", "standard_consultation", "emergency_consultation", "pending"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, g, _, m, c, _ := pmsFixture(t)
+			tx, err := g.Charge(f.ctx, adapters.ChargeRequest{TokenID: fake.CardToken, AccountID: "op", AmountCents: 17500})
+			if err != nil {
+				t.Fatal(err)
+			}
+			old, err := f.svc.buildPayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 17500, Destination: DestOperating, Method: "card", FeeType: "standard_consultation", Status: PayCompleted, ReferenceNumber: tx.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			old.Source = BuiltinLawPay
+			if err = f.st.Put(f.ctx, kindPayment, string(old.ID), old); err != nil {
+				t.Fatal(err)
+			}
+			newest := old
+			newest.ID = f.id()
+			newest.CreatedAt = old.CreatedAt.Add(time.Minute)
+			newtx, err := g.Charge(f.ctx, adapters.ChargeRequest{TokenID: fake.CardToken, AccountID: "op", AmountCents: 17500})
+			if err != nil {
+				t.Fatal(err)
+			}
+			newest.ReferenceNumber = newtx.ID
+			switch scenario {
+			case "trust":
+				newest.Destination = DestTrust
+			case "other_fee":
+				newest.FeeType = "other"
+			case "manual":
+				newest.Source = "manual"
+			case "cash":
+				newest.Method = "cash"
+			case "pro_bono":
+				newest.IsProBono = true
+			case "standard_consultation", "emergency_consultation":
+				newest.FeeType = scenario
+			case "pending":
+				newest.Status = PayPending
+			}
+			if err = f.st.Put(f.ctx, kindPayment, string(newest.ID), newest); err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.svc.NoGoConsultPayment(f.ctx, m)
+			want := newest.ID
+			eligible := scenario == "standard_consultation" || scenario == "emergency_consultation" || scenario == "pending"
+			if scenario == "pending" {
+				want = old.ID
+			}
+			if err != nil || got == nil || got.ID != want || (got.TransactionID != "") != eligible || (!eligible && got.SkipReason == "") {
+				t.Fatalf("selected %+v %v", got, err)
+			}
+			if eligible {
+				if _, err := f.svc.RefundNoGoConsult(f.ctx, *got); err != nil {
+					t.Fatal(err)
+				}
+				row, err := f.svc.Payment(f.ctx, f.staff, want)
+				if err != nil || row.Status != PayReversed || row.ReverseReason != "Conflict No-Go refund" || row.RefundConfirmationID == "" {
+					t.Fatalf("refund %+v %v", row, err)
+				}
+			}
+		})
 	}
 }

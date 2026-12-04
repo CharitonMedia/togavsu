@@ -1,0 +1,70 @@
+[
+  {
+    "id": "LAW-01",
+    "requirement": "LawPay's Hosted Fields iframe takes the card and returns a token; Togavsu never sees the card number and never pre-fills the iframe."
+  },
+  {
+    "id": "LAW-02",
+    "requirement": "A successful client trust deposit writes the ledger deposit, payment and named replenishment satisfaction once in one core transaction."
+  },
+  {
+    "id": "LAW-03",
+    "requirement": "A deposit outside the minimum and maximum deposit settings on Admin > Payments is refused."
+  },
+  {
+    "id": "LAW-04",
+    "requirement": "An expired or tampered pay session, or a pay session used by the wrong client, is refused."
+  },
+  {
+    "id": "LAW-05",
+    "requirement": "A declined charge writes no payment or ledger entry, shows LawPay's message and is logged."
+  },
+  {
+    "id": "LAW-06",
+    "requirement": "If Togavsu fails to record an approved trust deposit or operating fee, it logs the failure, shows the client the contact-the-firm message with the LawPay transaction id, and emails the admins, the matter's responsible attorney and any extra Payments-tab recipients through system mail (section 8.8) with the client, matter, amount, account (trust or operating), LawPay transaction id and time."
+  },
+  {
+    "id": "LAW-07",
+    "requirement": "Standard and emergency consultation fees are charged to the operating account at their Admin > Payments settings amounts; a client-supplied amount is ignored."
+  },
+  {
+    "id": "LAW-08",
+    "requirement": "A webhook request with a missing or wrong URL token gets 401 and nothing is stored or changed."
+  },
+  {
+    "id": "LAW-09",
+    "requirement": "While no webhook token is set on Admin > Payments, the webhook refuses every request."
+  },
+  {
+    "id": "LAW-10",
+    "requirement": "With the right URL token, the webhook logs every payload, moves only known pending LawPay payments to completed or failed, logs unknown transaction ids only, never writes the ledger and never changes completed, failed or reversed payments; it makes no live transaction read from LawPay."
+  },
+  {
+    "id": "LAW-11",
+    "requirement": "A webhook body over 1 MiB is refused."
+  },
+  {
+    "id": "LAW-12",
+    "requirement": "Generic payment create refuses source lawpay; only the built-in charge path may set it."
+  },
+  {
+    "id": "LAW-13",
+    "requirement": "Generic payment status, reverse and refund endpoints refuse LawPay rows while manual cash and check payments keep working."
+  },
+  {
+    "id": "LAW-14",
+    "requirement": "When staff record a No-Go decision on a conflict hit for a matter, core looks at that matter's most recent completed payment: a card-paid standard or emergency consultation fee charged through LawPay to operating is refunded in full and recorded as reversed with reason \"Conflict No-Go refund\" and the LawPay refund id; a non-card, pro bono or missing payment is not refunded and is noted in the audit. Core then emails the client and, in one core transaction, clears intake_dob, opposing_party, situation_brief and intake_flags (section 8.14), keeps name, email, phone, the conflict flag and audit timestamps, deactivates the client's core user account (role Client) or records \"not locked\" when none exists, sets the matter stage to conflict No-Go and seals the audit. Contact records and matter parties are unchanged. Advisory problems (no card payment, refund failed, no user account) are listed in the audit and shown to staff; they do not undo the decision or turn it into an error."
+  },
+  {
+    "id": "LAW-15",
+    "requirement": "The LawPay secret key, account ids and webhook token are entered at runtime, sealed and redacted on every settings, audit and API read; the public key reaches only the Hosted Fields iframe."
+  },
+  {
+    "id": "LAW-16",
+    "requirement": "Admin > Payments processor choice switches from built-in LawPay to an enabled payment processor module."
+  },
+  {
+    "id": "LAW-17",
+    "requirement": "Every LawPay route has an API endpoint, including pay init, pay, client-error, operating pay, hosted-fields config and the webhook."
+  }
+]

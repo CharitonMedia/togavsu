@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -24,7 +26,7 @@ func pmsCore(t *testing.T) (*fin, *fake.LawPay) {
 		c.NoBackground = true
 		c.LawPayGateway = func(string, string) adapters.LawPay { return g }
 	})
-	for k, v := range map[string]string{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+	for k, v := range map[string]string{"lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
 		f.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 	return f, g
@@ -44,13 +46,17 @@ func portalInit(t *testing.T, c *client, matter string, extra map[string]any) st
 }
 func hookPMS(t *testing.T, f *fin, raw []byte) {
 	t.Helper()
-	res, err := http.Post(f.srv.URL+"/hooks/lawpay", "application/json", bytes.NewReader(raw))
+	res, err := http.Post(f.srv.URL+"/hooks/lawpay?token=synthetic-hook", "application/json", bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
 	io.Copy(io.Discard, res.Body)
-	if res.StatusCode != 200 {
+	want := 200
+	if len(raw) > 1<<20 {
+		want = http.StatusRequestEntityTooLarge
+	}
+	if res.StatusCode != want {
 		t.Fatalf("webhook status %d", res.StatusCode)
 	}
 }
@@ -276,7 +282,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 					t.Fatal(err)
 				}
 				var record practice.NoGoAudit
-				if err := json.Unmarshal([]byte(raw), &record); err != nil || record.AccountLockedAt != nil {
+				if err := json.Unmarshal([]byte(raw), &record); err != nil || record.AccountLockedAt != nil || record.AccountLockStatus != "not locked" || !strings.Contains(strings.Join(record.Advisories, ";"), "not locked") {
 					t.Fatalf("lock audit: %+v %v", record, err)
 				}
 				if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND stage='conflict_no_go'`, matter) != 1 {
@@ -306,7 +312,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			}
 			// Ensure the refund remains recorded when later email/transaction steps fail.
 			if wantRefund == 1 && scenario != "refund_failure" && scenario != "refund_write_failure" {
-				if f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay' AND status='reversed' AND refund_state='full'`) != 1 {
+				if f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay' AND status='reversed' AND refund_state='full' AND id IN (SELECT id FROM core.billing_records WHERE kind='payment' AND body::jsonb->>'reverse_reason'='Conflict No-Go refund')`) != 1 {
 					t.Fatal("full refund not recorded")
 				}
 			}
@@ -345,7 +351,7 @@ func TestPMSRuntimeCredentialsRemainSealedAndRedacted(t *testing.T) {
 	api := f.admin.must(200, "GET", "/api/v1/settings", nil).body
 	page := f.admin.must(200, "GET", "/admin?tab=payments", nil).body
 	audit := f.admin.must(200, "GET", "/api/v1/audit-log?limit=200", nil).body
-	for _, key := range []string{"secret_key", "public_key", "operating_account", "trust_account"} {
+	for _, key := range []string{"secret_key", "public_key", "operating_account", "trust_account", "webhook_token"} {
 		var stored string
 		if err := f.app.Pool.QueryRow(`SELECT value FROM core.settings WHERE key=$1`, "lawpay."+key).Scan(&stored); err != nil {
 			t.Fatal(err)
@@ -385,5 +391,149 @@ func TestPMSCoreGenericPaymentRejectsLawPaySource(t *testing.T) {
 	}
 	if f.count(`SELECT count(*) FROM core.payments`) != 0 || g.Calls() != 0 {
 		t.Fatal("reserved source caused payment effects")
+	}
+}
+
+func TestLawPayWebhookTokenAndJSONGate(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Token gate", "gate@example.test", nil)
+	pay := pmsPendingPayment(t, f, matter, contact, "gate")
+	var before string
+	if err := f.app.Pool.QueryRow(`SELECT body FROM core.billing_records WHERE kind='payment' AND id=$1`, pay.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		query, ctype string
+		want         int
+	}{
+		{"", "application/json", 401}, {"?token=wrong", "application/json", 401}, {"?token=synthetic-hook", "text/plain", 415}, {"?token=synthetic-hook", "", 415},
+	} {
+		res, err := http.Post(f.srv.URL+"/hooks/lawpay"+test.query, test.ctype, strings.NewReader(`{"id":"gate","status":"COMPLETED"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != test.want {
+			t.Fatalf("gate %q %q: %d", test.query, test.ctype, res.StatusCode)
+		}
+	}
+	f.admin.must(200, "POST", "/api/v1/settings/lawpay.webhook_token/reset", nil)
+	for _, query := range []string{"", "?token=synthetic-hook", "?token=wrong"} {
+		res, err := http.Post(f.srv.URL+"/hooks/lawpay"+query, "application/json", strings.NewReader(`{"id":"gate","status":"COMPLETED"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		if res.StatusCode != 401 {
+			t.Fatal("unset token accepted", res.StatusCode)
+		}
+	}
+	var after string
+	if err := f.app.Pool.QueryRow(`SELECT body FROM core.billing_records WHERE kind='payment' AND id=$1`, pay.ID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if before != after || f.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_webhook_log'`) != 0 || f.count(`SELECT count(*) FROM core.trust_ledger`) != 0 || g.Calls() != 0 {
+		t.Fatal("rejected webhook had effects")
+	}
+	page := f.admin.must(200, "GET", "/admin?tab=payments", nil)
+	if strings.Contains(page.body, "/hooks/lawpay?token=") {
+		t.Fatal("URL shown without a token")
+	}
+	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic hook+&?"})
+	page = f.admin.must(200, "GET", "/admin?tab=payments", nil)
+	if !strings.Contains(html.UnescapeString(page.body), f.srv.URL+"/hooks/lawpay?token=synthetic+hook%2B%26%3F") {
+		t.Fatal("full escaped webhook URL missing")
+	}
+	for _, path := range []string{"/api/v1/settings", "/api/v1/settings/lawpay.webhook_token", "/api/v1/audit-log?limit=200"} {
+		body := f.admin.must(200, "GET", path, nil).body
+		if strings.Contains(body, "synthetic hook") || strings.Contains(body, "synthetic-hook") {
+			t.Fatal("webhook token leaked", path)
+		}
+	}
+	f.acct.must(403, "GET", "/admin?tab=payments", nil)
+}
+
+func TestLawPayMissedChargeUsesSystemMail(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, contact := f.matter("Missed operating charge", "missed@example.test", nil)
+	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.missed_charge_email_extra", map[string]any{"value": "extra@example.test"})
+	// Enroll a second admin to prove the recipient list includes every admin.
+	_, _ = testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(), "Second Admin", "admin2@example.test", "", domain.RoleAdmin)
+	su := f.superuser()
+	defer su.Close()
+	if _, err := su.Exec(`ALTER TABLE core.payments ADD CONSTRAINT synthetic_missing_charge CHECK (source <> 'lawpay') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	result := f.staff.must(500, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "matter_id": matter, "contact_id": contact})
+	transaction := str(t, result.json, "lawpay_transaction_id")
+	for _, to := range []string{adminEmail, attyEmail, "admin2@example.test", "extra@example.test"} {
+		messages := f.smtp.to(to)
+		found := 0
+		for _, msg := range messages {
+			if strings.Contains(msg.Data, "LawPay charge could not be recorded") {
+				found++
+				for _, part := range []string{"Missed operating charge", matter, contact, "$500.00", "operating", transaction, "Time:"} {
+					if !strings.Contains(msg.Data, part) {
+						t.Fatalf("mail missing %q: %s", part, msg.Data)
+					}
+				}
+			}
+		}
+		if found != 1 {
+			t.Fatalf("missed-charge messages to %s: %d", to, found)
+		}
+	}
+	if f.count(`SELECT count(*) FROM core.payments`) != 0 || f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 1 {
+		t.Fatal("post-charge handling changed")
+	}
+}
+
+func TestLawPayNoGoStaffSeeSuccessfulAdvisories(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, _ := f.matter("Staff advisory", "advisory@example.test", nil)
+	ctx := context.Background()
+	p := testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal
+	if _, err := f.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "Staff advisory", Reason: "Synthetic conflict", Scope: "matter"}); err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.app.Practice.RunConflictCheck(ctx, p, domain.ID(matter), "Staff advisory")
+	if err != nil || len(run.Hits) == 0 {
+		t.Fatal("no conflict hit", err)
+	}
+	result := f.atty.must(200, "POST", "/practice/conflict-checks/"+string(run.ID)+"/decisions", url.Values{"hit_id": {string(run.Hits[0].ID)}, "decision": {"no_go"}, "reason": {"Synthetic no-go"}, "csrf": {f.atty.csrf}})
+	for _, part := range []string{"No-Go succeeded", "No confirmed payment", "not locked", "Return to matter"} {
+		if !strings.Contains(result.body, part) {
+			t.Fatalf("staff missing %q: %s", part, result.body)
+		}
+	}
+	if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND stage='conflict_no_go'`, matter) != 1 || f.count(`SELECT count(*) FROM core.audit_log WHERE entity='conflict_no_go'`) != 1 || g.RefundCalls != 0 {
+		t.Fatal("advisories failed decision")
+	}
+}
+
+func TestLawPayPaymentsSettingsApplyOnNextRequest(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Settings fees", "fees@example.test", nil)
+	for key, value := range map[string]string{"lawpay.consult_fee_cents": "19900", "lawpay.emergency_fee_cents": "59900"} {
+		f.admin.must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
+	}
+	for _, fee := range []string{"standard_consultation", "emergency_consultation"} {
+		f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": fee, "matter_id": matter, "contact_id": contact, "amount_cents": 1})
+	}
+	if len(g.Charges) != 2 || g.Charges[0].AccountID != "synthetic-op" || g.Charges[0].AmountCents != 19900 || g.Charges[1].AmountCents != 59900 {
+		t.Fatalf("fees %+v", g.Charges)
+	}
+	config := f.staff.must(200, "GET", "/api/v1/payments/hosted-fields", nil)
+	fees := config.json["fees"].(map[string]any)
+	if fees["standard_consultation"] != float64(19900) || fees["emergency_consultation"] != float64(59900) {
+		t.Fatal(config.body)
+	}
+	page := f.admin.must(200, "GET", "/admin?tab=payments", nil)
+	for _, key := range []string{"emergency_fee_cents", "min_deposit_cents", "max_deposit_cents", "pay_session_minutes", "webhook_token", "missed_charge_email_extra"} {
+		if !strings.Contains(page.body, "lawpay."+key) {
+			t.Fatal("Payments setting missing", key)
+		}
 	}
 }

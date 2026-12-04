@@ -2,12 +2,17 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"regexp"
 	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 func TestPMSHostedFieldsRenderWithoutPrefill(t *testing.T) {
@@ -65,17 +70,26 @@ func (b *oversizedWebhookBody) Read(p []byte) (int, error) {
 }
 func (*oversizedWebhookBody) Close() error { return nil }
 
-func TestPMSWebhookBodyCapAlwaysReturnsOK(t *testing.T) {
+func TestPMSWebhookBodyCapRefusesOverflow(t *testing.T) {
 	// An unlimited stream must stop after the cap plus the overflow-detection byte.
 	body := &oversizedWebhookBody{}
-	req := httptest.NewRequest(http.MethodPost, "/hooks/lawpay", nil)
+	req := httptest.NewRequest(http.MethodPost, "/hooks/lawpay?token=synthetic-hook", nil)
 	req.Body = body
+	req.Header.Set("Content-Type", "application/json")
+	mem := settings.NewMemory()
+	if err := mem.Put(context.Background(), "lawpay.webhook_token", "synthetic-hook", time.Now(), domain.SystemUserID); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := settings.New(mem, core30NopAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	mux := http.NewServeMux()
-	(&App{}).lawPayRoutes(mux)
+	(&App{Settings: reg}).lawPayRoutes(mux)
 	res := httptest.NewRecorder()
 	mux.ServeHTTP(res, req)
 	raw, err := io.ReadAll(res.Result().Body)
-	if err != nil || res.Code != http.StatusOK || string(raw) != "{\"ok\":true}\n" {
+	if err != nil || res.Code != http.StatusRequestEntityTooLarge || len(raw) != 0 {
 		t.Fatalf("response %d %s %v", res.Code, raw, err)
 	}
 	if body.read != (1<<20)+1 {

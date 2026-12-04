@@ -268,7 +268,7 @@
 
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
-{{if .Settings}}{{if eq .Tab "payments"}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
+{{if .Settings}}{{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token to enable deliveries and show the URL to paste into LawPay.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
 {{template "settings-table" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
 <details class="settings-advanced"{{if .AdvancedOpen}} open{{end}}>

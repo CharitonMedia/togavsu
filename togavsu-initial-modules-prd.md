@@ -11,7 +11,7 @@ Five signed marketplace modules for Togavsu, built after the core release and li
 1. **Documents and templates** (`documents`): the firm's template library, token-filled drafts and whole document packages on a matter, matter zips, and version notes, compare and copy.
 2. **Email** (`email`): reads, sends and files mail from the firm's existing Gmail, Microsoft 365 or Outlook.com, and standard IMAP/SMTP accounts; the unfiled queue; quick email; the Outlook add-in; system mail delivery. Running the firm's own mail server stays a later module.
 3. **Client portal and messages** (`client-portal`): the only screens a client ever sees, plus the staff Messages inbox and the Portal access panel.
-4. **LawPay and DocuSeal**: built-in PMS LawPay trust deposits and operating consultation charges, with an optional processor module override; DocuSeal e-signature remains in `lawpay-docuseal`. See the December LawPay decision in section 9.
+4. **DocuSeal** (`lawpay-docuseal`): e-signature for fee agreements. By Patrick's Dec 3, 2026 decision, LawPay card payments are in core ([core PRD section 8.23](togavsu-core-prd.md#823-lawpay-card-payments) and [decision record](docs/decisions/2026-12-03-lawpay-in-core.md)); this module keeps DocuSeal only.
 5. **QuickBooks Online sync** (`quickbooks`): a one-way push of the firm's money records into QuickBooks Online for the read-only accountant role.
 
 On Nov 12, 2026 Patrick decided: "close out the Togavsu build and then run a separate PRD for the 5 modules, and then we'll just submit them and enter them into the marketplace." So the core releases first, with no module. The modules aren't core build lanes; they're separate signed packages that any firm installs from the marketplace or from a local file. This PRD replaces the draft section 9.10 on branch control/prd-initial-modules, which held the core release until the modules shipped.
@@ -41,7 +41,7 @@ The modules need core additions the released core doesn't have. Those ship first
 
 - **Specs:** docs/modules/documents/SPEC.md, email/SPEC.md, client-portal/SPEC.md, lawpay-docuseal/SPEC.md and quickbooks/SPEC.md, and docs/modules/CORE-CHANGES.md (CORE-01 to CORE-29), written Nov 12, 2026 from Unified's working code. They are on main under docs/modules/, landed by the first part of the control change that starts this build (section 12.1).
 - **Precedence:** this PRD, then CORE-CHANGES.md, then each SPEC.md. Where a spec and this PRD differ (author, price, build order, tunables), this PRD wins. Everything this PRD doesn't restate is built exactly as its spec says.
-- **Criterion IDs** keep the specs' numbering (MOD-DOC, MOD-EML, MOD-POR, MOD-PAY, MOD-QBO), so CORE-CHANGES.md's cross-references stay valid.
+- **Criterion IDs** keep the specs' numbering (MOD-DOC, MOD-EML, MOD-POR, MOD-PAY, MOD-QBO), so CORE-CHANGES.md's cross-references stay valid. The Dec 3, 2026 LawPay decision in section 9 supersedes the LawPay MOD-PAY criteria; their ids remain for historical cross-references, not as work to build. DocuSeal criteria and the generic non-LawPay processor API are unchanged.
 
 ## 4. Core update: the module API
 
@@ -337,7 +337,7 @@ The firm's own mail server (a later module), portal messages (client portal), ca
 
 ### 8.1 Purpose
 
-The only screens a client sees. A client signs in at the core's /login, lands in the portal, and works with their own matters: shared documents, uploads, invoices, trust balance, next appointment, messages with the firm, contact details, and payments and signatures when lawpay-docuseal is installed. Staff get a firm-wide Messages inbox, a Messages tab on each matter and a Portal access panel. A portal user is a core user with the client role linked to the client's contact; the module keeps no user, password or session table, and every client read runs through the core as that client.
+The only screens a client sees. A client signs in at the core's /login, lands in the portal, and works with their own matters: shared documents, uploads, invoices, trust balance, next appointment, messages with the firm, contact details, core payments, and signatures when lawpay-docuseal is installed. Staff get a firm-wide Messages inbox, a Messages tab on each matter and a Portal access panel. A portal user is a core user with the client role linked to the client's contact; the module keeps no user, password or session table, and every client read runs through the core as that client.
 
 ### 8.2 Kept from Unified
 
@@ -359,7 +359,7 @@ The only screens a client sees. A client signs in at the core's /login, lands in
 
 ### 8.4 Payments and signing contract with lawpay-docuseal
 
-The December owner decision supersedes the former payment-module dependency. Read core invoice/matter payability and open `/portal/pay?matter_id=...&replenishment_request_id=...&return_to=...`, or use the same signed init/pay API in a blank Hosted Fields dialog. The client selects a matter, enters the billing fields and may edit the deposit amount within $1–$50,000. Deposits land in trust; direct invoice charging is disabled. Payments remain available without the signing module. Signature requests and the signing tab remain the optional lawpay-docuseal integration. Exact calls and module followups: [built-in LawPay contract](docs/payments/lawpay.md).
+By Patrick's Dec 3, 2026 decision, the portal opens the core pay dialog at `/portal/pay`, or calls core `POST /api/v1/portal/pay/init` and `POST /api/v1/portal/pay` with the client's selected matter and any named replenishment request. LawPay payments do not depend on lawpay-docuseal. The core owns Hosted Fields, the signed pay session, the charge and the trust deposit; limits and session length come from Admin > Payments (core PRD section 8.7). The intake module charges the consultation fee through the core operating charge and keeps its own conversion. The optional `signature_requests` view and `sign` client tab remain the lawpay-docuseal integration. [Core PRD section 8.23](togavsu-core-prd.md#823-lawpay-card-payments) and the [decision record](docs/decisions/2026-12-03-lawpay-in-core.md) govern the payment flow.
 
 ### 8.5 Data
 
@@ -367,7 +367,7 @@ Schema `mod_client_portal`: message_threads (matter, client contact, subject, st
 
 ### 8.6 Permissions, events and settings
 
-- **Required scopes:** matters:read, contacts:read, users:directory, files:read, files:write, invoices:read, trust:read, calendar:read, profile:read, profile:write, firm:read, events:write, notifications:write, mail:send, client_access:read, client_access:write. **Optional:** the three lawpay-docuseal view scopes.
+- **Required scopes:** matters:read, contacts:read, users:directory, files:read, files:write, invoices:read, trust:read, calendar:read, profile:read, profile:write, firm:read, events:write, notifications:write, mail:send, client_access:read, client_access:write. **Optional:** the lawpay-docuseal signature_requests view scope; payment views from the old module plan are superseded by section 8.4.
 - **Events:** subscribes to nothing; reads live on page load. Writes client_portal.message_sent, message_viewed and file_sent_to_client (client-visible), thread_status_changed and message_retracted; summaries never carry message bodies. Notification kinds `client-portal.client_message` (in-app and email) and `client-portal.client_upload` (in-app).
 - **Settings:** largest upload (250 MB), MB per matter per 24 hours (2048), uploads per matter per 24 hours (100), uploads per client per 5 minutes (90), longest message (10,000 characters), email the client on a staff message (on), dashboard welcome text (empty).
 - **Outside services:** none. Client mail goes through core system mail, so it reaches the email module when the admin routes system mail there.
@@ -406,8 +406,8 @@ Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam
 - **MOD-POR-27** A closed thread refuses new messages from either side with 409; an archived one leaves the staff inbox and stays readable.
 - **MOD-POR-28** Sam retracts Sam's own message and Casey sees "Message removed"; Sam can't retract Casey's or Avery's.
 - **MOD-POR-29** A word from an M1 thread finds it for Sam; a word from an M4 thread finds nothing for Sam.
-- **MOD-POR-30** With lawpay-docuseal absent or its scopes declined, no Pay, deposit or Sign control renders and every page loads.
-- **MOD-POR-31** With invoice_payability true for invoice I1, Pay opens the pay tab for I1 with its return path; with it false there's no Pay.
+- **MOD-POR-30** With lawpay-docuseal absent or its scopes declined, core Pay and deposit controls remain available; Sign stays dependent on the optional signing integration and every page loads.
+- **MOD-POR-31** Pay and deposit controls use core payability and open the core pay dialog for the selected matter or call core pay init and pay; they do not open a lawpay-docuseal payment tab.
 - **MOD-POR-32** A signature_requests row with Casey as signer awaiting signature shows Sign; Jordan's row on the same shared file shows nothing to Casey.
 - **MOD-POR-33** The signed package installs, its migrations run in mod_client_portal, its database login can't read core tables, and a changed applied migration stops the update.
 - **MOD-POR-34** Hard-deleting a contact, matter, user or file a module row points to is refused naming client-portal.
@@ -415,11 +415,15 @@ Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam
 
 ### 8.8 Not in this module
 
-Discovery, questionnaires and intake, Zoom (each adds its own client tabs), charging and signing (lawpay-docuseal), upload conversion (core previews and Doc Tender), group threads, message editing, staff removal of client messages, text messages, self sign-up.
+Discovery, questionnaires and intake, Zoom (each adds its own client tabs), charging (core PRD section 8.23) and signing (lawpay-docuseal), upload conversion (core previews and Doc Tender), group threads, message editing, staff removal of client messages, text messages, self sign-up.
 
 ## 9. LawPay and DocuSeal (`lawpay-docuseal`)
 
-**December owner decision:** [the built-in LawPay contract](docs/payments/lawpay.md) replaces every LawPay-specific requirement in the historical combined module plan below. Built-in LawPay owns the signed trust session, blank Hosted Fields, server-fee operating charge, error/webhook logs and conflicts No-Go refund/email/atomic purge-lock-audit. Refunds otherwise occur in the LawPay console. No LawPay refund UI/proposal, uncertain state, retry, sweep, reconciliation page, payment exception/alert, dashboard-refund importer or reopening action is required. Core payability is independent of signing. Administrative > Payments retains the processor-module override. The old LawPay acceptance criteria and settings below are historical, not implementation requirements; DocuSeal requirements are unchanged.
+**Dec 3, 2026 owner decision:** LawPay card payments are in core. [Core PRD section 8.23](togavsu-core-prd.md#823-lawpay-card-payments) and the [decision record](docs/decisions/2026-12-03-lawpay-in-core.md) supersede every LawPay part of the old module plan below, including its manifest entries, tables, settings, routes, tests and LawPay MOD-PAY criteria. Those parts are not to be built. `lawpay-docuseal` keeps DocuSeal only; DocuSeal requirements and the generic non-LawPay processor API in section 4 stay unchanged.
+
+The client portal opens the core pay dialog or calls the core pay init and pay endpoints. The intake module charges the consultation fee through the core operating charge and keeps its own conversion. Admin > Payments selects built-in LawPay or an enabled payment processor module and holds the settings in core PRD section 8.7. The webhook URL token and missed-charge email are the two additions Patrick approved on Dec 3, 2026 at 7:29 PM CT; the remaining LawPay flow stays as the PMS does it.
+
+In the historical MOD-PAY set below, LawPay criteria 01 to 33, 48 and 52 are superseded, including the LawPay portions of shared criteria 01 and 02. Their ids stay for cross-references. The DocuSeal portions of 01 and 02 and criteria 34 to 47, 49 to 51 and 53 remain unchanged. The same supersession applies to LawPay portions of the old build and cross-module acceptance plan in sections 12 and 13; use core PRD section 8.23's LAW criteria for core LawPay.
 
 ### 9.1 Purpose
 
@@ -469,6 +473,8 @@ Schema `mod_lawpay_docuseal`: received_events, processor_grants, lawpay_charges 
 - **Core update items:** CORE-01 to CORE-04, CORE-07 to CORE-10, CORE-12, CORE-14, CORE-22 to CORE-25.
 
 ### 9.7 Acceptance
+
+LawPay criteria are superseded as the Dec 3, 2026 decision above specifies; do not build them. DocuSeal criteria remain unchanged.
 
 Each criterion runs against Postgres and the fake adapters with synthetic records.
 

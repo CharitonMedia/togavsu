@@ -28,6 +28,12 @@ var definitions = []Definition{
 	{Key: "lawpay.api_url", Label: "LawPay API Address", Kind: KindString, Default: "https://api.8am.com/v1", Tab: TabPayments, Help: "LawPay API address. Requires HTTPS.", Special: "https_url"},
 
 	{Key: "lawpay.consult_fee_cents", Label: "Consultation Fee", Kind: KindCents, Default: "17500", Tab: TabPayments, Help: "Server-authoritative standard consultation fee in cents.", Min: 1, HasMin: true},
+	{Key: "lawpay.emergency_fee_cents", Label: "Emergency Consultation Fee", Kind: KindCents, Default: "50000", Tab: TabPayments, Help: "Server-authoritative emergency consultation fee in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.min_deposit_cents", Label: "Minimum Deposit", Kind: KindCents, Default: "100", Tab: TabPayments, Help: "Smallest client trust deposit in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.max_deposit_cents", Label: "Maximum Deposit", Kind: KindCents, Default: "5000000", Tab: TabPayments, Help: "Largest client trust deposit in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.pay_session_minutes", Label: "Pay Session Length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "Minutes a signed pay session remains valid.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.webhook_token", Label: "Webhook Token", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter your token; Togavsu never generates it. Stored sealed and redacted. Copy the full webhook URL into LawPay.", Secret: true, Optional: true, PRD: true},
+	{Key: "lawpay.missed_charge_email_extra", Label: "Extra Missed-Charge Recipients", Kind: KindString, Default: "", Tab: TabPayments, Help: "Extra email addresses separated by commas, semicolons or spaces. Admins and the responsible attorney always receive missed-charge mail.", PRD: true},
 	{Key: "firm.name", Label: "Firm Name", Kind: KindString, Tab: TabFirm, Help: "Firm name shown on documents and invoices.", Special: "required"},
 	{Key: "firm.short_name", Label: "Short Name", Kind: KindString, Tab: TabFirm, Help: "Short name shown in the sidebar."},
 	{Key: "firm.address", Label: "Firm Mailing Address", Kind: KindString, Tab: TabFirm, Help: "Firm mailing address."},

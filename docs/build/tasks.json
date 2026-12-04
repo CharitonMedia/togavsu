@@ -2189,6 +2189,64 @@
         "Backup integration"
       ],
       "prompt": "A fix from Patrick's testing of Togavsu 1.0 on his own install: once modules are installed, core migrate fails with 'seal ledgers: dependent privileges exist (SQLSTATE 2BP01)', so no core update can be applied. Read docs/build/desk-fixes/ledger-seal-module-grants.md and build it exactly as it says: in internal/ledgerseal Script, revoke only UPDATE, DELETE, TRUNCATE, TRIGGER and MAINTAIN and the grant option on SELECT and INSERT from the application role (and ALL from PUBLIC) instead of REVOKE ALL from the application role, never CASCADE, keeping the existing grants, writer-role lines and VerifySealed unchanged; and add the Postgres tests the spec lists (re-seal after the application role has passed REFERENCES (id) on core.trust_ledger to another role, ApplySealed of a migration naming trust_ledger after that, and installing a ledger-extending module then running the core migrate path twice). Change nothing else; do not touch internal/supervisor/ beyond what its existing tests need (they should need nothing). Run go vet ./... and go test ./internal/... and record the results and the tested SHA in docs/build/reports/desk-fix-ledger-seal-module-grants.json."
+    },
+    {
+      "id": "alpha-lawpay-core",
+      "wave": "alpha",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/lawpay/",
+        "internal/billing/",
+        "internal/core/",
+        "internal/practice/",
+        "internal/settings/",
+        "internal/help/",
+        "internal/db/",
+        "internal/domain/",
+        "internal/dashboard/",
+        "web/templates/",
+        "api/contract/",
+        "api/openapi/v1/",
+        "api/tests/",
+        "docs/api/",
+        "docs/payments/",
+        "docs/build/desk-fixes/settings-labels.md"
+      ],
+      "prd_sections": [
+        "5",
+        "8.4",
+        "8.7",
+        "8.23",
+        "9.8",
+        "9.10"
+      ],
+      "acceptance_ids": [
+        "LAW-01",
+        "LAW-02",
+        "LAW-03",
+        "LAW-04",
+        "LAW-05",
+        "LAW-06",
+        "LAW-07",
+        "LAW-08",
+        "LAW-09",
+        "LAW-10",
+        "LAW-11",
+        "LAW-12",
+        "LAW-13",
+        "LAW-14",
+        "LAW-15",
+        "LAW-16",
+        "LAW-17"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "Supervisor tests"
+      ],
+      "prompt": "Patrick's Dec 3, 2026 decision: LawPay card payments move into core as the default processor (togavsu-core-prd.md section 8.23). Build LawPay exactly as the firm's current PMS (Nolan PMS Unified) does it, with the webhook URL token and missed-charge email Patrick approved on Dec 3, 2026 at 7:29 PM CT: LawPay's Hosted Fields iframe tokenizes the card (never pre-filled); the client portal trust deposit with a signed pay session, min/max deposit, and the charge then ledger deposit, payment and replenishment satisfaction in one transaction; operating charges for the intake consult fee and staff phone intake; the webhook that gets its sealed URL token from Admin > Payments (entered by the admin, never generated, with the full URL shown to paste into LawPay), refuses every request while unset, returns 401 and stores or changes nothing on a missing or wrong token, and with the right token logs every payload and only moves known pending LawPay payments to completed or failed without writing the ledger or changing completed, failed or reversed payments; refuse bodies over 1 MiB and make no live transaction read; the No-Go sequence in section 8.23 when staff record a No-Go decision on a conflict hit for a matter: inspect its most recent completed payment, refund a LawPay operating card consultation fee (standard or emergency) in full and record reversed with reason \"Conflict No-Go refund\" and the refund id, skip non-card, pro bono or missing payments with an audit note, email the client, then clear intake_dob, opposing_party, situation_brief and intake_flags, keep name, email, phone, conflict flag and audit timestamps, deactivate the core Client user or record \"not locked\", set the matter stage to conflict No-Go and seal the audit in one core transaction; leave contacts and matter parties unchanged, and list advisory problems in the audit and show them to staff without undoing the decision; all Payments-tab settings and defaults from section 8.7, including the emergency fee, deposit limits and pay session length, with keys sealed and redacted on every read; the missed-charge email through system mail to admins, the responsible attorney and extra Payments-tab recipients with client, matter, amount, trust or operating account, LawPay transaction id and time when an approved charge cannot be recorded, alongside the log and client contact-the-firm message; Admin > Payments processor choice with module override; API endpoints for each route. Source lawpay is reserved to the built-in charge path. Refunds otherwise happen in the LawPay console: no refund UI, no hand status edits of LawPay payments, no retry, recovery or exceptions queue. Describe the built flow in docs/payments/lawpay.md. Run gofmt, go vet, sh api/check.sh, scripts/check_setup.py, the core settings checks and go test -race for every internal package."
     }
   ],
   "max_repairs": 3

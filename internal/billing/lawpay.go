@@ -27,6 +27,7 @@ type LawPayDeps struct {
 	SigningKey          []byte
 	TrustAccount        func(context.Context, domain.ID) error
 	ReplenishmentAmount func(context.Context, domain.Principal, domain.ID) (domain.Cents, error)
+	Users               func(context.Context) ([]domain.User, error)
 	ActiveReplenishment func(context.Context, domain.Principal, domain.ID, domain.ID) (domain.ID, error)
 }
 
@@ -102,11 +103,11 @@ func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bo
 	if optional && n == noCents {
 		return nil
 	}
-	if n < domain.Cents(domain.LawPayMinDepositCents) {
-		return &PaymentError{Message: "Minimum deposit is $1.00.", HTTPStatus: http.StatusUnprocessableEntity}
+	if n < domain.Cents(s.settingInt(ctx, "lawpay.min_deposit_cents")) {
+		return &PaymentError{Message: fmt.Sprintf("Minimum deposit is $%.2f.", float64(s.settingInt(ctx, "lawpay.min_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
-	if n > domain.Cents(domain.LawPayMaxDepositCents) {
-		return &PaymentError{Message: "Maximum deposit is $50,000. Please contact the firm for larger deposits.", HTTPStatus: http.StatusUnprocessableEntity}
+	if n > domain.Cents(s.settingInt(ctx, "lawpay.max_deposit_cents")) {
+		return &PaymentError{Message: fmt.Sprintf("Maximum deposit is $%.2f. Please contact the firm for larger deposits.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	return nil
 }
@@ -193,7 +194,7 @@ func (s *Service) verifyPaySession(ctx context.Context, token string) (PaySessio
 		return v, denied
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(body)
-	if err != nil || json.Unmarshal(raw, &v) != nil || v.IssuedAt.IsZero() || s.now().Sub(v.IssuedAt) > time.Duration(domain.LawPayPaySessionMinutes)*lawPayMinute {
+	if err != nil || json.Unmarshal(raw, &v) != nil || v.IssuedAt.IsZero() || s.now().Sub(v.IssuedAt) > time.Duration(s.settingInt(ctx, "lawpay.pay_session_minutes"))*lawPayMinute {
 		return v, denied
 	}
 	return v, nil
@@ -307,6 +308,7 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 	})
 	if err != nil {
 		s.logPaymentError(ctx, matter, "PAY-DB-POST", fmt.Sprintf("Post-charge DB write failed for LawPay txn %s amount=%d: %v", tx.ID, amount, err), ua, "")
+		s.sendMissedChargeEmail(ctx, contact, matter, amount, dest, tx.ID)
 		return PayResult{}, &PaymentError{Message: "Your card was charged but we could not finalize the deposit record. Please contact the firm immediately and reference transaction " + tx.ID, Code: "post_charge_write_failed", TransactionID: tx.ID, HTTPStatus: http.StatusInternalServerError}
 	}
 	return PayResult{OK: true, PaymentID: row.ID, LedgerID: row.TrustEntryID, TransactionID: tx.ID, AmountCents: amount, Status: tx.Status}, nil
@@ -319,7 +321,7 @@ func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, e
 	case "standard_consultation":
 		return domain.Cents(s.settingInt(ctx, "lawpay.consult_fee_cents")), nil
 	case "emergency_consultation":
-		return domain.Cents(domain.LawPayEmergencyFeeCents), nil
+		return domain.Cents(s.settingInt(ctx, "lawpay.emergency_fee_cents")), nil
 	}
 	return noCents, domain.Invalid("fee_type", "Invalid fee type")
 }
@@ -419,7 +421,7 @@ type LawPayWebhookLog struct {
 }
 
 // LawPayWebhook logs every delivery, then changes only a known payment's pending
-// status or latest payload. It never calls the gateway or writes the trust ledger.
+// status and payload. Terminal rows are untouched. It never calls the gateway or writes the trust ledger.
 func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 	var body map[string]any
 	parseErr := json.Unmarshal(raw, &body)
@@ -435,6 +437,7 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 	receipt := LawPayWebhookLog{Meta: meta, TransactionID: transactionID, EventType: event, Payload: string(raw)}
 	if err = s.d.Store.Put(ctx, "lawpay_webhook_log", string(meta.ID), receipt); err != nil {
 		log.Printf("lawpay_webhook_log insert failed: %v", err)
+		return
 	}
 	if parseErr != nil || transactionID == "unknown" {
 		return
@@ -445,7 +448,7 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 			return err
 		}
 		for _, pay := range pays {
-			if pay.Source != BuiltinLawPay || pay.ReferenceNumber != receipt.TransactionID {
+			if pay.Source != BuiltinLawPay || pay.ReferenceNumber != receipt.TransactionID || pay.Status != PayPending {
 				continue
 			}
 			receipt.PaymentID = pay.ID
@@ -453,16 +456,14 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 				return err
 			}
 			pay.WebhookPayload = string(raw)
-			if pay.Status == PayPending {
-				switch status {
-				case "COMPLETED", "AUTHORIZED", "SETTLED", "completed", "authorized", "settled":
-					pay.Status = PayCompleted
-					now := s.now()
-					pay.ProcessedAt = &now
-				case "DECLINED", "FAILED", "VOIDED", "declined", "failed", "voided":
-					pay.Status = PayFailed
-					pay.FailureReason = "Webhook reported " + status
-				}
+			switch status {
+			case "COMPLETED", "AUTHORIZED", "SETTLED", "completed", "authorized", "settled":
+				pay.Status = PayCompleted
+				now := s.now()
+				pay.ProcessedAt = &now
+			case "DECLINED", "FAILED", "VOIDED", "declined", "failed", "voided":
+				pay.Status = PayFailed
+				pay.FailureReason = "Webhook reported " + status
 			}
 			return t.put(kindPayment, pay.ID, pay)
 		}
@@ -539,7 +540,7 @@ func (s *Service) MatterPayability(ctx context.Context, p domain.Principal, id d
 	if err = s.payAccess(ctx, p, id, contact); err != nil {
 		return MatterPayability{}, err
 	}
-	v := MatterPayability{MatterID: id, Enabled: true, Minimum: domain.Cents(domain.LawPayMinDepositCents)}
+	v := MatterPayability{MatterID: id, Enabled: true, Minimum: domain.Cents(s.settingInt(ctx, "lawpay.min_deposit_cents"))}
 	if s.setting(ctx, "payments.processor") == BuiltinLawPay {
 		st, e := s.lawPaySettings(ctx)
 		v.Enabled = e == nil && s.lawPayTrust(ctx, st) == nil

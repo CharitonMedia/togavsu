@@ -232,5 +232,10 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.core_trust_account` | Togavsu Trust Account |
 | `lawpay.api_url` | LawPay API Address |
 | `lawpay.hosted_fields_url` | LawPay Hosted Fields Script |
-
 | `lawpay.consult_fee_cents` | Consultation Fee |
+| `lawpay.emergency_fee_cents` | Emergency Consultation Fee |
+| `lawpay.min_deposit_cents` | Minimum Deposit |
+| `lawpay.max_deposit_cents` | Maximum Deposit |
+| `lawpay.pay_session_minutes` | Pay Session Length |
+| `lawpay.webhook_token` | Webhook Token |
+| `lawpay.missed_charge_email_extra` | Extra Missed-Charge Recipients |

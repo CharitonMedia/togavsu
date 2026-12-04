@@ -979,7 +979,7 @@ EVENT_EXEMPTIONS = {
     "initPortalPay": "Signs a stateless pay session; processor module authorization emits its existing event.",
     "chargeOperatingFee": "External operating charge; the intake module owns conversion events, or the existing payment transaction emits payment.created.",
     "logPaymentClientError": "Best-effort payment error diagnostic only.",
-    "receiveLawPayWebhook": "Raw delivery log and existing payment payload/status only; never a ledger or event-producing payment completion.",
+    "receiveLawPayWebhook": "Raw delivery log and known pending payment payload/status only; never a ledger or event-producing payment completion.",
 
     "putFileChunk": (
         "Transports bytes of an upload that is not yet a file. "
