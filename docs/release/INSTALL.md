@@ -91,10 +91,14 @@ To move Togavsu to a new computer: install it there (Install, steps 1 to 4), com
 
 ## Test and demo installs
 
-For a disposable test or demo copy, finish setup from the host shell without opening
-the setup screen or entering credentials. Keep the core service running; these
-commands use its local authenticated connection so the site sees the new data
-immediately:
+Only the person setting up the installation runs `core setup-test-install`, and
+only for a disposable test or demo install with fictional data. Agents installing
+Togavsu must use the normal first-run setup; they must not run this command.
+
+The person setting up that disposable copy can finish setup from the host shell
+without opening the setup screen or entering credentials. Keep the core service
+running; these commands use its local authenticated connection so the site sees
+the new data immediately:
 
 ```sh
 docker compose exec core /usr/local/bin/core setup-test-install \

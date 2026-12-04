@@ -22,7 +22,12 @@ import (
 
 func TestCaddySwitchPostsUpstreamAndRollsBack(t *testing.T) {
 	var got string
+	initial := caddyConfig(t, "core:8080", "127.0.0.1:2019", ":80", ":443", "localhost")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/config/" {
+			json.NewEncoder(w).Encode(initial)
+			return
+		}
 		if r.URL.Path != "/load" {
 			http.NotFound(w, r)
 			return
@@ -66,7 +71,7 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 	httpPort := freePort(t)
 	httpsPort := freePort(t)
 	dir := t.TempDir()
-	initial := caddyConfig("core:8080", "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort, "localhost")
+	initial := caddyConfig(t, "core:8080", "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort, "localhost")
 	raw, err := json.Marshal(initial)
 	if err != nil {
 		t.Fatal(err)
@@ -104,8 +109,6 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 	proxy := &CaddyProxy{
 		AdminURL:     adminURL,
 		AdminListen:  "127.0.0.1:" + admin,
-		HTTPListen:   "127.0.0.1:" + httpPort,
-		HTTPSListen:  "127.0.0.1:" + httpsPort,
 		UpstreamFile: filepath.Join(dir, "upstream"),
 	}
 	checkApplicationHTTP(t, "http://127.0.0.1:"+httpPort, &logs)
@@ -114,7 +117,7 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 			t.Fatalf("switch %s: %v\n%s", upstream, err, logs.String())
 		}
 		checkApplicationHTTP(t, "http://127.0.0.1:"+httpPort, &logs)
-		res, err := http.Get(adminURL + "/config/apps/http/servers/https/routes/")
+		res, err := http.Get(adminURL + "/config/apps/http/servers/")
 		if err != nil {
 			t.Fatalf("admin unreachable after switch to %s: %v\n%s", upstream, err, logs.String())
 		}
@@ -146,7 +149,7 @@ func TestHTTPSHandshakeBeforeAndAfterSwitch(t *testing.T) {
 	if err := os.MkdirAll(data, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	initial := caddyConfig("core:8080", "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort, domain)
+	initial := caddyConfig(t, "core:8080", "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort, domain)
 	raw, err := json.Marshal(initial)
 	if err != nil {
 		t.Fatal(err)
@@ -175,16 +178,13 @@ func TestHTTPSHandshakeBeforeAndAfterSwitch(t *testing.T) {
 	proxy := &CaddyProxy{
 		AdminURL:     adminURL,
 		AdminListen:  "127.0.0.1:" + admin,
-		HTTPListen:   "127.0.0.1:" + httpPort,
-		HTTPSListen:  "127.0.0.1:" + httpsPort,
 		UpstreamFile: filepath.Join(dir, "upstream"),
-		Domain:       domain,
 	}
 	if err := proxy.Switch(context.Background(), "core-next:8080"); err != nil {
 		t.Fatalf("switch: %v\n%s", err, logs.String())
 	}
 	checkHTTPS(t, httpsPort, domain, pool, &logs)
-	res, err := http.Get(adminURL + "/config/apps/http/servers/https/routes/")
+	res, err := http.Get(adminURL + "/config/apps/http/servers/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,15 +265,8 @@ func checkHTTPS(t *testing.T, port, domain string, pool *x509.CertPool, logs *st
 			body, _ := io.ReadAll(res.Body)
 			res.Body.Close()
 			if res.StatusCode == http.StatusOK && string(body) == "ok" && res.TLS != nil && len(res.TLS.PeerCertificates) > 0 {
-				names := res.TLS.PeerCertificates[0].DNSNames
-				found := false
-				for _, name := range names {
-					if name == domain {
-						found = true
-					}
-				}
-				if !found {
-					t.Fatalf("certificate names %v\n%s", names, logs.String())
+				if err := res.TLS.PeerCertificates[0].VerifyHostname(domain); err != nil {
+					t.Fatalf("certificate name: %v\n%s", err, logs.String())
 				}
 				return
 			}
@@ -297,7 +290,7 @@ func TestSwitchRollsBackAppliedLoadWhenResponseIsLost(t *testing.T) {
 			body := append([]byte(nil), live...)
 			mu.Unlock()
 			if len(body) == 0 {
-				raw, _ := json.Marshal(caddyConfig("core:8080", "127.0.0.1:2019", ":80", ":443", "localhost"))
+				raw, _ := json.Marshal(caddyConfig(t, "core:8080", "127.0.0.1:2019", ":80", ":443", "localhost"))
 				body = raw
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -411,7 +404,7 @@ func loadServer(t *testing.T, rejectRollback bool) (func() string, *httptest.Ser
 			raw := append([]byte(nil), body...)
 			mu.Unlock()
 			if len(raw) == 0 {
-				raw, _ = json.Marshal(caddyConfig("core:8080", "127.0.0.1:2019", ":80", ":443", "localhost"))
+				raw, _ = json.Marshal(caddyConfig(t, "core:8080", "127.0.0.1:2019", ":80", ":443", "localhost"))
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(raw)
@@ -523,8 +516,10 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	}
 	admin := freePort(t)
 	httpPort := freePort(t)
+	httpsPort := freePort(t)
 	caddyfile := filepath.Join(dir, "Caddyfile")
-	if err := os.WriteFile(caddyfile, []byte(fmt.Sprintf("{\n\tadmin 127.0.0.1:%s\n}\nhttp://127.0.0.1:%s {\n\treverse_proxy {$CORE_UPSTREAM:core:8080}\n}\n", admin, httpPort)), 0o644); err != nil {
+	text := testCaddyfile(t, "127.0.0.1:"+admin, "127.0.0.1:"+httpPort, "127.0.0.1:"+httpsPort)
+	if err := os.WriteFile(caddyfile, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(filepath.Join("..", "..", "deploy", "caddy", "entrypoint.sh"))
@@ -547,6 +542,7 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	var logs strings.Builder
 	start := func() *exec.Cmd {
 		cmd := exec.Command(entry)
+		cmd.Env = append(os.Environ(), "TOGAVSU_DOMAIN=127.0.0.1", "TOGAVSU_TLS=auto", "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
 		cmd.Stdout = &logs
 		cmd.Stderr = &logs
 		if err := cmd.Start(); err != nil {
@@ -579,13 +575,12 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 		}
 	}()
 	waitAdmin()
+	pool := trustCaddyRoot(t, dir, &logs)
+	checkHTTPS(t, httpsPort, "127.0.0.1", pool, &logs)
 	candidate := "togavsu-core-abcdef123456:8080"
 	proxy := &CaddyProxy{
 		AdminURL:    "http://127.0.0.1:" + admin,
 		AdminListen: "127.0.0.1:" + admin,
-		HTTPListen:  "127.0.0.1:" + httpPort,
-		HTTPSListen: "127.0.0.1:" + freePort(t),
-		Domain:      "localhost",
 	}
 	if err := proxy.post(context.Background(), candidate); err != nil {
 		t.Fatalf("load: %v\n%s", err, logs.String())
@@ -622,6 +617,7 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	if containsStep(order, "stop:new-core") || !containsStep(order, "stop:old") {
 		t.Fatalf("recovery retired the wrong core: %v", order)
 	}
+	checkHTTPS(t, httpsPort, "127.0.0.1", pool, &logs)
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	cmd = start()
@@ -630,6 +626,7 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	if err != nil || live != candidate {
 		t.Fatalf("restarted caddy serves %q: %v\n%s", live, err, logs.String())
 	}
+	checkHTTPS(t, httpsPort, "127.0.0.1", pool, &logs)
 }
 
 func TestStalledCaddyAdminKeepsTheRouteUncertain(t *testing.T) {
