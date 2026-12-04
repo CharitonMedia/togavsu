@@ -56,8 +56,9 @@ answers those paths only from loopback with the supervisor secret.
 The demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client.
 These buttons work from public client addresses, use regular audited sessions,
 and refuse accounts outside `@example.test`. There is no typed password-free
-sign-in. The buttons skip two-factor sign-in, even if a visitor turns it on for a
-sample account, so a visitor can't lock the next one out. The accounts behind the
+sign-in. Two-factor can't be set up on the accounts behind the buttons, so a
+visitor can't lock the next one out, and the buttons never stand in for a second
+factor: an account that has one is refused. The accounts behind the
 buttons can't be renamed, given another email or roles, deactivated, or forced to
 change their password until the next reset; accounts visitors create stay fully
 editable. A permanent banner shows the next hourly reset in the firm's time zone.

@@ -77,6 +77,7 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 			func(u *domain.User) { u.Email = "other@example.test" },
 			func(u *domain.User) { u.Roles = "[]" },
 			func(u *domain.User) { u.MustChangePassword = true },
+			func(u *domain.User) { u.ContactID = domain.ID("00000000-0000-7000-8000-000000000001") },
 		} {
 			next := sample
 			change(&next)
@@ -84,8 +85,19 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 				t.Fatalf("%s: a visitor changed the account behind a demo button: %+v", role, next)
 			}
 		}
-		if _, err := b.svc.DemoSignIn(ctx, role); err != nil {
+		res, err := b.svc.DemoSignIn(ctx, role)
+		if err != nil {
 			t.Fatal(role, err)
+		}
+		c, err := b.svc.Authenticate(ctx, Presented{SessionToken: res.SessionToken, Write: true, CSRF: res.CSRFToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.svc.ResetTOTP(ctx, c, Factor{}); err == nil || !strings.Contains(err.Error(), "two-factor") {
+			t.Fatalf("%s: a visitor started two-factor on a demo button account: %v", role, err)
+		}
+		if _, err := b.svc.ConfirmReset(ctx, c, "any", "000000"); err == nil || !strings.Contains(err.Error(), "two-factor") {
+			t.Fatalf("%s: a visitor confirmed two-factor on a demo button account: %v", role, err)
 		}
 	}
 	extra, err := b.svc.CreateTestUser(ctx, caller, NewUser{Name: "Visitor made", Email: "visitor@example.test", Roles: []domain.Role{domain.RoleAttorney}})

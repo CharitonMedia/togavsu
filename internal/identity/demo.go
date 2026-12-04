@@ -46,6 +46,13 @@ func (s *Service) DemoSignIn(ctx context.Context, role domain.Role) (LoginResult
 		if !principalOf(user, roles).HasRole(role) {
 			return domain.Forbidden("The sample role is unavailable")
 		}
+		// The buttons never stand in for a second factor: the sample accounts can't
+		// set one up (guardDemoTwoFactor), and one that somehow has it is refused.
+		if on, err := s.TOTPConfirmed(ctx, user.ID); err != nil {
+			return err
+		} else if on {
+			return domain.Forbidden("This sample account has two-factor sign-in set up; it waits for the next reset")
+		}
 		return s.audit.Atomic(ctx, func(ctx context.Context) error {
 			if err := s.record(ctx, principalOf(user, roles), audit.Change{Entity: "login", EntityID: user.ID, Field: signInField, New: "succeeded", Reason: "demo sign-in as " + string(role)}); err != nil {
 				return err
@@ -107,7 +114,7 @@ func guardDemoSample(ctx context.Context, users repository.Users, next domain.Us
 		return err
 	}
 	if have.Name == next.Name && normalizeEmail(have.Email) == normalizeEmail(next.Email) && have.Roles == next.Roles &&
-		have.Active == next.Active && (have.MustChangePassword || !next.MustChangePassword) {
+		have.Active == next.Active && have.ContactID == next.ContactID && (have.MustChangePassword || !next.MustChangePassword) {
 		return nil
 	}
 	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant, domain.RoleClient} {
@@ -181,4 +188,19 @@ func demoSecret() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw[:]), nil
+}
+
+// guardDemoTwoFactor stops visitors setting up two-factor on the accounts behind
+// the sign-in buttons, which would lock the next visitor out until the reset.
+func guardDemoTwoFactor(ctx context.Context, users repository.Users, userID domain.ID) error {
+	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant, domain.RoleClient} {
+		sample, err := demoAccount(ctx, users, role)
+		if err != nil {
+			return err
+		}
+		if !sample.ID.IsZero() && sample.ID == userID {
+			return domain.Forbidden(demo.Locked + ": two-factor sign-in can't be set up on the sample accounts behind the sign-in buttons")
+		}
+	}
+	return nil
 }

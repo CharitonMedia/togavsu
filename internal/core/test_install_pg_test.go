@@ -300,4 +300,14 @@ func TestLocalTestInstallTransportAuthorizationAndHold(t *testing.T) {
 	if good.Code != http.StatusOK {
 		t.Fatal("host command refused", good.Code, good.Body.String())
 	}
+	// A refusal reaches the CLI as JSON with its message, not as a bannered page.
+	again := httptest.NewRecorder()
+	a.Handler().ServeHTTP(again, request(body))
+	if again.Code < http.StatusBadRequest || !strings.Contains(again.Header().Get("Content-Type"), "json") || strings.Contains(again.Body.String(), "public-demo-banner") {
+		t.Fatal("setup refusal not JSON", again.Code, again.Header().Get("Content-Type"), again.Body.String())
+	}
+	var msg struct{ Message string }
+	if err := json.Unmarshal(again.Body.Bytes(), &msg); err != nil || msg.Message == "" {
+		t.Fatal("setup refusal has no message", err, again.Body.String())
+	}
 }

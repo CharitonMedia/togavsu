@@ -15,3 +15,5 @@ func (s *Service) DemoSignIn(context.Context, domain.Role) (LoginResult, error) 
 }
 
 func guardDemoSample(context.Context, repository.Users, domain.User) error { return nil }
+
+func guardDemoTwoFactor(context.Context, repository.Users, domain.ID) error { return nil }

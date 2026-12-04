@@ -538,6 +538,9 @@ func (s *Service) ResetTOTP(ctx context.Context, caller Caller, factor Factor) (
 	if err := caller.RequireScopes("profile:write"); err != nil {
 		return Enrollment{}, err
 	}
+	if err := guardDemoTwoFactor(ctx, s.users, caller.Principal.UserID); err != nil {
+		return Enrollment{}, err
+	}
 	if err := s.checkFactor(ctx, caller, factor, "resetTotp"); err != nil {
 		return Enrollment{}, err
 	}
@@ -580,6 +583,9 @@ func (s *Service) ResetTOTP(ctx context.Context, caller Caller, factor Factor) (
 // as with the optional default), it also issues recovery codes, returned once.
 func (s *Service) ConfirmReset(ctx context.Context, caller Caller, enrollmentToken, code string) ([]string, error) {
 	if err := caller.RequireScopes("profile:write"); err != nil {
+		return nil, err
+	}
+	if err := guardDemoTwoFactor(ctx, s.users, caller.Principal.UserID); err != nil {
 		return nil, err
 	}
 	body, sess, user, err := s.loadChallenge(ctx, enrollmentToken, purposeReset)

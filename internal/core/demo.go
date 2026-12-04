@@ -140,7 +140,7 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(demoBannerCSS))
 			return
 		}
-		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/")}
+		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/")}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)
 		} else if demoUnavailable(r.URL.Path) {
