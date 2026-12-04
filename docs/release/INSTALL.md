@@ -88,7 +88,9 @@ To move Togavsu to a new computer: install it there (Install, steps 1 to 4), com
 ## Test and demo installs
 
 For a disposable test or demo copy, finish setup from the host shell without opening
-the setup screen or entering credentials:
+the setup screen or entering credentials. Keep the core service running; these
+commands use its local authenticated connection so the site sees the new data
+immediately:
 
 ```sh
 docker compose exec core /usr/local/bin/core setup-test-install \

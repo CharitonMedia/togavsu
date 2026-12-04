@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -93,5 +95,32 @@ func TestTestInstallCommandOpenFailure(t *testing.T) {
 	var out, errout bytes.Buffer
 	if status := testInstallCommand(context.Background(), "load-sample-firm", nil, &out, &errout, func(context.Context) (testInstallApp, error) { return nil, errors.New("database unavailable") }); status != 1 || errout.String() != "database unavailable\n" {
 		t.Fatal(status, errout.String())
+	}
+}
+
+func TestLocalCommandClientRefusesRedirectAndTransportErrors(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []int{http.StatusSeeOther, http.StatusUnauthorized, http.StatusServiceUnavailable} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer synthetic-host-secret" {
+				t.Error("missing host authentication")
+			}
+			if r.URL.Path == "/setup" {
+				t.Error("command followed a browser redirect")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			w.Header().Set("Location", "/setup")
+			w.WriteHeader(status)
+		}))
+		client := newLocalTestClient(server.URL, "synthetic-host-secret")
+		if err := client.SetupTestInstall(ctx, identity.TestInstallInput{}); err == nil {
+			t.Fatal("non-success response accepted", status)
+		}
+		server.Close()
+		if _, err := client.LoadSampleFirm(ctx); err == nil {
+			t.Fatal("unreachable core accepted")
+		}
+		client.Close()
 	}
 }

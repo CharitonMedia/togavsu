@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,8 +14,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
-// Run the command handlers on successive core instances, as separate exec calls
-// do, with the same sealed app-role database and persistent file directory.
+// Run separate command clients against one serving core, as docker compose exec
+// does. Reads on that same core must see the newly loaded practice records.
 func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	ctx := context.Background()
 	dsn := testkit.NewDatabase(t, "cli", "cmd/core/"+t.Name())
@@ -21,8 +23,23 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	if _, err := core.MigrateSealed(ctx, role, dsn); err != nil {
 		t.Fatal(err)
 	}
-	cfg := core.Config{DatabaseURL: role, Key: bytes.Repeat([]byte{7}, 32), Domain: "fictional.example.test", DataDir: t.TempDir(), SetupLog: io.Discard, NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase")}
-	open := func(ctx context.Context) (testInstallApp, error) { return core.Open(ctx, cfg) }
+	secret := "synthetic-supervisor-secret"
+	supervisor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"hold":false}`)
+	}))
+	defer supervisor.Close()
+	cfg := core.Config{SupervisorURL: supervisor.URL, SupervisorSecret: secret, DatabaseURL: role, Key: bytes.Repeat([]byte{7}, 32), Domain: "fictional.example.test", DataDir: t.TempDir(), SetupLog: io.Discard, NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase")}
+	app, err := core.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	server := httptest.NewServer(app.Handler())
+	defer server.Close()
+	open := func(context.Context) (testInstallApp, error) {
+		return newLocalTestClient(server.URL, secret), nil
+	}
 	var out, errout bytes.Buffer
 	run := func(command string, args []string, want int) {
 		t.Helper()
@@ -38,10 +55,6 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	}
 	run("setup-test-install", setupArgs(), 0)
 	summary := out.String()
-	app, err := core.Open(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
 	pass, err := app.Settings.Get(ctx, "backups.passphrase")
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +66,12 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	if err != nil || login.SessionToken == "" {
 		t.Fatal("email-only admin sign-in", err)
 	}
-	app.Close()
+	viewer := testkit.NewClient(t, server.URL)
+	viewer.Must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]any{"email": "admin@example.test"})
+	initial := viewer.Must(http.StatusOK, "GET", "/api/v1/matters", nil)
+	if len(initial.JSON["data"].([]any)) != 0 {
+		t.Fatal("expected empty practice cache")
+	}
 	run("setup-test-install", setupArgs(), 1)
 	if !strings.Contains(errout.String(), "already complete") {
 		t.Fatal(errout.String())
@@ -61,6 +79,10 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	run("load-sample-firm", nil, 0)
 	if !strings.Contains(out.String(), "8 users, 8 clients, 10 matters") {
 		t.Fatal(out.String())
+	}
+	loaded := viewer.Must(http.StatusOK, "GET", "/api/v1/matters", nil)
+	if len(loaded.JSON["data"].([]any)) != 10 {
+		t.Fatal("running core did not see loaded matters", loaded.Body)
 	}
 	run("load-sample-firm", nil, 1)
 	if !strings.Contains(errout.String(), "already loaded") {

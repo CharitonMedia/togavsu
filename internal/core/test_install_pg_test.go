@@ -1,8 +1,12 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -288,4 +292,53 @@ func TestTestSetupSettingsRollBackOnPostgres(t *testing.T) {
 		}
 	}
 
+}
+
+func TestLocalTestInstallTransportAuthorizationAndHold(t *testing.T) {
+	a := sampleApp(t)
+	a.backups.secret = supSecret
+	in := identity.TestInstallInput{FirmName: "Fictional", TimeZone: "UTC", AdminName: "Fictional", AdminEmail: "admin@example.test"}
+	body, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{LocalTestSetupPath, LocalSampleFirmPath} {
+		for _, tc := range []struct{ remote, token string }{
+			{"127.0.0.1:1234", ""}, {"127.0.0.1:1234", "wrong-secret"}, {"172.20.0.5:1234", supSecret}, {"invalid-address", supSecret},
+		} {
+			r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+			r.RemoteAddr = tc.remote
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+			if a.localTestInstall(httptest.NewRecorder(), r) {
+				t.Fatal("unauthorized command reached service", path, tc.remote)
+			}
+		}
+	}
+	request := func(payload []byte) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, LocalTestSetupPath, bytes.NewReader(payload))
+		r.RemoteAddr = "127.0.0.1:1234"
+		r.Header.Set("Authorization", "Bearer "+supSecret)
+		return r
+	}
+	a.hold.held.Store(true)
+	held := httptest.NewRecorder()
+	a.Handler().ServeHTTP(held, request(body))
+	if held.Code != http.StatusServiceUnavailable {
+		t.Fatal("command bypassed restore hold", held.Code)
+	}
+	ready, err := a.Identity.Ready(context.Background())
+	if err != nil || ready {
+		t.Fatal("held command changed setup", err)
+	}
+	a.hold.held.Store(false)
+	malformed := httptest.NewRecorder()
+	a.Handler().ServeHTTP(malformed, request([]byte("invalid json")))
+	if malformed.Code < http.StatusBadRequest {
+		t.Fatal("invalid body accepted")
+	}
+	good := httptest.NewRecorder()
+	a.Handler().ServeHTTP(good, request(body))
+	if good.Code != http.StatusOK {
+		t.Fatal("host command refused", good.Code, good.Body.String())
+	}
 }

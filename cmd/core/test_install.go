@@ -24,9 +24,7 @@ func openTestInstall(ctx context.Context) (testInstallApp, error) {
 	if err != nil {
 		return nil, err
 	}
-	return core.Open(ctx, core.Config{DatabaseURL: cfg.DatabaseURL, Key: cfg.EncryptionKey, Domain: cfg.Domain,
-		SupervisorURL: core.SupervisorURL, SupervisorSecret: cfg.SupervisorSecret, RequireSealed: true,
-		SetupLog: io.Discard, NoBackground: true, MailEvery: -1})
+	return newLocalTestClient(localTestInstallURL, cfg.SupervisorSecret), nil
 }
 
 func testInstallCommand(ctx context.Context, command string, args []string, stdout, stderr io.Writer, open testInstallOpener) int {
