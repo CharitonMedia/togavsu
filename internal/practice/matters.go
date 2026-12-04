@@ -592,6 +592,12 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if !area.Active && create {
 		return domain.Matter{}, domain.Invalid("practice_area_id", "practice area is inactive")
 	}
+	if in.Status == StatusConflictNoGo {
+		return domain.Matter{}, domain.Invalid("status", "record Conflict No-Go through the attorney conflict decision")
+	}
+	if prev.Status == StatusConflictNoGo && in.Status != "" && in.Status != prev.Status {
+		return domain.Matter{}, domain.Invalid("status", "a Conflict No-Go matter cannot change status through a generic matter write")
+	}
 	status := in.Status
 	if status == "" {
 		if create {

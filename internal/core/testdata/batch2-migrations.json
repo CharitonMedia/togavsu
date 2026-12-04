@@ -1,0 +1,173 @@
+{
+  "revision": "053e1aa4134e8c1246c2e7e08ff35ee6bc35e937",
+  "migrations": [
+    {
+      "Name": "0300_billing_records",
+      "Checksum": "e2dd18164d6ad090af32efb4cf1c9e846c9cd30ef2a0ccd970b98a28eb58c0e7"
+    },
+    {
+      "Name": "1200_billing_record_index",
+      "Checksum": "235276adc5379691e38e3b588d2c427aa92138b1967db69f74e12d4a1f96f9ce"
+    },
+    {
+      "Name": "1201_billing_invoice_head",
+      "Checksum": "25bab31cddbb7d044c6be752d13397388d2019ba6c5efe4efa746f8152b78d4b"
+    },
+    {
+      "Name": "1260_billing_record_status",
+      "Checksum": "df5014b5f9da02188a8a1fe86ee5ad29781006bc4ebcc97b5a68ce600aaf627d"
+    },
+    {
+      "Name": "1261_billing_unbilled",
+      "Checksum": "283af9edbb4ba27678fed958529c5f8605ef188417bc210d9ed5049a0d3ee2d3"
+    },
+    {
+      "Name": "1262_billing_aging",
+      "Checksum": "c38c91c3fa79730ae0781cf19cef9778fae5f813354cfcbe6df983fbff486a14"
+    },
+    {
+      "Name": "1265_billing_projection_versions",
+      "Checksum": "f45864a5869371b692a9c5a10b3c7f33bbbf2b766bbd54d49a9522c708996a48"
+    },
+    {
+      "Name": "1501_invoice_import",
+      "Checksum": "05d9aff298a17449a6413feccc733da21363317c9ede70535e8f4fe602aae079"
+    },
+    {
+      "Name": "1502_invoice_document_version",
+      "Checksum": "1a999465785da0651f596959eb447254d71666aa86153bc45fe82485306a14ed"
+    },
+    {
+      "Name": "0500_calendar",
+      "Checksum": "ebc1b41ffd4264bba3ca5b6ba7a39012def39f5d8e9f374582beb954c9f86bd3"
+    },
+    {
+      "Name": "1263_calendar_event_window",
+      "Checksum": "f830121bf9a591ec27be07400c9da4ea58b6155c8be143ff1164c11d1be7fb10"
+    },
+    {
+      "Name": "1264_calendar_deadline_due",
+      "Checksum": "ace7cd9bbc369f7dbebeb2a1cc4e487f7174a77c3f10f4ff8b0b85218afdafb2"
+    },
+    {
+      "Name": "1244_matter_archived",
+      "Checksum": "55657eed8d6475a671880277e8ed217c4884d36ae43941865a9c15d74dc5a490"
+    },
+    {
+      "Name": "1252_file_publication_grants",
+      "Checksum": "0e12da2705af45917683efc5ed5da2b5b71d63b4d56b29cfe7b6c22c62b561c2"
+    },
+    {
+      "Name": "1256_core_idempotency",
+      "Checksum": "71f7463582ffbb876881395653e5e14a5c8d364a5a0e73f695781111e37c289d"
+    },
+    {
+      "Name": "1300_payment_refunds",
+      "Checksum": "bcdbb0bb0f718b86ff6a153c6c6e2e4dcc436d3976a6b629ebcbf3a25ea69e44"
+    },
+    {
+      "Name": "1301_module_secrets",
+      "Checksum": "7ba01d7e3ca4c68f1b411de547cf7ce3e3c8703003866c73daa63a5ac6fa1d22"
+    },
+    {
+      "Name": "1302_library_files",
+      "Checksum": "781762f2df3358a8b6a844f225d7fd0449680457c56de6bb4e031096adc5421f"
+    },
+    {
+      "Name": "1303_must_change_password",
+      "Checksum": "045d02bafb9eac7df6bffce23b757c76507e6b37ef1ae9671be72e51140005c4"
+    },
+    {
+      "Name": "1304_module_devices",
+      "Checksum": "80d89308d3105350ac3b84bac991d1d2d0529cb3705fa629570595eff77520de"
+    },
+    {
+      "Name": "1305_fee_agreement_signature_module",
+      "Checksum": "e92d433f5d12e0a0cc7b6469892a1f28f53ec06b45b108d8a8a7463e69315dfe"
+    },
+    {
+      "Name": "1400_billing_core_rows",
+      "Checksum": "5546233b6c466fb7419bd6e5bed802d25f0a5dbbda2e18f1d7121d544f9a87b2"
+    },
+    {
+      "Name": "1401_billing_core_rows_backfill",
+      "Checksum": "a2ca70fef7704526dab50281077ff12ee3f9b646f6e659110562409108f4eb47"
+    },
+    {
+      "Name": "1550_event_module",
+      "Checksum": "3eaee2a03870697b18eb1b28c867fe4e557a50ac6b2108ca50803d0fc633569c"
+    },
+    {
+      "Name": "1600_contact_processor_payment",
+      "Checksum": "556e0f93681be96b872a09be1b9c8cc2fdd1ec103f2e63ac873fdb2eb9ad76a2"
+    },
+    {
+      "Name": "1700_calendar_video",
+      "Checksum": "4bb6d42c185c24808b9b4b5032dcea7da1234cb777a65949ebe4af3206381594"
+    },
+    {
+      "Name": "1750_setup_code",
+      "Checksum": "1e9a17bd3156c3519a636fdd1f3e52798dfcde5fa57e0404eda3d9ecd288238f"
+    },
+    {
+      "Name": "0900_ui_home",
+      "Checksum": "32874bf4cd7a18470320d41ec555791b730f05842b451508bac62ff4a333c989"
+    },
+    {
+      "Name": "0901_ui_profiles",
+      "Checksum": "69a1d4af92553a7369cf1a27e82e9abf5ad292500c18d1b20dc00e30619977e0"
+    },
+    {
+      "Name": "0001_core_schema",
+      "Checksum": "4c950b01ce3548004ffc95e4eba1b249ed78d7e69fb78f6449d910301194e69b"
+    },
+    {
+      "Name": "0200_practice_records",
+      "Checksum": "796c9dd50ff9569450d7b487767d48a5db294e7b3254d96bd1359b935dd7f13c"
+    },
+    {
+      "Name": "0800_doc_tender",
+      "Checksum": "12e0aadb51b2731b043fddd0cfd1d27fbcde4e7f709364cabf960b2986d07ff8"
+    },
+    {
+      "Name": "0700_editor",
+      "Checksum": "b3db9df5c3e3447c602916ea2b1a23e08d0bbef6c212e4a6912f730507114a95"
+    },
+    {
+      "Name": "0600_files_store",
+      "Checksum": "9d13df945e5afd43a69e660aaec84d9ba9ef0242d5fcde5a7f247673943c6a06"
+    },
+    {
+      "Name": "0950_help",
+      "Checksum": "8b78450e7a68103e8cf2472aeeadc920bf326480f2e40019d7aef25538cf7be2"
+    },
+    {
+      "Name": "1100_marketplace",
+      "Checksum": "7776999be71d5760ff02cd5443774ae948e0408b2608c00bbad07c828c416c6a"
+    },
+    {
+      "Name": "1000_module_runtime",
+      "Checksum": "55763dbc6e843845d09f88121b78fc3ec2697bf82a1108ca6e40b0ff23478873"
+    },
+    {
+      "Name": "1001_module_data_quiet",
+      "Checksum": "063c21301cc95351eeea978750bf5f292603220e9b065457ad82f2ea169c4bf3"
+    },
+    {
+      "Name": "1248_module_delivery_grant",
+      "Checksum": "f1bd28d23f031869bf15147a10d26b7806144fcdb796de0ccbaa045a8cf15b62"
+    },
+    {
+      "Name": "1450_module_contracts_public_banner",
+      "Checksum": "884c741c56017a07d26b054a305d794eb2b5531c003b7a9cd183ec26a2338b4d"
+    },
+    {
+      "Name": "1500_module_price",
+      "Checksum": "8d6380bf3e54f7b4d0c6417646b63dedff90f81ad5c2cb454fc08c44e2d5b9e6"
+    },
+    {
+      "Name": "0400_trust_ledger",
+      "Checksum": "035e5a1d792a7c4174ce6e8f50f52bfd1d3445dc8b2f9e7ed6ea377c8fe321ef"
+    }
+  ]
+}

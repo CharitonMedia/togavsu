@@ -280,7 +280,11 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 		method, path string
 		body         any
 	}{{"POST", "/api/v1/portal/pay/init", initBody}, {"POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token}}, {"POST", "/api/v1/portal/pay/client-error", map[string]any{"error_code": "wrong"}}, {"POST", "/api/v1/operating/pay", map[string]any{"fee_type": "standard_consultation", "token_id": fake.CardToken}}, {"GET", "/api/v1/payments/hosted-fields", nil}} {
-		if r := bot.do(route.method, route.path, route.body); r.code != 403 {
+		want := 403
+		if route.path == "/api/v1/operating/pay" {
+			want = 400
+		} // pre-matter service calls require a contact/intake reference
+		if r := bot.do(route.method, route.path, route.body); r.code != want {
 			t.Fatalf("viewerless %s: %d %s", route.path, r.code, r.body)
 		}
 	}
@@ -341,6 +345,9 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	bot.bearer = originalToken
 
 	x.admin.must(200, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+	if config := x.staff.must(200, "GET", "/api/v1/payments/hosted-fields", nil); config.json["processor"] != "pay-proc" {
+		t.Fatal("staff did not receive the selected processor", config.body)
+	}
 	if res := call(200, "POST", "/api/v1/portal/pay/init", initBody); res.json["processor"] != "pay-proc" {
 		t.Fatal(res.body)
 	}

@@ -193,6 +193,7 @@ func (i Invoice) matterFeeCents() domain.Cents {
 // Payment is money received. TrustAccountID is set for a trust deposit and for the account a
 // trust transfer drew on. ReceivedOn is the firm-date the money arrived.
 type Payment struct {
+	OperatingModuleID    string     `json:"operating_module_id,omitempty"`
 	FeeType              string     `json:"fee_type,omitempty"`
 	IsProBono            bool       `json:"is_pro_bono,omitempty"`
 	ProcessedAt          *time.Time `json:"processed_at,omitempty"`

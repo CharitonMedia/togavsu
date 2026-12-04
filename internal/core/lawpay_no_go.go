@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -11,7 +12,49 @@ import (
 )
 
 func (a *App) openNoGo() {
-	a.Practice.SetNoGo(practice.NoGoDeps{CheckMail: a.sysMail.Configured, Payment: a.Billing.NoGoConsultPayment, Refund: a.Billing.RefundNoGoConsult,
+	a.Identity.SetInactiveLoginRecorder(func(ctx context.Context, user domain.User, at time.Time) error {
+		roles, err := domain.ParseRoles(user.Roles)
+		if err != nil {
+			return err
+		}
+		if !(domain.Principal{Roles: roles}).HasRole(domain.RoleClient) || user.ContactID.IsZero() {
+			return nil
+		}
+		attempt, err := json.Marshal(practice.NoGoLoginAttempt{UserID: user.ID, At: at, Outcome: "inactive account"})
+		if err != nil {
+			return err
+		}
+		// One UPDATE appends atomically even for concurrent rejected sign-ins.
+		// Do not change updated_at or any sealed column.
+		_, err = a.Pool.ExecContext(ctx, `UPDATE core.conflict_audit_records
+            SET login_attempts = login_attempts || jsonb_build_array($1::jsonb)
+            WHERE body->>'contact_id'=$2 AND body->>'account_lock_outcome'='locked' AND sealed_at IS NOT NULL`, string(attempt), user.ContactID)
+		return err
+	})
+	a.Practice.SetNoGo(practice.NoGoDeps{
+		AuditRecords: func(ctx context.Context, matter domain.ID) ([]practice.NoGoAuditRecord, error) {
+			rows, err := audit.Conn(ctx, a.Pool).QueryContext(ctx, `SELECT id, body, sealed_at, login_attempts FROM core.conflict_audit_records WHERE matter_id=$1 ORDER BY created_at, id`, matter)
+			if err != nil {
+				return nil, err
+			}
+			defer rows.Close()
+			out := []practice.NoGoAuditRecord{}
+			for rows.Next() {
+				var row practice.NoGoAuditRecord
+				var body, attempts []byte
+				if err := rows.Scan(&row.ID, &body, &row.SealedAt, &attempts); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(body, &row.NoGoAudit); err != nil {
+					return nil, err
+				}
+				if err := json.Unmarshal(attempts, &row.LoginAttempts); err != nil {
+					return nil, err
+				}
+				out = append(out, row)
+			}
+			return out, rows.Err()
+		}, CheckMail: a.sysMail.Configured, Payment: a.Billing.NoGoConsultPayment, Refund: a.Billing.RefundNoGoConsult,
 		SendEmail: func(ctx context.Context, to, subject, text string) error {
 			return a.Billing.SendNoGoEmail(ctx, to, subject, text)
 		},

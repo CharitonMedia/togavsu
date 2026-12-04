@@ -7,7 +7,8 @@ class LawPayContractTest(unittest.TestCase):
         spec = build_spec()
         tools = {tool['name'] for tool in render_mcp(spec)['tools']}
         for name in ('initPortalPay', 'chargePortalPay', 'logPaymentClientError', 'chargeOperatingFee',
-                     'getPaymentHostedFields', 'getInvoicePayability', 'getMatterPayability', 'receiveLawPayWebhook'):
+                     'getPaymentHostedFields', 'getInvoicePayability', 'getMatterPayability', 'receiveLawPayWebhook',
+                     'listConflictAuditRecords', 'getOperatingIntakePayment', 'reportOperatingIntakeWriteFailure'):
             self.assertIn(name, tools)
         for name in ('reconcilePayments', 'getPaymentTransactions', 'listPaymentExceptions', 'resolvePaymentException',
                      'recordUnknownPayment', 'postExternalProcessorRefund', 'issueProposedProcessorRefund', 'reopenOnlinePayment'):
@@ -34,7 +35,7 @@ class LawPayContractTest(unittest.TestCase):
             operation = spec['paths'][path][method]
             self.assertEqual(operation['x-togavsu-access']['scopes'], scopes)
             self.assertEqual(operation['x-togavsu-access']['client'], 'own')
-            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer')
+            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal' if path == '/api/v1/operating/pay' else 'delegated_viewer')
             self.assertNotEqual(operation['security'], [])
 
 
@@ -54,6 +55,16 @@ class LawPayContractTest(unittest.TestCase):
         self.assertNotIn('token_id', operating['required'])
         self.assertIn('built-in LawPay', operating['properties']['token_id']['description'])
         self.assertNotIn('card_number', schema['properties'])
+        self.assertIn('intake_reference', operating['properties'])
+        audit = spec['paths']['/api/v1/matters/{matter_id}/conflict-audit-records']['get']
+        self.assertEqual(audit['x-togavsu-access']['scopes'], ['conflicts:read', 'matters:read'])
+        self.assertTrue(audit['x-togavsu-access']['matter_wall'])
+        self.assertIn('[redacted]', audit['description'])
+        for method, suffix, scope in [('get', '', 'payments:read'), ('post', '/write-failure', 'payments:write')]:
+            receipt = spec['paths']['/api/v1/operating/payments/{payment_id}' + suffix][method]
+            self.assertEqual(receipt['x-togavsu-access']['scopes'], [scope])
+            self.assertIn('originating module', receipt['description'])
+            self.assertNotEqual(receipt['security'], [])
 
     def test_webhook_gate_and_settings_contract(self):
         spec = build_spec()

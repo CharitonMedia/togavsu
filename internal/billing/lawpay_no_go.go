@@ -100,6 +100,9 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 	if err != nil {
 		return "", err
 	}
+	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(payment.AmountCents) {
+		return "", domain.Conflict("refund outcome unknown: check the LawPay console")
+	}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		row, err := s.payment(t.ctx, payment.ID)
 		if err != nil {

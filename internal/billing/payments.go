@@ -279,6 +279,14 @@ func (s *Service) complete(t *txn, row *Payment) error {
 			return err
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
+		if row.Source == BuiltinLawPay && !row.ReplenishmentRequestID.IsZero() {
+			// Post holds the trust transaction lock. Re-check under that lock:
+			// a concurrent deposit, or this deposit's evergreen check, can close it.
+			row.ReplenishmentRequestID, err = s.activePayReplenishment(t.ctx, t.p, row.ReplenishmentRequestID, row.MatterID, row.ContactID)
+			if err != nil {
+				return err
+			}
+		}
 		if !row.ReplenishmentRequestID.IsZero() {
 			sat, err := s.d.Trust.SatisfyReplenishment(t.ctx, t.p, row.ReplenishmentRequestID)
 			if err != nil {

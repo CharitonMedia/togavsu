@@ -125,6 +125,7 @@ const payHostedFields = `(function () {
  async function start(){
   if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';}
   var config=await fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Payment configuration unavailable');return data;});
+  if(config.processor!=='lawpay'){out.textContent='This payment is handled by the selected payment module.';return;}
   if(staff){var fee=document.getElementById('fee-type');function showFee(){document.getElementById('fee-amount').textContent='$'+(config.fees[fee.value]/100).toFixed(2);}fee.addEventListener('change',showFee);showFee();}
   var script=document.createElement('script');script.src=config.hosted_fields_url;
   script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy;});}catch(err){report('PAY-104',err.message);}};
@@ -135,7 +136,10 @@ const payHostedFields = `(function () {
    var body,path;
    if(staff){path='/api/v1/operating/pay';body={token_id:token.id,fee_type:value('fee-type'),matter_id:form.getAttribute('data-matter'),contact_id:form.getAttribute('data-contact')};}
    else {path='/api/v1/portal/pay';body={token_id:token.id,session_token:session,amount_cents:Math.round(Number(value('pay-amount'))*100)};}
-   var result=await post(path,body);window.location.href=form.getAttribute('data-return');
+   var result=await post(path,body);
+   if(result.processor&&result.processor!=='lawpay'){ready=false;out.textContent='This payment is handled by the selected payment module.';return;}
+   if(result.ok!==true||!result.payment_id||!result.lawpay_transaction_id||!['COMPLETED','AUTHORIZED','completed'].includes(result.status)){ready=false;throw new Error('Payment was not confirmed. Please contact the firm before attempting another payment.');}
+   window.location.href=form.getAttribute('data-return');
   }catch(err){report('PAY-105',err.message);}finally{busy=false;button.disabled=!ready;}
  });
  start().catch(function(err){report('PAY-INIT',err.message);});

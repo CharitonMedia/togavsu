@@ -41,7 +41,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 		return domain.Matter{}, missing(err, "matter")
 	}
 	in := MatterInput{
-		Name: prev.Name, PracticeAreaID: prev.PracticeAreaID, Status: prev.Status, Stage: prev.Stage,
+		Name: prev.Name, PracticeAreaID: prev.PracticeAreaID, Stage: prev.Stage,
 		CaseNumber: prev.CaseNumber, Court: prev.Court, CountyID: prev.CountyID, ClientPosition: prev.ClientPosition,
 		OpenedOn: prev.OpenedOn, StatuteOfLimitations: prev.StatuteOfLimitations, BillingType: prev.BillingType,
 		FlatFeeCents: prev.FlatFeeCents, MatterRateCents: prev.MatterRateCents,
