@@ -81,14 +81,18 @@ Empty output means no release is published yet: use the source route at the end 
 With a release (tag `$TAG`):
 
 1. Get that release's files: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .` (or download and unpack the tag's source zip on Windows). If the release lists a `compose.yaml` asset, download it over the cloned one.
-2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<version>` and `ghcr.io/charitonmedia/togavsu-supervisor:<version>`. If either is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source; say so and follow the source route below.
+2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` is the release tag with its leading `v` (for example `v1.0.0-alpha.1`). If either is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source; say so and follow the source route below.
 3. Pull the images, then verify the core and supervisor signatures by the exact digest that was pulled, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker, so there is nothing to install:
 
    ```sh
    docker compose pull
    n=0
-   for ref in $(docker compose config --images | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor):'); do
-     dig=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | grep "^${ref%:*}@sha256:" | head -1)
+   for ref in $(docker compose config --images | sort -u | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor)[:@]'); do
+     name=${ref%%[:@]*}
+     case "$ref" in
+       *@sha256:*) dig="$name@${ref#*@}" ;;   # the release compose pins the digest
+       *) dig=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | grep "^$name@sha256:" | head -1) ;;
+     esac
      [ -n "$dig" ] || { echo "NO DIGEST FOR $ref"; exit 1; }
      docker run --rm -v "$PWD/deploy/release/cosign.pub:/cosign.pub:ro" \
        ghcr.io/sigstore/cosign/cosign:v2.4.1 verify --key /cosign.pub --insecure-ignore-tlog=true \
@@ -98,7 +102,7 @@ With a release (tag `$TAG`):
    [ "$n" -eq 2 ] || { echo "EXPECTED 2 SIGNED IMAGES, CHECKED $n"; exit 1; }
    ```
 
-   Checking the pulled digest, not the tag, means the image you start is the one whose signature passed; step 5 starts the stack without pulling again.
+   Checking the digest, never the tag alone, means the image you start is the one whose signature passed; step 5 starts the stack without pulling again.
    In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume and get each digest with `docker image inspect` the same way, and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
 4. Any failure: stop here. Start nothing. Tell the person which image failed and show cosign's error.
 
