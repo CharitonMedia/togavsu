@@ -2355,7 +2355,7 @@
         "Setup checks",
         "Supervisor tests"
       ],
-      "prompt": "Read docs/build/alpha-demo.md and core PRD section 8.24 and build exactly what they require, including the required checks and acceptance criteria DEMO-01 to DEMO-10. Keep docs/release/DEMO.md in step with that behavior. Do not edit docs/build/alpha-demo.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
+      "prompt": "Build exactly what core PRD section 8.24 and acceptance criteria DEMO-01 to DEMO-10 require, and follow the lead build instructions in docs/build/alpha-demo.md, including its CI checks. Keep docs/release/DEMO.md in step with that behavior. Do not edit docs/build/alpha-demo.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
     }
   ],
   "max_repairs": 3
