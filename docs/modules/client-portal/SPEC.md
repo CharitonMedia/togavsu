@@ -8,13 +8,13 @@ Module id `client-portal`. PRD 9.8 item 6. Status: approved for build. Every dec
 
 By Patrick's Dec 3, 2026 decision, LawPay card payments are in core ([core PRD section 8.23](../../../togavsu-core-prd.md#823-lawpay-card-payments) and [decision record](../../decisions/2026-12-03-lawpay-in-core.md)); `lawpay-docuseal` keeps DocuSeal only. This supersedes the LawPay parts of the old module plan below, including payment view scopes, the module pay tab and payment tests. Those parts and the LawPay MOD-PAY criteria in the combined module plan are not to be built. DocuSeal and the generic non-LawPay processor API are unchanged.
 
-The portal opens the core pay dialog at `/portal/pay`, or calls core `POST /api/v1/portal/pay/init` followed by `POST /api/v1/portal/pay` with the client's selected matter and any named replenishment request; browser errors go to `POST /api/v1/portal/pay/client-error`. Core owns Hosted Fields, the signed session and the charge. Payment settings and defaults come from Admin > Payments (core PRD section 8.7), including deposit limits and session length. Core payments do not depend on the signing module being installed. Keep the optional `signature_requests` view and `sign` tab for DocuSeal.
+The portal opens the core pay dialog at `/portal/pay`, or calls core `POST /api/v1/portal/pay/init` followed by `POST /api/v1/portal/pay` with the client's selected matter and any named replenishment request. Direct invoice payment is refused with 422; portal payments are trust deposits, including replenishment requests, through core PRD section 8.23, and leave the invoice balance unchanged until staff apply trust. Browser errors go to `POST /api/v1/portal/pay/client-error`. Core owns Hosted Fields, the signed session and the charge. Payment settings and defaults come from Admin > Payments (core PRD section 8.7), including deposit limits and session length. Core payments do not depend on the signing module being installed. Keep the optional `signature_requests` view and `sign` tab for DocuSeal.
 
 The intake module charges the consultation fee through the core operating charge and keeps its own conversion. The webhook URL token and missed-charge email are the two additions Patrick approved on Dec 3, 2026 at 7:29 PM CT; the remaining LawPay flow stays as the PMS does it.
 
 ## 1. Purpose and scope (earlier module plan)
 
-The client portal is the only screen a client user ever sees. A client signs in at the core's `/login`, lands in the portal, and works with their own matters: documents the firm shared, uploads, invoices, trust balance, next appointment, messages with the firm, contact details, core payments and, when the lawpay-docuseal module is installed, signatures.
+The client portal is the only screen a client user ever sees. A client signs in at the core's `/login`, lands in the portal, and works with their own matters: documents the firm shared, uploads, invoices, trust balance, next appointment, messages with the firm, contact details, core trust deposits and replenishment requests and, when the lawpay-docuseal module is installed, signatures.
 
 The same module gives staff the other side: a firm-wide Messages inbox, a Messages tab on each matter, and a Portal access panel that grants, resends, resets and turns off a client's portal sign-in.
 
@@ -24,7 +24,7 @@ Decisions this spec fixes:
 
 - **Who the portal user is.** A core user with the `client` role whose `linked_contact_id` is the client's core contact (PRD 4, 5). The module keeps no user, password or session table. A client sees a matter when their linked contact is a `client` party on it; the core's `access.Reader.clientMatter` already decides that. Creating, granting and resetting client users is core identity work the core lacks today: core change C6.
 - **How the portal is served.** Client pages are the module's pages, framed by the core at `/portal/client-portal/{tab}` (C1) and served by the module under `/m/client-portal/client/...`. Each frame carries the core's signed context token for the client. The module calls the core API with its module token plus that context token, so every read runs as the client, inside the client's access.
-- **Payments.** Invoices come from the core. The portal uses core payability and opens the core pay dialog or calls core pay init and pay for the selected matter, as core PRD section 8.23 specifies. LawPay deposits land in trust; payments do not depend on lawpay-docuseal.
+- **Payments.** Invoices come from the core. The portal opens the core pay dialog or calls core pay init and pay only for trust deposits and replenishment requests on the selected matter, using core PRD section 8.23's trust deposit flow. Direct invoice payment is refused with 422; deposits leave the invoice balance unchanged until staff apply trust. Payments do not depend on lawpay-docuseal.
 - **Signing.** Documents waiting for the client's signature come from lawpay-docuseal's published view, keyed to the core file record, and open lawpay-docuseal's sign page.
 
 ## 2. What Unified does today, and how it carries over
@@ -42,7 +42,7 @@ Decisions this spec fixes:
 | Client upload: streamed; 250 MB per file; 2 GB and 100 files per matter per 24 hours; 90 per 5 minutes per client; content-sniffed type policy with the xlsx ZIP exception; empty file refused; 404 on a foreign matter; failures stay on screen | `PRD-portal-client-upload.md`, `src/app/api/portal/matters/[matterId]/documents/stream/route.ts`, `src/lib/portal/client-upload-type.ts`, `src/components/portal/UploadButton.tsx` | Kept rule for rule. Bytes go to the core's chunked upload API and become a core file record with source `client_upload` (C10). Limits are module settings |
 | HEIC and Office uploads get a viewable copy | `src/lib/portal/convert-heic.ts`, `src/lib/portal/convert-to-pdf.ts` | Not in the module: the core makes previews and Doc Tender processes every arriving file (PRD 8.19, 8.21) |
 | Invoices: only sent, viewed and paid ones on the client's matters; a client view marks it viewed | `src/lib/portal/invoice-access.ts`, `src/app/portal/invoices/[id]/page.tsx` | The core already does both (`billing.sharedWithClient`, the viewed transition, the `ClientInvoice` allowlist) |
-| Pay and deposit: amount and destination fixed server side; a money write never targets a guessed matter | `src/app/api/portal/pay/init/route.ts`, `src/lib/portal/pay-session.ts` | Core PRD section 8.23; the portal opens the core pay dialog or calls core pay init and pay with explicit ids |
+| Trust deposits and replenishment requests only; direct invoice payment returns 422; a money write never targets a guessed matter | `src/app/api/portal/pay/init/route.ts`, `src/app/api/portal/pay/route.ts`, `src/lib/portal/pay-session.ts` | Core PRD section 8.23 trust deposit flow; the portal opens the core pay dialog or calls core pay init and pay with explicit ids; staff apply trust to invoices separately |
 | Contact info edit with history kept, attributed to the client | `src/lib/portal/contact-edit.ts`, `src/components/portal/ContactInfoSection.tsx` | Core self-edit endpoint (C5) using the core's effective-from and effective-to rows |
 | Change password lives outside the portal layout | `src/app/api/portal/change-password/route.ts` | Core page `/portal/security` (C1); passwords never pass through the module |
 | Threads are matter-scoped and person-scoped (one client contact per thread); either side can start one | `src/db/schema/messages.ts`, `src/lib/portal/messages-data.ts` | Kept: `message_threads.contact_id` |
@@ -531,8 +531,8 @@ Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on 
 
 **Payments and signing**
 
-- MOD-POR-30: With lawpay-docuseal absent, or its scopes declined, core Pay and deposit controls remain available; Sign stays dependent on the optional signing integration and every page loads.
-- MOD-POR-31: Pay and deposit controls use core payability and open the core pay dialog for the selected matter or call core pay init and pay; they do not open a lawpay-docuseal payment tab.
+- MOD-POR-30: With lawpay-docuseal absent or its scopes declined, core trust deposit and replenishment controls remain available through core PRD section 8.23; Sign stays dependent on the optional signing integration and every page loads.
+- MOD-POR-31: Trust deposit and replenishment controls open the core pay dialog for the selected matter and any named replenishment request, or call core pay init and pay using core PRD section 8.23's trust deposit flow. Direct invoice payment is refused with 422; the deposit leaves the invoice balance unchanged until staff apply trust.
 - MOD-POR-32: A `signature_requests` row with Casey as signer and `awaiting_client` shows Sign; a row with Jordan as signer on the same shared file shows nothing to Casey.
 
 **Install and data**

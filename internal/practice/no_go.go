@@ -2,7 +2,6 @@ package practice
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -25,6 +24,8 @@ type NoGoDeps struct {
 	SendEmail func(context.Context, string, string, string) error
 	// LockPortal joins the practice transaction; false means no portal account exists.
 	LockPortal func(context.Context, domain.ID) (bool, error)
+	// SealAudit joins the same core transaction and validates before sealing.
+	SealAudit func(context.Context, domain.Meta, NoGoAudit) error
 }
 
 func (s *Service) SetNoGo(d NoGoDeps) { s.noGo = &d }
@@ -35,21 +36,32 @@ type NoGoResult struct {
 	Errors        []string  `json:"errors"`
 }
 
-// NoGoAudit is sealed by the existing append-only audit ledger in the same
-// transaction as the intake purge and portal lock.
+// NoGoAudit is the core conflict record, independent of the trust ledger seal.
 type NoGoAudit struct {
-	MatterID, ContactID, DecidedBy                        domain.ID
-	ClientName, ClientEmail, ConflictType, ConflictReason string
-	SubmittedAt, CheckRunAt, FlagSurfacedAt, DecisionAt   time.Time
-	RefundIssuedAt                                        *time.Time
-	RefundConfirmationID                                  string
-	RefundAmountCents                                     domain.Cents
-	RefundError                                           string
-	EmailSentAt, DataPurgeAt                              time.Time
-	AccountLockStatus                                     string
-	Advisories                                            []string
-	AccountLockedAt                                       *time.Time
-	FieldsDeleted, FieldsRetained                         []string
+	MatterID                  domain.ID    `json:"matter_id"`
+	ContactID                 domain.ID    `json:"contact_id"`
+	DecidedBy                 domain.ID    `json:"decided_by"`
+	ClientName                string       `json:"client_name"`
+	ClientEmail               string       `json:"client_email"`
+	ConflictType              string       `json:"conflict_type"`
+	ConflictReason            string       `json:"conflict_reason"`
+	ConflictFlag              bool         `json:"conflict_flag"`
+	SubmittedAt               time.Time    `json:"intake_submitted_at"`
+	CheckRunAt                time.Time    `json:"check_run_at"`
+	FlagSurfacedAt            time.Time    `json:"flag_surfaced_at"`
+	DecisionAt                time.Time    `json:"no_go_decision_at"`
+	RefundIssuedAt            *time.Time   `json:"refund_issued_at"`
+	RefundConfirmationID      string       `json:"refund_confirmation_id"`
+	RefundAmountCents         domain.Cents `json:"refund_amount_cents"`
+	RefundError               string       `json:"refund_error"`
+	EmailSentAt               time.Time    `json:"email_sent_at"`
+	EmailDeliveryConfirmation string       `json:"email_delivery_confirmation"`
+	DataPurgeAt               time.Time    `json:"data_purge_at"`
+	AccountLockStatus         string       `json:"account_lock_outcome"`
+	Advisories                []string     `json:"advisories"`
+	AccountLockedAt           *time.Time   `json:"account_locked_at"`
+	FieldsDeleted             []string     `json:"fields_deleted"`
+	FieldsRetained            []string     `json:"fields_retained"`
 }
 
 func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter domain.ID, conflictType, reason string) NoGoResult {
@@ -80,13 +92,10 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		return result
 	}
 	now := s.clock()
-	record := NoGoAudit{MatterID: matter, ContactID: contact.ID, DecidedBy: actorID(p), ClientName: contact.FullName, ClientEmail: email, ConflictType: conflictType, ConflictReason: reason, SubmittedAt: m.CreatedAt, CheckRunAt: m.CreatedAt, FlagSurfacedAt: m.CreatedAt, DecisionAt: now,
+	record := NoGoAudit{MatterID: matter, ContactID: contact.ID, DecidedBy: actorID(p), ClientName: contact.FullName, ClientEmail: email, ConflictType: conflictType, ConflictReason: reason, ConflictFlag: true, SubmittedAt: m.CreatedAt, CheckRunAt: m.CreatedAt, FlagSurfacedAt: m.CreatedAt, DecisionAt: now,
 		FieldsDeleted: []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags"}, FieldsRetained: []string{"full_name", "email", "phone", "conflict_flag", "audit_timestamps"}}
-	for _, run := range s.db.Runs(matter) {
-		if record.CheckRunAt == m.CreatedAt || run.CreatedAt.Before(record.CheckRunAt) {
-			record.CheckRunAt = run.CreatedAt
-			record.FlagSurfacedAt = run.CreatedAt
-		}
+	if at, ok := s.db.EarliestConflictReview(matter); ok {
+		record.CheckRunAt, record.FlagSurfacedAt = at, at
 	}
 	payment, err := s.noGo.Payment(ctx, matter)
 	if err != nil {
@@ -129,28 +138,19 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 	}(), note, firm)
 	if err = s.noGo.SendEmail(ctx, email, firm+" — Important Notice", text); err != nil {
 		result.Errors = append(result.Errors, "Email error: "+err.Error())
+		addRefundOutcome(&result, record)
 		return result
 	}
 	record.EmailSentAt = s.clock()
+	record.EmailDeliveryConfirmation = "sent"
 	// External refund and email have already happened. Failure of this unit rolls
 	// back the purge, lock and audit together, as in lib/no-go.ts.
 	ctx, done := s.unit(ctx)
 	err = func() error {
-		for _, value := range s.db.Values(matter) {
-			for _, key := range record.FieldsDeleted {
-				if value.Key != key {
-					continue
-				}
-				value.Value = ""
-				if key == "intake_flags" {
-					value.Value = "[]"
-				}
-				if err := s.db.PutValue(ctx, value); err != nil {
-					return err
-				}
-			}
-		}
-		m.Stage = "conflict_no_go"
+		m.IntakeDOB, m.OpposingParty, m.SituationBrief = nil, nil, nil
+		m.IntakeFlags = []string{}
+		m.Status = StatusConflictNoGo
+		m.IntakeConflictsResult = "no_go"
 		m.UpdatedAt = s.clock()
 		if err := s.db.UpdateMatter(ctx, m); err != nil {
 			return err
@@ -172,23 +172,34 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 			result.Errors = append(result.Errors, "Client portal account not found; not locked")
 		}
 		record.Advisories = append([]string{}, result.Errors...)
-		raw, err := json.Marshal(record)
-		if err != nil {
-			return err
-		}
 		meta, err := s.meta(p)
 		if err != nil {
 			return err
 		}
+		if s.noGo.SealAudit == nil {
+			return errors.New("conflict audit seal is unavailable")
+		}
+		if err := s.noGo.SealAudit(ctx, meta, record); err != nil {
+			return err
+		}
 		result.AuditRecordID = meta.ID
-		return s.record(ctx, p, []change{{MatterID: matter, Entity: "conflict_no_go", EntityID: meta.ID, Field: "sealed_record", New: string(raw), Kind: "create", AttorneyOnly: true, Action: "conflict.no_go", Summary: "Conflict No-Go intake purge and portal lock"}})
+		return s.record(ctx, p, []change{{MatterID: matter, Entity: "conflict_no_go", EntityID: meta.ID, Field: "audit_record_id", New: string(meta.ID), Kind: "create", AttorneyOnly: true, Action: "conflict.no_go", Summary: "Conflict No-Go intake purge and account lock"}})
 	}()
 	err = done(err)
 	if err != nil {
 		result.AuditRecordID = ""
 		result.Errors = append(result.Errors, "Transaction error: "+err.Error())
+		addRefundOutcome(&result, record)
 		return result
 	}
 	result.Success = true
 	return result
+}
+
+// External effects survive a failed sequence. Staff need the refund receipt on
+// the failed decision even though its conflict audit was rolled back.
+func addRefundOutcome(result *NoGoResult, record NoGoAudit) {
+	if record.RefundIssuedAt != nil {
+		result.Errors = append(result.Errors, fmt.Sprintf("Refund issued: %s (%d cents); the refund stands", record.RefundConfirmationID, record.RefundAmountCents))
+	}
 }

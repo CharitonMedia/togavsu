@@ -233,6 +233,9 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err != nil {
 		return PayResult{}, err
 	}
+	if v.Purpose != "trust_deposit" {
+		return PayResult{}, &PaymentError{Message: "Direct invoice payment not enabled on client portal. Use trust deposit.", HTTPStatus: http.StatusUnprocessableEntity}
+	}
 	user, err := s.d.Practice.User(ctx, p.UserID)
 	if err != nil {
 		return PayResult{}, err

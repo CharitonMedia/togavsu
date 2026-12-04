@@ -168,20 +168,22 @@ author_id = EXCLUDED.author_id, title = EXCLUDED.title, body = EXCLUDED.body, pi
 	case domain.Matter:
 		_, err := tx.ExecContext(ctx, `INSERT INTO matters (id, created_at, updated_at, created_by, number, name, practice_area_id, status, stage,
 case_number, court, county_id, client_position, opened_on, closed_on, close_reason, statute_of_limitations, billing_type, flat_fee_cents,
-matter_rate_cents, responsible_attorney_id, assigned_staff_id, referral_source_id)
+matter_rate_cents, responsible_attorney_id, assigned_staff_id, referral_source_id, intake_dob, opposing_party, situation_brief, intake_flags, intake_conflicts_result)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,(SELECT id FROM counties WHERE id = $12),$13,$14,$15,$16,$17,$18,$19,$20,
-COALESCE((SELECT id FROM users WHERE id = $21), $22),(SELECT id FROM users WHERE id = $23),(SELECT id FROM referral_sources WHERE id = $24))
+COALESCE((SELECT id FROM users WHERE id = $21), $22),(SELECT id FROM users WHERE id = $23),(SELECT id FROM referral_sources WHERE id = $24),$25,$26,$27,$28,$29)
 ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, number = EXCLUDED.number, name = EXCLUDED.name,
 practice_area_id = EXCLUDED.practice_area_id, status = EXCLUDED.status, stage = EXCLUDED.stage, case_number = EXCLUDED.case_number,
 court = EXCLUDED.court, county_id = EXCLUDED.county_id, client_position = EXCLUDED.client_position, opened_on = EXCLUDED.opened_on,
 closed_on = EXCLUDED.closed_on, close_reason = EXCLUDED.close_reason, statute_of_limitations = EXCLUDED.statute_of_limitations,
 billing_type = EXCLUDED.billing_type, flat_fee_cents = EXCLUDED.flat_fee_cents, matter_rate_cents = EXCLUDED.matter_rate_cents,
 responsible_attorney_id = EXCLUDED.responsible_attorney_id, assigned_staff_id = EXCLUDED.assigned_staff_id,
-referral_source_id = EXCLUDED.referral_source_id`,
+referral_source_id = EXCLUDED.referral_source_id, intake_dob = EXCLUDED.intake_dob,
+opposing_party = EXCLUDED.opposing_party, situation_brief = EXCLUDED.situation_brief,
+intake_flags = EXCLUDED.intake_flags, intake_conflicts_result = EXCLUDED.intake_conflicts_result`,
 			append(meta(r.Meta), r.Number, r.Name, string(r.PracticeAreaID), r.Status, r.Stage, r.CaseNumber, r.Court, optional(r.CountyID),
 				r.ClientPosition, r.OpenedOn, r.ClosedOn, r.CloseReason, r.StatuteOfLimitations, r.BillingType, int64(r.FlatFeeCents),
 				int64(r.MatterRateCents), optional(r.ResponsibleAttorneyID), string(domain.SystemUserID), optional(r.AssignedStaffID),
-				optional(r.ReferralSourceID))...)
+				optional(r.ReferralSourceID), r.IntakeDOB, r.OpposingParty, r.SituationBrief, intakeList(r.IntakeFlags), r.IntakeConflictsResult)...)
 		if err != nil || !r.Archived {
 			return err
 		}

@@ -10,10 +10,11 @@ const (
 	KindPerson       = "person"
 	KindOrganization = "organization"
 
-	StatusProspect = "prospect"
-	StatusOpen     = "open"
-	StatusOnHold   = "on_hold"
-	StatusClosed   = "closed"
+	StatusProspect     = "prospect"
+	StatusOpen         = "open"
+	StatusOnHold       = "on_hold"
+	StatusClosed       = "closed"
+	StatusConflictNoGo = "conflict_no_go"
 
 	BillingFlat        = "flat"
 	BillingHourly      = "hourly"
@@ -194,6 +195,10 @@ type ContactInput struct {
 
 // MatterInput creates or edits the editable matter fields.
 type MatterInput struct {
+	IntakeDOB             **string
+	OpposingParty         **string
+	SituationBrief        **string
+	IntakeFlags           []string
 	Name                  string
 	PracticeAreaID        domain.ID
 	Status                string

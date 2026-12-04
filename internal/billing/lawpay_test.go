@@ -419,3 +419,16 @@ func TestNoGoSelectsLatestCompletedPaymentOverall(t *testing.T) {
 		})
 	}
 }
+
+func TestPortalPayRejectsSignedInvoicePurpose(t *testing.T) {
+	f, g, client, m, contact, _ := pmsFixture(t)
+	token, err := f.svc.signPaySession(PaySession{ContactID: contact, MatterID: m, Destination: DestTrust, Purpose: "invoice_pay", AmountCents: 100, IssuedAt: f.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: token}, "")
+	var paymentError *PaymentError
+	if !errors.As(err, &paymentError) || paymentError.HTTPStatus != 422 || g.ChargeCalls != 0 {
+		t.Fatalf("signed invoice session: %v, calls %d", err, g.ChargeCalls)
+	}
+}

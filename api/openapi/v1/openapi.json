@@ -69331,7 +69331,7 @@
       "post": {
         "operationId": "initPortalPay",
         "summary": "Sign a portal trust-deposit session",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69376,7 +69376,7 @@
             "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "$ref": "#/components/responses/Unprocessable"
+            "description": "Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -69491,7 +69491,7 @@
       "post": {
         "operationId": "chargePortalPay",
         "summary": "Charge a portal trust deposit and record it atomically",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69536,7 +69536,7 @@
             "$ref": "#/components/responses/Conflict"
           },
           "422": {
-            "$ref": "#/components/responses/Unprocessable"
+            "description": "Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -69646,7 +69646,7 @@
       "post": {
         "operationId": "logPaymentClientError",
         "summary": "Log a browser payment error; silently ignore callers without a portal client session",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69765,7 +69765,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the server-authoritative consultation fee",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -69937,7 +69937,7 @@
       "get": {
         "operationId": "getPaymentHostedFields",
         "summary": "Read staff Hosted Fields configuration and consultation fees",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -70050,7 +70050,7 @@
       "get": {
         "operationId": "getInvoicePayability",
         "summary": "Read core invoice payability",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -70163,7 +70163,7 @@
       "get": {
         "operationId": "getMatterPayability",
         "summary": "Read core matter payability",
-        "description": "PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
         "tags": [
           "Billing"
         ],
@@ -71973,8 +71973,52 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
+          },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "intake_conflicts_result": {
+            "type": "string",
+            "readOnly": true,
+            "description": "Core sets no_go after the No-Go transaction and seal succeed."
           },
           "stage": {
             "type": "string"
@@ -72031,7 +72075,8 @@
                   "prospect",
                   "open",
                   "on_hold",
-                  "closed"
+                  "closed",
+                  "conflict_no_go"
                 ]
               },
               {
@@ -72210,7 +72255,8 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
           },
           "practice_area_name": {
@@ -72267,8 +72313,47 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
+          },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "stage": {
             "type": "string"
@@ -72423,7 +72508,7 @@
           "billing_type",
           "opened_on"
         ],
-        "description": "Writable matter fields. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
+        "description": "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
       },
       "MatterGlance": {
         "type": "object",
@@ -86571,7 +86656,8 @@
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."
               }
             },
             "required": [
@@ -86625,7 +86711,7 @@
           "hit_id",
           "decision"
         ],
-        "description": "An attorney records one decision. The reason is attorney-only."
+        "description": "An attorney records one decision. The reason is attorney-only. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. No retry or queue."
       },
       "PracticeArea": {
         "type": "object",
@@ -88415,6 +88501,44 @@
               "on_hold"
             ],
             "description": "PATCH may move among prospect, open, and on_hold. closed is closeMatter only. A closed matter is not updated here."
+          },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "stage": {
             "type": "string"

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -170,7 +171,7 @@ func TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments(t *testing.T) {
 	}
 }
 func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
-	for _, scenario := range []string{"card", "cash", "pro_bono", "refund_failure", "refund_write_failure", "email_failure", "transaction_failure", "no_portal_account", "no_payment"} {
+	for _, scenario := range []string{"card", "cash", "pro_bono", "refund_failure", "refund_write_failure", "email_failure", "transaction_failure", "seal_failure", "no_portal_account", "no_payment"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, g := pmsCore(t)
 			matter, contact := f.matter("No-Go PMS", "nogo@example.test", nil)
@@ -180,16 +181,25 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			}
 			ctx := context.Background()
 			p := testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal
-			for _, key := range []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags"} {
-				def, err := f.app.Practice.CreateField(ctx, testkit.Caller(t, f.app.Identity, f.admin.kit()).Principal, practice.FieldDef{RecordType: "matter", Key: key, Label: key, FieldType: "text"})
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err = f.app.Store.PutValue(ctx, practice.FieldValue{DefinitionID: def.ID, RecordType: "matter", RecordID: domain.ID(matter), Key: key, Value: "synthetic intake value"}); err != nil {
-					t.Fatal(err)
-				}
+			f.staff.must(200, "PATCH", "/api/v1/matters/"+matter, map[string]any{
+				"intake_dob": "1980-01-02", "opposing_party": "Synthetic Opponent",
+				"situation_brief": "Synthetic situation", "intake_flags": []string{"synthetic flag"}, "stage": "Intake",
+			})
+			before := f.staff.must(200, "GET", "/api/v1/matters/"+matter, nil)
+			contactBefore, err := f.app.Store.Contact(ctx, domain.ID(contact))
+			if err != nil {
+				t.Fatal(err)
 			}
-			if scenario == "card" || scenario == "no_portal_account" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" {
+			partiesBefore := f.app.Store.Parties(domain.ID(matter), "")
+			// Same-named admin custom fields are independent and must survive No-Go.
+			def, err := f.app.Practice.CreateField(ctx, testkit.Caller(t, f.app.Identity, f.admin.kit()).Principal, practice.FieldDef{RecordType: "matter", Key: "situation_brief", Label: "Custom situation", FieldType: "text"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := f.app.Store.PutValue(ctx, practice.FieldValue{DefinitionID: def.ID, RecordType: "matter", RecordID: domain.ID(matter), Key: "situation_brief", Value: "custom value retained"}); err != nil {
+				t.Fatal(err)
+			}
+			if scenario == "card" || scenario == "no_portal_account" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" || scenario == "seal_failure" {
 				f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact})
 			} else if scenario != "no_payment" {
 				pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestOperating, Method: "cash", Status: billing.PayCompleted, FeeType: "standard_consultation", IsProBono: scenario == "pro_bono"})
@@ -213,6 +223,13 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if scenario == "seal_failure" {
+				su := f.superuser()
+				defer su.Close()
+				if _, err := su.Exec(`ALTER TABLE core.conflict_audit_records ADD CONSTRAINT synthetic_no_seal CHECK(sealed_at IS NULL) NOT VALID`); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if scenario == "refund_write_failure" {
 				su := f.superuser()
 				defer su.Close()
@@ -220,7 +237,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			_, err := f.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "No-Go PMS", Reason: "Synthetic conflict", Scope: "matter"})
+			_, err = f.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "No-Go PMS", Reason: "Synthetic conflict", Scope: "matter"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,7 +246,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 				t.Fatalf("run %+v %v", run, err)
 			}
 			var hit practice.Hit
-			if scenario != "email_failure" && scenario != "transaction_failure" {
+			if scenario != "email_failure" && scenario != "transaction_failure" && scenario != "seal_failure" {
 				result := f.atty.must(200, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "Synthetic no-go"})
 				raw, _ := json.Marshal(result.json["no_go"])
 				var sequence practice.NoGoResult
@@ -243,7 +260,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			if err != nil || hit.NoGo == nil {
 				t.Fatalf("decision %+v %v", hit, err)
 			}
-			failed := scenario == "email_failure" || scenario == "transaction_failure"
+			failed := scenario == "email_failure" || scenario == "transaction_failure" || scenario == "seal_failure"
 			if hit.NoGo.Success == failed {
 				t.Fatalf("unexpected sequence result %+v", hit.NoGo)
 			}
@@ -258,9 +275,45 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 				t.Fatalf("refund calls %d", g.RefundCalls)
 			}
 			for _, value := range f.app.Store.Values(domain.ID(matter)) {
-				if failed && value.Value != "synthetic intake value" || !failed && value.Value != "" && value.Value != "[]" {
-					t.Fatalf("purge atomicity %+v", value)
+				if value.Value != "custom value retained" {
+					t.Fatalf("custom field changed: %+v", value)
 				}
+			}
+			after := f.staff.must(200, "GET", "/api/v1/matters/"+matter, nil)
+			for _, key := range []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags", "status", "intake_conflicts_result"} {
+				if failed {
+					if !reflect.DeepEqual(after.json[key], before.json[key]) {
+						t.Fatalf("rollback %s: %v -> %v", key, before.json[key], after.json[key])
+					}
+				} else if key == "status" {
+					if after.json[key] != "conflict_no_go" {
+						t.Fatal(after.body)
+					}
+				} else if key == "intake_conflicts_result" {
+					if after.json[key] != "no_go" {
+						t.Fatal(after.body)
+					}
+				} else if key == "intake_flags" {
+					if !reflect.DeepEqual(after.json[key], []any{}) {
+						t.Fatal(after.body)
+					}
+				} else if after.json[key] != nil {
+					t.Fatal(after.body)
+				}
+			}
+			if after.json["stage"] != "Intake" {
+				t.Fatal("admin stage changed", after.body)
+			}
+			stored, err := f.app.Store.Matter(ctx, domain.ID(matter))
+			if err != nil || stored.Status != after.json["status"] {
+				t.Fatalf("memory rollback: %+v %v", stored, err)
+			}
+			if !failed && f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND status='conflict_no_go' AND intake_conflicts_result='no_go' AND intake_dob IS NULL AND opposing_party IS NULL AND situation_brief IS NULL AND intake_flags='[]'`, matter) != 1 {
+				t.Fatal("relational matter not purged")
+			}
+			contactAfter, err := f.app.Store.Contact(ctx, domain.ID(contact))
+			if err != nil || !reflect.DeepEqual(contactBefore, contactAfter) || !reflect.DeepEqual(partiesBefore, f.app.Store.Parties(domain.ID(matter), "")) {
+				t.Fatal("No-Go changed contact or parties")
 			}
 			wantActive := 0
 			if failed {
@@ -269,7 +322,13 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			if f.count(`SELECT count(*) FROM core.users WHERE contact_id=$1 AND active=1`, contact) != wantActive {
 				t.Fatal("portal lock atomicity")
 			}
-			audits := f.count(`SELECT count(*) FROM core.audit_log WHERE entity='conflict_no_go'`)
+			audits := f.count(`SELECT count(*) FROM core.conflict_audit_records WHERE sealed_at IS NOT NULL`)
+			if f.count(`SELECT count(*) FROM core.conflict_audit_records`) != audits {
+				t.Fatal("unsealed audit survived failure")
+			}
+			if failed && wantRefund == 1 && !strings.Contains(strings.Join(hit.NoGo.Errors, ";"), "Refund issued:") {
+				t.Fatalf("staff lack refund outcome: %+v", hit.NoGo)
+			}
 			if failed && audits != 0 || !failed && audits != 1 {
 				t.Fatalf("sealed audit count %d", audits)
 			}
@@ -278,20 +337,20 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 					t.Fatalf("missing advisory: %+v", hit.NoGo)
 				}
 				var raw string
-				if err := f.app.Pool.QueryRow(`SELECT new_value FROM core.audit_log WHERE entity='conflict_no_go'`).Scan(&raw); err != nil {
+				if err := f.app.Pool.QueryRow(`SELECT body FROM core.conflict_audit_records`).Scan(&raw); err != nil {
 					t.Fatal(err)
 				}
 				var record practice.NoGoAudit
 				if err := json.Unmarshal([]byte(raw), &record); err != nil || record.AccountLockedAt != nil || record.AccountLockStatus != "not locked" || !strings.Contains(strings.Join(record.Advisories, ";"), "not locked") {
 					t.Fatalf("lock audit: %+v %v", record, err)
 				}
-				if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND stage='conflict_no_go'`, matter) != 1 {
-					t.Fatal("No-Go stage not committed")
+				if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND status='conflict_no_go'`, matter) != 1 {
+					t.Fatal("No-Go status not committed")
 				}
 			}
 			if scenario == "refund_write_failure" {
 				var raw string
-				if err := f.app.Pool.QueryRow(`SELECT new_value FROM core.audit_log WHERE entity='conflict_no_go'`).Scan(&raw); err != nil {
+				if err := f.app.Pool.QueryRow(`SELECT body FROM core.conflict_audit_records`).Scan(&raw); err != nil {
 					t.Fatal(err)
 				}
 				var record practice.NoGoAudit
@@ -508,7 +567,7 @@ func TestLawPayNoGoStaffSeeSuccessfulAdvisories(t *testing.T) {
 			t.Fatalf("staff missing %q: %s", part, result.body)
 		}
 	}
-	if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND stage='conflict_no_go'`, matter) != 1 || f.count(`SELECT count(*) FROM core.audit_log WHERE entity='conflict_no_go'`) != 1 || g.RefundCalls != 0 {
+	if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND status='conflict_no_go'`, matter) != 1 || f.count(`SELECT count(*) FROM core.audit_log WHERE entity='conflict_no_go'`) != 1 || g.RefundCalls != 0 {
 		t.Fatal("advisories failed decision")
 	}
 }

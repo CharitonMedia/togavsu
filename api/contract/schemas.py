@@ -259,7 +259,7 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
 
 _ROLE = _enum(["admin", "attorney", "staff", "accountant", "client"], "One role. A user may hold several.")
 _KIND = _enum(["person", "organization"])
-_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed"])
+_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed", "conflict_no_go"])
 _BILLING = _enum(["flat", "hourly", "mixed", "contingency", "pro_bono"])
 _PARTY = _enum(
     [
@@ -492,6 +492,11 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
+                "intake_conflicts_result": {"type":"string", "readOnly":True, "description":"Core sets no_go after the No-Go transaction and seal succeed."},
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -541,6 +546,10 @@ SCHEMAS = _register(
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -562,7 +571,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["name", "practice_area_id", "billing_type", "opened_on"],
-            "Writable matter fields. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
+            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
         ),
         "MatterGlance": _obj(
             {
@@ -3764,7 +3773,7 @@ SCHEMAS = _register(
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
         "ConflictCheck": _meta(
-            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False},
+            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."}},"required":["success","errors"],"additionalProperties":False},
                 "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
             "Hits at or above practice.conflict_score_floor. Scoring runs in the application, not in SQL.",
@@ -3772,7 +3781,7 @@ SCHEMAS = _register(
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. The reason is attorney-only.",
+            "An attorney records one decision. The reason is attorney-only. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. No retry or queue.",
         ),
         "PracticeArea": _meta(
             {

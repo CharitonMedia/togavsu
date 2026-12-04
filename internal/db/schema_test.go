@@ -413,7 +413,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice"}
+	want := map[int]string{1: "contracts", 200: "practice", 201: "practice"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -424,7 +424,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 2 {
+	if len(want) != 0 || len(ms) != 3 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -762,7 +762,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms = append(ms, eventModuleMigration(t)...)
-	if len(ms) != 3 || ms[2].Version != 1550 {
+	if len(ms) != 4 || ms[len(ms)-1].Version != 1550 {
 		t.Fatalf("event module migration not last: %v", ms)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

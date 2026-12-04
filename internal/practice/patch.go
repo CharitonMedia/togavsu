@@ -9,6 +9,10 @@ import (
 
 // MatterPatch overlays only the fields a PATCH sent.
 type MatterPatch struct {
+	IntakeDOB             **string
+	OpposingParty         **string
+	SituationBrief        **string
+	IntakeFlags           []string
 	Name                  *string
 	PracticeAreaID        *domain.ID
 	Status                *string
@@ -92,6 +96,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 	if patch.ReferralSourceID != nil {
 		in.ReferralSourceID = *patch.ReferralSourceID
 	}
+	in.IntakeDOB, in.OpposingParty, in.SituationBrief, in.IntakeFlags = patch.IntakeDOB, patch.OpposingParty, patch.SituationBrief, patch.IntakeFlags
 	in.Custom = patch.Custom
 	return s.UpdateMatter(ctx, p, id, in)
 }

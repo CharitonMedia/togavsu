@@ -11,6 +11,7 @@ calendar_events
 calendar_idempotency
 calendar_notices
 calendar_reminders_sent
+conflict_audit_records
 conflict_records
 conflict_reviews
 contact_addresses

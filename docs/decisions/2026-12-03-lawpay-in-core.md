@@ -14,6 +14,7 @@ LawPay is the core's default card processor; a payment module the admin picks in
 - Dec 3, 2026, Patrick on matching the PMS: "if you're going to use what we're using, then you're going to use what we're using. You're not going to change it, because when you change it, you have problems."
 - Dec 3, 2026, Patrick on refunds: staff do them in the LawPay console.
 - Dec 3, 2026, 7:14 PM CT: Patrick told the build to record this decision in the core PRD and task list (this change).
+- Dec 3, 2026, 8:52 PM CT, Patrick on No-Go: "That would be a conflict check no-go. The conflict check says there's an issue, and I say, stop. It's no-go."
 
 - Dec 3, 2026, 7:29 PM CT: Patrick said "do it" when asked whether to add the webhook URL token and missed-charge email:
   - **Webhook URL token:** the LawPay webhook URL carries a secret token the admin enters on the Payments tab, sealed like the keys; Togavsu does not generate it. The tab shows the full URL to paste into LawPay. A missing or wrong token gets 401 and nothing is stored or changed; while no token is set, the webhook refuses every request. With the right token, section 8.23's PMS behavior applies. A live transaction read from LawPay is not approved.
