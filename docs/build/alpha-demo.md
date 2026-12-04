@@ -46,4 +46,7 @@ Required behavior:
 
 Required checks: the core and supervisor tests must cover the release build
 without the demo code and the demo build's sign-in, settings lock, mail, payment
-and banner behavior.
+and banner behavior. The Core tests job runs `scripts/ci/test-demo.sh`, which
+vets and builds every package with `-tags demo`, runs the demo-tagged tests
+against Postgres with no skips, and builds the demo core image with the
+`togavsu.demo=true` label. The role buttons refuse a post from another site.

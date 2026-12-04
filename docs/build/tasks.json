@@ -2329,7 +2329,9 @@
         "internal/supervisor/update.go",
         "scripts/ci/test-compose-first-run.sh",
         "scripts/release/check-non-demo.sh",
-        "web/templates/admin/admin.html"
+        "web/templates/admin/admin.html",
+        ".github/workflows/product-ci.yml",
+        "scripts/ci/test-demo.sh"
       ],
       "prd_sections": [
         "8.24"
