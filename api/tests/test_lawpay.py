@@ -20,7 +20,10 @@ class LawPayContractTest(unittest.TestCase):
         diagnostic = spec['paths']['/api/v1/portal/pay/client-error']['post']
         self.assertNotEqual(diagnostic['security'], [])
         self.assertEqual(diagnostic['x-togavsu-access']['scopes'], ['payments:write'])
-        self.assertIn('client payment error', diagnostic['summary'])
+        self.assertIn('client or staff payment error', diagnostic['summary'])
+        self.assertEqual(diagnostic['x-togavsu-access']['roles'], ['admin', 'attorney', 'staff', 'client'])
+        diagnostics_tool = next(tool for tool in render_mcp(spec)['tools'] if tool['name'] == 'logPaymentClientError')
+        self.assertEqual(diagnostics_tool['roles'], diagnostic['x-togavsu-access']['roles'])
         self.assertIn('204', diagnostic['responses'])
         self.assertEqual(spec['paths']['/api/v1/payments/processor-initializations']['post']['x-togavsu-access']['client'], 'own_matter')
         self.assertEqual(spec['paths']['/api/v1/conflict-checks/{conflict_check_id}/decisions']['post']['x-togavsu-access']['roles'], ['attorney'])

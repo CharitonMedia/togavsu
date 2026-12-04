@@ -482,7 +482,7 @@ It does not claim the handlers or the MCP server are implemented.
 | modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
 | payments | `POST` | `/api/v1/portal/pay/init` | `initPortalPay` | required:initPortalPay | client | payments:write, trust:write |
 | payments | `POST` | `/api/v1/portal/pay` | `chargePortalPay` | required:chargePortalPay | client | payments:write, trust:write |
-| payments | `POST` | `/api/v1/portal/pay/client-error` | `logPaymentClientError` | required:logPaymentClientError | client | payments:write |
+| payments | `POST` | `/api/v1/portal/pay/client-error` | `logPaymentClientError` | required:logPaymentClientError | admin, attorney, staff, client | payments:write |
 | payments | `POST` | `/api/v1/operating/pay` | `chargeOperatingFee` | required:chargeOperatingFee | admin, attorney, staff, client | payments:write |
 | payments | `GET` | `/api/v1/payments/hosted-fields` | `getPaymentHostedFields` | required:getPaymentHostedFields | admin, attorney, staff, accountant, client | payments:read |
 | payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |

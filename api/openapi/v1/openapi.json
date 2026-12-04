@@ -69644,7 +69644,7 @@
     "/api/v1/portal/pay/client-error": {
       "post": {
         "operationId": "logPaymentClientError",
-        "summary": "Log a client payment error",
+        "summary": "Log a client or staff payment error",
         "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
@@ -69693,6 +69693,9 @@
         ],
         "x-togavsu-access": {
           "roles": [
+            "admin",
+            "attorney",
+            "staff",
             "client"
           ],
           "scopes": [
@@ -69760,7 +69763,8 @@
                 "type": "object",
                 "properties": {
                   "matter_id": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required for staff; payments:write and matter-wall access are checked on this matter."
                   },
                   "error_code": {
                     "type": "string"

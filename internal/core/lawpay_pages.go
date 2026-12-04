@@ -118,29 +118,33 @@ func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff 
 const payHostedFields = `(function () {
  var form=document.getElementById('pay-form'); if(!form)return;
  var out=document.getElementById('pay-error'),button=document.getElementById('pay-submit');
- var staff=form.getAttribute('data-staff')==='true',fields,ready=false,busy=false,session='';
+ var staff=form.getAttribute('data-staff')==='true',fields,ready=false,busy=false,session='',attemptLocked=false;
  function value(id){return document.getElementById(id).value;}
  function report(code,detail){out.textContent=detail;fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code,error_message:detail,page_url:window.location.href})}).catch(function(){});}
- function post(path,body){return fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok)throw new Error(data.error||data.message||'Payment failed');return data;});}
+ function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok)throw new Error(data.error||data.message||'Payment failed');return data;});}
  async function start(){
   if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';}
   var config=await fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Payment configuration unavailable');return data;});
   if(config.processor!=='lawpay'){out.textContent='This payment is handled by the selected payment module.';return;}
   if(staff){var fee=document.getElementById('fee-type');function showFee(){document.getElementById('fee-amount').textContent='$'+(config.fees[fee.value]/100).toFixed(2);}fee.addEventListener('change',showFee);showFee();}
   var script=document.createElement('script');script.src=config.hosted_fields_url;
-  script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy;});}catch(err){report('PAY-104',err.message);}};
+  script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy||attemptLocked;});}catch(err){report('PAY-104',err.message);}};
   script.onerror=function(){report('PAY-101','Payment SDK failed to load.');};document.head.appendChild(script);
  }
- form.addEventListener('submit',async function(event){event.preventDefault();if(busy||!ready||!fields)return;busy=true;button.disabled=true;
+ form.addEventListener('submit',async function(event){event.preventDefault();if(busy||attemptLocked||!ready||!fields)return;busy=true;button.disabled=true;
   try{var token=await fields.getPaymentToken({name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')});
    var body,path;
    if(staff){path='/api/v1/operating/pay';body={token_id:token.id,fee_type:value('fee-type'),matter_id:form.getAttribute('data-matter'),contact_id:form.getAttribute('data-contact')};}
    else {path='/api/v1/portal/pay';body={token_id:token.id,session_token:session,amount_cents:Math.round(Number(value('pay-amount'))*100)};}
-   var result=await post(path,body);
+   var key=window.crypto.randomUUID();
+   // A lost response can hide a successful charge. Never tokenize or charge again
+   // from this attempt, including after subsequent SDK readiness callbacks.
+   attemptLocked=true;
+   var result=await post(path,body,key);
    if(result.processor&&result.processor!=='lawpay'){ready=false;out.textContent='This payment is handled by the selected payment module.';return;}
    if(result.ok!==true||!result.payment_id||!result.lawpay_transaction_id||!['COMPLETED','AUTHORIZED','completed'].includes(result.status)){ready=false;throw new Error('Payment was not confirmed. Please contact the firm before attempting another payment.');}
    window.location.href=form.getAttribute('data-return');
-  }catch(err){report('PAY-105',err.message);}finally{busy=false;button.disabled=!ready;}
+  }catch(err){report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}finally{busy=false;button.disabled=!ready||attemptLocked;}
  });
  start().catch(function(err){report('PAY-INIT',err.message);});
 })();`

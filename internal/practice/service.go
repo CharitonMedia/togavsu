@@ -410,6 +410,11 @@ func (s *Service) record(ctx context.Context, p domain.Principal, rows []change)
 		if row.Old == row.New && row.Kind != "create" {
 			continue
 		}
+		// Intake values must remain purgeable. The append-only ledger records the
+		// change, never a second copy of these values.
+		if row.Entity == "matter" && purgedIntakeField(row.Field) {
+			row.Old, row.New = Redacted, Redacted
+		}
 		meta, err := s.meta(p)
 		if err != nil {
 			return err
@@ -533,11 +538,22 @@ func (h *idemHold) abort() {
 	h.owned = false
 }
 
-func (h *idemHold) finish(ctx context.Context, body any) error {
+func (h *idemHold) finish(ctx context.Context, body any) (err error) {
 	if h == nil || h.key == "" {
 		return nil
 	}
+	ctx, done := h.s.unit(ctx)
+	defer func() { err = done(err) }()
 	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	// Handler-level snapshots can finish after a No-Go commits. Do not put
+	// purged intake back into a replay response in that window.
+	raw, err = purgeIntakeDocument(raw, func(id string) bool {
+		m, err := h.s.db.Matter(ctx, domain.ID(id))
+		return err == nil && m.Status == StatusConflictNoGo
+	})
 	if err != nil {
 		return err
 	}

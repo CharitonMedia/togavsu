@@ -320,6 +320,9 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 	return nil
 }
 func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, contact, matter, account, repl domain.ID, amount domain.Cents, dest, fee string, tx adapters.Transaction, ua string) (PayResult, error) {
+	// Gateway approval is irreversible here. Finish recording and diagnostics even
+	// when the browser disconnects; retain transaction values without a new deadline.
+	ctx = context.WithoutCancel(ctx)
 	var row Payment
 	// The client role stays read-only; this write executes the verified payment intent.
 	actor := p
@@ -436,18 +439,34 @@ func (s *Service) logPaymentError(ctx context.Context, matter domain.ID, code, m
 		log.Printf("payment_error_log insert failed: %v", err)
 	}
 }
-func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code, message, ua, page string) {
-	if p.UserID.IsZero() || !ClientOnly(p) {
-		return
+func (s *Service) LogPaymentClientError(ctx context.Context, p domain.Principal, matter domain.ID, code, message, ua, page string) error {
+	if p.UserID.IsZero() {
+		return domain.Forbidden("payment identity required")
+	}
+	if ClientOnly(p) {
+		u, err := s.d.Practice.User(ctx, p.UserID)
+		if err != nil || s.payAccess(ctx, p, matter, u.ContactID) != nil {
+			matter = ""
+		}
+	} else {
+		if !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleAdmin) {
+			return domain.Forbidden("staff payment access required")
+		}
+		if matter.IsZero() {
+			return domain.Invalid("matter_id", "staff payment errors require a matter")
+		}
+		if _, err := s.d.Practice.Matter(ctx, matter); err != nil {
+			return domain.NotFound("matter")
+		}
+		if err := s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, matter); err != nil {
+			return err
+		}
 	}
 	if code == "" {
 		code = "PAY-UNKNOWN"
 	}
-	u, err := s.d.Practice.User(ctx, p.UserID)
-	if err != nil || s.payAccess(ctx, p, matter, u.ContactID) != nil {
-		matter = ""
-	}
 	s.logPaymentError(ctx, matter, code, message, ua, page)
+	return nil
 }
 
 type LawPayWebhookLog struct {

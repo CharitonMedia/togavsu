@@ -111,6 +111,7 @@ type Store interface {
 	IdemComplete(ctx context.Context, key string, rec idemRecord) error
 	IdemAbort(key string, rec idemRecord)
 	IdemPut(ctx context.Context, key string, rec idemRecord) error
+	PurgeIntakeReplays(ctx context.Context, matter domain.ID) error
 }
 
 var _ Store = (*Memory)(nil)
