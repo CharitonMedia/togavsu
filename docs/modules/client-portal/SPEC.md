@@ -110,12 +110,12 @@ permissions:
     reason: Show each client's portal status on the matter.
   - scope: client_access:write
     reason: Grant, resend, reset and turn off portal access.
-  - scope: views:lawpay-docuseal.invoice_payability:read
-    required: false
-    reason: Show Pay on payable invoices.
-  - scope: views:lawpay-docuseal.matter_payability:read
-    required: false
-    reason: Show Make a deposit.
+  - scope: payments:read
+    reason: Load the core LawPay hosted fields setup for the client's pay page.
+  - scope: payments:write
+    reason: Start and send the client's own LawPay deposit through the core pay routes.
+  - scope: trust:write
+    reason: Post the client's own LawPay deposit to their matter's trust ledger.
   - scope: views:lawpay-docuseal.signature_requests:read
     required: false
     reason: List documents waiting for the client's signature.
