@@ -4,9 +4,17 @@ Module id `client-portal`. PRD 9.8 item 6. Status: approved for build. Every dec
 
 **Where this module builds (Nov 14, 2026).** This module builds in its own repository, CharitonMedia/togavsu-client-portal (modules PRD section 2), not in the core repository. Read each path below under `modules/client-portal/` as the same path at that repository's root, `cmd/client-portal/` as its `cmd/`, and `internal/modules/module_client_portal_pg_test.go` as that repository's Postgres acceptance suite. The suite runs on `pkg/modulekit/coretest` from the public module kit (modules PRD section 5), whose counterparts of the harness names used below (`newEnv`, `e.rt.handlers`, `e.rt.last`, `approveAll`, `contextFor`, `moduleDB`) are listed in docs/modules/MODULE-KIT.md. Packaging and signing go through `pkg/modulekit`, never `internal/marketplace`. "Lane" below means this module's build in its repository. The repository's go.mod requires the core module for the kit and only dependencies the core's go.mod pins. The spec itself stays here, at docs/modules/client-portal/SPEC.md.
 
-## 1. Purpose and scope
+## Dec 3, 2026 LawPay contract update
 
-The client portal is the only screen a client user ever sees. A client signs in at the core's `/login`, lands in the portal, and works with their own matters: documents the firm shared, uploads, invoices, trust balance, next appointment, messages with the firm, contact details and, when the lawpay-docuseal module is installed, payments and signatures.
+By Patrick's Dec 3, 2026 decision, LawPay card payments are in core ([core PRD section 8.23](../../../togavsu-core-prd.md#823-lawpay-card-payments) and [decision record](../../decisions/2026-12-03-lawpay-in-core.md)); `lawpay-docuseal` keeps DocuSeal only. This supersedes the LawPay parts of the old module plan below, including payment view scopes, the module pay tab and payment tests. Those parts and the LawPay MOD-PAY criteria in the combined module plan are not to be built. DocuSeal and the generic non-LawPay processor API are unchanged.
+
+The portal opens the core pay dialog at `/portal/pay`, or calls core `POST /api/v1/portal/pay/init` followed by `POST /api/v1/portal/pay` with the client's selected matter and any named replenishment request; browser errors go to `POST /api/v1/portal/pay/client-error`. Core owns Hosted Fields, the signed session and the charge. Payment settings and defaults come from Admin > Payments (core PRD section 8.7), including deposit limits and session length. Core payments do not depend on the signing module being installed. Keep the optional `signature_requests` view and `sign` tab for DocuSeal.
+
+The intake module charges the consultation fee through the core operating charge and keeps its own conversion. The webhook URL token and missed-charge email are the two additions Patrick approved on Dec 3, 2026 at 7:29 PM CT; the remaining LawPay flow stays as the PMS does it.
+
+## 1. Purpose and scope (earlier module plan)
+
+The client portal is the only screen a client user ever sees. A client signs in at the core's `/login`, lands in the portal, and works with their own matters: documents the firm shared, uploads, invoices, trust balance, next appointment, messages with the firm, contact details, core payments and, when the lawpay-docuseal module is installed, signatures.
 
 The same module gives staff the other side: a firm-wide Messages inbox, a Messages tab on each matter, and a Portal access panel that grants, resends, resets and turns off a client's portal sign-in.
 
@@ -16,7 +24,7 @@ Decisions this spec fixes:
 
 - **Who the portal user is.** A core user with the `client` role whose `linked_contact_id` is the client's core contact (PRD 4, 5). The module keeps no user, password or session table. A client sees a matter when their linked contact is a `client` party on it; the core's `access.Reader.clientMatter` already decides that. Creating, granting and resetting client users is core identity work the core lacks today: core change C6.
 - **How the portal is served.** Client pages are the module's pages, framed by the core at `/portal/client-portal/{tab}` (C1) and served by the module under `/m/client-portal/client/...`. Each frame carries the core's signed context token for the client. The module calls the core API with its module token plus that context token, so every read runs as the client, inside the client's access.
-- **Payments.** Invoices come from the core. A Pay action shows only when lawpay-docuseal is installed and its published view says the invoice is payable (section 7). The pay page is lawpay-docuseal's own client tab. The portal only opens that tab; where the money lands (trust by default, or operating) is lawpay-docuseal's decision, made by its `invoice_pay_destination` setting.
+- **Payments.** Invoices come from the core. The portal uses core payability and opens the core pay dialog or calls core pay init and pay for the selected matter, as core PRD section 8.23 specifies. LawPay deposits land in trust; payments do not depend on lawpay-docuseal.
 - **Signing.** Documents waiting for the client's signature come from lawpay-docuseal's published view, keyed to the core file record, and open lawpay-docuseal's sign page.
 
 ## 2. What Unified does today, and how it carries over
@@ -34,7 +42,7 @@ Decisions this spec fixes:
 | Client upload: streamed; 250 MB per file; 2 GB and 100 files per matter per 24 hours; 90 per 5 minutes per client; content-sniffed type policy with the xlsx ZIP exception; empty file refused; 404 on a foreign matter; failures stay on screen | `PRD-portal-client-upload.md`, `src/app/api/portal/matters/[matterId]/documents/stream/route.ts`, `src/lib/portal/client-upload-type.ts`, `src/components/portal/UploadButton.tsx` | Kept rule for rule. Bytes go to the core's chunked upload API and become a core file record with source `client_upload` (C10). Limits are module settings |
 | HEIC and Office uploads get a viewable copy | `src/lib/portal/convert-heic.ts`, `src/lib/portal/convert-to-pdf.ts` | Not in the module: the core makes previews and Doc Tender processes every arriving file (PRD 8.19, 8.21) |
 | Invoices: only sent, viewed and paid ones on the client's matters; a client view marks it viewed | `src/lib/portal/invoice-access.ts`, `src/app/portal/invoices/[id]/page.tsx` | The core already does both (`billing.sharedWithClient`, the viewed transition, the `ClientInvoice` allowlist) |
-| Pay and deposit: amount and destination fixed server side; a money write never targets a guessed matter | `src/app/api/portal/pay/init/route.ts`, `src/lib/portal/pay-session.ts` | Moves to lawpay-docuseal; the portal links with explicit ids only (section 7) |
+| Pay and deposit: amount and destination fixed server side; a money write never targets a guessed matter | `src/app/api/portal/pay/init/route.ts`, `src/lib/portal/pay-session.ts` | Core PRD section 8.23; the portal opens the core pay dialog or calls core pay init and pay with explicit ids |
 | Contact info edit with history kept, attributed to the client | `src/lib/portal/contact-edit.ts`, `src/components/portal/ContactInfoSection.tsx` | Core self-edit endpoint (C5) using the core's effective-from and effective-to rows |
 | Change password lives outside the portal layout | `src/app/api/portal/change-password/route.ts` | Core page `/portal/security` (C1); passwords never pass through the module |
 | Threads are matter-scoped and person-scoped (one client contact per thread); either side can start one | `src/db/schema/messages.ts`, `src/lib/portal/messages-data.ts` | Kept: `message_threads.contact_id` |
@@ -446,6 +454,8 @@ The core lacks each of these today. C1 to C10 and C12 are required for the modul
 
 ## 7. Cross-module contract with lawpay-docuseal
 
+The payment portions below are historical and superseded by the Dec 3, 2026 update above; do not build the payment views or module pay tab. The signature_requests view and signing tab contract remain unchanged.
+
 client-portal requests three optional view scopes. When lawpay-docuseal isn't installed or isn't enabled, a view read answers 404; when the admin declined the scope, 403. Either way the portal hides Pay, Make a deposit and Sign, and every other page works.
 
 **Views lawpay-docuseal must publish** in its manifest `data.views`, read through `GET /api/v1/modules/lawpay-docuseal/views/{view}?record_id=` with the client's context token. The core applies the client's access to the keyed record.
@@ -521,8 +531,8 @@ Synthetic fixtures: Ann Admin (admin), Avery Attorney (attorney, responsible on 
 
 **Payments and signing**
 
-- MOD-POR-30: With lawpay-docuseal absent, or its scopes declined, no Pay, deposit or Sign control renders and every page loads.
-- MOD-POR-31: With a provider publishing `invoice_payability` true for invoice I1, Pay on I1 opens `/portal/lawpay-docuseal/pay?purpose=invoice_pay&invoice_id=I1&return_to=...`; with `payable` false, there's no Pay.
+- MOD-POR-30: With lawpay-docuseal absent, or its scopes declined, core Pay and deposit controls remain available; Sign stays dependent on the optional signing integration and every page loads.
+- MOD-POR-31: Pay and deposit controls use core payability and open the core pay dialog for the selected matter or call core pay init and pay; they do not open a lawpay-docuseal payment tab.
 - MOD-POR-32: A `signature_requests` row with Casey as signer and `awaiting_client` shows Sign; a row with Jordan as signer on the same shared file shows nothing to Casey.
 
 **Install and data**
@@ -569,7 +579,7 @@ Client pages follow Unified's layout, phone width first: a header with the firm 
 ## 11. Out of scope
 
 - Discovery sets and RFP responses (discovery module), questionnaires and intake (intake module), Zoom calls and meetings (Zoom module). Each adds its own client tabs through C1.
-- Charging cards, trust deposits, refunds and e-signature (lawpay-docuseal).
+- Charging cards, trust deposits and refunds (core PRD section 8.23); e-signature (lawpay-docuseal).
 - Converting uploads to other formats (core previews and Doc Tender).
 - Group threads with several clients, message editing, and staff removal of client messages.
 - Text messages to clients; client email goes through core system mail only.

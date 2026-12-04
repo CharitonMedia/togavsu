@@ -18,6 +18,13 @@ acceptance2 = json.loads((root / "docs/build/acceptance-batch2.json").read_text(
 rows2 = [{"id": i, "requirement": r} for i, r in re.findall(r"^((?:CU2|IMP|MKT)-\d\d) (.+)$", changes2, re.M)]
 assert rows2 == acceptance2 and len(rows2) == 25, "Batch 2 acceptance index drift"
 ids = ids | {x["id"] for x in acceptance2}
+# LawPay criteria come from their own block in core PRD section 8.23.
+lawpay = prd.split("### 8.23 LawPay card payments", 1)[1].split("## 9. Module interface", 1)[0]
+acceptance_lawpay = json.loads((root / "docs/build/acceptance-lawpay.json").read_text())
+rows_lawpay = [{"id": i, "requirement": r} for i, r in re.findall(r"^(LAW-\d\d) (.+)$", lawpay, re.M)]
+assert rows_lawpay == acceptance_lawpay and rows_lawpay, "LawPay acceptance index drift"
+assert len({x["id"] for x in acceptance_lawpay}) == len(acceptance_lawpay), "Duplicate LawPay acceptance ids"
+ids = ids | {x["id"] for x in acceptance_lawpay}
 tasks = {t["id"]: t for t in plan["tasks"]}
 assert len(tasks) == len(plan["tasks"])
 for t in tasks.values():
@@ -83,6 +90,6 @@ assert all(set(t["depends_on"]) <= b2.keys() for t in b2.values()), "batch2 plan
 assert set(batch2["held_tasks"]) <= b2.keys()
 for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","docs/build/prompts/codex-review.md","PONYTAIL-DEBT.md",
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
-          "docs/build/acceptance-batch2.json", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
+          "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
-print("PASS: 52 core and 25 batch 2 criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
+print(f"PASS: 52 core, 25 batch 2 and {len(acceptance_lawpay)} LawPay criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
