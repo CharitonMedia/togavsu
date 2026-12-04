@@ -13,7 +13,7 @@ This skill takes a firm from an empty computer to a working Togavsu install: Doc
 - Tell the person to write the backup passphrase down and keep it off this computer. Without it no backup can be restored.
 - Never turn on Sign In Without a Password (`security.password_optional`). Never run `core setup-test-install` or `core load-sample-firm`; they are for throwaway demo installs only.
 - If a signature check fails, stop. Start nothing, and tell the person which image failed.
-- Never print, log or save a password, passphrase, API key, setup code or token. Keep them in shell variables for the one call that needs them, then clear the variables. Don't put them in files, in `.env` or in your report. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup link in route A, which you show to the person and nowhere else.
+- Never print, log or save a password, passphrase, API key, setup code or token. Keep them in shell variables for the one call that needs them, then clear the variables. Don't put them in files, in `.env` or in your report. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup code in route A, which you show to the person and nowhere else.
 - Steps 6 to 10 need the token to survive from call to call. If your tool starts a fresh shell for every command, run those steps as one script that reads the secrets from environment variables, not as separate commands, and never write a secret into the script file.
 - Use the API with an admin token for every setting it covers. Open the browser only for the steps marked below.
 - Get the person's yes before you install software on their computer, open a firewall port, or approve a module's permissions.
@@ -104,33 +104,33 @@ With a release (tag `$TAG`):
 
 No release yet: clone the default branch and build from source (`git clone https://github.com/CharitonMedia/togavsu .`). Tell the person there are no signatures to check on a source build, and put that in the report. Don't report a signature check you didn't run.
 
-## 5. Start the stack and get the setup link
+## 5. Start the stack
 
 If the address isn't `localhost` and the folder has no `.env`, write one line so later restarts keep it: `TOGAVSU_DOMAIN=<address>`. If `.env` already exists, leave it alone and pass the domain on the command line each time.
 
 Start it. Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`. Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`. `--pull never` starts exactly the images you verified in step 4. On the source route, leave `--pull never` off: the stack still has to pull its database and web server images.
 
-A source build takes about ten minutes the first time; let it finish. The install guide's one-line start also prints the setup link, which would put the code in your output, so start the stack on its own and get the link in step 6.
+A source build takes about ten minutes the first time; let it finish. Start the stack on its own, as above, and get the setup code in step 6, so the code never lands in your output.
 
-`docker compose exec -T core /usr/local/bin/core setup-link` prints `https://<address>/setup?code=<code>`. The code is also in the core's log as `TOGAVSU SETUP CODE:`. It changes when the core restarts before setup, after five wrong guesses, or on `core setup-code`; get the link again if it stops working.
+`docker compose exec -T core /usr/local/bin/core setup-code` makes a new one-time setup code and prints it as `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`; any earlier code stops working. The setup page is `https://<address>/setup`, and `https://<address>/setup?code=<code>` fills the code in where the version supports it.
 
 Right after the first start, the supervisor may try a backup before setup has stored the backup passphrase. That attempt fails and queues a "Nightly backup failed" notice, which arrives once mail is set up. Tell the person to expect it; step 9 checks that later backups work.
 
 If `up` fails: `docker compose ps -a`, then `docker compose logs core supervisor migrate`, and the Troubleshooting section of the install guide.
 
-Treat the link like a password until setup is done. Give it only to the person.
+Treat the setup code like a password until setup is done. Give it only to the person.
 
 Local certificate: `localhost`, IP addresses and private names (`.local`, `.lan`, `.internal` and the like) use Caddy's local certificate authority, so the browser warns until the person trusts it. Copy the root out once for your own API calls: `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`. [reference/api.md](reference/api.md) shows how to use it.
 
 ## 6. First-run setup
 
-Route A (browser): run `setup-link` and give the person the link, in your message to them only, and ask them to fill in the firm name, time zone, their name, email, password and the backup passphrase. Remind them to write the passphrase down. Two-factor sign-in is offered next; they can turn it on or skip it. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
+Route A (browser): run `setup-code` and give the person the setup page's address and the code, in your message to them only, and ask them to fill in the firm name, time zone, their name, email, password and the backup passphrase. Remind them to write the passphrase down. Two-factor sign-in is offered next; they can turn it on or skip it. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
 
 `settings:read settings:write modules:read modules:write ai:admin backups:admin tokens:read tokens:write updates:admin`
 
 They paste the token secret to you. Keep it in a variable only.
 
-Route B (API): capture the setup code from `setup-link` into a variable without printing it, then with the person's password and passphrase call `POST /api/v1/setup`, sign in, and issue the same token yourself. The exact calls are in [reference/api.md](reference/api.md). Don't enroll two-factor for them; tell them they can turn it on from their profile.
+Route B (API): capture the code from `setup-code` into a variable without printing it, then with the person's password and passphrase call `POST /api/v1/setup`, sign in, and issue the same token yourself. The exact calls are in [reference/api.md](reference/api.md). Don't enroll two-factor for them; tell them they can turn it on from their profile.
 
 Either way, check `GET /api/v1/setup` now answers `ready: true`.
 
@@ -143,7 +143,7 @@ curl -fsSL "https://api.github.com/orgs/CharitonMedia/repos?per_page=100" | jq -
 curl -sSL "https://api.github.com/repos/CharitonMedia/togavsu-<module>/releases/latest" | jq -r '.tag_name // "no release", (.assets[]?.browser_download_url)'
 ```
 
-A chosen module with no repository listed, or with "no release", isn't published yet; skip it and list it in the report. Check `GET /api/v1/trusted-signing-keys` too: the release ships with the Chariton Media module key trusted, and an empty list means modules can't install on this version.
+A chosen module with no repository listed, or with "no release", isn't published yet; skip it and list it in the report. Check `GET /api/v1/trusted-signing-keys` too: the core installs only packages signed by a key in that list. If the list is empty or lacks the Chariton Media module key, modules can't install yet; tell the person, skip modules and list them in the report.
 
 For each module the person chose:
 

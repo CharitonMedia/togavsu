@@ -24,7 +24,7 @@ Follow [Installing and running Togavsu](docs/release/INSTALL.md), or have Claude
 
 - Claude Code: run `/plugin install togavsu-setup --marketplace CharitonMedia/togavsu` (on versions before 2.1.275, run `/plugin marketplace add CharitonMedia/togavsu`, then `/plugin install togavsu-setup@togavsu`), and ask it to install Togavsu.
 - Codex: open this repository and ask it to install Togavsu. [AGENTS.md](AGENTS.md) points it at the skill.
-- Any other agent: give it the `togavsu-setup` skill folder attached to each release, or this repository.
+- Any other agent: give it the `skills/togavsu-setup` folder from this repository.
 
 The [install guide](docs/release/INSTALL.md) lists the supported systems and what each needs.
 The guide also covers updates, backups and restoring an installation.

@@ -29,10 +29,11 @@ curl $C $BASE/api/v1/setup           # {"ready":false,"setup_code_required":true
 
 ## Route B: first-run setup through the API
 
-The code comes from `docker compose exec -T core /usr/local/bin/core setup-link`, which prints `https://<address>/setup?code=<code>`.
+The code comes from `docker compose exec -T core /usr/local/bin/core setup-code`, which makes a new code and prints `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`.
 
 ```sh
-CODE=$(docker compose exec -T core /usr/local/bin/core setup-link | sed -n 's/.*[?&]code=\([^&]*\).*/\1/p')   # never echo it
+CODE=$(docker compose exec -T core /usr/local/bin/core setup-code | sed -n 's/^TOGAVSU SETUP CODE: //p' | tr -d '\r')   # never echo it
+[ -n "$CODE" ] || { echo 'no setup code'; exit 1; }
 # ADMIN_PW and PASSPHRASE hold what the person told you. Never echo them.
 jq -n --arg code "$CODE" --arg firm "<firm name>" --arg tz "<time zone>" \
       --arg name "<admin name>" --arg email "<admin email>" \
@@ -41,7 +42,7 @@ jq -n --arg code "$CODE" --arg firm "<firm name>" --arg tz "<time zone>" \
 | curl $C -X POST $BASE/api/v1/setup -H 'Content-Type: application/json' --data-binary @- > /dev/null && echo setup done
 ```
 
-The answer holds the admin's two-factor secret, so never print it; discard it as above. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-link` again. `already_set_up` means someone finished setup already.
+The answer holds the admin's two-factor secret, so never print it; discard it as above. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-code` once more and retry once; if it fails again, stop and tell the person. `already_set_up` means someone finished setup already.
 
 Sign in and issue the setup token. The session lives in a cookie jar in a scratch folder; delete it afterwards.
 
