@@ -17,7 +17,7 @@ Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90ab
 - **Outside services are faked in every test.** No test, CI job or default setting reaches Zoom, Google, NotebookLM, a payment service or an AI provider.
 - **AI goes through the core.** Every model call is a createAiCall with a task the manifest declares in ai_tasks. The module never holds a provider key, and the core's router, wall check and call log apply.
 - **Time.** Every stored time is timestamptz. Provider timestamps pass through as ISO strings. Date-only values stay dates. "Today" is computed in the firm's time zone. Unified's naive-timestamp bug is the reason.
-- **Release stays private.** Images and packages stay private, and no listing goes public, until Patrick says so. The build tests against a local marketplace.
+- **Release stays private until Patrick's publish yes.** Release candidates stay draft releases, images stay private, and no listing goes public until Patrick says yes to publishing (planned Dec 14 for the Dec 15 public alpha). On publish day the 14 images go public, the nine batch 2 module repositories go public, and the core and module releases are published, as the [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) records. The build tests against a local marketplace.
 
 ## 4. Core update: module API update 2
 
@@ -169,11 +169,11 @@ POST /v1/authors/me/packages takes the kit's signed package file as its body, un
 
 ### 17.4 Public marketplace
 
-The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private.
+The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private. The alpha does not need the public marketplace: firms install the 12 signed packages from the module releases listed in the core release's `modules.json`.
 
 ### 17.5 Signing and release
 
-Each module repo gets a release workflow, as batch 1 PRD section 11 describes: build the image and push it to ghcr.io/charitonmedia/togavsu-{id}. Signing happens off GitHub on Render-1: the separate Cosign release key and the one Chariton Media Ed25519 author key for all 12 alpha modules stay on the signing machine, never in GitHub Actions secrets, and no workflow signs. Image signatures return through the attach-signature job; the image digest is pinned in the manifest before the package is signed. Each module's GitHub release carries `<id>.signed.json`, listed in `modules.json` on the core release, for marketplace upload or local install. Core embeds the module public key, trusted by default; the firm admin can remove it and restore it. The [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) replaces per-repo secret signing. Releases are drafts and images are private until Patrick says otherwise.
+Each module repo gets a release workflow, as batch 1 PRD section 11 describes: build the image and push it to ghcr.io/charitonmedia/togavsu-{id}. Signing happens off GitHub on Render-1: the separate Cosign release key and the one Chariton Media Ed25519 author key for all 12 alpha modules stay on the signing machine, never in GitHub Actions secrets, and no workflow signs. Image signatures return through the attach-signature job; the image digest is pinned in the manifest before the package is signed. Each module's GitHub release carries `<id>.signed.json`, listed in `modules.json` on the core release, for marketplace upload or local install. Core embeds the module public key, trusted by default; the firm admin can remove it and restore it. The [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) replaces per-repo secret signing. Releases are drafts and images are private until Patrick's yes to publish; on publish day the images go public and the drafts are published.
 
 ### 17.6 Acceptance
 

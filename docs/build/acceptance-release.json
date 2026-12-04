@@ -49,7 +49,7 @@
   },
   {
     "id": "REL-13",
-    "requirement": "The public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, modules.json linking the 12 signed module release assets, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
+    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, modules.json linking the 12 signed module release assets, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
   },
   {
     "id": "REL-14",
