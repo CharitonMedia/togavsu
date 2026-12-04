@@ -3457,6 +3457,8 @@ class LaneBackendTests(unittest.TestCase):
             "batch 2 acceptance index": {"docs/build/acceptance-batch2.json": "[]\n"},
             "LawPay acceptance index": {"docs/build/acceptance-lawpay.json": "[]\n"},
             "LawPay decision record": {"docs/decisions/2026-12-03-lawpay-in-core.md": "scope\n"},
+            "demo acceptance index": {"docs/build/acceptance-demo.json": "[]\n"},
+            "demo decision record": {"docs/decisions/2026-12-04-hosted-demo.md": "scope\n"},
             "module spec": {"docs/modules/email/SPEC.md": "scope\n"},
         }
         for label, files in cases.items():

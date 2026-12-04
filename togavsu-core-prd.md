@@ -12,6 +12,8 @@ The core ships as signed Docker images that a firm installs with Docker Desktop.
 
 Core scope, in one line: contacts, matters, time with invoicing, trust balances, calendar and deadlines, files and storage, the document editor, Doc Tender, the database, the starting dashboards, the admin dashboard, LawPay card payments (section 8.23), and the module runtime.
 
+A separate demo build of the core (section 8.24) runs Chariton Media's public demo that resets every hour; a firm's install never contains it.
+
 Out of core scope (modules, interface only): document templates and assembly, discovery/RFP, intake and questionnaires, email, Zoom, client portal, QuickBooks sync, record importers, the matter wiki, and a self-hosted mail server later. LawPay card payments moved into core by Patrick's decision of Dec 3, 2026 (section 8.23).
 
 ## 2. Fixed decisions
@@ -564,6 +566,33 @@ LAW-16 Admin > Payments processor choice switches from built-in LawPay to an ena
 LAW-17 Every LawPay route has an API endpoint at the section 8.23 path with the section 8.23 scopes: POST /api/v1/portal/pay/init, POST /api/v1/portal/pay, POST /api/v1/portal/pay/client-error, POST /api/v1/operating/pay, GET /api/v1/payments/hosted-fields and POST /hooks/lawpay; the client's own session on /portal/pay and a module with its module token plus the client's context token can both call the portal routes.
 LAW-18 Core's conflict audit record is separate from trust ledger sealing and keeps the matter, client name and email, conflict type (client_level or matter_level), reason, conflict flag, decided by, intake-submitted/check-run/flag-surfaced/No-Go-decision/refund-issued/data-purge/account-locked/email-sent timestamps, refund id and amount in cents and error, deleted and retained field lists, account lock outcome, email delivery confirmation, login attempts and sealed_at. The seal requires the intake-submitted, check-run, flag-surfaced, No-Go-decision, data-purge and email-sent timestamps and both field lists, plus the account-locked timestamp when a core user exists; it accepts recorded "not locked" with no lock timestamp when none exists. The refund outcome must have a refund-issued timestamp or a recorded error. Only then is sealed_at set. A sealed record allows only appended login attempts; no audit record can be deleted. The conflict reason is attorney-only and redacted for every other role on every read. A No-Go that cannot email the client does not start, so no unsealable record is left.
 LAW-19 The generic payment and trust write endpoints refuse a Client session and a module call carrying a client context token; those callers can write only through the section 8.23 pay routes.
+```
+
+### 8.24 Hosted demo build
+
+By Patrick's decisions of Dec 3 and Dec 4, 2026 (docs/decisions/2026-12-04-hosted-demo.md), Chariton Media runs a free public demo of Togavsu that resets every hour. It runs a separate build of the core, selected by the Go build tag `demo`; a firm's install never contains it, and no setting, flag or environment variable turns it on. Section 5's Sign In Without a Password setting is unrelated and unchanged.
+
+- **Release build:** release builds carry none of the demo's commands, routes, sample firm or sign-in buttons. Release health reports `"demo": false` and the release image label `togavsu.demo` is `false`; `scripts/release/check-non-demo.sh` checks both.
+- **Setup and sample firm:** the demo build adds `core setup-test-install` and `core load-sample-firm`. They reach the running core only through `/internal/v1` routes that answer loopback callers holding the supervisor secret. Setup refuses a finished install and requires an `@example.test` admin; it never prints a password or passphrase. The sample firm is fictional, loads once per install (an audit record marks the start of a load) and sends no email. These replace section 11's first-run setup on the demo host only.
+- **Sign-in buttons:** the demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client buttons that sign in the matching sample accounts with no password, through regular audited sessions. A button refuses an account outside `@example.test`, an account changed from its sample form (name, email, roles, active state, linked contact or forced password change) and an account with two-factor set up. Two-factor setup, a temporary password and every other change to those accounts are refused before anything is written; a No-Go (section 8.23) on a matter whose client is the Client-button account records that account as not locked. A typed password sign-in to them fails, and there is no typed password-free sign-in.
+- **Outside services:** outbound mail goes only to the mail catcher named by `TOGAVSU_DEMO_SMTP` or is held and reported as not sent. Payments record fictional charges and refunds; no card is charged and no third-party payment script loads. AI, module execution and install, the marketplace, updates, outbound webhooks, backups and restores and storage reconfiguration are refused inside their services.
+- **Limits:** external-service and security settings and the editor run limits are locked; ordinary firm settings (section 8.7) stay editable. Uploads are capped at 10 MiB.
+- **Banner and supervisor:** every full page shows a banner with the next hourly reset in the firm's time zone, styled from the core; htmx fragments and file downloads get no banner. The supervisor recognizes the demo image label and skips scheduled work, backups and update checks.
+- **Hourly reset:** the hourly wipe and rebuild run on the hosting machine, outside this repository; `docs/release/DEMO.md` describes the build, setup and limits.
+
+**Hosted demo acceptance criteria**
+
+```text
+DEMO-01 A release build contains no demo code: no core setup-test-install or core load-sample-firm command, no /internal/v1 setup routes, no sample firm and no role sign-in buttons; release health reports "demo": false and the release image label togavsu.demo is false; no setting, flag or environment variable turns the demo on.
+DEMO-02 In the demo build, core setup-test-install sets up a fresh install only through /internal/v1 routes that answer loopback callers holding the supervisor secret; it refuses a finished install and an admin outside @example.test, and never prints a password or passphrase.
+DEMO-03 core load-sample-firm loads the fictional sample firm once per install, records the start of the load in the audit log and sends no email.
+DEMO-04 The demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client buttons; each signs in the matching sample account with no password through a regular audited session.
+DEMO-05 A button refuses an account outside @example.test, an account changed from its sample form (name, email, roles, active state, linked contact or forced password change) and an account with two-factor set up. Two-factor setup, a temporary password and every other change to a button account are refused before anything is written; a No-Go on a matter whose client is the Client-button account records that account as not locked. A typed password sign-in to a button account fails, and there is no typed password-free sign-in.
+DEMO-06 Demo outbound mail goes only to the mail catcher named by TOGAVSU_DEMO_SMTP or is held and reported as not sent; demo payments record fictional charges and refunds, no card is charged and no third-party payment script loads.
+DEMO-07 In the demo build, AI, module execution and install, the marketplace, updates, outbound webhooks, backups and restores and storage reconfiguration are refused inside their services, so UI, API and MCP callers are all refused.
+DEMO-08 In the demo build, external-service and security settings and the editor run limits are locked and a change to them is refused; ordinary firm settings stay editable; an upload over 10 MiB is refused.
+DEMO-09 Every full demo page shows a banner with the next hourly reset in the firm's time zone; htmx fragments and file downloads get no banner.
+DEMO-10 The supervisor recognizes the demo image label and skips scheduled work, backups and update checks.
 ```
 
 ## 9. Module interface

@@ -21,8 +21,7 @@
       "integrate-finance",
       "integrate-documents",
       "integrate-extensions",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "contracts",
@@ -31,8 +30,7 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "contracts",
@@ -41,8 +39,7 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "Phase 1 is one Compose up to the first-run form. Phase 7 runs that same check on a clean Docker Desktop install. Linux Compose CI does not meet the phase 7 recheck.",
     "legacy_failures": [],
@@ -1160,24 +1157,21 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "integrate-practice",
       "billing",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "billing",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "Draft from unbilled time and unbilled expenses, attorney approves, system mail sends, payment applies, and void returns both to unbilled. Each eligible expense is included once and leaves the unbilled set when the draft consumes it. A time-only draft does not satisfy the expense cases.",
     "legacy_failures": [],
@@ -2518,8 +2512,7 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "platform",
@@ -2527,8 +2520,7 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "platform",
@@ -2536,8 +2528,7 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "Phase 1 is the audit row on every write. Phase 7 is download, the S3-compatible copy, the network-path copy, and a restore with matching counts.",
     "legacy_failures": [],
@@ -4106,8 +4097,7 @@
       "ui",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "contracts",
@@ -4115,8 +4105,7 @@
       "integrate-finance",
       "integrate-documents",
       "ui",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "contracts",
@@ -4124,8 +4113,7 @@
       "integrate-finance",
       "integrate-documents",
       "ui",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "The harness inventory in tests/harness/defaults.py is the list of named defaults, including every Doc Tender category and the conditional labeling, categorizing, and check-model defaults. Phase 1 checks the registry. Phase 5 changes, audits, and resets each resettable default on its own. One working setting does not cover the rest. Fixed rules are not switches.",
     "legacy_failures": [],
@@ -11308,16 +11296,14 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "contracts",
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "contracts",
@@ -11325,7 +11311,6 @@
       "integrate-finance",
       "integrate-documents",
       "integrate-extensions",
-      "alpha-demo",
       "platform"
     ],
     "note": "The product CI fails a core env read outside bootstrap and a tunable that is not in the registry. The release build passes. settings.CheckModule is a source heuristic, not full AC-030 acceptance: it flags an integer literal used as configuration even when the number is not a current registry default, and it does not treat arithmetic, shifts, a leading minus, empty len or cap, loop counters, or return 0, err as configuration. fixedSite exclusions are debt. A settings.Get lookup of a registry key is not this proof. A green harness fixture is not that CI log.",
@@ -12023,24 +12008,21 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "contracts",
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "contracts",
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "The record list is tests/harness/records.py. Records added after section 5 do not fill this criterion. Every seed row is synthetic.",
     "legacy_failures": [],
@@ -12609,24 +12591,21 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "integrate-practice",
       "files",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "files",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "A 1 GB upload resumes after a dropped connection and the SHA-256 matches. A walled file is hidden from list, preview, download, and search. Every save adds a version and no version's bytes change.",
     "legacy_failures": [],
@@ -13060,24 +13039,21 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final",
-      "alpha-demo"
+      "release-final"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "editor",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "editor",
       "integrate-documents",
-      "integrate-extensions",
-      "alpha-demo"
+      "integrate-extensions"
     ],
     "note": "An editor run fills merge fields into a new version. A command that reads a local file is refused. PDF conversion creates a new file linked to the source.",
     "legacy_failures": [],

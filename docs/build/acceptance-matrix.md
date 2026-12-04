@@ -10,14 +10,14 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
-| AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 3 | pending |
+| AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core | 5 | pending |
 | AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-007 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
-| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 9 | pending |
+| AC-008 | 3 | 7 | integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-009 | 3 | 7 | practice, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-010 | 5 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
 | AC-011 | 6 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, ui, integrate-extensions | 5 | pending |
@@ -27,7 +27,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-015 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, marketplace, integrate-extensions | 5 | pending |
 | AC-016 | 7 | none | platform, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-module-api | 3 | pending |
 | AC-017 | 7 | none | integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-perf | 3 | pending |
-| AC-018 | 7 | none | platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 6 | pending |
+| AC-018 | 7 | none | platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 6 | pending |
 | AC-019 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
 | AC-020 | 5 | 7 | practice, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
 | AC-021 | 5 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, ui, integrate-extensions | 4 | pending |
@@ -38,20 +38,20 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, alpha-demo | 367 | pending |
-| AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 7 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 367 | pending |
+| AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
 | AC-033 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 5 | pending |
 | AC-034 | 7 | none | integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
-| AC-035 | 1 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 5 | pending |
+| AC-035 | 1 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-036 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 6 | pending |
 | AC-037 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 6 | pending |
 | AC-038 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
-| AC-039 | 4 | 7 | integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, alpha-demo | 5 | pending |
+| AC-039 | 4 | 7 | integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-040 | 7 | none | integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-041 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 7 | pending |
-| AC-042 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, alpha-demo | 4 | pending |
+| AC-042 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 4 | pending |
 | AC-043 | 6 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 7 | pending |
 | AC-044 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 3 | pending |
 | AC-045 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
@@ -72,9 +72,9 @@ A fresh install reaches the first-run setup (firm name, first admin, optional tw
 Phases in scope: 1, 7.
 Full behavior phase: 1.
 Recheck phases: 7.
-Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-final, alpha-demo.
-Implementing domains: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: contracts, platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-final.
+Implementing domains: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -685,9 +685,9 @@ Invoices draft from unbilled time, approve, send by system mail, accept payment,
 Phases in scope: 3, 7.
 Full behavior phase: 3.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: qa, integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: integrate-practice, billing, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -1427,9 +1427,9 @@ Audit log records every write with actor and source. A backup downloads to the a
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: platform, qa, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -2296,9 +2296,9 @@ Every default named in this PRD is a setting on its admin page tab with that def
 Phases in scope: 1, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, alpha-demo.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, alpha-demo.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -6719,9 +6719,9 @@ A CI check fails the build when core code reads an environment variable outside 
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo, platform.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, platform.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -7114,9 +7114,9 @@ Every record in section 5 exists after a fresh install, and the seed data fills 
 Phases in scope: 1, 7.
 Full behavior phase: 1.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -7442,9 +7442,9 @@ A 1 GB upload over a connection that drops resumes and its SHA-256 matches; a fi
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: qa, integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions.
+Pending dependencies: integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -7691,9 +7691,9 @@ An editor run fills a document's merge fields and saves a new version; a run tha
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release, release-final, alpha-demo.
-Implementing domains: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, alpha-demo.
-Pending dependencies: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, alpha-demo.
+Responsible domains: qa, integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions, release, release-final.
+Implementing domains: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
+Pending dependencies: integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions.
 Legacy Doc Tender failures: none.
 Status: pending.
 

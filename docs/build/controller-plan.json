@@ -2346,19 +2346,19 @@
         "web/templates/admin/admin.html"
       ],
       "prd_sections": [
-        "5",
-        "6",
-        "8.7"
+        "8.24"
       ],
       "acceptance_ids": [
-        "AC-001",
-        "AC-008",
-        "AC-018",
-        "AC-029",
-        "AC-030",
-        "AC-035",
-        "AC-039",
-        "AC-042"
+        "DEMO-01",
+        "DEMO-02",
+        "DEMO-03",
+        "DEMO-04",
+        "DEMO-05",
+        "DEMO-06",
+        "DEMO-07",
+        "DEMO-08",
+        "DEMO-09",
+        "DEMO-10"
       ],
       "required_checks": [
         "Core tests",
@@ -2367,7 +2367,7 @@
         "Setup checks",
         "Supervisor tests"
       ],
-      "prompt": "Read docs/build/alpha-demo.md and build exactly what it requires, including its required checks (core PRD sections 5, 6 and 8.7). Keep docs/release/DEMO.md in step with that behavior. Do not edit docs/build/alpha-demo.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
+      "prompt": "Read docs/build/alpha-demo.md and core PRD section 8.24 and build exactly what they require, including the required checks and acceptance criteria DEMO-01 to DEMO-10. Keep docs/release/DEMO.md in step with that behavior. Do not edit docs/build/alpha-demo.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
     }
   ],
   "max_repairs": 1,
