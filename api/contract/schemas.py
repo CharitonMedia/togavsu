@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION
+from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION, TRUSTED_KEY_DESCRIPTION
 from contract.settings import SETTINGS, setting_keys
 
 PROBLEM_CODES = [
@@ -3235,7 +3235,16 @@ SCHEMAS = _register(
             ["data", "confirmation"],
             "delete drops the schema only after backup_id names a completed backup and confirmation equals the module id.",
         ),
-        "TrustedKey": _meta({"name": {"type": "string"}, "public_key_pem": {"type": "string"}}, ["name", "public_key_pem"]),
+        "TrustedKey": _meta(
+            {
+                "name": {"type": "string"},
+                "public_key_pem": {"type": "string"},
+                "built_in": {"type": "boolean", "readOnly": True, "description": "True for the fixed Chariton Media (built in) key."},
+                "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
+            },
+            ["name", "public_key_pem", "built_in", "removed"],
+            TRUSTED_KEY_DESCRIPTION,
+        ),
         "TrustedKeyWrite": _obj({"name": {"type": "string", "minLength": 1}, "public_key_pem": {"type": "string", "minLength": 1}}, ["name", "public_key_pem"]),
         "DomainHandler": _obj(
             {"domain": _enum(["time", "trust", "calendar"]), "module_id": {"type": "string"}, "handler": _enum(["core", "module"])},

@@ -19922,7 +19922,8 @@
           "path",
           "query"
         ]
-      }
+      },
+      "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only POST with its public key restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. The existing event names are signing_key.added, signing_key.removed and signing_key.updated; there is no distinct restore event."
     },
     {
       "name": "createTrustedKey",
@@ -19955,7 +19956,8 @@
           "idempotency_key",
           "body"
         ]
-      }
+      },
+      "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only POST with its public key restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. The existing event names are signing_key.added, signing_key.removed and signing_key.updated; there is no distinct restore event."
     },
     {
       "name": "getTrustedKey",
@@ -19982,7 +19984,8 @@
           "path",
           "query"
         ]
-      }
+      },
+      "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only POST with its public key restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. The existing event names are signing_key.added, signing_key.removed and signing_key.updated; there is no distinct restore event."
     },
     {
       "name": "updateTrustedKey",
@@ -20015,7 +20018,8 @@
           "idempotency_key",
           "body"
         ]
-      }
+      },
+      "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only POST with its public key restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. The existing event names are signing_key.added, signing_key.removed and signing_key.updated; there is no distinct restore event."
     },
     {
       "name": "deleteTrustedKey",
@@ -20042,7 +20046,8 @@
           "query",
           "idempotency_key"
         ]
-      }
+      },
+      "description": "Deletes the trusted signing key. Core client files and append-only ledgers do not use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only POST with its public key restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. The existing event names are signing_key.added, signing_key.removed and signing_key.updated; there is no distinct restore event."
     },
     {
       "name": "listDomainHandlers",
