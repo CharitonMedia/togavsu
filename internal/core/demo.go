@@ -50,13 +50,19 @@ func demoUnavailable(path string) bool {
 
 const demoWarning = "Public demo. Everything here is made up, and it resets at the top of every hour. Don't enter real information."
 
+// demoBannerPath serves the banner's stylesheet from the core itself, because
+// staff pages send style-src 'self' and a browser would drop an inline <style>.
+const demoBannerPath = "/demo/banner.css"
+
+const demoBannerCSS = `html{scroll-padding-top:7rem}body{padding-top:7rem!important}#public-demo-banner{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;top:0;left:0;right:0;z-index:2147483647;background:#fff3cd;color:#332701;border-bottom:2px solid #806000;padding:12px;font:16px/1.4 sans-serif;text-align:center;box-sizing:border-box}`
+
 func demoBanner(now time.Time, zone string) []byte {
 	loc, err := domain.LoadZone(zone)
 	if err != nil {
 		loc = time.UTC
 	}
 	next := now.UTC().Truncate(time.Hour).Add(time.Hour).In(loc)
-	return []byte(`<style>html{scroll-padding-top:7rem}body{padding-top:7rem!important}#public-demo-banner{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;top:0;left:0;right:0;z-index:2147483647;background:#fff3cd;color:#332701;border-bottom:2px solid #806000;padding:12px;font:16px/1.4 sans-serif;text-align:center;box-sizing:border-box}</style><aside id="public-demo-banner" role="note">` + html.EscapeString(demoWarning) + ` <strong>Next reset: ` + html.EscapeString(next.Format("Jan 2, 3:04 PM MST")+" ("+loc.String()+")") + `</strong></aside>`)
+	return []byte(`<link rel="stylesheet" href="` + demoBannerPath + `"><aside id="public-demo-banner" role="note">` + html.EscapeString(demoWarning) + ` <strong>Next reset: ` + html.EscapeString(next.Format("Jan 2, 3:04 PM MST")+" ("+loc.String()+")") + `</strong></aside>`)
 }
 
 // Only HTML is buffered; downloads, API responses and editor WASM stream normally.
@@ -128,6 +134,12 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == demoBannerPath {
+			w.Header().Set("Content-Type", "text/css; charset=utf-8")
+			w.Header().Set("Cache-Control", "public, max-age=3600")
+			_, _ = w.Write([]byte(demoBannerCSS))
+			return
+		}
 		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/")}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)

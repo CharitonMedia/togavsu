@@ -218,6 +218,17 @@ func TestPublicDemoBannerShellAndErrors(t *testing.T) {
 		}
 	}
 }
+func TestPublicDemoBannerStyleIsSameOrigin(t *testing.T) {
+	banner := string(demoBanner(time.Now(), "America/Chicago"))
+	if strings.Contains(banner, "<style") || strings.Contains(banner, "style=") || !strings.Contains(banner, `href="`+demoBannerPath+`"`) {
+		t.Fatal("banner styles must load from the core so style-src 'self' pages keep them", banner)
+	}
+	w := httptest.NewRecorder()
+	(&App{}).demoSurface(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("GET", demoBannerPath, nil))
+	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") || !strings.Contains(w.Body.String(), "#public-demo-banner{position:fixed") {
+		t.Fatal(w.Code, w.Header(), w.Body.String())
+	}
+}
 func TestPublicDemoHTMLDownloadsKeepBytes(t *testing.T) {
 	w := httptest.NewRecorder()
 	dw := &demoHTMLWriter{ResponseWriter: w}
