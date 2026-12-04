@@ -82,17 +82,24 @@ With a release (tag `$TAG`):
 
 1. Get that release's files: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .` (or download and unpack the tag's source zip on Windows). If the release lists a `compose.yaml` asset, download it over the cloned one.
 2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<version>` and `ghcr.io/charitonmedia/togavsu-supervisor:<version>`. If either is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source; say so and follow the source route below.
-3. Verify both signatures with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker, so there is nothing to install:
+3. Pull the images, then verify the core and supervisor signatures by the exact digest that was pulled, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker, so there is nothing to install:
 
    ```sh
-   for img in togavsu-core togavsu-supervisor; do
+   docker compose pull
+   n=0
+   for ref in $(docker compose config --images | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor):'); do
+     dig=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" | grep "^${ref%:*}@sha256:" | head -1)
+     [ -n "$dig" ] || { echo "NO DIGEST FOR $ref"; exit 1; }
      docker run --rm -v "$PWD/deploy/release/cosign.pub:/cosign.pub:ro" \
        ghcr.io/sigstore/cosign/cosign:v2.4.1 verify --key /cosign.pub --insecure-ignore-tlog=true \
-       "ghcr.io/charitonmedia/$img:$VERSION" || { echo "SIGNATURE CHECK FAILED: $img"; exit 1; }
+       "$dig" > /dev/null || { echo "SIGNATURE CHECK FAILED: $ref"; exit 1; }
+     n=$((n+1))
    done
+   [ "$n" -eq 2 ] || { echo "EXPECTED 2 SIGNED IMAGES, CHECKED $n"; exit 1; }
    ```
 
-   In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
+   Checking the pulled digest, not the tag, means the image you start is the one whose signature passed; step 5 starts the stack without pulling again.
+   In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume and get each digest with `docker image inspect` the same way, and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
 4. Any failure: stop here. Start nothing. Tell the person which image failed and show cosign's error.
 
 No release yet: clone the default branch and build from source (`git clone https://github.com/CharitonMedia/togavsu .`). Tell the person there are no signatures to check on a source build, and put that in the report. Don't report a signature check you didn't run.
@@ -101,7 +108,7 @@ No release yet: clone the default branch and build from source (`git clone https
 
 If the address isn't `localhost` and the folder has no `.env`, write one line so later restarts keep it: `TOGAVSU_DOMAIN=<address>`. If `.env` already exists, leave it alone and pass the domain on the command line each time.
 
-Start it. Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait`. Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait`.
+Start it. Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait --pull never`. Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait --pull never`. `--pull never` starts exactly the images you verified in step 4. On the source route, leave `--pull never` off: the stack still has to pull its database and web server images.
 
 A source build takes about ten minutes the first time; let it finish. The install guide's one-line start also prints the setup link, which would put the code in your output, so start the stack on its own and get the link in step 6.
 
