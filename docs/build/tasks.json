@@ -2336,7 +2336,16 @@
         "6",
         "8.7"
       ],
-      "acceptance_ids": [],
+      "acceptance_ids": [
+        "AC-001",
+        "AC-008",
+        "AC-018",
+        "AC-029",
+        "AC-030",
+        "AC-035",
+        "AC-039",
+        "AC-042"
+      ],
       "required_checks": [
         "Core tests",
         "Core settings checks",

@@ -44,6 +44,26 @@ Required behavior:
 - The hourly wipe and rebuild run on the hosting machine, outside this
   repository; `docs/release/DEMO.md` describes the build, setup and limits.
 
+Acceptance cases. The release build must still pass each case below exactly as
+written; the demo build changes only what this list names, and nothing else:
+
+- AC-001: the release build reaches first-run setup as written. The demo build
+  is set up by `core setup-test-install` instead, and refuses a second setup.
+- AC-035: the release build's fresh install and seed data stay as written. The
+  demo build loads the fictional sample firm once per install, on top of them.
+- AC-008: invoices still draft, approve, send and void; in the demo build the
+  send goes only to `TOGAVSU_DEMO_SMTP` or is held and reported as not sent.
+- AC-018: audit records every demo write, sign-in buttons included; backups and
+  restores are refused in the demo build only.
+- AC-029: every setting keeps its admin tab and default; the demo build refuses
+  changes to the locked external-service, security and editor run limit
+  settings.
+- AC-030: the demo build adds no environment read outside bootstrap and no
+  tunable outside the registry, and the release build still passes the check.
+- AC-039: the demo build caps uploads at 10 MiB; versions and wall checks are
+  unchanged, and the release build keeps the 1 GB resumable upload.
+- AC-042: editor runs behave as written; the demo build locks their limits.
+
 Required checks: the core and supervisor tests must cover the release build
 without the demo code and the demo build's sign-in, settings lock, mail, payment
 and banner behavior.
