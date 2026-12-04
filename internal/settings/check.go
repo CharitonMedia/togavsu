@@ -518,7 +518,7 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/bootstrap/config.go"):
 		// Process status 0 and 2, AES/base64/hex key widths, and the 16-character supervisor secret.
 		// Those exist before the registry can be read. A different function in this file is still reported.
-		return fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
+		return fn == "RunFrom" || fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
