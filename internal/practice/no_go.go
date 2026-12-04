@@ -21,8 +21,8 @@ type NoGoDeps struct {
 	Payment   func(context.Context, domain.ID) (*NoGoPayment, error)
 	Refund    func(context.Context, NoGoPayment) (string, error)
 	SendEmail func(context.Context, string, string, string) error
-	// LockPortal must join the practice unit's transaction (Durable.InTx).
-	LockPortal func(context.Context, domain.ID) error
+	// LockPortal joins the practice transaction; false means no portal account exists.
+	LockPortal func(context.Context, domain.ID) (bool, error)
 }
 
 func (s *Service) SetNoGo(d NoGoDeps) { s.noGo = &d }
@@ -43,7 +43,8 @@ type NoGoAudit struct {
 	RefundConfirmationID                                  string
 	RefundAmountCents                                     domain.Cents
 	RefundError                                           string
-	EmailSentAt, DataPurgeAt, AccountLockedAt             time.Time
+	EmailSentAt, DataPurgeAt                              time.Time
+	AccountLockedAt                                       *time.Time
 	FieldsDeleted, FieldsRetained                         []string
 }
 
@@ -152,10 +153,16 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		if s.noGo.LockPortal == nil {
 			return errors.New("portal lock is unavailable")
 		}
-		if err := s.noGo.LockPortal(ctx, contact.ID); err != nil {
+		locked, err := s.noGo.LockPortal(ctx, contact.ID)
+		if err != nil {
 			return err
 		}
-		record.AccountLockedAt = s.clock()
+		if locked {
+			at := s.clock()
+			record.AccountLockedAt = &at
+		} else {
+			result.Errors = append(result.Errors, "Client portal account not found; lock skipped")
+		}
 		raw, err := json.Marshal(record)
 		if err != nil {
 			return err

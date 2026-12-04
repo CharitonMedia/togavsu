@@ -10,7 +10,7 @@ The owner's PMS port decision supersedes the payment portions of sections 1, 2, 
 
 Read core `GET /api/v1/invoices/{invoice_id}/payability` and `GET /api/v1/matters/{matter_id}/payability` as the client. Payments do not depend on the signing module being installed. Offer a trust deposit on the explicitly selected matter through `/portal/pay`, or embed the same blank Hosted Fields dialog and call `POST /api/v1/portal/pay/init` followed by `/api/v1/portal/pay`; log browser errors through `/api/v1/portal/pay/client-error`. Ask the person to type billing address/ZIP/expiry; never pre-fill Hosted Fields. The deposit is editable within $1–$50,000. Direct `invoice_pay`, payment-processing/reopening state and a configurable invoice destination are removed. A post-charge database error must show the contact-the-firm instruction and transaction id, without automatic retry.
 
-Keep the optional `signature_requests` view and signing tab for DocuSeal. Exact scopes, request bodies, processor override handoff and remaining module work are in [the PMS port report](../../../lawpay-report-pms.md).
+Keep the optional `signature_requests` view and signing tab for DocuSeal. Exact scopes, request bodies, processor override handoff and remaining module work are in [the built-in LawPay contract](../../payments/lawpay.md).
 
 ## 1. Purpose and scope (earlier module plan)
 

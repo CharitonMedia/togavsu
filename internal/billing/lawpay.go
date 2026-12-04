@@ -295,11 +295,12 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 	}
 	err := s.write(ctx, actor, func(t *txn) error {
 		var err error
-		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: "card", Status: PayCompleted, Source: BuiltinLawPay, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
+		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: "card", Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
 		if err != nil {
 			return err
 		}
 		now := s.now()
+		row.Source = BuiltinLawPay
 		row.FeeType = fee
 		row.ProcessedAt = &now
 		return s.insertPayment(t, &row)
@@ -439,7 +440,7 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 		return
 	}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
-		pays, err := listOf[Payment](t.ctx, s.d.Store, kindPayment)
+		pays, _, err := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{LawPayTransactionID: transactionID})
 		if err != nil {
 			return err
 		}

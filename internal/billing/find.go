@@ -17,11 +17,13 @@ import (
 // document (matter, user, date, invoice). It is a pre-filter: callers still apply their
 // full filter to the decoded rows. Zero fields match everything.
 type Where struct {
-	MatterID  domain.ID
-	UserID    domain.ID
-	InvoiceID domain.ID
-	FromDate  string
-	ToDate    string
+	// LawPayTransactionID matches only built-in LawPay payments by stored transaction id.
+	LawPayTransactionID string
+	MatterID            domain.ID
+	UserID              domain.ID
+	InvoiceID           domain.ID
+	FromDate            string
+	ToDate              string
 	// Unbilled keeps rows with no invoice.
 	Unbilled bool
 	// Status keeps rows whose indexed status (migration 1260: an invoice's or payment's
@@ -60,7 +62,7 @@ func headOf(v any) (string, error) {
 }
 
 // cols are the indexed columns of one document.
-type cols struct{ matter, user, date, invoice, status, due string }
+type cols struct{ matter, user, date, invoice, status, due, lawpayTransaction string }
 
 // indexOf extracts the indexed columns of a billing document. Kinds without them index
 // as empty strings, which Where only matches when it filters on nothing.
@@ -79,7 +81,11 @@ func indexOf(v any) cols {
 	case *Invoice:
 		return indexOf(*r)
 	case Payment:
-		return cols{matter: string(r.MatterID), date: r.ReceivedOn, invoice: string(r.InvoiceID), status: r.Status}
+		c := cols{matter: string(r.MatterID), date: r.ReceivedOn, invoice: string(r.InvoiceID), status: r.Status}
+		if r.Source == BuiltinLawPay {
+			c.lawpayTransaction = r.ReferenceNumber
+		}
+		return c
 	case *Payment:
 		return indexOf(*r)
 	case Timer:
@@ -138,7 +144,8 @@ var indexedKinds = []string{kindTime, kindExpense, kindInvoice, kindPayment, kin
 
 func (w Where) match(c cols) bool {
 	switch {
-	case !w.MatterID.IsZero() && c.matter != string(w.MatterID),
+	case w.LawPayTransactionID != "" && c.lawpayTransaction != w.LawPayTransactionID,
+		!w.MatterID.IsZero() && c.matter != string(w.MatterID),
 		!w.UserID.IsZero() && c.user != string(w.UserID),
 		!w.InvoiceID.IsZero() && c.invoice != string(w.InvoiceID),
 		w.Unbilled && c.invoice != "",
@@ -232,6 +239,9 @@ func (p *Postgres) Find(ctx context.Context, kind string, w Where) ([][]byte, []
 		q.WriteString(`SELECT id, on_date, due_on, CASE WHEN head <> '' THEN head ELSE body END FROM billing_records WHERE kind = $1`)
 	} else {
 		q.WriteString(`SELECT id, on_date, due_on, body FROM billing_records WHERE kind = $1`)
+	}
+	if w.LawPayTransactionID != "" {
+		q.WriteString(` AND body::jsonb->>'Source' = 'lawpay' AND body::jsonb->>'ReferenceNumber' <> '' AND body::jsonb->>'ReferenceNumber' = ` + arg(w.LawPayTransactionID))
 	}
 	if !w.MatterID.IsZero() {
 		q.WriteString(` AND matter_id = ` + arg(string(w.MatterID)))

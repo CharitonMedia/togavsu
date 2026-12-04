@@ -126,8 +126,12 @@ func TestPMSWebhookLogsEveryPayloadAndNeverPostsTrust(t *testing.T) {
 	for _, status := range []string{"COMPLETED", "AUTHORIZED", "SETTLED", "FAILED", "DECLINED", "VOIDED", "pending"} {
 		t.Run(status, func(t *testing.T) {
 			f, g, _, m, c, _ := pmsFixture(t)
-			pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 100, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayPending, Source: BuiltinLawPay, ReferenceNumber: "known"})
+			pay, err := f.svc.buildPayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 100, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayPending, ReferenceNumber: "known"})
 			if err != nil {
+				t.Fatal(err)
+			}
+			pay.Source = BuiltinLawPay
+			if err := f.st.Put(f.ctx, kindPayment, string(pay.ID), pay); err != nil {
 				t.Fatal(err)
 			}
 			body := []byte(`{"transaction_id":"known","status":"` + status + `","extra":"preserve me"}`)
@@ -195,5 +199,19 @@ func TestPMSProcessorModuleOverrideUsesExistingGrant(t *testing.T) {
 	row, err := f.svc.CreateProcessorPayment(f.ctx, domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}, capture.creds[0], PaymentInput{ContactID: contact, MatterID: m, AmountCents: 1000, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayCompleted, ReferenceNumber: "module-charge"})
 	if err != nil || row.Source != "alternate-pay" || countKind(t, f, kindPayment) != 1 || countKind(t, f, "fake_trust") != 1 {
 		t.Fatalf("module posting %+v %v", row, err)
+	}
+}
+
+func TestGenericPaymentRejectsReservedLawPaySource(t *testing.T) {
+	f, _, _, m, c, _ := pmsFixture(t)
+	for _, source := range []string{"lawpay", "LAWPAY", " LaWpAy\t\n", "\u2003lawpay\u00a0"} {
+		_, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 100, Destination: DestOperating, Method: "card", Source: source})
+		var api *domain.APIError
+		if !errors.As(err, &api) || api.Code != domain.CodeValidation {
+			t.Fatalf("source %q: %v", source, err)
+		}
+	}
+	if countKind(t, f, kindPayment) != 0 {
+		t.Fatal("reserved source created a payment")
 	}
 }

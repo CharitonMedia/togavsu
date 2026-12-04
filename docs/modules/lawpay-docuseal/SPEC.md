@@ -6,11 +6,11 @@ Module id `lawpay-docuseal`. Schema `mod_lawpay_docuseal`. Core PRD section 9.8,
 
 ## Current LawPay contract (owner decision, December 2026)
 
-Built-in LawPay now ports the firm's PMS flow in core. [The PMS port report](../../../lawpay-report-pms.md) is the current endpoint, behavior, test and module integration contract. Administrative > Payments selects built-in LawPay or an enabled processor module override.
+Built-in LawPay now ports the firm's PMS flow in core. [The built-in LawPay contract](../../payments/lawpay.md) describes the current endpoints, behavior and module integration. Administrative > Payments selects built-in LawPay or an enabled processor module override.
 
 Portal deposits use a signed 30-minute session, blank card/CVV Hosted Fields, manually entered billing address/ZIP/expiry and an editable $1–$50,000 amount. A successful trust charge writes the deposit, payment and named replenishment satisfaction together. A post-charge database failure logs the transaction id and tells the client to contact the firm. Consultation fees use the server-authoritative operating charge; intake and phone modules retain their conversion orchestration.
 
-Every webhook payload is logged; only known payments can have a pending status advanced or their payload attached. Unknown transactions are logged only, and the webhook never writes trust. Staff refund in the LawPay console. The sole automatic refund is the conflicts No-Go full card consultation refund, followed by client email and atomic mapped intake purge, portal lock and sealed audit in core.
+Every webhook payload within the 1 MiB cap is logged; only known payments can have a pending status advanced or their payload attached. Unknown transactions are logged only, and the webhook never writes trust. Staff refund in the LawPay console. The sole automatic refund is the conflicts No-Go full card consultation refund, followed by client email and atomic mapped intake purge, portal lock and sealed audit in core.
 
 **Historical LawPay plan below is superseded.** Its LawPay refund UI/proposals, ACH screens, configurable invoice destination, single-use intent records, rate windows, live webhook verification/deduplication, unknown-payment posting, recovery/reconciliation sweeps, exceptions/alerts and reopening actions are no longer requirements. Do not implement those tables, manifest items, settings, routes or acceptance criteria for built-in LawPay. The older numbered material is retained to preserve the separate DocuSeal specification; this decision does not change DocuSeal behavior or the existing generic non-LawPay processor APIs.
 

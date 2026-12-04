@@ -53,8 +53,10 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/invoices/{invoice_id}/payability", a.invoicePayabilityJSON)
 	m.HandleFunc("GET /api/v1/matters/{matter_id}/payability", a.matterPayabilityJSON)
 	m.HandleFunc("POST /hooks/lawpay", func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		a.Billing.LawPayWebhook(r.Context(), raw)
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		if raw, err := io.ReadAll(r.Body); err == nil {
+			a.Billing.LawPayWebhook(r.Context(), raw)
+		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)

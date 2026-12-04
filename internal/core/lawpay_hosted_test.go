@@ -2,6 +2,9 @@ package core
 
 import (
 	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"regexp"
 	"testing"
@@ -48,5 +51,34 @@ func TestPMSHostedFieldsTokenizesOnlyAfterTypedInput(t *testing.T) {
 }})().catch(e=>{console.error(e);process.exitCode=1;});`
 	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
 		t.Fatalf("Hosted Fields: %v\n%s", err, out)
+	}
+}
+
+type oversizedWebhookBody struct{ read int }
+
+func (b *oversizedWebhookBody) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'x'
+	}
+	b.read += len(p)
+	return len(p), nil
+}
+func (*oversizedWebhookBody) Close() error { return nil }
+
+func TestPMSWebhookBodyCapAlwaysReturnsOK(t *testing.T) {
+	// An unlimited stream must stop after the cap plus the overflow-detection byte.
+	body := &oversizedWebhookBody{}
+	req := httptest.NewRequest(http.MethodPost, "/hooks/lawpay", nil)
+	req.Body = body
+	mux := http.NewServeMux()
+	(&App{}).lawPayRoutes(mux)
+	res := httptest.NewRecorder()
+	mux.ServeHTTP(res, req)
+	raw, err := io.ReadAll(res.Result().Body)
+	if err != nil || res.Code != http.StatusOK || string(raw) != "{\"ok\":true}\n" {
+		t.Fatalf("response %d %s %v", res.Code, raw, err)
+	}
+	if body.read != (1<<20)+1 {
+		t.Fatalf("read %d bytes", body.read)
 	}
 }

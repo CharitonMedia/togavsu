@@ -124,6 +124,9 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 }
 
 func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
+	if strings.EqualFold(strings.TrimSpace(sourceOf(p, in.Source)), BuiltinLawPay) {
+		return Payment{}, domain.Invalid("source", "lawpay is reserved for the built-in payment flow")
+	}
 	if err := viewerless(p); err != nil {
 		return Payment{}, err
 	}

@@ -146,10 +146,7 @@ func TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments(t *testing.T) {
 	ctx := context.Background()
 	p := testkit.Caller(t, f.app.Identity, f.staff.kit()).Principal
 	for _, test := range []struct{ id, status, want string }{{"complete", "COMPLETED", "completed"}, {"fail", "FAILED", "failed"}, {"attach", "PENDING", "pending"}} {
-		pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestTrust, TrustAccountID: domain.ID(f.account), Method: "card", Status: billing.PayPending, ReferenceNumber: test.id, Source: billing.BuiltinLawPay})
-		if err != nil {
-			t.Fatal(err)
-		}
+		pay := pmsPendingPayment(t, f, matter, contact, test.id)
 		body := []byte(`{"data":{"id":"` + test.id + `","status":"` + test.status + `"}}`)
 		hookPMS(t, f, body)
 		hookPMS(t, f, body)
@@ -160,16 +157,21 @@ func TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments(t *testing.T) {
 	}
 	hookPMS(t, f, []byte(`{"id":"unknown-refund","type":"REFUND","status":"COMPLETED"}`))
 	hookPMS(t, f, []byte(`broken`))
+	hookPMS(t, f, []byte(strings.Repeat("x", (1<<20)+1)))
+
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_webhook_log'`) != 8 || f.count(`SELECT count(*) FROM core.trust_ledger`) != 0 || g.Calls() != 0 {
 		t.Fatal("webhook log or ledger effects differ from PMS")
 	}
 }
 func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
-	for _, scenario := range []string{"card", "cash", "pro_bono", "refund_failure", "refund_write_failure", "email_failure", "transaction_failure"} {
+	for _, scenario := range []string{"card", "cash", "pro_bono", "refund_failure", "refund_write_failure", "email_failure", "transaction_failure", "no_portal_account", "no_payment"} {
 		t.Run(scenario, func(t *testing.T) {
 			f, g := pmsCore(t)
 			matter, contact := f.matter("No-Go PMS", "nogo@example.test", nil)
-			c := pmsClient(t, f, contact, "nogo@example.test")
+			var c *client
+			if scenario != "no_portal_account" {
+				c = pmsClient(t, f, contact, "nogo@example.test")
+			}
 			ctx := context.Background()
 			p := testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal
 			for _, key := range []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags"} {
@@ -181,9 +183,9 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if scenario == "card" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" {
+			if scenario == "card" || scenario == "no_portal_account" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" {
 				f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact})
-			} else {
+			} else if scenario != "no_payment" {
 				pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestOperating, Method: "cash", Status: billing.PayCompleted, FeeType: "standard_consultation", IsProBono: scenario == "pro_bono"})
 				if err != nil {
 					t.Fatal(err)
@@ -221,7 +223,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 				t.Fatalf("run %+v %v", run, err)
 			}
 			var hit practice.Hit
-			if scenario == "card" {
+			if scenario != "email_failure" && scenario != "transaction_failure" {
 				result := f.atty.must(200, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "Synthetic no-go"})
 				raw, _ := json.Marshal(result.json["no_go"])
 				var sequence practice.NoGoResult
@@ -239,8 +241,11 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			if hit.NoGo.Success == failed {
 				t.Fatalf("unexpected sequence result %+v", hit.NoGo)
 			}
+			if !failed && scenario != "card" && len(hit.NoGo.Errors) == 0 {
+				t.Fatalf("advisory errors missing: %+v", hit.NoGo)
+			}
 			wantRefund := 1
-			if scenario == "cash" || scenario == "pro_bono" {
+			if scenario == "cash" || scenario == "pro_bono" || scenario == "no_payment" {
 				wantRefund = 0
 			}
 			if g.RefundCalls != wantRefund {
@@ -262,6 +267,22 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 			if failed && audits != 0 || !failed && audits != 1 {
 				t.Fatalf("sealed audit count %d", audits)
 			}
+			if scenario == "no_portal_account" {
+				if len(hit.NoGo.Errors) == 0 || !strings.Contains(strings.Join(hit.NoGo.Errors, ";"), "portal account not found") {
+					t.Fatalf("missing advisory: %+v", hit.NoGo)
+				}
+				var raw string
+				if err := f.app.Pool.QueryRow(`SELECT new_value FROM core.audit_log WHERE entity='conflict_no_go'`).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var record practice.NoGoAudit
+				if err := json.Unmarshal([]byte(raw), &record); err != nil || record.AccountLockedAt != nil {
+					t.Fatalf("lock audit: %+v %v", record, err)
+				}
+				if f.count(`SELECT count(*) FROM core.matters WHERE id=$1 AND stage='conflict_no_go'`, matter) != 1 {
+					t.Fatal("No-Go stage not committed")
+				}
+			}
 			if scenario == "refund_write_failure" {
 				var raw string
 				if err := f.app.Pool.QueryRow(`SELECT new_value FROM core.audit_log WHERE entity='conflict_no_go'`).Scan(&raw); err != nil {
@@ -276,7 +297,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 				if len(f.smtp.to("nogo@example.test")) == 0 {
 					t.Fatal("client not emailed")
 				}
-				if c.do("GET", "/api/v1/me", nil).code == 200 {
+				if c != nil && c.do("GET", "/api/v1/me", nil).code == 200 {
 					t.Fatal("locked portal session still authenticates")
 				}
 			}
@@ -339,5 +360,30 @@ func TestPMSRuntimeCredentialsRemainSealedAndRedacted(t *testing.T) {
 				t.Fatal("runtime credentials leaked")
 			}
 		}
+	}
+}
+
+// pmsPendingPayment writes the async webhook fixture directly, without the generic create path.
+func pmsPendingPayment(t *testing.T, f *fin, matter, contact, transaction string) billing.Payment {
+	t.Helper()
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pay := billing.Payment{Payment: domain.Payment{Meta: domain.Meta{ID: id}, ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestTrust, Method: "card", Status: billing.PayPending, ReferenceNumber: transaction, Source: billing.BuiltinLawPay}, TrustAccountID: domain.ID(f.account)}
+	if err := billing.NewPostgres(f.app.Pool).PublishEvents().Put(context.Background(), "payment", string(id), pay); err != nil {
+		t.Fatal(err)
+	}
+	return pay
+}
+
+func TestPMSCoreGenericPaymentRejectsLawPaySource(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Reserved source", "reserved@example.test", nil)
+	for _, source := range []string{"lawpay", "LAWPAY", " \tLaWpAy\n", "\u2003lawpay\u00a0"} {
+		f.staff.must(400, "POST", "/api/v1/payments", map[string]any{"contact_id": contact, "matter_id": matter, "amount_cents": 100, "destination": "operating", "method": "card", "source": source})
+	}
+	if f.count(`SELECT count(*) FROM core.payments`) != 0 || g.Calls() != 0 {
+		t.Fatal("reserved source caused payment effects")
 	}
 }

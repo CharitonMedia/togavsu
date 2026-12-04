@@ -1,0 +1,75 @@
+# Built-in LawPay: PMS flow and integration contract
+
+The owner's December 2026 decision makes the Nolan PMS flow the contract for built-in LawPay. The historical LawPay portions of the combined LawPay/DocuSeal module plan are superseded; DocuSeal remains a separate signing integration. Administrative > Payments selects built-in `lawpay` or an enabled processor module override. Keys and account identifiers are entered at runtime, stored sealed and redacted in settings and audit output.
+
+## PMS files to Togavsu code
+
+Reference paths are relative to the read-only PMS reference copy; they are not dependencies of this repository.
+
+| PMS source | Togavsu implementation |
+| --- | --- |
+| `lib/lawpay.ts` | `internal/lawpay/adapters/lawpay.go`: Basic authentication, integer-cent charge/refund requests, transaction reads and provider errors; account selection in `internal/billing/lawpay.go` |
+| `lib/portal/pay-session.ts` | `PaySession`, signing and verification in `internal/billing/lawpay.go`, using the existing application signing key |
+| `app/api/portal/pay/init/route.ts` | `InitPortalPay` in `internal/billing/lawpay.go`; signed client/matter/trust-deposit session |
+| `app/api/portal/pay/route.ts` | `PortalPay` and `recordChargedPayment`; synchronous trust charge and atomic payment/ledger writes |
+| `app/api/portal/pay/client-error/route.ts` | `LogPaymentClientError`; best-effort `payment_error_log` documents |
+| `app/api/lawpay/webhook/route.ts` | `LawPayWebhook` in `internal/billing/lawpay.go`, public receiver in `internal/core/lawpay.go` |
+| `components/portal/PaymentForm.tsx`, `PayDialog.tsx` | Shared blank card/CVV Hosted Fields, billing inputs, div dialog and token submission in `internal/core/lawpay_pages.go` |
+| `components/portal/PayDialogContext.tsx`, `app/portal/account/page.tsx` | Client-portal module owns account-page selection and dialog lifecycle; core supplies payability, `/portal/pay` and init/pay calls |
+| `app/portal/pay/page.tsx` | Core `/portal/pay`; session obtained from authenticated init |
+| `components/intake/StaffCardFields.tsx`, `app/phone-intake/new/page.tsx` | Core `/billing/take-payment` and Hosted Fields configuration; phone-intake module owns caller and booking orchestration |
+| `app/api/staff-intake/route.ts`, `app/api/intake/payment/route.ts` | Core `CreateOperatingCharge` and existing-matter `RecordConsultPayment`; intake module retains its validation and conversion |
+| `app/intake/intake-client.tsx`, `lib/post-payment.ts` | Module-owned intake workflow, contact/matter conversion, appointment, account and post-commit work |
+| `lib/no-go.ts` | `internal/practice/no_go.go` and `conflicts.go`; billing refund and transactional identity lock wired by `internal/core/lawpay_no_go.go` |
+| `lib/trust-mutations.ts`, `db/schema/trust-ledger.ts` | Existing append-only trust service, joined by billing's trust link |
+| `db/schema/payments.ts` | Existing `billing.Payment` documents and core payment projection, including consultation, webhook and refund metadata |
+| `db/schema/trust-replenishment-requests.ts` | Existing replenishment records, resolved at init and satisfied with the deposit |
+| `db/schema/lawpay-webhook-log.ts` | `lawpay_webhook_log` documents in `core.billing_records` |
+| `db/schema/firm-settings.ts` | Existing settings registry, Payments configuration and standard consultation fee |
+
+## Endpoints and payment flow
+
+The API operations are described in the generated OpenAPI contract and exposed through MCP. Authenticated calls retain core role, matter-wall, CSRF and bearer/module-scope checks.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/v1/portal/pay/init` | Initialize a trust-deposit session for the authenticated client's selected matter |
+| `POST /api/v1/portal/pay` | Charge the tokenized card with the signed session and payer's edited amount |
+| `POST /api/v1/portal/pay/client-error` | Browser diagnostics; always 204, writes only for authenticated portal clients |
+| `POST /api/v1/operating/pay` | Server-priced standard/emergency consultation charge |
+| `GET /api/v1/payments/hosted-fields` | Staff/intake public-key, script and fee configuration |
+| `GET /api/v1/invoices/{invoice_id}/payability` | Core invoice payment availability |
+| `GET /api/v1/matters/{matter_id}/payability` | Core matter payment availability |
+| `POST /hooks/lawpay` | Public, always-200 webhook receiver |
+
+Portal init accepts `{purpose:"trust_deposit",matter_id,amount_cents?,replenishment_request_id?}` with client context and `payments:write` plus `trust:write`. A signed session binds client, matter, destination, purpose, suggested amount, optional replenishment and issue time for 30 minutes. A named or active replenishment supplies the initial amount; the payer may edit it within $1–$50,000. Direct `invoice_pay` initialization is refused. Deposits go to trust; applying trust to an invoice remains a deliberate core action.
+
+The payer types billing name, email, address, ZIP and expiry into initially empty inputs. Fresh provider-hosted card/CVV fields produce a token; core receives `{token_id,session_token,amount_cents}`, never card number or CVV. A successful synchronous charge writes the completed payment, linked trust deposit and named replenishment satisfaction together. A post-charge database failure rolls these records back, logs `PAY-DB-POST`, and returns `post_charge_write_failed` with the transaction id and instruction to contact the firm. There is no automatic retry or recovery worker.
+
+Operating pay accepts `{token_id,fee_type,matter_id?,contact_id?}`. Standard consultation uses `lawpay.consult_fee_cents` (default 17500); emergency consultation is 50000 cents. Staff must supply and validate an existing matter/client before charging, then core records the consultation payment. A module may make a charge-only call and receives the transaction id, amount and status for its conversion. The module must surface a conversion failure with that transaction id and must not charge again automatically.
+
+The generic `POST /api/v1/payments` path rejects caller-supplied `source:"lawpay"`, including case and whitespace variants. Only built-in charge recording and the No-Go refund path maintain LawPay rows. Generic status changes, reversals and refunds also refuse LawPay payments.
+
+## Webhook behavior
+
+The receiver has no authentication, signature verification or deduplication. It reads at most 1 MiB through `http.MaxBytesReader`; an oversized or unreadable body is discarded without storing it or processing a partial payload, and still receives 200. Accepted bodies get a fresh log row on every delivery, including malformed JSON, duplicates and unknown transaction ids. Logs preserve raw payload, receipt metadata and the matching payment id when found.
+
+Transaction id, event type and status are extracted from the PMS's candidate fields. Known payments are found by their stored LawPay transaction reference using the unique partial index in `internal/core/migrations/1800_lawpay.sql`. A pending payment becomes completed for completed/authorized/settled, or failed for declined/failed/voided, in the PMS's accepted uppercase/lowercase forms. Other known-payment deliveries only attach the latest payload. Unknown transactions remain log-only, including refunds made in the console. The webhook never calls LawPay or writes the trust ledger. Logging/update failures are best effort and preserve the 200 response.
+
+## Conflicts No-Go and refunds
+
+After the attorney's No-Go decision commits, core selects the latest completed operating consultation payment. It attempts a full refund only for a LawPay card consultation, records the external confirmation, and sends the PMS notice through system mail. No confirmed payment, non-card/pro-bono handling and refund failure are advisory errors. The PMS notice retains its refunded-in-full wording except for pro bono.
+
+After successful email, one transaction clears `intake_dob`, `opposing_party`, `situation_brief` and `intake_flags`, sets stage `conflict_no_go`, deactivates the contact's client-only portal account when present, and appends the sealed audit record. With no portal user, the lock is skipped, `AccountLockedAt` is null, and the transaction finishes with an advisory error. A committed purge/stage/audit returns `no_go.success=true` with advisory `errors[]`; those errors do not make the conflict decision fail. Email failure stops the destructive work. A real transaction failure rolls back purge, lock and audit and is reported with `success=false`; external refund/email effects remain.
+
+PMS `refunded` maps to core's `reversed` status, `refund_state=full`, refunded cents, timestamp and confirmation id. No-Go creates no trust entry or generic refund reservation.
+
+**Refunds are done in the LawPay console.** The sole automatic exception is the No-Go full consultation-card refund. Built-in LawPay has no general refund UI, refund proposals, console-refund importer, reconciliation page, sweep or reopening action.
+
+## Module calls
+
+Client-portal reads core payability independently of signing, asks the client to select a matter, then opens `/portal/pay?matter_id=...&replenishment_request_id=...&return_to=...` or runs the same init/pay calls in its own blank Hosted Fields dialog. Return paths stay within the client-portal namespace. It reports browser diagnostics, displays provider/post-charge errors, and refreshes balance, ledger and replenishments after success. DocuSeal's optional signing tab and `signature_requests` view remain separate.
+
+When a processor module override is selected, client-portal supplies the chosen positive amount at init, receives that processor's initialization, and opens its UI using the existing processor grant flow. The core LawPay page does not embed another processor's form.
+
+Online/phone intake modules fetch Hosted Fields configuration with `payments:read` and call operating pay with `payments:write` after their workflow, identity, tier and booking checks. Public module calls also require approved `public_operations`. Existing-matter staff payments can use `/billing/take-payment?matter_id=...&contact_id=...`. Charge-only intake conversion remains module-owned; the returned transaction is not an approved broker receipt and does not authorize generic `createPayment` with `source:lawpay`. Built-in `RecordConsultPayment` is the recording continuation in core; no new module conversion endpoint is introduced here. Cash/check/pro-bono records use the existing non-LawPay payment path.

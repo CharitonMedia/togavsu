@@ -359,7 +359,7 @@ The only screens a client sees. A client signs in at the core's /login, lands in
 
 ### 8.4 Payments and signing contract with lawpay-docuseal
 
-The December owner decision supersedes the former payment-module dependency. Read core invoice/matter payability and open `/portal/pay?matter_id=...&replenishment_request_id=...&return_to=...`, or use the same signed init/pay API in a blank Hosted Fields dialog. The client selects a matter, enters the billing fields and may edit the deposit amount within $1–$50,000. Deposits land in trust; direct invoice charging is disabled. Payments remain available without the signing module. Signature requests and the signing tab remain the optional lawpay-docuseal integration. Exact calls and module followups: [PMS port report](lawpay-report-pms.md).
+The December owner decision supersedes the former payment-module dependency. Read core invoice/matter payability and open `/portal/pay?matter_id=...&replenishment_request_id=...&return_to=...`, or use the same signed init/pay API in a blank Hosted Fields dialog. The client selects a matter, enters the billing fields and may edit the deposit amount within $1–$50,000. Deposits land in trust; direct invoice charging is disabled. Payments remain available without the signing module. Signature requests and the signing tab remain the optional lawpay-docuseal integration. Exact calls and module followups: [built-in LawPay contract](docs/payments/lawpay.md).
 
 ### 8.5 Data
 
@@ -419,7 +419,7 @@ Discovery, questionnaires and intake, Zoom (each adds its own client tabs), char
 
 ## 9. LawPay and DocuSeal (`lawpay-docuseal`)
 
-**December owner decision:** [the PMS port report](lawpay-report-pms.md) replaces every LawPay-specific requirement in the historical combined module plan below. Built-in LawPay owns the signed trust session, blank Hosted Fields, server-fee operating charge, error/webhook logs and conflicts No-Go refund/email/atomic purge-lock-audit. Refunds otherwise occur in the LawPay console. No LawPay refund UI/proposal, uncertain state, retry, sweep, reconciliation page, payment exception/alert, dashboard-refund importer or reopening action is required. Core payability is independent of signing. Administrative > Payments retains the processor-module override. The old LawPay acceptance criteria and settings below are historical, not implementation requirements; DocuSeal requirements are unchanged.
+**December owner decision:** [the built-in LawPay contract](docs/payments/lawpay.md) replaces every LawPay-specific requirement in the historical combined module plan below. Built-in LawPay owns the signed trust session, blank Hosted Fields, server-fee operating charge, error/webhook logs and conflicts No-Go refund/email/atomic purge-lock-audit. Refunds otherwise occur in the LawPay console. No LawPay refund UI/proposal, uncertain state, retry, sweep, reconciliation page, payment exception/alert, dashboard-refund importer or reopening action is required. Core payability is independent of signing. Administrative > Payments retains the processor-module override. The old LawPay acceptance criteria and settings below are historical, not implementation requirements; DocuSeal requirements are unchanged.
 
 ### 9.1 Purpose
 
