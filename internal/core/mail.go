@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -114,6 +115,9 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 	}
 	if msg.Kind == "" {
 		msg.Kind = "system"
+	}
+	if demo.Enabled {
+		return m.sendSMTP(ctx, msg)
 	}
 	forceSMTP := m.aboutRoutingModule(ctx, msg)
 	routeOn, _ := m.Settings.Get(ctx, "mail.route_through_email_module")
@@ -305,6 +309,9 @@ type smtpMailer struct {
 var errMailNotConfigured = errors.New("system mail is not configured (mail.smtp_host, mail.smtp_port and mail.smtp_from)")
 
 func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
+	if demo.Enabled {
+		return sendDemoMail(ctx, msg)
+	}
 	get := func(k string) string {
 		v, _ := m.Settings.Get(ctx, k)
 		return v
@@ -404,6 +411,9 @@ func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ")
 
 // Configured checks the current system-mail route before starting a No-Go refund.
 func (m *systemMailer) Configured(ctx context.Context) error {
+	if demo.Enabled {
+		return demoMailConfigured()
+	}
 	routeOn, err := m.Settings.Get(ctx, "mail.route_through_email_module")
 	if err != nil {
 		return err

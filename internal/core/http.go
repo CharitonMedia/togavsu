@@ -13,6 +13,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -25,6 +26,9 @@ var sessionCookie = identity.SessionCookie("").Name
 
 func (a *App) routes() {
 	m := http.NewServeMux()
+	if demo.Enabled {
+		m.HandleFunc("POST /demo/sign-in/{role}", a.demoSignIn)
+	}
 	m.HandleFunc("GET /healthz", a.health)
 	m.HandleFunc("GET /api/v1/health", a.health)
 	m.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
@@ -173,10 +177,10 @@ func (a *App) setupGate(next http.Handler) http.Handler {
 
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	if err := a.Pool.PingContext(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "version": Version})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "version": Version, "demo": demo.Enabled})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": Version})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "demo": demo.Enabled})
 }
 
 func safeMethod(m string) bool {

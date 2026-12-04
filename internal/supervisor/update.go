@@ -83,14 +83,15 @@ type UpdateResult struct {
 // Updater runs the nightly swap. It refuses a bad signature or health check
 // and leaves the previous core running.
 type Updater struct {
-	Now      func() time.Time
-	Window   Window
-	Paused   bool
-	Registry Registry
-	Verifier SignatureVerifier
-	Runtime  Runtime
-	Migrator Migrator
-	Backup   func(ctx context.Context, reason string) (BackupMeta, error)
+	PublicDemo DemoCheck
+	Now        func() time.Time
+	Window     Window
+	Paused     bool
+	Registry   Registry
+	Verifier   SignatureVerifier
+	Runtime    Runtime
+	Migrator   Migrator
+	Backup     func(ctx context.Context, reason string) (BackupMeta, error)
 	// Rollback runs when a migration was applied and the update is aborted.
 	// It must not replay the pre-update dump over the live database.
 	// ErrPreserveWrites means the backup was kept and later commits stayed.
@@ -128,6 +129,9 @@ func (u *Updater) now() time.Time {
 // Apply checks the window, signature, backup, migration, health, and proxy
 // switch, in that order.
 func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
+	if err := refusePublicDemo(ctx, u.PublicDemo); err != nil {
+		return UpdateResult{Status: "refused", Reason: err.Error()}, err
+	}
 	now := u.now()
 	if !force && u.Paused {
 		return UpdateResult{Status: "refused", Reason: "paused"}, ErrUpdatesPaused

@@ -1,0 +1,298 @@
+//go:build demo
+
+package core
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/supervisor"
+)
+
+func demoRequest(a *App, method, path, body string, cookies []*http.Cookie, csrf string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.RemoteAddr = "8.8.8.8:51000"
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", csrf)
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, r)
+	return w
+}
+func TestPublicDemoProduct(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	ctx := context.Background()
+	if _, err := a.LoadSampleFirm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var adminCookies, clientCookies []*http.Cookie
+	var adminCSRF, clientCSRF string
+	for _, role := range []string{"Admin", "Attorney", "Staff", "Accountant", "Client"} {
+		w := demoRequest(a, "POST", "/demo/sign-in/"+role, "", nil, "")
+		want := "/practice/matters"
+		if role == "Accountant" {
+			want = "/billing/invoices"
+		}
+		if role == "Client" {
+			want = "/portal"
+		}
+		if w.Code != 303 || w.Header().Get("Location") != want {
+			t.Fatalf("%s %d %s %s", role, w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+		cookies := w.Result().Cookies()
+		var raw, csrf string
+		for _, c := range cookies {
+			if c.Name == sessionCookie {
+				raw = c.Value
+			} else {
+				csrf = c.Value
+			}
+		}
+		if _, err := a.Identity.Authenticate(ctx, identity.Presented{SessionToken: raw, Write: true, CSRF: csrf}); err != nil {
+			t.Fatal(role, err)
+		}
+		page := demoRequest(a, "GET", want, "", cookies, "")
+		if page.Code != 200 || !strings.Contains(page.Body.String(), "Public demo.") {
+			t.Fatalf("%s landing %d %s", role, page.Code, page.Body.String())
+		}
+		if role == "Admin" {
+			adminCookies, adminCSRF = cookies, csrf
+		}
+		if role == "Client" {
+			clientCookies = cookies
+			clientCSRF = csrf
+		}
+	}
+	for _, path := range []string{"/login", "/admin?tab=security", "/practice/matters", "/portal", "/unknown-page"} {
+		cookies := adminCookies
+		if path == "/portal" {
+			cookies = clientCookies
+		}
+		w := demoRequest(a, "GET", path, "", cookies, "")
+		// API-style 404s remain JSON; every HTML response carries the banner.
+		if strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") && (!strings.Contains(w.Body.String(), "Public demo.") || !strings.Contains(w.Body.String(), "Next reset:")) {
+			t.Fatal(path, w.Body.String())
+		}
+	}
+	login := demoRequest(a, "GET", "/login", "", nil, "").Body.String()
+	for _, role := range []string{"Admin", "Attorney", "Staff", "Accountant", "Client"} {
+		if !strings.Contains(login, "/demo/sign-in/"+role) {
+			t.Fatal("missing role button", role)
+		}
+	}
+	if !strings.Contains(demoRequest(a, "GET", "/admin?tab=security", "", adminCookies, "").Body.String(), demo.Locked) {
+		t.Fatal("locked setting UI missing")
+	}
+	if w := demoRequest(a, "PATCH", "/api/v1/settings/firm.name", `{"value":"Fictional visitor firm"}`, adminCookies, adminCSRF); w.Code != 200 {
+		t.Fatal("ordinary settings locked", w.Code, w.Body.String())
+	}
+	for _, key := range []string{"security.password_optional", "install.test_install", "backups.passphrase", "mail.smtp_host", "payments.processor", "lawpay.api_url", "ai.openai_api_key", "modules.marketplace_address", "updates.paused", "api.webhook_attempts"} {
+		w := demoRequest(a, "PATCH", "/api/v1/settings/"+key, `{"value":"anything"}`, adminCookies, adminCSRF)
+		if w.Code != 403 || !strings.Contains(w.Body.String(), demo.Locked) {
+			t.Fatal("unlocked", key, w.Code, w.Body.String())
+		}
+	}
+	rpc := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"updateSetting","arguments":{"path":{"setting_key":"security.password_optional"},"body":{"value":false}}}}`
+	// Use the contract's actual MCP name and input structure.
+	var params map[string]any
+	_ = json.Unmarshal([]byte(rpc), &params)
+	params["params"].(map[string]any)["name"] = toolName(t, "PATCH", "/api/v1/settings/{setting_key}")
+	raw, _ := json.Marshal(params)
+	w := demoRequest(a, "POST", "/mcp", string(raw), adminCookies, adminCSRF)
+	if !strings.Contains(w.Body.String(), demo.Locked) {
+		t.Fatal("MCP bypassed settings lock", w.Body.String())
+	}
+	var session string
+	for _, cookie := range adminCookies {
+		if cookie.Name == sessionCookie {
+			session = cookie.Value
+		}
+	}
+	admin, err := a.Identity.Authenticate(ctx, identity.Presented{SessionToken: session})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.Identity.IssueToken(ctx, admin, identity.Issue{Name: "Fictional demo agent", UserID: admin.Principal.UserID, Scopes: []string{"settings:write", "settings:read"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("PATCH", "/api/v1/settings/security.password_optional", strings.NewReader(`{"value":false}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token.Secret)
+	denied := httptest.NewRecorder()
+	a.Handler().ServeHTTP(denied, req)
+	if denied.Code != 403 || !strings.Contains(denied.Body.String(), demo.Locked) {
+		t.Fatal("API token bypass", denied.Code, denied.Body.String())
+	}
+
+	for _, path := range []string{"/api/v1/ai/providers/openai/check", "/api/v1/modules", "/api/v1/updates", "/api/v1/webhook-deliveries", "/api/v1/backups", "/api/v1/trusted-signing-keys", "/api/v1/domain-handlers/calendar", "/api/v1/storage-backends"} {
+		w := demoRequest(a, "POST", path, `{}`, adminCookies, adminCSRF)
+		if w.Code != 403 || !strings.Contains(w.Body.String(), demo.Unavailable) {
+			t.Fatal(path, w.Code, w.Body.String())
+		}
+	}
+	if w := demoRequest(a, "POST", "/hooks/lawpay?token=anything", `{}`, nil, ""); w.Code != 404 {
+		t.Fatal("LawPay webhook exposed", w.Code)
+	}
+	health := demoRequest(a, "GET", "/api/v1/health", "", nil, "")
+	if !strings.Contains(health.Body.String(), `"demo":true`) {
+		t.Fatal(health.Body.String())
+	}
+	// Server-side chunked uploads and direct/editor writes share the fixed cap.
+	if _, err := a.Files.CreateUpload(ctx, systemPrincipal(), files.UploadRequest{FileName: "too-big.txt", SizeBytes: demo.MaxUploadBytes + 1}); err == nil || !strings.Contains(err.Error(), "largest upload") {
+		t.Fatal("resumable cap bypassed")
+	}
+	if _, err := a.Files.Create(ctx, systemPrincipal(), files.NewFile{Name: "too-big.txt", Library: true}, strings.NewReader(""), demo.MaxUploadBytes+1); err == nil || !strings.Contains(err.Error(), "largest file") {
+		t.Fatal("direct cap bypassed")
+	}
+	var userCookie string
+	for _, c := range clientCookies {
+		if c.Name == sessionCookie {
+			userCookie = c.Value
+		}
+	}
+	caller, err := a.Identity.Authenticate(ctx, identity.Presented{SessionToken: userCookie})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Find an allowed sample matter and open the actual payment screen.
+	var matter string
+	for _, m := range a.Store.Matters() {
+		if v, err := a.Billing.MatterPayability(ctx, caller.Principal, m.ID); err == nil && v.Enabled {
+			matter = string(m.ID)
+			break
+		}
+	}
+	if matter == "" {
+		t.Fatal("sample client has no payable matter")
+	}
+
+	pay := demoRequest(a, "GET", "/portal/pay?matter_id="+matter, "", clientCookies, "")
+	if pay.Code != 200 || !strings.Contains(pay.Body.String(), "Demo: no card is charged") || strings.Contains(pay.Body.String(), "AffiniPay") {
+		t.Fatal(pay.Code, pay.Body.String())
+	}
+	init := demoRequest(a, "POST", "/api/v1/portal/pay/init", `{"purpose":"trust_deposit","matter_id":"`+matter+`"}`, clientCookies, clientCSRF)
+	var initial map[string]any
+	_ = json.Unmarshal(init.Body.Bytes(), &initial)
+	if init.Code != 200 {
+		t.Fatal("demo init", init.Code, init.Body.String())
+	}
+	charged := demoRequest(a, "POST", "/api/v1/portal/pay", `{"token_id":"demo-card","session_token":"`+initial["session_token"].(string)+`","amount_cents":3000}`, clientCookies, clientCSRF)
+	if charged.Code != 200 || !strings.Contains(charged.Body.String(), "demo-charge-") {
+		t.Fatal("demo charge", charged.Code, charged.Body.String())
+	}
+	var payment map[string]any
+	_ = json.Unmarshal(charged.Body.Bytes(), &payment)
+	if payment["payment_id"] == nil || payment["ledger_id"] == nil {
+		t.Fatal("missing billing/trust record", charged.Body.String())
+	}
+	js := demoRequest(a, "GET", "/portal/pay/hostedfields.js", "", nil, "").Body.String()
+	if strings.Contains(js, "createElement") || strings.Contains(js, "AffiniPay") {
+		t.Fatal("third-party payment script")
+	}
+}
+func TestPublicDemoBannerShellAndErrors(t *testing.T) {
+	for _, body := range []string{"<!doctype html><html><body><main>Editor shell</main></body></html>", "<h1>Error</h1>"} {
+		w := httptest.NewRecorder()
+		dw := &demoHTMLWriter{ResponseWriter: w}
+		dw.Header().Set("Content-Type", "text/html")
+		dw.WriteHeader(404)
+		_, _ = dw.Write([]byte(body))
+		dw.finish(demoBanner(time.Date(2026, 12, 4, 18, 59, 0, 0, time.UTC), "America/Chicago"))
+		if w.Code != 404 || !strings.Contains(w.Body.String(), "1:00 PM CST") || !strings.Contains(w.Body.String(), "America/Chicago") {
+			t.Fatal(w.Body.String())
+		}
+	}
+}
+func TestPublicDemoHTMLDownloadsKeepBytes(t *testing.T) {
+	w := httptest.NewRecorder()
+	dw := &demoHTMLWriter{ResponseWriter: w}
+	dw.Header().Set("Content-Type", "text/html")
+	dw.Header().Set("Content-Disposition", `attachment; filename="fictional.html"`)
+	const document = "<!doctype html><html><body>Fictional exhibit</body></html>"
+	_, _ = dw.Write([]byte(document))
+	dw.finish(demoBanner(time.Now(), "America/Chicago"))
+	if w.Body.String() != document {
+		t.Fatal("download bytes changed")
+	}
+}
+
+func TestPublicDemoSystemMailCatcherAndHold(t *testing.T) {
+	t.Setenv("TOGAVSU_DEMO_SMTP", "")
+	m := &systemMailer{}
+	msg := billing.Message{To: []string{"recipient@internet.invalid"}, Subject: "Demo invoice", Text: "Fictional invoice"}
+	if err := m.Send(context.Background(), msg); err == nil || !strings.Contains(err.Error(), "not sent") {
+		t.Fatal("mail falsely marked sent", err)
+	}
+	smtp := newFakeSMTP(t)
+	t.Setenv("TOGAVSU_DEMO_SMTP", smtp.ln.Addr().String())
+	if err := m.Send(context.Background(), msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(smtp.messages()) != 1 {
+		t.Fatal("catcher did not receive system mail")
+	}
+}
+
+func TestPublicDemoSupervisorNoticesHeldAndCaught(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	a.supervisorMailOutbox = filepath.Join(t.TempDir(), "supervisor-mail.jsonl")
+	outbox := supervisor.OpenOutbox(a.supervisorMailOutbox)
+	if err := outbox.Notify(context.Background(), "Demo update failure", "Fictional notice"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TOGAVSU_DEMO_SMTP", "")
+	if n, err := a.drainSupervisorMail(context.Background()); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	rows, err := outbox.List()
+	if err != nil || len(rows) != 1 {
+		t.Fatal("unsent notice lost", rows, err)
+	}
+	smtp := newFakeSMTP(t)
+	t.Setenv("TOGAVSU_DEMO_SMTP", smtp.ln.Addr().String())
+	if n, err := a.drainSupervisorMail(context.Background()); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	rows, err = outbox.List()
+	if err != nil || len(rows) != 0 || len(smtp.messages()) != 1 {
+		t.Fatal("notice delivery not acknowledged", rows, err)
+	}
+}
+
+func TestPublicDemoCardFormBrowser(t *testing.T) {
+	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
+ (async()=>{for(const staff of [false,true]){
+  const nodes={},requests=[];
+  function element(id,value=''){return nodes[id]={value,disabled:false,textContent:'',handlers:{},addEventListener(n,fn){this.handlers[n]=fn;}};}
+  const form=element('demo-pay-form');form.elements={csrf:{value:'fictional-csrf'}};
+  form.dataset={staff:String(staff),matter:'fictional-matter',contact:'fictional-contact',replenishment:''};
+  element('demo-pay-submit');element('demo-pay-result');element('demo-amount','12.34');element('demo-fee','standard_consultation');element('demo-fee-amount');
+  const document={getElementById(id){assert.ok(nodes[id],'unexpected card-data read: '+id);return nodes[id];}};
+  async function fetch(path,req){assert.ok(path.startsWith('/api/v1/'));requests.push({path,body:req&&JSON.parse(req.body)});return{ok:true,async json(){if(path.endsWith('/init'))return{session_token:'fictional-session'};if(path.endsWith('/hosted-fields'))return{fees:{standard_consultation:17500,emergency_consultation:50000}};return{ok:true,payment_id:'fictional-payment',lawpay_transaction_id:'demo-charge-fictional'};}};}
+  vm.runInNewContext(process.argv[1],{document,fetch,crypto:require('node:crypto').webcrypto});
+  await new Promise(setImmediate);assert.equal(nodes['demo-pay-submit'].disabled,false);
+  await form.handlers.submit({preventDefault(){}});
+  const charge=requests.find(r=>r.path===(staff?'/api/v1/operating/pay':'/api/v1/portal/pay'));
+  assert.ok(charge);assert.deepEqual(charge.body,staff?{token_id:'demo-card',fee_type:'standard_consultation',matter_id:'fictional-matter',contact_id:'fictional-contact'}:{token_id:'demo-card',session_token:'fictional-session',amount_cents:1234});
+  assert.match(nodes['demo-pay-result'].textContent,/No card was charged/);
+ }})().catch(err=>{console.error(err);process.exitCode=1;});`
+	if output, err := exec.Command("node", "-e", harness, demoPaymentJS).CombinedOutput(); err != nil {
+		t.Fatalf("demo form: %v\n%s", err, output)
+	}
+}

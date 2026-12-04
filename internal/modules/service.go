@@ -22,6 +22,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -612,6 +613,9 @@ func CheckPackage(raw []byte) (*Package, []db.Migration, error) {
 // permission decisions (PRD 9.3). Nothing runs and no schema is created until they are
 // approved.
 func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -625,6 +629,9 @@ func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) 
 // InstallFromMarketplace downloads a listing's version and installs it. A pulled module
 // can't be downloaded; the firm can still install it from a local file (PRD 10.4).
 func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal, listing, version string) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -716,6 +723,9 @@ type Decision struct {
 // old version keeps running. When every required scope is approved the module installs
 // (or updates) without a core restart.
 func (s *Service) DecidePermissions(ctx context.Context, p domain.Principal, id string, decisions []Decision) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -1074,6 +1084,9 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 
 // Enable turns an installed, disabled module back on with a fresh token.
 func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -1195,6 +1208,9 @@ type UpdateResult struct {
 // already ran and changed refuses the update; a failing migration rolls back and the old
 // version keeps running (PRD 9.3, 9.9).
 func (s *Service) Update(ctx context.Context, p domain.Principal, id string, file []byte) (UpdateResult, error) {
+	if demo.Enabled {
+		return UpdateResult{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return UpdateResult{}, err
 	}
@@ -1207,6 +1223,9 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id string, fil
 
 // UpdateFromMarketplace downloads a listing's version and updates to it, as Update does.
 func (s *Service) UpdateFromMarketplace(ctx context.Context, p domain.Principal, id, version string) (UpdateResult, error) {
+	if demo.Enabled {
+		return UpdateResult{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return UpdateResult{}, err
 	}
@@ -1740,6 +1759,9 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
 func (s *Service) Start(ctx context.Context) error {
+	if demo.Enabled {
+		return nil
+	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err

@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -468,6 +469,9 @@ func VerifyWebhookHeaders(secret string, headers http.Header, body []byte, now t
 // schedule from api.webhook_attempts and api.webhook_window_hours; the last failure
 // marks the delivery failed.
 func (s *Service) Deliver(ctx context.Context) (sent int, err error) {
+	if demo.Enabled {
+		return 0, domain.Forbidden(demo.Unavailable)
+	}
 	attempts, err := s.intSetting(ctx, "api.webhook_attempts")
 	if err != nil {
 		return 0, err

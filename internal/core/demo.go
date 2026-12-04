@@ -1,0 +1,172 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/bootstrap"
+	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/smtpsend"
+)
+
+func (a *App) demoSignIn(w http.ResponseWriter, r *http.Request) {
+	role := domain.Role(strings.ToLower(r.PathValue("role")))
+	res, err := a.Identity.DemoSignIn(r.Context(), role)
+	if err != nil {
+		a.renderLogin(w, r, status(err), message(err), nil)
+		return
+	}
+	if role == domain.RoleAccountant {
+		signIn(w, r, res)
+		http.Redirect(w, r, "/billing/invoices", http.StatusSeeOther)
+		return
+	}
+	a.loginStep(w, r, res)
+}
+
+// These routes can invoke remote services, execute module code, change storage
+// paths, or change the security policy. MCP re-enters Handler and gets this gate.
+func demoUnavailable(path string) bool {
+	if path == fileBytesPath {
+		return true
+	}
+	for _, prefix := range []string{
+		"/api/v1/ai", "/api/v1/modules", "/api/v1/marketplace", "/api/v1/updates", "/api/v1/backups", "/api/v1/backup-", "/api/v1/restores", "/api/v1/webhook", "/api/v1/trusted-signing-keys", "/api/v1/domain-handlers", "/hooks/", "/api/v1/storage-backends", "/api/v1/storage-moves", "/api/v1/payments/processor-", "/api/v1/domains", "/m/", "/p/", "/admin/modules", "/admin/marketplace", "/admin/updates", "/admin/backups", "/admin/ai", "/admin/storage", "/files/admin/storage", "/api/v1/setup", "/setup",
+	} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+const demoWarning = "Public demo. Everything here is made up, and it resets at the top of every hour. Don't enter real information."
+
+func demoBanner(now time.Time, zone string) []byte {
+	loc, err := domain.LoadZone(zone)
+	if err != nil {
+		loc = time.UTC
+	}
+	next := now.UTC().Truncate(time.Hour).Add(time.Hour).In(loc)
+	return []byte(`<style>html{scroll-padding-top:7rem}body{padding-top:7rem!important}#public-demo-banner{position:fixed!important;display:block!important;visibility:visible!important;opacity:1!important;top:0;left:0;right:0;z-index:2147483647;background:#fff3cd;color:#332701;border-bottom:2px solid #806000;padding:12px;font:16px/1.4 sans-serif;text-align:center;box-sizing:border-box}</style><aside id="public-demo-banner" role="note">` + html.EscapeString(demoWarning) + ` <strong>Next reset: ` + html.EscapeString(next.Format("Jan 2, 3:04 PM MST")+" ("+loc.String()+")") + `</strong></aside>`)
+}
+
+// Only HTML is buffered; downloads, API responses and editor WASM stream normally.
+// Inserting after the body tag also covers the independently rendered editor shell,
+// client portal, error pages and standalone fragments, without changing their templates.
+type demoHTMLWriter struct {
+	browser bool
+	escape  bool
+	http.ResponseWriter
+	body    bytes.Buffer
+	code    int
+	html    bool
+	started bool
+}
+
+func (w *demoHTMLWriter) WriteHeader(code int) {
+	if w.started {
+		return
+	}
+	w.started = true
+	w.code = code
+	w.html = strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") && !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment")
+	if w.browser && code >= http.StatusBadRequest && !w.html {
+		w.html, w.escape = true, true
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	}
+	if !w.html {
+		w.ResponseWriter.WriteHeader(code)
+	}
+}
+func (w *demoHTMLWriter) Write(p []byte) (int, error) {
+	if !w.started {
+		if w.Header().Get("Content-Type") == "" {
+			w.Header().Set("Content-Type", http.DetectContentType(p))
+		}
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.html {
+		if w.escape {
+			_, err := w.body.WriteString(html.EscapeString(string(p)))
+			return len(p), err
+		}
+		return w.body.Write(p)
+	}
+	return w.ResponseWriter.Write(p)
+}
+func (w *demoHTMLWriter) finish(banner []byte) {
+	if !w.html {
+		return
+	}
+	raw := w.body.Bytes()
+	lower := bytes.ToLower(raw)
+	var pos int
+	if start := bytes.Index(lower, []byte("<body")); start != -1 {
+		if end := bytes.IndexByte(raw[start:], '>'); end != -1 {
+			pos = start + end + 1
+		}
+	}
+	w.Header().Del("Content-Length")
+	w.Header().Set("Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(w.code)
+	_, _ = w.ResponseWriter.Write(raw[:pos])
+	_, _ = w.ResponseWriter.Write(banner)
+	_, _ = w.ResponseWriter.Write(raw[pos:])
+}
+
+func (a *App) demoSurface(next http.Handler) http.Handler {
+	if !demo.Enabled {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/")}
+		if r.URL.Path == "/hooks/lawpay" {
+			http.NotFound(dw, r)
+		} else if demoUnavailable(r.URL.Path) {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				writeErr(dw, domain.Forbidden(demo.Unavailable))
+			} else {
+				dw.Header().Set("Content-Type", "text/html; charset=utf-8")
+				dw.WriteHeader(http.StatusForbidden)
+				_, _ = dw.Write([]byte("<h1>" + demo.Unavailable + "</h1>"))
+			}
+		} else {
+			next.ServeHTTP(dw, r)
+		}
+		if dw.html {
+			zone, _ := a.Settings.Get(r.Context(), "firm.time_zone")
+			dw.finish(demoBanner(time.Now(), zone))
+		}
+	})
+}
+
+func demoMailConfigured() error {
+	addr := bootstrap.DemoSMTP()
+	if addr == "" {
+		return fmt.Errorf("Demo mail held: TOGAVSU_DEMO_SMTP is empty; not sent")
+	}
+	if _, _, err := net.SplitHostPort(addr); err != nil {
+		return err
+	}
+	return nil
+}
+func sendDemoMail(ctx context.Context, msg billing.Message) error {
+	if err := demoMailConfigured(); err != nil {
+		return err
+	}
+	const from = "demo@example.test"
+	raw, err := buildMessage(from, msg)
+	if err != nil {
+		return err
+	}
+	return smtpsend.Send(ctx, bootstrap.DemoSMTP(), false, nil, from, msg.To, raw)
+}

@@ -487,6 +487,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		r = memoCaller(r)
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
+	app.handler = app.demoSurface(app.handler)
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}

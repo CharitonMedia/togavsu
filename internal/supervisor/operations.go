@@ -126,6 +126,7 @@ type Catalog interface {
 // Operations ties the archive store to the runtime. Restores stop the core
 // first and bring it back only when the live catalog says that is safe.
 type Operations struct {
+	PublicDemo    DemoCheck
 	Store         *Store
 	Updater       *Updater
 	Runtime       Runtime
@@ -208,6 +209,9 @@ func (o *Operations) snapshotPass() (string, error) {
 }
 
 func (o *Operations) CreateBackup(ctx context.Context, reason string) (BackupMeta, error) {
+	if err := refusePublicDemo(ctx, o.PublicDemo); err != nil {
+		return BackupMeta{}, err
+	}
 	if o.shutting.Load() {
 		return BackupMeta{}, ErrShuttingDown
 	}
@@ -286,6 +290,11 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 }
 
 func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
+	if o != nil {
+		if err := refusePublicDemo(ctx, o.PublicDemo); err != nil {
+			return err
+		}
+	}
 	if o == nil || o.Store == nil {
 		return nil
 	}

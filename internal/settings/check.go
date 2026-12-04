@@ -462,6 +462,12 @@ func fixedSite(path, fn string) bool {
 	}
 	slash := filepath.ToSlash(path)
 	switch {
+	case strings.HasSuffix(slash, "internal/core/login_client.go"):
+		// Caddy forwards exactly one address, never a proxy chain.
+		return fn == "resolveLoginClientIP"
+	case strings.HasSuffix(slash, "internal/core/demo.go"):
+		// The public demo reset promise is fixed at the next UTC hour.
+		return fn == "demoBanner"
 	case strings.HasSuffix(slash, "internal/domain/money.go"):
 		// Cent scale, two fractional digits, and the int64 cent bounds.
 		switch fn {

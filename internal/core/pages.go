@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -68,7 +69,8 @@ if (setupAddress.searchParams.has('code')) {
 <p><a href="/practice/matters">Continue to matters</a></p>
 {{template "bottom" .}}{{end}}
 
-{{define "login"}}{{template "top" .}}
+{{define "login"}}{{template "top" .}}{{if .Demo}}
+<div class="card" aria-label="Demo roles">{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
 <form class="card" method="post" action="/login">
 <p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
@@ -121,7 +123,7 @@ if (setupAddress.searchParams.has('code')) {
 {{range .Settings}}<tr><td>{{.Label}}<br><span class="muted">{{.Help}}</span><details><summary>Advanced</summary><small class="muted">{{.Key}}</small></details></td>
 <td>{{if .Secret}}<span class="muted">{{if .SecretSet}}configured{{else}}not set{{end}}</span>{{else}}{{.ValuePlain}}{{end}}{{if and (not .Secret) (ne .Value .Default)}} <span class="badge">changed</span>{{end}}</td>
 <td>{{if not .Secret}}{{.DefaultPlain}}{{end}}</td>
-<td>{{if .Locked}}<span class="muted">locked</span>{{else}}
+<td>{{if .Locked}}<span class="muted">{{if $.Demo}}Locked in the public demo{{else}}locked{{end}}</span>{{else}}
 <form method="post" action="/admin/settings/{{.Key}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}">
 <input name="value" aria-label="New value for {{.Label}}" {{if not .Secret}}value="{{.Value}}"{{end}} {{if .Secret}}type="password"{{end}}> <button type="submit">Save</button></form>
 {{if and (not .Secret) (ne .Value .Default)}}<form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}"><button type="submit">Reset to default</button></form>{{end}}{{end}}</td></tr>
@@ -156,10 +158,13 @@ type view struct {
 	Tabs             []string
 	Tab              string
 	Settings         []coreSettingRow
+	Demo             bool
+	DemoRoles        []string
 	PasswordOptional bool
 }
 
 func render(w http.ResponseWriter, code int, name string, v view) {
+	v.Demo = demo.Enabled
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
@@ -248,7 +253,7 @@ func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errT
 	if form == nil {
 		form = map[string]string{}
 	}
-	v := view{Title: "Sign in", Error: errText, Form: form}
+	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}}
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}

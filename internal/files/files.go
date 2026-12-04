@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/storage"
@@ -185,6 +186,9 @@ func (s *Service) storeBytes(ctx context.Context, key domain.ID, r io.Reader, si
 		return location{}, "", domain.Invalid("size_bytes", "size must be known")
 	}
 	max, err := s.intSetting(ctx, "files.max_upload_bytes")
+	if demo.Enabled && max > demo.MaxUploadBytes {
+		max = demo.MaxUploadBytes
+	}
 	if err != nil {
 		return location{}, "", err
 	}

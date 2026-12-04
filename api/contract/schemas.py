@@ -4020,7 +4020,7 @@ SCHEMAS = _register(
             ["setup_code", "firm_name", "time_zone", "admin_name", "admin_email", "password", "backup_passphrase"],
             "First-run setup requires the current setup code. A missing or wrong code returns 403 setup_code_invalid and writes no firm or account data. A second completed setup returns already_set_up. Two-factor enrollment is optional by default.",
         ),
-        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}}, ["status", "version"]),
+        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}, "demo": {"type": "boolean", "description": "True only in a public demo build; release images must report false."}}, ["status", "version", "demo"]),
         "MailPassword": _obj({"password": {"type": "string", "minLength": 1}}, ["password"]),
         "MailTest": _obj({"to": {"type": "string", "format": "email"}}, ["to"]),
         "JsonRpcRequest": _obj(
