@@ -13,7 +13,7 @@
   },
   {
     "id": "DEMO-04",
-    "requirement": "The demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client buttons; each signs in the matching sample account with no password through a regular audited session."
+    "requirement": "The demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client buttons; each signs in the matching sample account with no password through a regular audited session; a button posted from another site is refused."
   },
   {
     "id": "DEMO-05",
