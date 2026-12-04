@@ -149,7 +149,7 @@ For each module the person chose:
 
 1. Download `<module>.signed.json` from its newest release into a scratch folder.
 2. Upload it: `POST /api/v1/modules` as multipart with the file in the field `package`. The core checks the signature against its trusted keys. If it refuses the signer, stop and tell the person; never add a trusted signing key yourself.
-3. The answer lists the permissions the module asks for, each with its reason. Show them to the person and get their yes, then send `POST /api/v1/modules/<id>/permissions` with an `approve` decision for each one they accept.
+3. The answer lists the permissions the module asks for, each with its reason. Have the person decide them in the browser, signed in as the admin: Administrative > Modules and marketplace (`/admin?tab=modules`), under Installed modules, choose Approve or Decline for each permission and press Save decisions. Approving gives the module its own token, and the core lets the approver grant only scopes it holds itself; the setup token holds only setup scopes, so approving with it fails with `scope_denied` for most modules, while the admin's own session holds every admin scope. Declining a required permission cancels that module's install.
 4. Check `GET /api/v1/modules/<id>` shows `installed` and `enabled`, and that its container is healthy:
 
    ```sh

@@ -110,12 +110,10 @@ curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_fast_model -d '{"val
 curl $C "${A[@]}" $BASE/api/v1/trusted-signing-keys          # keys the core trusts for module packages
 curl $C -H "Authorization: Bearer $T" -X POST $BASE/api/v1/modules -F "package=@<dir>/<module>.signed.json"
 #   202: {"id":..., "status":"awaiting_approval", "permissions":[{"scope","reason","required","approved"}], ...}
-curl $C "${A[@]}" -X POST $BASE/api/v1/modules/<id>/permissions \
-  -d '{"decisions":[{"scope":"<scope>","decision":"approve"}]}'  # one entry per scope the person accepted
 curl $C "${A[@]}" $BASE/api/v1/modules                         # data[]: id, name, version, enabled, status
 ```
 
-A required permission that's declined leaves the module uninstalled. Status `installed` with `enabled: true` is done; then check the container with `docker ps --filter label=togavsu.module`.
+The person decides the permissions in the browser (SKILL.md step 7). `POST /api/v1/modules/<id>/permissions` needs a decision, `approve` or `decline`, for every pending permission, and the module token it issues can't hold a scope the caller lacks, so the setup token can't approve a module that asks for anything beyond the setup scopes. A required permission that's declined leaves the module uninstalled. Status `installed` with `enabled: true` is done; then check the container with `docker ps --filter label=togavsu.module`.
 
 ## Backups
 
