@@ -92,10 +92,8 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	if strings.Contains(summary, pass) || strings.Contains(summary, "TOGAVSU SETUP CODE") {
 		t.Fatal("setup output exposed a credential")
 	}
-	login, err := app.Identity.Login(ctx, "admin@example.test", "")
-	if err != nil || login.SessionToken == "" {
-		t.Fatal("email-only admin sign-in", err)
-	}
+	// Sign in through the actual loopback transport, which supplies the client
+	// address required for test-install email-only sign-in.
 	viewer := testkit.NewClient(t, server.URL)
 	viewer.Must(http.StatusOK, "POST", "/api/v1/auth/login", map[string]any{"email": "admin@example.test"})
 	initial := viewer.Must(http.StatusOK, "GET", "/api/v1/matters", nil)
