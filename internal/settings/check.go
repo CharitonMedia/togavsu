@@ -490,6 +490,10 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/mail.go"):
 		// The RFC 2045 base64 line length of a mail attachment. Not a firm limit.
 		return fn == "base64Lines"
+	case strings.HasSuffix(slash, "internal/core/login_client.go"):
+		// The bundled proxy sends exactly one forwarded address. Rejecting
+		// missing/repeated fields is a security protocol rule, not a firm limit.
+		return fn == "resolveLoginClientIP"
 	case strings.HasSuffix(slash, "internal/db/ranges.go"):
 		// Version allocation bands and the "exactly one band" invariant.
 		switch fn {
