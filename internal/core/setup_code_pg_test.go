@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -30,27 +32,49 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// This checked-in name/checksum inventory comes from the real batch2
+			// merge base, not a numeric cutoff on the candidate's migration list.
+			raw, err := os.ReadFile("testdata/batch2-migrations.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var inventory struct {
+				Revision   string
+				Migrations []db.Migration
+			}
+			if err := json.Unmarshal(raw, &inventory); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{}
+			for _, m := range inventory.Migrations {
+				if !strings.HasSuffix(m.Name, "_setup_code") {
+					want[m.Name] = m.Checksum
+				}
+			}
 			var batch2 []db.Migration
 			var setup db.Migration
-			// Migrations merged after setup code (for example 1800_lawpay) must
-			// come after 1750; the upgrade applies them with it.
-			later, head := 0, 1750
+			later, head, batchHead := 0, 1750, 0
 			for _, m := range ms {
-				if strings.HasSuffix(m.Name, "_setup_code") {
+				if checksum, ok := want[m.Name]; ok {
+					if checksum != m.Checksum {
+						t.Fatalf("batch2 migration %s changed since %s", m.Name, inventory.Revision)
+					}
+					batch2 = append(batch2, m)
+					delete(want, m.Name)
+					if m.Version > batchHead {
+						batchHead = m.Version
+					}
+				} else if strings.HasSuffix(m.Name, "_setup_code") {
 					setup = m
-					continue
-				}
-				if m.Version > 1700 {
-					if m.Version <= 1750 {
-						t.Fatalf("migration %s must follow setup code at 1750", m.Name)
-					}
+				} else {
 					later++
-					if int(m.Version) > head {
-						head = int(m.Version)
+					if m.Version > head {
+						head = m.Version
 					}
-					continue
 				}
-				batch2 = append(batch2, m)
+			}
+			if len(want) != 0 || len(batch2) == 0 {
+				t.Fatalf("missing batch2 migrations: %v", want)
 			}
 			if setup.Version != 1750 {
 				t.Fatalf("setup-code migration must follow batch2 at 1750, got %d", setup.Version)
@@ -84,7 +108,7 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 					t.Fatal("batch2 must not have a setup-code table")
 				}
 			}
-			assertVersion(1700)
+			assertVersion(batchHead)
 			assertNoSetupTable()
 			if err := audit.InstallPrivileges(ctx, pool); err != nil {
 				t.Fatal(err)
@@ -133,7 +157,7 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 				t.Fatalf("old migration number: applied=%d, error=%v", n, err)
 			}
 			t.Logf("old migration rejected: %v", err)
-			assertVersion(1700)
+			assertVersion(batchHead)
 			assertNoSetupTable()
 			// Upgrade using the production path. Only the setup-code migration and
 			// the migrations merged after it should run.
@@ -449,5 +473,62 @@ func TestSetupCodeLogFailureStillRetiresCode(t *testing.T) {
 	hash, guesses, _ := codeState(t, app)
 	if matchesSetupCode(hash, old) || guesses != 0 {
 		t.Fatal("a failed log sink kept the retired code active")
+	}
+}
+
+// The real merge-base migration set includes setup-code at 1750. Exercise that
+// installed head as well as the legacy pre-setup fixture above.
+func TestLawPayUpgradeFromBatch2SetupCodeHead(t *testing.T) {
+	ctx := context.Background()
+	raw, err := os.ReadFile("testdata/batch2-migrations.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory struct{ Migrations []db.Migration }
+	if err := json.Unmarshal(raw, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	all, err := migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{}
+	for _, m := range inventory.Migrations {
+		want[m.Name] = m.Checksum
+	}
+	var installed []db.Migration
+	for _, m := range all {
+		if checksum, ok := want[m.Name]; ok {
+			if checksum != m.Checksum {
+				t.Fatalf("batch2 migration changed: %s", m.Name)
+			}
+			installed = append(installed, m)
+			delete(want, m.Name)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing batch2 migrations: %v", want)
+	}
+	dsn := testDSN(t)
+	pool, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if err := db.Apply(ctx, pool, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: installed}); err != nil {
+		t.Fatal(err)
+	}
+	var head int
+	if err := pool.QueryRow(`SELECT max(version) FROM schema_migrations WHERE owner='core'`).Scan(&head); err != nil || head != 1750 {
+		t.Fatalf("head=%d %v", head, err)
+	}
+	if n, err := MigrateCount(ctx, dsn); err != nil || n != len(all)-len(installed) {
+		t.Fatalf("upgrade applied=%d: %v", n, err)
+	}
+	if n, err := MigrateCount(ctx, dsn); err != nil || n != 0 {
+		t.Fatalf("repeat applied=%d: %v", n, err)
+	}
+	if _, err := pool.Exec(`SELECT intake_dob, opposing_party, situation_brief, intake_flags, intake_conflicts_result FROM core.matters`); err != nil {
+		t.Fatal(err)
 	}
 }

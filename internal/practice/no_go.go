@@ -21,10 +21,11 @@ type NoGoPayment struct {
 	IsProBono             bool
 }
 type NoGoDeps struct {
-	CheckMail func(context.Context) error
-	Payment   func(context.Context, domain.ID) (*NoGoPayment, error)
-	Refund    func(context.Context, NoGoPayment) (string, error)
-	SendEmail func(context.Context, string, string, string) error
+	AuditRecords func(context.Context, domain.ID) ([]NoGoAuditRecord, error)
+	CheckMail    func(context.Context) error
+	Payment      func(context.Context, domain.ID) (*NoGoPayment, error)
+	Refund       func(context.Context, NoGoPayment) (string, error)
+	SendEmail    func(context.Context, string, string, string) error
 	// LockPortal joins the practice transaction; false means no portal account exists.
 	LockPortal func(context.Context, domain.ID) (bool, error)
 	// SealAudit joins the same core transaction and validates before sealing.
@@ -228,4 +229,38 @@ func (s *Service) checkNoGo(ctx context.Context, matter domain.ID) error {
 		break
 	}
 	return domain.Conflict("Client email for matter not found")
+}
+
+// NoGoAuditRecord includes the immutable seal and the only appendable field.
+type NoGoAuditRecord struct {
+	NoGoAudit
+	ID            domain.ID          `json:"id"`
+	SealedAt      *time.Time         `json:"sealed_at"`
+	LoginAttempts []NoGoLoginAttempt `json:"login_attempts"`
+}
+type NoGoLoginAttempt struct {
+	UserID  domain.ID `json:"user_id"`
+	At      time.Time `json:"at"`
+	Outcome string    `json:"outcome"`
+}
+
+// NoGoAudits applies the same walls and attorney-only reason rule as conflict reads.
+func (s *Service) NoGoAudits(ctx context.Context, p domain.Principal, matter domain.ID) ([]NoGoAuditRecord, error) {
+	if err := s.gateMatterShared(ctx, p, matter, domain.ActionRead, false); err != nil {
+		return nil, err
+	}
+
+	if s.noGo == nil || s.noGo.AuditRecords == nil {
+		return nil, domain.Conflict("conflict audit storage unavailable")
+	}
+	rows, err := s.noGo.AuditRecords(ctx, matter)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if !p.HasRole(domain.RoleAttorney) {
+			rows[i].ConflictReason = "[redacted]"
+		}
+	}
+	return rows, nil
 }

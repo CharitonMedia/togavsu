@@ -7085,7 +7085,7 @@ class ContractTest(unittest.TestCase):
                 "callModuleContract",
                 "pushModuleContractEvent",
                 "putModuleBannerOrder",
-                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "receiveLawPayWebhook",
+                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook",
             ],
         )
         self.assertEqual(_operation(self.spec, "cancelTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_cancelled"])

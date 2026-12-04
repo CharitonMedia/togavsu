@@ -261,12 +261,40 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.lawPayTrust(ctx, st); err != nil {
 		return PayResult{}, err
 	}
+	// A different dialog or manual deposit may have closed the request since init.
+	repl, err := s.activePayReplenishment(ctx, p, v.ReplenishmentRequestID, v.MatterID, v.ContactID)
+	if err != nil {
+		return PayResult{}, err
+	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
 	if err = s.chargeError(ctx, tx, err, v.MatterID, userAgent); err != nil {
 		return PayResult{}, err
 	}
-	return s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, v.ReplenishmentRequestID, amount, DestTrust, "trust_deposit", tx, userAgent)
+	return s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
 }
+
+// activePayReplenishment preserves the session's matter/client binding while
+// treating a closed request as an ordinary deposit. Read errors still fail closed.
+func (s *Service) activePayReplenishment(ctx context.Context, p domain.Principal, id, matter, contact domain.ID) (domain.ID, error) {
+	if id.IsZero() {
+		return "", nil
+	}
+	if s.d.Trust == nil {
+		return "", ErrTrustUnavailable
+	}
+	r, err := s.d.Trust.Replenishment(ctx, p, id)
+	if err != nil {
+		return "", err
+	}
+	if r.MatterID != matter || r.ClientID != contact {
+		return "", domain.NotFound("trust_replenishment")
+	}
+	if r.Status != "active" {
+		return "", nil
+	}
+	return id, nil
+}
+
 func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, matter domain.ID, ua string) error {
 	if err != nil {
 		var lp *adapters.LawPayError
@@ -297,12 +325,19 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 	}
 	err := s.write(ctx, actor, func(t *txn) error {
 		var err error
+		repl, err = s.activePayReplenishment(t.ctx, actor, repl, matter, contact)
+		if err != nil {
+			return err
+		}
 		row, err = s.buildPayment(t.ctx, actor, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: amount, Destination: dest, TrustAccountID: account, Method: "card", Status: PayCompleted, ReferenceNumber: tx.ID, ReplenishmentRequestID: repl})
 		if err != nil {
 			return err
 		}
 		now := s.now()
 		row.Source = BuiltinLawPay
+		if dest == DestOperating {
+			row.OperatingModuleID = p.ModuleID
+		}
 		row.FeeType = fee
 		row.ProcessedAt = &now
 		return s.insertPayment(t, &row)
@@ -327,7 +362,8 @@ func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, e
 	return noCents, domain.Invalid("fee_type", "Invalid fee type")
 }
 func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal, token, fee string) (adapters.Transaction, error) {
-	if p.UserID.IsZero() || !ClientOnly(p) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+	serviceModule := p.ModuleID != "" && p.Source == domain.SourceService
+	if p.UserID.IsZero() && !serviceModule || !ClientOnly(p) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
 		return adapters.Transaction{}, domain.Forbidden("staff or intake module access required")
 	}
 	if s.setting(ctx, "payments.processor") != BuiltinLawPay {

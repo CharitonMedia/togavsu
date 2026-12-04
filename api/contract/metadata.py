@@ -976,6 +976,7 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "reportOperatingIntakeWriteFailure": "Failure diagnostic and LAW-06 system mail only; the approved charge remains recorded.",
     "initPortalPay": "Signs a stateless pay session; processor module authorization emits its existing event.",
     "chargeOperatingFee": "External operating charge; the intake module owns conversion events, or the existing payment transaction emits payment.created.",
     "logPaymentClientError": "Best-effort payment error diagnostic only.",

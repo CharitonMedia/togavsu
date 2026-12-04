@@ -19,16 +19,28 @@ func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter dom
 }
 
 func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) error {
+	return s.missedChargeEmailReference(ctx, contact, matter, "", amount, account, transaction)
+}
+
+func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string) error {
 	if s.d.Mail == nil || s.lawpay.Users == nil {
 		return domain.Conflict("system mail or recipients unavailable")
 	}
-	client, err := s.d.Practice.Contact(ctx, contact)
-	if err != nil {
-		return err
+	clientName := "Intake " + reference
+	if !contact.IsZero() {
+		client, err := s.d.Practice.Contact(ctx, contact)
+		if err != nil {
+			return err
+		}
+		clientName = client.FullName
 	}
-	m, err := s.d.Practice.Matter(ctx, matter)
-	if err != nil {
-		return err
+	m := domain.Matter{Name: "Pre-matter intake " + reference}
+	if !matter.IsZero() {
+		var err error
+		m, err = s.d.Practice.Matter(ctx, matter)
+		if err != nil {
+			return err
+		}
 	}
 	users, err := s.lawpay.Users(ctx)
 	if err != nil {
@@ -60,5 +72,5 @@ func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.
 	if strings.Contains(account, "No-Go refund") {
 		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued a No-Go refund, but Togavsu could not record its reversal."
 	}
-	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\nClient: %s (%s)\nMatter: %s — %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, client.FullName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\nClient: %s (%s)\nMatter: %s — %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
 }
