@@ -71,6 +71,7 @@ func demoBanner(now time.Time, zone string) []byte {
 type demoHTMLWriter struct {
 	browser bool
 	escape  bool
+	partial bool // htmx swap: a fragment gets no banner of its own
 	http.ResponseWriter
 	body    bytes.Buffer
 	code    int
@@ -116,10 +117,14 @@ func (w *demoHTMLWriter) finish(banner []byte) {
 	raw := w.body.Bytes()
 	lower := bytes.ToLower(raw)
 	var pos int
+	var whole bool
 	if start := bytes.Index(lower, []byte("<body")); start != -1 {
 		if end := bytes.IndexByte(raw[start:], '>'); end != -1 {
-			pos = start + end + 1
+			pos, whole = start+end+1, true
 		}
+	}
+	if w.partial && !whole {
+		banner = nil
 	}
 	w.Header().Del("Content-Length")
 	w.Header().Set("Cache-Control", "no-store")
@@ -140,7 +145,7 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(demoBannerCSS))
 			return
 		}
-		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/")}
+		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)
 		} else if demoUnavailable(r.URL.Path) {

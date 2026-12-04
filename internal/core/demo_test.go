@@ -100,7 +100,7 @@ func TestPublicDemoProduct(t *testing.T) {
 	if w := demoRequest(a, "PATCH", "/api/v1/settings/firm.name", `{"value":"Fictional visitor firm"}`, adminCookies, adminCSRF); w.Code != 200 {
 		t.Fatal("ordinary settings locked", w.Code, w.Body.String())
 	}
-	for _, key := range []string{"security.password_optional", "backups.passphrase", "mail.smtp_host", "payments.processor", "lawpay.api_url", "ai.openai_api_key", "modules.marketplace_address", "updates.paused", "api.webhook_attempts"} {
+	for _, key := range []string{"security.password_optional", "backups.passphrase", "mail.smtp_host", "payments.processor", "lawpay.api_url", "ai.openai_api_key", "modules.marketplace_address", "updates.paused", "api.webhook_attempts", "editor.max_runs", "editor.run_timeout", "editor.run_memory_bytes"} {
 		w := demoRequest(a, "PATCH", "/api/v1/settings/"+key, `{"value":"anything"}`, adminCookies, adminCSRF)
 		if w.Code != 403 || !strings.Contains(w.Body.String(), demo.Locked) {
 			t.Fatal("unlocked", key, w.Code, w.Body.String())
@@ -215,6 +215,21 @@ func TestPublicDemoBannerShellAndErrors(t *testing.T) {
 		dw.finish(demoBanner(time.Date(2026, 12, 4, 18, 59, 0, 0, time.UTC), "America/Chicago"))
 		if w.Code != 404 || !strings.Contains(w.Body.String(), "1:00 PM CST") || !strings.Contains(w.Body.String(), "America/Chicago") {
 			t.Fatal(w.Body.String())
+		}
+	}
+}
+func TestPublicDemoBannerSkipsHTMXFragments(t *testing.T) {
+	for _, tc := range []struct {
+		body   string
+		banner bool
+	}{{`<li>Fictional match</li>`, false}, {`<!doctype html><html><body><main>Boosted page</main></body></html>`, true}} {
+		w := httptest.NewRecorder()
+		dw := &demoHTMLWriter{ResponseWriter: w, partial: true}
+		dw.Header().Set("Content-Type", "text/html")
+		_, _ = dw.Write([]byte(tc.body))
+		dw.finish(demoBanner(time.Now(), "America/Chicago"))
+		if strings.Contains(w.Body.String(), "public-demo-banner") != tc.banner {
+			t.Fatal(tc.body, w.Body.String())
 		}
 	}
 }

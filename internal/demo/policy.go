@@ -25,6 +25,10 @@ func LockedSetting(key string) bool {
 	case "lawpay.consult_fee_cents", "lawpay.emergency_fee_cents", "lawpay.min_deposit_cents", "lawpay.max_deposit_cents", "files.default_folders", "files.max_upload_bytes", "files.upload_chunk_bytes", "files.drop_steady_seconds":
 		return false
 	}
+	switch key {
+	case "editor.max_runs", "editor.run_timeout", "editor.run_memory_bytes":
+		return true
+	}
 	for _, prefix := range []string{"mail.", "lawpay.", "payments.processor", "ai.", "marketplace.", "modules.", "updates.", "security.", "install.", "backups.", "api.webhook", "files."} {
 		if strings.HasPrefix(key, prefix) {
 			return true
