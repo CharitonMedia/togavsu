@@ -193,14 +193,41 @@ func demoSecret() (string, error) {
 // guardDemoTwoFactor stops visitors setting up two-factor on the accounts behind
 // the sign-in buttons, which would lock the next visitor out until the reset.
 func guardDemoTwoFactor(ctx context.Context, users repository.Users, userID domain.ID) error {
+	button, err := demoButtonAccount(ctx, users, userID)
+	if err != nil || !button {
+		return err
+	}
+	return domain.Forbidden(demo.Locked + ": two-factor sign-in can't be set up on the sample accounts behind the sign-in buttons")
+}
+
+// guardDemoButtonChange refuses, before any write, a change that the users store
+// would refuse for the accounts behind the sign-in buttons.
+func guardDemoButtonChange(ctx context.Context, users repository.Users, userID domain.ID) error {
+	if demo.IsSetup(ctx) {
+		return nil
+	}
+	button, err := demoButtonAccount(ctx, users, userID)
+	if err != nil || !button {
+		return err
+	}
+	return domain.Forbidden(demo.Locked + ": the sample accounts behind the sign-in buttons can't be changed")
+}
+
+func demoButtonAccount(ctx context.Context, users repository.Users, userID domain.ID) (bool, error) {
 	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant, domain.RoleClient} {
 		sample, err := demoAccount(ctx, users, role)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !sample.ID.IsZero() && sample.ID == userID {
-			return domain.Forbidden(demo.Locked + ": two-factor sign-in can't be set up on the sample accounts behind the sign-in buttons")
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// DemoButtonAccount reports whether a user is one of the accounts behind the
+// demo sign-in buttons, which stay as loaded until the next reset.
+func (s *Service) DemoButtonAccount(ctx context.Context, userID domain.ID) (bool, error) {
+	return demoButtonAccount(ctx, s.users, userID)
 }

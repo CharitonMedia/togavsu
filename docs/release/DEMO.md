@@ -61,7 +61,9 @@ visitor can't lock the next one out, and the buttons never stand in for a second
 factor: an account that has one is refused. The accounts behind the
 buttons can't be renamed, given another email or roles, deactivated, or forced to
 change their password until the next reset; accounts visitors create stay fully
-editable. A permanent banner shows the next hourly reset in the firm's time zone.
+editable. These refusals come before anything is written. A No-Go on a matter
+whose client is the Client-button account records that account as not locked
+instead of failing. A permanent banner shows the next hourly reset in the firm's time zone.
 
 ## What the demo turns off
 

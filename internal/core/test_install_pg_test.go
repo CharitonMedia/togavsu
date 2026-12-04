@@ -188,6 +188,16 @@ func TestLoadSampleFirmOnSealedPostgres(t *testing.T) {
 			t.Fatal("demo button", role, err)
 		}
 	}
+	client, err := a.Identity.DemoSignIn(ctx, domain.RoleClient)
+	if err != nil || client.User.ContactID.IsZero() {
+		t.Fatal("client button has no contact", err)
+	}
+	if locked, err := a.lockNoGoPortal(ctx, client.User.ContactID); err != nil || locked {
+		t.Fatal("a No-Go must record the Client-button account as not locked, not fail", locked, err)
+	}
+	if _, err := a.Identity.DemoSignIn(ctx, domain.RoleClient); err != nil {
+		t.Fatal("a No-Go locked the Client button", err)
+	}
 	if _, err := a.LoadSampleFirm(ctx); err == nil || !strings.Contains(err.Error(), "already loaded") {
 		t.Fatal("second load accepted", err)
 	}

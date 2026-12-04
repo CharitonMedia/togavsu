@@ -85,6 +85,19 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 				t.Fatalf("%s: a visitor changed the account behind a demo button: %+v", role, next)
 			}
 		}
+		before, err := b.svc.passwords.GetByUser(ctx, sample.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.svc.SetTemporaryPassword(ctx, caller.Principal, sample.ID, "Fictional temporary 123"); err == nil || !strings.Contains(err.Error(), demo.Locked) {
+			t.Fatalf("%s: a temporary password was set on a demo button account: %v", role, err)
+		}
+		if after, err := b.svc.passwords.GetByUser(ctx, sample.ID); err != nil || after.Argon2Hash != before.Argon2Hash {
+			t.Fatalf("%s: the refused temporary password still changed the stored one: %v", role, err)
+		}
+		if button, err := b.svc.DemoButtonAccount(ctx, sample.ID); err != nil || !button {
+			t.Fatal(role, "not reported as a demo button account", err)
+		}
 		res, err := b.svc.DemoSignIn(ctx, role)
 		if err != nil {
 			t.Fatal(role, err)
@@ -103,6 +116,9 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 	extra, err := b.svc.CreateTestUser(ctx, caller, NewUser{Name: "Visitor made", Email: "visitor@example.test", Roles: []domain.Role{domain.RoleAttorney}})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if button, err := b.svc.DemoButtonAccount(ctx, extra.ID); err != nil || button {
+		t.Fatal("a visitor-created account reported as a demo button account", err)
 	}
 	extra.Name = "Visitor renamed"
 	extra.Active = false
