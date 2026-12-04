@@ -4,7 +4,7 @@ if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/scripts/release/lib-release.sh"
-modules_dir=${MODULES_DIR:-/work/zz-alpha-relmods}
+modules_dir=${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}
 release_require python3 jq tar go
 test_work=$(mktemp -d)
 trap 'rm -rf -- "$test_work"' EXIT

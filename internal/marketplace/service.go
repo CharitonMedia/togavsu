@@ -23,8 +23,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the marketplace migrations (range 1100-1199). They run after the
-// core migrations, in schema core, under the core owner.
+// Migrations returns marketplace migrations, starting at 1100; later additions
+// follow the current core head. They run in schema core under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // Settings is the part of the settings registry the service reads on every call, so a
@@ -242,7 +242,14 @@ func (s *Service) trusted(ctx context.Context) ([]TrustedKey, error) {
 		q = `SELECT key_id, author, public_key_pem, 'marketplace' FROM marketplace_signing_keys
 		UNION ALL SELECT key_id, name, public_key_pem, 'local' FROM trusted_signing_keys ORDER BY 1`
 	}
-	out := []TrustedKey{s.builtIn}
+	removed, err := s.builtInRemoved(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []TrustedKey{}
+	if !removed {
+		out = append(out, s.builtIn)
+	}
 	rows, err := s.d.DB.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -366,9 +373,15 @@ func decodePackage(b64 string) ([]byte, error) {
 }
 
 func (s *Service) verify(ctx context.Context, pkg []byte, digest, signature, keyID string) (Verified, error) {
-	// The built-in root needs neither a marketplace response nor database trust rows.
+	// Default trust needs no marketplace response, but always honors persisted removal.
 	if keyID == s.builtIn.KeyID {
-		return VerifyPackage(pkg, digest, signature, keyID, []TrustedKey{s.builtIn})
+		removed, err := s.builtInRemoved(ctx)
+		if err != nil {
+			return Verified{}, err
+		}
+		if !removed {
+			return VerifyPackage(pkg, digest, signature, keyID, []TrustedKey{s.builtIn})
+		}
 	}
 	keys, err := s.trusted(ctx)
 	if err != nil {
@@ -454,6 +467,8 @@ type LocalKey struct {
 	Name         string
 	KeyID        string
 	PublicKeyPEM string
+	BuiltIn      bool
+	Removed      bool
 }
 
 // KeyInput is a create or patch. A nil field is left alone on patch.
@@ -500,7 +515,7 @@ func (s *Service) CreateKey(ctx context.Context, p domain.Principal, in KeyInput
 		return LocalKey{}, err
 	}
 	if keyID == s.builtIn.KeyID {
-		return s.builtInLocalKey(), nil
+		return s.RestoreKey(ctx, p, builtInKeyID)
 	}
 	id, err := domain.NewID()
 	if err != nil {
@@ -544,7 +559,13 @@ func (s *Service) Keys(ctx context.Context, p domain.Principal) ([]LocalKey, err
 func (s *Service) keys(ctx context.Context, id domain.ID) ([]LocalKey, error) {
 	out := []LocalKey{}
 	if id == "" || id == builtInKeyID {
-		out = append(out, s.builtInLocalKey())
+		k := s.builtInLocalKey()
+		var err error
+		k.Removed, err = s.builtInRemoved(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, k)
 		if id != "" {
 			return out, nil
 		}
@@ -561,10 +582,6 @@ func (s *Service) keys(ctx context.Context, id domain.ID) ([]LocalKey, error) {
 			return nil, err
 		}
 		k.CreatedAt, k.UpdatedAt = fromMicro(c), fromMicro(u)
-		// A firm may already have trusted this key before it was built in.
-		if k.KeyID == s.builtIn.KeyID && id == "" {
-			continue
-		}
 		out = append(out, k)
 	}
 	return out, rows.Err()
@@ -597,9 +614,6 @@ func (s *Service) UpdateKey(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return LocalKey{}, err
 	}
-	if keyID == s.builtIn.KeyID {
-		return LocalKey{}, domain.Conflict("Chariton Media (built in) is already trusted")
-	}
 	var out LocalKey
 	err = s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		ks, err := s.keys(ctx, id)
@@ -610,9 +624,6 @@ func (s *Service) UpdateKey(ctx context.Context, p domain.Principal, id domain.I
 			return domain.NotFound("trusted signing key")
 		}
 		old := ks[0]
-		if old.KeyID == s.builtIn.KeyID {
-			return builtInKeyReadOnly()
-		}
 		out = old
 		if in.Name != nil {
 			out.Name = name
@@ -649,7 +660,8 @@ func (s *Service) DeleteKey(ctx context.Context, p domain.Principal, id domain.I
 		return err
 	}
 	if id == builtInKeyID {
-		return builtInKeyReadOnly()
+		_, err := s.setBuiltInRemoved(ctx, p, true)
+		return err
 	}
 	return s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		ks, err := s.keys(ctx, id)
@@ -658,9 +670,6 @@ func (s *Service) DeleteKey(ctx context.Context, p domain.Principal, id domain.I
 		}
 		if len(ks) == 0 {
 			return domain.NotFound("trusted signing key")
-		}
-		if ks[0].KeyID == s.builtIn.KeyID {
-			return builtInKeyReadOnly()
 		}
 		if _, err := audit.Conn(ctx, s.d.DB).ExecContext(ctx, `DELETE FROM trusted_signing_keys WHERE id = $1`, string(id)); err != nil {
 			return err

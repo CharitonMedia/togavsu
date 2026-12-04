@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -69,7 +70,8 @@ func TestBuiltInPackageWithoutDatabaseRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}}
-	releaseService := &Service{builtIn: releaseKey()}
+	db := unitKeysDB(t)
+	releaseService := &Service{d: Deps{DB: db}, builtIn: releaseKey()}
 	if _, err := releaseService.verify(context.Background(), pkg, sp.Digest, sp.Signature, releaseService.builtIn.KeyID); !errors.Is(err, ErrSignatureInvalid) {
 		t.Fatalf("release root accepted a signature from the throwaway key: %v", err)
 	}
@@ -88,8 +90,8 @@ func TestBuiltInPackageWithoutDatabaseRows(t *testing.T) {
 				}
 				return w.Result(), nil
 			})}}
-			// A nil database proves that verification never queries any trust table.
-			s := &Service{d: Deps{Settings: builtInSettings(address), Client: client}, builtIn: releaseKey()}
+			// Default trust needs no local or marketplace key rows.
+			s := &Service{d: Deps{DB: unitKeysDB(t), Settings: builtInSettings(address), Client: client}, builtIn: releaseKey()}
 			SetBuiltInKeyForTest(t, s, pub)
 			v, err := s.VerifyLocalFile(context.Background(), p, file)
 			if err != nil || v.ModuleID != "matter-clock" || v.Signer.Source != "builtin" || v.Signer.Author != builtInKeyName {
@@ -113,43 +115,79 @@ func TestBuiltInPackageWithoutDatabaseRows(t *testing.T) {
 	}
 }
 
-// This driver supplies an empty trusted_signing_keys table without Postgres. All
-// mutations and transactions fail, so the virtual key cannot silently become a row.
+// This driver stores only the admin's removal choice. Local trust tables are empty;
+// unexpected queries and transactions fail so tests catch accidental dependencies.
 type emptyKeysDriver struct{}
-type emptyKeysConn struct{}
-type emptyKeysRows struct{}
+type emptyKeysConn struct{ removed bool }
+type emptyKeysRows struct {
+	columns []string
+	values  []driver.Value
+}
 
-func init() { sql.Register("marketplace-empty-keys", emptyKeysDriver{}) }
-
-func (emptyKeysDriver) Open(string) (driver.Conn, error) { return emptyKeysConn{}, nil }
-func (emptyKeysConn) Close() error                       { return nil }
-func (emptyKeysConn) Prepare(string) (driver.Stmt, error) {
+func init()                                              { sql.Register("marketplace-empty-keys", emptyKeysDriver{}) }
+func (emptyKeysDriver) Open(string) (driver.Conn, error) { return &emptyKeysConn{}, nil }
+func (*emptyKeysConn) Close() error                      { return nil }
+func (*emptyKeysConn) Prepare(string) (driver.Stmt, error) {
 	return nil, errors.New("unexpected SQL prepare")
 }
-func (emptyKeysConn) Begin() (driver.Tx, error) { return nil, errors.New("unexpected SQL transaction") }
-func (emptyKeysConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
-	if !strings.HasPrefix(q, "SELECT id, created_at, updated_at, created_by, name, key_id, public_key_pem FROM trusted_signing_keys") {
-		return nil, errors.New("unexpected SQL query: " + q)
+func (*emptyKeysConn) Begin() (driver.Tx, error) {
+	return nil, errors.New("unexpected SQL transaction")
+}
+func (c *emptyKeysConn) QueryContext(_ context.Context, q string, _ []driver.NamedValue) (driver.Rows, error) {
+	if q == "SELECT builtin_key_removed FROM marketplace_checks WHERE id = 1" {
+		return &emptyKeysRows{columns: []string{"removed"}, values: []driver.Value{c.removed}}, nil
 	}
-	return emptyKeysRows{}, nil
+	if strings.HasPrefix(q, "SELECT id, created_at, updated_at, created_by, name, key_id, public_key_pem FROM trusted_signing_keys") {
+		return &emptyKeysRows{columns: []string{"id", "created_at", "updated_at", "created_by", "name", "key_id", "public_key_pem"}}, nil
+	}
+	if strings.HasPrefix(q, "SELECT key_id,") {
+		return &emptyKeysRows{columns: []string{"key_id", "name", "public_key_pem", "source"}}, nil
+	}
+	return nil, errors.New("unexpected SQL query: " + q)
 }
-func (emptyKeysRows) Columns() []string {
-	return []string{"id", "created_at", "updated_at", "created_by", "name", "key_id", "public_key_pem"}
+func (c *emptyKeysConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	if q != "UPDATE marketplace_checks SET builtin_key_removed = $1 WHERE id = 1 AND builtin_key_removed <> $1" {
+		return nil, errors.New("unexpected SQL mutation: " + q)
+	}
+	removed := args[0].Value.(bool)
+	if removed == c.removed {
+		return driver.RowsAffected(0), nil
+	}
+	c.removed = removed
+	return driver.RowsAffected(1), nil
 }
-func (emptyKeysRows) Close() error              { return nil }
-func (emptyKeysRows) Next([]driver.Value) error { return io.EOF }
-
-func TestBuiltInKeyManagement(t *testing.T) {
+func (r *emptyKeysRows) Columns() []string { return r.columns }
+func (*emptyKeysRows) Close() error        { return nil }
+func (r *emptyKeysRows) Next(dest []driver.Value) error {
+	if r.values == nil {
+		return io.EOF
+	}
+	copy(dest, r.values)
+	r.values = nil
+	return nil
+}
+func unitKeysDB(t *testing.T) *sql.DB {
+	t.Helper()
 	db, err := sql.Open("marketplace-empty-keys", "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	s := &Service{d: Deps{DB: db, Settings: builtInSettings("50")}, builtIn: releaseKey()}
+	return db
+}
+
+func TestBuiltInKeyManagement(t *testing.T) {
+	db := unitKeysDB(t)
+	au, err := audit.New(audit.NewMemory(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{d: Deps{DB: db, Audit: au, Settings: builtInSettings("50"), Client: &Client{}}, builtIn: releaseKey()}
 	ctx := context.Background()
 	p := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}}
 	keys, err := s.Keys(ctx, p)
-	if err != nil || len(keys) != 1 || keys[0].Name != builtInKeyName || keys[0].PublicKeyPEM != builtInKeyPEM {
+	if err != nil || len(keys) != 1 || keys[0].Name != builtInKeyName || keys[0].PublicKeyPEM != builtInKeyPEM || !keys[0].BuiltIn || keys[0].Removed {
 		t.Fatalf("keys with no database rows: %+v %v", keys, err)
 	}
 	k := keys[0]
@@ -173,12 +211,28 @@ func TestBuiltInKeyManagement(t *testing.T) {
 	}
 	replacement := PublicKeyPEM(pub)
 	for _, in := range []KeyInput{{Name: &name}, {PublicKeyPEM: &replacement}, {}} {
-		if _, err := s.UpdateKey(ctx, p, k.ID, in); err == nil || !strings.Contains(err.Error(), "cannot be changed or deleted") {
+		if _, err := s.UpdateKey(ctx, p, k.ID, in); err == nil || !strings.Contains(err.Error(), "cannot be edited") {
 			t.Fatalf("update built-in key: %v", err)
 		}
 	}
-	if err := s.DeleteKey(ctx, p, k.ID); err == nil || !strings.Contains(err.Error(), "cannot be changed or deleted") {
-		t.Fatalf("delete built-in key: %v", err)
+	if err := s.DeleteKey(ctx, p, k.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Key(ctx, p, k.ID)
+	if err != nil || !got.Removed || !got.BuiltIn {
+		t.Fatalf("removed key: %+v %v", got, err)
+	}
+	trusted, err := s.trusted(ctx)
+	if err != nil || len(trusted) != 0 {
+		t.Fatalf("removed key still trusted: %+v %v", trusted, err)
+	}
+	pkg := testPackage(t, "matter-clock", "1.0.0", "matters:read")
+	if _, err := s.verify(ctx, pkg, Digest(pkg), "", k.KeyID); !errors.Is(err, ErrUntrustedKey) {
+		t.Fatalf("removed shortcut: %v", err)
+	}
+	got, err = s.RestoreKey(ctx, p, k.ID)
+	if err != nil || got != k {
+		t.Fatalf("restore: %+v %v", got, err)
 	}
 	h := (&Handler{Svc: s, Principal: func(*http.Request) (domain.Principal, error) { return p, nil }}).Routes()
 	for _, tc := range []struct {
@@ -188,16 +242,26 @@ func TestBuiltInKeyManagement(t *testing.T) {
 		{http.MethodGet, "/api/v1/trusted-signing-keys", "", http.StatusOK},
 		{http.MethodGet, "/api/v1/trusted-signing-keys/" + string(k.ID), "", http.StatusOK},
 		{http.MethodPost, "/api/v1/trusted-signing-keys", `{"name":"Alias","public_key_pem":` + quoted(t, k.PublicKeyPEM) + `}`, http.StatusCreated},
-		{http.MethodDelete, "/api/v1/trusted-signing-keys/" + string(k.ID), "", http.StatusForbidden},
+		{http.MethodDelete, "/api/v1/trusted-signing-keys/" + string(k.ID), "", http.StatusNoContent},
 		{http.MethodPatch, "/api/v1/trusted-signing-keys/" + string(k.ID), `{"public_key_pem":` + quoted(t, replacement) + `}`, http.StatusForbidden},
 	} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
-		if w.Code != tc.status || !strings.Contains(w.Body.String(), builtInKeyName) {
+		if w.Code != tc.status || (tc.status != http.StatusNoContent && !strings.Contains(w.Body.String(), builtInKeyName)) {
 			t.Fatalf("%s %s: %d %s", tc.method, tc.path, w.Code, w.Body.String())
 		}
 	}
+	rows, err := au.Rows(ctx, audit.RowQuery{Entity: keyEntity, EntityID: k.ID})
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("remove/restore/remove audit: %+v %v", rows, err)
+	}
 	p.Roles = []domain.Role{domain.RoleStaff}
+	if err := s.DeleteKey(ctx, p, k.ID); err == nil {
+		t.Fatal("non-admin removed built-in key")
+	}
+	if _, err := s.RestoreKey(ctx, p, k.ID); err == nil {
+		t.Fatal("non-admin restored built-in key")
+	}
 	if _, err := s.CreateKey(ctx, p, KeyInput{Name: &name, PublicKeyPEM: &k.PublicKeyPEM}); err == nil {
 		t.Fatal("non-admin added the built-in key")
 	}
@@ -210,4 +274,20 @@ func quoted(t *testing.T, value string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestBuiltInTrustFailsClosedOnDatabaseError(t *testing.T) {
+	db := unitKeysDB(t)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s := &Service{d: Deps{DB: db}, builtIn: releaseKey()}
+	pkg := testPackage(t, "matter-clock", "1.0.0", "matters:read")
+	if _, err := s.verify(context.Background(), pkg, Digest(pkg), "", s.builtIn.KeyID); err == nil {
+		t.Fatal("built-in trust ignored unreadable persisted choice")
+	}
+	p := domain.Principal{UserID: domain.SystemUserID, Roles: []domain.Role{domain.RoleAdmin}}
+	if _, err := s.Keys(context.Background(), p); err == nil {
+		t.Fatal("unreadable trust choice shown as trusted")
+	}
 }

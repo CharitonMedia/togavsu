@@ -7,7 +7,7 @@ actionlint "$root/.github/workflows/release.yml" "$root/.github/workflows/module
   "$root/deploy/release/module-release-caller.yml"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-python3 - "$root" "$work" "${MODULE_REPOS_DIR:-/work/zz-alpha-relmods}" <<'PY'
+python3 - "$root" "$work" "${MODULES_DIR:-$root/scripts/ci/testdata/release-modules}" <<'PY'
 import base64
 import json
 import os
@@ -152,17 +152,14 @@ def parse(source, tag, expected=None):
 ids = (root / "deploy/release/modules.txt").read_text().splitlines()
 assert ids == ["documents", "email", "client-portal", "quickbooks", "lawpay-docuseal", "intake",
                "discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki"]
-if modules_dir.is_dir():
-    for module_id in ids:
-        source = (modules_dir / module_id / "package/togavsu-module.yaml").read_text()
-        version = "1.1.0" if module_id == "documents" else "1.0.0"
-        expected = {"id": module_id, "version": version}
-        parse(source, "v" + version, expected)
-        parse(source, "v" + version + "-rc.2", expected)
-        parse(source, "v9.0.0-rc.1")
-    print("module manifest parser: all 12 reference manifests and candidate tags passed")
-else:
-    print(f"SKIP reference manifests: {modules_dir} unavailable; synthetic manifest checks still run")
+for module_id in ids:
+    source = (modules_dir / module_id / "package/togavsu-module.yaml").read_text()
+    version = "1.1.0" if module_id == "documents" else "1.0.0"
+    expected = {"id": module_id, "version": version}
+    parse(source, "v" + version, expected)
+    parse(source, "v" + version + "-rc.2", expected)
+    parse(source, "v9.0.0-rc.1")
+print("module manifest parser: all 12 module manifests and candidate tags passed")
 for source in ("id: documents\nversion: 1.1.0\n", "id: 'documents' # comment\nversion: \"1.1.0\" # comment\n",
                "id: \"documents\"\nversion: '1.1.0'\ncontainer:\n  id: ignored\n  version: ignored\n"):
     expected = {"id": "documents", "version": "1.1.0"}

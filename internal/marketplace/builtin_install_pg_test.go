@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,6 +109,32 @@ func TestPGBuiltInKeyInstallsAndUpdates(t *testing.T) {
 				t.Fatalf("activate built-in-signed module: %+v %v", view, err)
 			}
 			file = build("1.0.1")
+			keys, err := app.Market.Keys(ctx, admin)
+			if err != nil || len(keys) != 1 {
+				t.Fatalf("built-in key list: %+v %v", keys, err)
+			}
+			if err := app.Market.DeleteKey(ctx, admin, keys[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			for _, update := range []func() (modules.UpdateResult, error){
+				func() (modules.UpdateResult, error) { return app.Modules.Update(ctx, admin, "matter-clock", file) },
+				func() (modules.UpdateResult, error) {
+					return app.Modules.UpdateFromMarketplace(ctx, admin, "matter-clock", "1.0.1")
+				},
+			} {
+				_, err := update()
+				var problem *marketplace.Error
+				if !errors.As(err, &problem) || problem.Code != "unsigned_module" {
+					t.Fatalf("removed key allowed update: %v", err)
+				}
+			}
+			current, err := app.Modules.Get(ctx, admin, "matter-clock")
+			if err != nil || current.Version != "1.0.0" || current.Status != modules.StatusInstalled {
+				t.Fatalf("removal changed running module: %+v %v", current, err)
+			}
+			if _, err := app.Market.RestoreKey(ctx, admin, keys[0].ID); err != nil {
+				t.Fatal(err)
+			}
 			if source == "file" {
 				_, err = app.Modules.UpdateFromMarketplace(ctx, admin, "matter-clock", "1.0.1")
 			} else {

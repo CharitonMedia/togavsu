@@ -291,6 +291,7 @@ func keyJSON(k LocalKey) map[string]any {
 	return map[string]any{
 		"id": k.ID, "created_at": ts(k.CreatedAt), "created_by": k.CreatedBy, "updated_at": ts(k.UpdatedAt),
 		"name": k.Name, "public_key_pem": k.PublicKeyPEM, "key_id": k.KeyID,
+		"built_in": k.BuiltIn, "removed": k.Removed,
 	}
 }
 

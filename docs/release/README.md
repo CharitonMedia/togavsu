@@ -120,8 +120,9 @@ and `deploy/release/module-key.pub`; local tests can override `RELEASE_PUBLIC_KE
 `MODULE_PUBLIC_KEY`, `COSIGN_BIN`, `DOCKER` and `COSIGN_REGISTRY_FLAGS`. The verifier also
 supports `TOGAVSU_RELEASE_REGISTRY` and defaults to the exact HEAD tag.
 
-Offline tests: `bash scripts/ci/test-sign-release.sh` (reference sources from `MODULES_DIR`,
-default `/work/zz-alpha-relmods`) and `sh scripts/ci/test-package-skill.sh` (a temporary
+Offline tests: `sh scripts/ci/test-sign-release.sh` and
+`sh scripts/ci/test-release-workflows.sh` (synthetic in-repo sources in
+`scripts/ci/testdata/release-modules`; set `MODULES_DIR` to override) and `sh scripts/ci/test-package-skill.sh` (a temporary
 Git repository with a synthetic skill tree). Bash release entry points and release
 tests re-exec Bash when invoked through `sh`. On a Docker machine:
 `MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh` (or pass
@@ -134,6 +135,23 @@ If `skills/togavsu-setup` exists in the worktree, the dry run packages it from H
 Otherwise only the dry run sets `TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1` and prints an explicit
 skip. Verification requires the skill by default; that flag is refused without
 `LOCAL_RELEASES_DIR` and must never be set for a published release.
+
+The Release checks workflow runs these tests plus compose rendering, setup skill packaging,
+and real Docker signature attachment on pull requests and pushes to batch2 and main.
+
+### Built-in module key administration
+
+The Chariton Media module key is trusted on fresh installs and upgrades by default.
+Admin > Modules > Trusted signing keys offers Remove, then Restore while removed.
+Removal persists across restarts and upgrades. Both changes are audited; the built-in
+name and public key cannot be edited. A same-key local row remains independently
+trusted and removable, as do keys the admin adds.
+
+API clients can list/get `/api/v1/trusted-signing-keys` to find the built-in row
+(`built_in: true`, `removed` reflects its state), DELETE its id to remove trust, and
+POST the fixed `name` and `public_key_pem` to the collection to restore it. PATCH of
+the built-in row is forbidden. Marketplace-published keys and local keys remain
+independent sources of trust.
 
 ## Proposed CI change
 
