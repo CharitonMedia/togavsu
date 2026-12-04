@@ -137,7 +137,7 @@ func TestCORE36ConflictCheckDecidedEvent(t *testing.T) {
 	if name == "" {
 		name = "Conflict Event Estate"
 	}
-	x.admin.must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{
+	x.atty.must(http.StatusCreated, "POST", "/api/v1/conflict-records", map[string]any{
 		"name": name, "relationship": "other", "scope": "matter", "reason": "prior",
 	})
 	run := x.atty.must(http.StatusCreated, "POST", "/api/v1/matters/"+matter+"/conflict-checks", map[string]any{})

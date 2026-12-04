@@ -417,7 +417,7 @@ class ContractTest(unittest.TestCase):
             "getOpenAPI",
             "getSetup",
             "login",
-            "logPaymentClientError",
+            # Client payment diagnostics require authentication and payments:write.
             "postInboundWebhook",
             "receiveLawPayWebhook",
             "requestPasswordReset",
@@ -1055,7 +1055,7 @@ class ContractTest(unittest.TestCase):
 
     def test_conflict_decisions_are_attorney_only(self):
         operation = self.spec["paths"]["/api/v1/conflict-checks/{conflict_check_id}/decisions"]["post"]
-        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"admin", "attorney"})
+        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"attorney"})
         self.assertIn("conflicts:decide", operation["x-togavsu-access"]["scopes"])
 
     def test_search_is_staff_only_and_walled(self):

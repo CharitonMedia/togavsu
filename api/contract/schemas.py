@@ -1219,6 +1219,7 @@ SCHEMAS = _register(
                         "amount_cents": _cents(),
                         "destination": {"const": "operating"},
                         "invoice_id": _null(_uuid()),
+                        "fee_type": _enum(["standard_consultation", "emergency_consultation"]),
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination"],
@@ -3763,6 +3764,7 @@ SCHEMAS = _register(
         "ConflictHit": _obj(
             {
                 "id": _uuid(),
+                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Recorded refund outcome and errors visible to staff; contains no conflict reason."},
                 "matched_record_type": _enum(["contact", "party", "conflict_record"]),
                 "matched_id": _uuid(),
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -3781,7 +3783,7 @@ SCHEMAS = _register(
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. The reason is attorney-only. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. No retry or queue.",
+            "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue.",
         ),
         "PracticeArea": _meta(
             {

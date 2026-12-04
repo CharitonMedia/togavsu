@@ -91,6 +91,9 @@ func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal
 	if err != nil {
 		return p, err
 	}
+	if billing.ClientOnly(p) && p.ModuleID == "" && p.SessionID.IsZero() {
+		return p, domain.Forbidden("use the client session or module token plus client context")
+	}
 	return p, a.scopes(r, scopes...)
 }
 func writePaymentError(w http.ResponseWriter, err error) {
@@ -140,17 +143,25 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 }
 func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write")
-	if err == nil {
-		var in struct {
-			MatterID     domain.ID `json:"matter_id"`
-			ErrorCode    string    `json:"error_code"`
-			ErrorMessage string    `json:"error_message"`
-			PageURL      string    `json:"page_url"`
-		}
-		if decodeStrict(r, &in) == nil {
-			a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL)
-		}
+	if err != nil {
+		writeErr(w, err)
+		return
 	}
+	if !billing.ClientOnly(p) {
+		writeErr(w, domain.Forbidden("client payment identity required"))
+		return
+	}
+	var in struct {
+		MatterID     domain.ID `json:"matter_id"`
+		ErrorCode    string    `json:"error_code"`
+		ErrorMessage string    `json:"error_message"`
+		PageURL      string    `json:"page_url"`
+	}
+	if err = decodeStrict(r, &in); err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL)
 	w.WriteHeader(http.StatusNoContent)
 }
 func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
@@ -176,8 +187,22 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, err)
 			return
 		}
-	} else if p.Source != domain.SourceModule && p.Source != domain.SourceService {
+	} else if billing.ClientOnly(p) || p.Source != domain.SourceModule && p.Source != domain.SourceService {
 		writeErr(w, domain.Invalid("matter_id", "a staff payment requires its matter and client"))
+		return
+	}
+	processor, err := a.Billing.PaymentProcessor(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if processor != billing.BuiltinLawPay {
+		fee, err := a.Billing.OperatingFee(r.Context(), in.FeeType)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": fee})
 		return
 	}
 	tx, err := a.Billing.CreateOperatingCharge(r.Context(), p, in.TokenID, in.FeeType)
@@ -230,10 +255,7 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if billing.ClientOnly(p) {
-		writeErr(w, domain.Forbidden("staff or intake module access required"))
-		return
-	}
+	_ = p
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
 	script, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
 	standard, _ := a.Billing.OperatingFee(r.Context(), "standard_consultation")

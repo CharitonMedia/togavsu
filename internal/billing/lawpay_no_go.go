@@ -2,19 +2,44 @@ package billing
 
 import (
 	"context"
+	"fmt"
+	"log"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 func (s *Service) NoGoConsultPayment(ctx context.Context, matter domain.ID) (*practice.NoGoPayment, error) {
-	rows, err := s.Payments(ctx, domain.SystemPrincipal(), PaymentFilter{MatterID: matter, Status: PayCompleted})
+	rows, err := s.Payments(ctx, domain.SystemPrincipal(), PaymentFilter{MatterID: matter})
 	if err != nil {
 		return nil, err
+	}
+	// A prior attempt wins over older completed payments after a rollback.
+	var attempted *Payment
+	for i := range rows {
+		row := &rows[i]
+		if row.Source == BuiltinLawPay && row.Destination == DestOperating && row.Method == "card" && (row.FeeType == "standard_consultation" || row.FeeType == "emergency_consultation") && (row.RefundStartedAt != nil || row.Status == PayReversed && row.ReverseReason == "Conflict No-Go refund") {
+			if attempted == nil || row.CreatedAt.After(attempted.CreatedAt) {
+				attempted = row
+			}
+		}
+	}
+	if attempted != nil {
+		out := &practice.NoGoPayment{ID: attempted.ID, AmountCents: attempted.AmountCents, Method: attempted.Method}
+		if attempted.Status == PayReversed && attempted.ReverseReason == "Conflict No-Go refund" {
+			out.RefundConfirmationID, out.RefundedAt = attempted.RefundConfirmationID, attempted.RefundedAt
+		} else {
+			out.SkipReason = "refund outcome unknown: check the LawPay console"
+		}
+		return out, nil
 	}
 	var latest *Payment
 	for i := range rows {
 		row := &rows[i]
+		if row.Status != PayCompleted {
+			continue
+		}
 		if latest == nil || row.CreatedAt.After(latest.CreatedAt) {
 			latest = row
 		}
@@ -53,6 +78,24 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 	if err != nil {
 		return "", err
 	}
+	// Commit the mark separately before the gateway call. It survives every later failure.
+	var row Payment
+	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+		var e error
+		row, e = s.payment(t.ctx, payment.ID)
+		if e != nil {
+			return e
+		}
+		if row.Status != PayCompleted || row.RefundStartedAt != nil {
+			return domain.Conflict("refund outcome unknown: check the LawPay console")
+		}
+		now := s.now()
+		row.RefundStartedAt = &now
+		return t.put(kindPayment, row.ID, row)
+	})
+	if err != nil {
+		return "", err
+	}
 	tx, err := s.gateway(st).Refund(ctx, payment.TransactionID, int64(payment.AmountCents))
 	if err != nil {
 		return "", err
@@ -71,7 +114,14 @@ func (s *Service) RefundNoGoConsult(ctx context.Context, payment practice.NoGoPa
 		row.RefundState = RefundFull
 		return t.put(kindPayment, row.ID, row)
 	})
-	return tx.ID, err
+	if err != nil {
+		message := fmt.Sprintf("No-Go refund %s (%d cents) issued at %s but reversal write failed: %v", tx.ID, payment.AmountCents, s.now().UTC().Format(time.RFC3339), err)
+		log.Printf("LawPay %s", message)
+		s.logPaymentError(ctx, row.MatterID, "PAY-NOGO-WRITE", message, "", "")
+		s.sendMissedChargeEmail(ctx, row.ContactID, row.MatterID, payment.AmountCents, "operating (No-Go refund)", tx.ID)
+		return tx.ID, fmt.Errorf("%s", message)
+	}
+	return tx.ID, nil
 }
 
 func (s *Service) SendNoGoEmail(ctx context.Context, to, subject, text string) error {

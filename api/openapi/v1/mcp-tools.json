@@ -5892,7 +5892,6 @@
         "conflicts:decide"
       ],
       "roles": [
-        "admin",
         "attorney"
       ],
       "module_delegation": "delegated_viewer",
@@ -20153,9 +20152,6 @@
         "trust:write"
       ],
       "roles": [
-        "admin",
-        "attorney",
-        "staff",
         "client"
       ],
       "module_delegation": "delegated_viewer",
@@ -20203,9 +20199,6 @@
         "trust:write"
       ],
       "roles": [
-        "admin",
-        "attorney",
-        "staff",
         "client"
       ],
       "module_delegation": "delegated_viewer",
@@ -20248,8 +20241,12 @@
       "features": [
         "payments"
       ],
-      "scopes": [],
-      "roles": [],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "client"
+      ],
       "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
@@ -20295,9 +20292,10 @@
       "roles": [
         "admin",
         "attorney",
-        "staff"
+        "staff",
+        "client"
       ],
-      "module_delegation": "delegated_viewer_or_noninteractive",
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -20306,16 +20304,6 @@
           "context_token": {
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
-            "roles_from_arguments": false
-          },
-          "task_authorization": {
-            "header": "X-Togavsu-Task-Authorization",
-            "argument": "task_authorization",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "claims_from_arguments": false,
             "roles_from_arguments": false
           }
         },
@@ -20336,7 +20324,6 @@
           "query",
           "idempotency_key",
           "context_token",
-          "task_authorization",
           "body"
         ]
       }
@@ -20355,9 +20342,10 @@
         "admin",
         "attorney",
         "staff",
-        "accountant"
+        "accountant",
+        "client"
       ],
-      "module_delegation": "delegated_viewer_or_noninteractive",
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -20366,16 +20354,6 @@
           "context_token": {
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
-            "roles_from_arguments": false
-          },
-          "task_authorization": {
-            "header": "X-Togavsu-Task-Authorization",
-            "argument": "task_authorization",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "claims_from_arguments": false,
             "roles_from_arguments": false
           }
         },
@@ -20390,8 +20368,7 @@
         "arguments": [
           "path",
           "query",
-          "context_token",
-          "task_authorization"
+          "context_token"
         ]
       }
     },

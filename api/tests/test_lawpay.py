@@ -17,9 +17,26 @@ class LawPayContractTest(unittest.TestCase):
         self.assertIn('raw payload first', hook['description'])
         self.assertIn('Never writes the trust ledger', hook['description'])
         diagnostic = spec['paths']['/api/v1/portal/pay/client-error']['post']
-        self.assertEqual(diagnostic['security'], [])
-        self.assertIn('without a portal client session', diagnostic['summary'])
+        self.assertNotEqual(diagnostic['security'], [])
+        self.assertEqual(diagnostic['x-togavsu-access']['scopes'], ['payments:write'])
+        self.assertIn('client payment error', diagnostic['summary'])
         self.assertIn('204', diagnostic['responses'])
+        self.assertEqual(spec['paths']['/api/v1/payments/processor-initializations']['post']['x-togavsu-access']['client'], 'own_matter')
+        self.assertEqual(spec['paths']['/api/v1/conflict-checks/{conflict_check_id}/decisions']['post']['x-togavsu-access']['roles'], ['attorney'])
+
+        for path,method,scopes in [
+            ('/api/v1/portal/pay/init','post',['payments:write','trust:write']),
+            ('/api/v1/portal/pay','post',['payments:write','trust:write']),
+            ('/api/v1/portal/pay/client-error','post',['payments:write']),
+            ('/api/v1/operating/pay','post',['payments:write']),
+            ('/api/v1/payments/hosted-fields','get',['payments:read']),
+        ]:
+            operation = spec['paths'][path][method]
+            self.assertEqual(operation['x-togavsu-access']['scopes'], scopes)
+            self.assertEqual(operation['x-togavsu-access']['client'], 'own')
+            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer')
+            self.assertNotEqual(operation['security'], [])
+
 
     def test_secrets_and_deposit_and_fee_contract(self):
         spec = build_spec()
@@ -34,6 +51,8 @@ class LawPayContractTest(unittest.TestCase):
         self.assertNotIn('maximum', schema['properties']['amount_cents'])
         operating = spec['paths']['/api/v1/operating/pay']['post']['requestBody']['content']['application/json']['schema']
         self.assertIn('Ignored', operating['properties']['amount_cents']['description'])
+        self.assertNotIn('token_id', operating['required'])
+        self.assertIn('built-in LawPay', operating['properties']['token_id']['description'])
         self.assertNotIn('card_number', schema['properties'])
 
     def test_webhook_gate_and_settings_contract(self):

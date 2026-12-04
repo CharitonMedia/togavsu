@@ -196,6 +196,7 @@ type Payment struct {
 	FeeType              string     `json:"fee_type,omitempty"`
 	IsProBono            bool       `json:"is_pro_bono,omitempty"`
 	ProcessedAt          *time.Time `json:"processed_at,omitempty"`
+	RefundStartedAt      *time.Time `json:"refund_started_at,omitempty"`
 	RefundedAt           *time.Time `json:"refunded_at,omitempty"`
 	RefundConfirmationID string     `json:"refund_confirmation_id,omitempty"`
 	WebhookPayload       string     `json:"webhook_payload,omitempty"`

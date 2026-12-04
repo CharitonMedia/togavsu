@@ -92,11 +92,9 @@ type PaySession struct {
 	IssuedAt               time.Time    `json:"iat"`
 }
 type PayInit struct {
-	SessionToken   string       `json:"session_token,omitempty"`
-	PublicKey      string       `json:"public_key,omitempty"`
-	AmountCents    domain.Cents `json:"amount_cents"`
-	Processor      string       `json:"processor"`
-	Initialization any          `json:"processor_initialization,omitempty"`
+	SessionToken string       `json:"session_token,omitempty"`
+	AmountCents  domain.Cents `json:"amount_cents"`
+	Processor    string       `json:"processor"`
 }
 
 func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bool) error {
@@ -152,9 +150,7 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 	}
 	out := PayInit{Processor: s.setting(ctx, "payments.processor"), AmountCents: in.AmountCents}
 	if out.Processor != BuiltinLawPay {
-		init, e := s.InitiateProcessorPayment(ctx, p, ProcessorInput{ProcessorModuleID: out.Processor, ContactID: u.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents, Destination: DestTrust, TrustAccountID: domain.ID(s.setting(ctx, "lawpay.core_trust_account")), ReplenishmentRequestID: in.ReplenishmentRequestID})
-		out.Initialization = ProcessorInitView(init)
-		return out, e
+		return out, s.ValidatePaymentProcessor(ctx, out.Processor)
 	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
@@ -164,7 +160,6 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 		return out, err
 	}
 	out.SessionToken, err = s.signPaySession(PaySession{ContactID: u.ContactID, MatterID: in.MatterID, Destination: DestTrust, Purpose: in.Purpose, AmountCents: in.AmountCents, ReplenishmentRequestID: in.ReplenishmentRequestID, IssuedAt: s.now()})
-	out.PublicKey = s.setting(ctx, "lawpay.public_key")
 	return out, err
 }
 func (s *Service) signPaySession(v PaySession) (string, error) {
@@ -228,6 +223,9 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	}
 	if in.TokenID == "" || in.SessionToken == "" {
 		return PayResult{}, domain.Invalid("token_id", "token_id and session_token required")
+	}
+	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
+		return PayResult{}, domain.Conflict("Use the selected payment processor module")
 	}
 	v, err := s.verifyPaySession(ctx, in.SessionToken)
 	if err != nil {
@@ -329,7 +327,7 @@ func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, e
 	return noCents, domain.Invalid("fee_type", "Invalid fee type")
 }
 func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal, token, fee string) (adapters.Transaction, error) {
-	if ClientOnly(p) || p.Source != domain.SourceModule && p.Source != domain.SourceService && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+	if p.UserID.IsZero() || !ClientOnly(p) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
 		return adapters.Transaction{}, domain.Forbidden("staff or intake module access required")
 	}
 	if s.setting(ctx, "payments.processor") != BuiltinLawPay {
@@ -564,4 +562,10 @@ func (s *Service) ValidatePaymentProcessor(ctx context.Context, id string) error
 		}
 	}
 	return domain.Invalid("payments.processor", "choose an installed and enabled payment processor")
+}
+
+// PaymentProcessor returns only an enabled selection, without starting a charge.
+func (s *Service) PaymentProcessor(ctx context.Context) (string, error) {
+	id := s.setting(ctx, "payments.processor")
+	return id, s.ValidatePaymentProcessor(ctx, id)
 }

@@ -536,10 +536,14 @@ func checkDoc(run ConflictRun) map[string]any {
 		if hit.Reason != "" {
 			reason = hit.Reason
 		}
-		hits = append(hits, map[string]any{
+		doc := map[string]any{
 			"id": hit.ID, "matched_record_type": hit.MatchedRecordType, "matched_id": hit.MatchedID,
 			"score": hit.Score, "name": hit.Name, "decision": decision, "reason": reason,
-		})
+		}
+		if hit.NoGo != nil {
+			doc["no_go"] = hit.NoGo
+		}
+		hits = append(hits, doc)
 	}
 	return map[string]any{
 		"id": run.ID, "created_at": when(run.CreatedAt), "created_by": run.CreatedBy,

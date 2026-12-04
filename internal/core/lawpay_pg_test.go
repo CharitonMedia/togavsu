@@ -119,9 +119,13 @@ func TestPMSCoreTrustChargeAndFailures(t *testing.T) {
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 3 {
 		t.Fatal("browser error not logged")
 	}
-	// The PMS diagnostics route is a silent no-op without a portal client session.
-	for _, caller := range []*client{f.acct, newClient(t, f.srv.URL)} {
-		caller.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101"})
+	// The final core route requires authenticated client context and payment-write scope.
+	for i, caller := range []*client{f.acct, newClient(t, f.srv.URL)} {
+		code := 403
+		if i == 1 {
+			code = 401
+		}
+		caller.must(code, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101"})
 	}
 	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 3 {
 		t.Fatal("non-client diagnostic wrote a firm record")
@@ -410,6 +414,18 @@ func TestPMSRuntimeCredentialsRemainSealedAndRedacted(t *testing.T) {
 	api := f.admin.must(200, "GET", "/api/v1/settings", nil).body
 	page := f.admin.must(200, "GET", "/admin?tab=payments", nil).body
 	audit := f.admin.must(200, "GET", "/api/v1/audit-log?limit=200", nil).body
+	if !strings.Contains(html.UnescapeString(page), "/hooks/lawpay?token=synthetic-hook") {
+		t.Fatal("Payments tab lacks full webhook URL")
+	}
+	for _, other := range []string{api, audit, f.admin.must(200, "GET", "/admin?tab=security", nil).body} {
+		if strings.Contains(other, "synthetic-hook") {
+			t.Fatal("webhook token leaked outside Payments tab")
+		}
+	}
+	for _, c := range []*client{f.staff, f.atty, f.acct} {
+		c.must(403, "GET", "/admin?tab=payments", nil)
+	}
+
 	for _, key := range []string{"secret_key", "public_key", "operating_account", "trust_account", "webhook_token"} {
 		var stored string
 		if err := f.app.Pool.QueryRow(`SELECT value FROM core.settings WHERE key=$1`, "lawpay."+key).Scan(&stored); err != nil {

@@ -11,7 +11,7 @@ import (
 )
 
 func (a *App) openNoGo() {
-	a.Practice.SetNoGo(practice.NoGoDeps{Payment: a.Billing.NoGoConsultPayment, Refund: a.Billing.RefundNoGoConsult,
+	a.Practice.SetNoGo(practice.NoGoDeps{CheckMail: a.sysMail.Configured, Payment: a.Billing.NoGoConsultPayment, Refund: a.Billing.RefundNoGoConsult,
 		SendEmail: func(ctx context.Context, to, subject, text string) error {
 			return a.Billing.SendNoGoEmail(ctx, to, subject, text)
 		},

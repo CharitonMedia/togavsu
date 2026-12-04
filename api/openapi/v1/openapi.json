@@ -19452,7 +19452,6 @@
         ],
         "x-togavsu-access": {
           "roles": [
-            "admin",
             "attorney"
           ],
           "scopes": [
@@ -30744,7 +30743,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact, with destination trust, or operating only with the client's own open invoice. The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. This call does not create a payment and does not post trust. The initiation response does not contain the grant. An unregistered module, a different recipient, or a module id that is not the processor receives no grant. A walled matter the caller cannot see is not_found and issues nothing. Operating needs payments:write on the caller and on the module. Trust also needs trust:write on both, checked before delivery. The grant is not an admin or firm-wide token. The later callback does not need an iframe or a signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact and the selected processor: trust deposits use the configured trust account and deposit limits; operating consultation fees use fee_type and the current server fee. Direct client invoice payment is refused. The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. This call does not create a payment and does not post trust. The initiation response does not contain the grant. An unregistered module, a different recipient, or a module id that is not the processor receives no grant. A walled matter the caller cannot see is not_found and issues nothing. Operating needs payments:write on the caller and on the module. Trust also needs trust:write on both, checked before delivery. The grant is not an admin or firm-wide token. The later callback does not need an iframe or a signed-in viewer.",
         "tags": [
           "Billing"
         ],
@@ -30809,7 +30808,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own_matter",
           "access_inherits": "matter",
           "processor_issuance": "payment_processor",
           "event_read_scopes": [
@@ -66811,7 +66810,10 @@
               "listFileRenditions",
               "downloadFileRendition",
               "createFileArchive",
-              "getClientNavContext"
+              "getClientNavContext",
+              "getPaymentHostedFields",
+              "getInvoicePayability",
+              "getMatterPayability"
             ],
             "grants_admin": false,
             "firmwide_bypass": false
@@ -69331,7 +69333,7 @@
       "post": {
         "operationId": "initPortalPay",
         "summary": "Sign a portal trust-deposit session",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -69387,9 +69389,6 @@
         ],
         "x-togavsu-access": {
           "roles": [
-            "admin",
-            "attorney",
-            "staff",
             "client"
           ],
           "scopes": [
@@ -69398,7 +69397,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "event_exemption": "Signs a stateless pay session; processor module authorization emits its existing event.",
@@ -69491,7 +69490,7 @@
       "post": {
         "operationId": "chargePortalPay",
         "summary": "Charge a portal trust deposit and record it atomically",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -69547,9 +69546,6 @@
         ],
         "x-togavsu-access": {
           "roles": [
-            "admin",
-            "attorney",
-            "staff",
             "client"
           ],
           "scopes": [
@@ -69558,7 +69554,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "events_on": "commit",
@@ -69645,14 +69641,17 @@
     "/api/v1/portal/pay/client-error": {
       "post": {
         "operationId": "logPaymentClientError",
-        "summary": "Log a browser payment error; silently ignore callers without a portal client session",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "summary": "Log a client payment error",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
         "parameters": [
           {
             "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
           }
         ],
         "responses": {
@@ -69663,6 +69662,12 @@
                 "$ref": "#/components/headers/RequestId"
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "400": {
             "$ref": "#/components/responses/Problem"
@@ -69684,11 +69689,15 @@
           "payments"
         ],
         "x-togavsu-access": {
-          "roles": [],
-          "scopes": [],
-          "public": true,
+          "roles": [
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
           "matter_wall": true,
-          "client": "public",
+          "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer",
           "event_exemption": "Best-effort payment error diagnostic only.",
@@ -69732,7 +69741,14 @@
             ]
           }
         },
-        "security": [],
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -69765,7 +69781,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the server-authoritative consultation fee",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -69823,16 +69839,17 @@
           "roles": [
             "admin",
             "attorney",
-            "staff"
+            "staff",
+            "client"
           ],
           "scopes": [
             "payments:write"
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
-          "module_delegation": "delegated_viewer_or_noninteractive",
+          "module_delegation": "delegated_viewer",
           "event_exemption": "External operating charge; the intake module owns conversion events, or the existing payment transaction emits payment.created.",
           "events_on_failure": "none",
           "admin_bypasses_wall": false,
@@ -69851,16 +69868,6 @@
               "context_token": {
                 "header": "X-Togavsu-Context-Token",
                 "argument": "context_token",
-                "roles_from_arguments": false
-              },
-              "task_authorization": {
-                "header": "X-Togavsu-Task-Authorization",
-                "argument": "task_authorization",
-                "schema": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "claims_from_arguments": false,
                 "roles_from_arguments": false
               }
             },
@@ -69881,7 +69888,6 @@
               "query",
               "idempotency_key",
               "context_token",
-              "task_authorization",
               "body"
             ]
           }
@@ -69906,7 +69912,8 @@
                     "description": "Ignored; the current consultation fee setting supplies the charge amount."
                   },
                   "token_id": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."
                   },
                   "fee_type": {
                     "type": "string",
@@ -69923,7 +69930,6 @@
                   }
                 },
                 "required": [
-                  "token_id",
                   "fee_type"
                 ],
                 "additionalProperties": false
@@ -69936,8 +69942,8 @@
     "/api/v1/payments/hosted-fields": {
       "get": {
         "operationId": "getPaymentHostedFields",
-        "summary": "Read staff Hosted Fields configuration and consultation fees",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "summary": "Read Hosted Fields configuration and consultation fees",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -69983,16 +69989,17 @@
             "admin",
             "attorney",
             "staff",
-            "accountant"
+            "accountant",
+            "client"
           ],
           "scopes": [
             "payments:read"
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
-          "module_delegation": "delegated_viewer_or_noninteractive"
+          "module_delegation": "delegated_viewer"
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -70008,16 +70015,6 @@
                 "header": "X-Togavsu-Context-Token",
                 "argument": "context_token",
                 "roles_from_arguments": false
-              },
-              "task_authorization": {
-                "header": "X-Togavsu-Task-Authorization",
-                "argument": "task_authorization",
-                "schema": {
-                  "type": "string",
-                  "minLength": 1
-                },
-                "claims_from_arguments": false,
-                "roles_from_arguments": false
               }
             },
             "forbidden_header_overrides": [
@@ -70031,8 +70028,7 @@
             "arguments": [
               "path",
               "query",
-              "context_token",
-              "task_authorization"
+              "context_token"
             ]
           }
         },
@@ -70050,7 +70046,7 @@
       "get": {
         "operationId": "getInvoicePayability",
         "summary": "Read core invoice payability",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -70114,7 +70110,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer"
         },
@@ -70163,7 +70159,7 @@
       "get": {
         "operationId": "getMatterPayability",
         "summary": "Read core matter payability",
-        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -70226,7 +70222,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own",
           "access_inherits": "matter",
           "module_delegation": "delegated_viewer"
         },
@@ -75299,6 +75295,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "fee_type": {
+                "type": "string",
+                "enum": [
+                  "standard_consultation",
+                  "emergency_consultation"
                 ]
               },
               "replenishment_request_id": {
@@ -86528,6 +86531,29 @@
             "format": "uuid",
             "description": "UUIDv7."
           },
+          "no_go": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "type": "boolean"
+              },
+              "audit_record_id": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "success",
+              "errors"
+            ],
+            "additionalProperties": false,
+            "description": "Recorded refund outcome and errors visible to staff; contains no conflict reason."
+          },
           "matched_record_type": {
             "type": "string",
             "enum": [
@@ -86711,7 +86737,7 @@
           "hit_id",
           "decision"
         ],
-        "description": "An attorney records one decision. The reason is attorney-only. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. No retry or queue."
+        "description": "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue."
       },
       "PracticeArea": {
         "type": "object",
@@ -89452,6 +89478,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "fee_type": {
+                "type": "string",
+                "enum": [
+                  "standard_consultation",
+                  "emergency_consultation"
                 ]
               },
               "replenishment_request_id": {

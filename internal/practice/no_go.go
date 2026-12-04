@@ -9,16 +9,19 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// NoGoPayment is the latest completed payment overall. TransactionID is set only
-// when it is a LawPay operating consultation eligible for the No-Go refund.
+// NoGoPayment is a prior No-Go attempt or the latest completed payment overall.
+// TransactionID is set only for a new eligible LawPay operating consultation refund.
 type NoGoPayment struct {
 	ID                    domain.ID
 	AmountCents           domain.Cents
 	Method, TransactionID string
 	SkipReason            string
+	RefundConfirmationID  string
+	RefundedAt            *time.Time
 	IsProBono             bool
 }
 type NoGoDeps struct {
+	CheckMail func(context.Context) error
 	Payment   func(context.Context, domain.ID) (*NoGoPayment, error)
 	Refund    func(context.Context, NoGoPayment) (string, error)
 	SendEmail func(context.Context, string, string, string) error
@@ -102,6 +105,10 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		record.RefundError = err.Error()
 	} else if payment == nil {
 		record.RefundError = "No confirmed payment found for matter"
+	} else if payment.RefundConfirmationID != "" && payment.RefundedAt != nil {
+		record.RefundIssuedAt = payment.RefundedAt
+		record.RefundConfirmationID = payment.RefundConfirmationID
+		record.RefundAmountCents = payment.AmountCents
 	} else if payment.SkipReason != "" {
 		record.RefundError = payment.SkipReason
 	} else if payment.IsProBono || payment.Method != "card" || payment.TransactionID == "" {
@@ -202,4 +209,23 @@ func addRefundOutcome(result *NoGoResult, record NoGoAudit) {
 	if record.RefundIssuedAt != nil {
 		result.Errors = append(result.Errors, fmt.Sprintf("Refund issued: %s (%d cents); the refund stands", record.RefundConfirmationID, record.RefundAmountCents))
 	}
+}
+
+// checkNoGo refuses to start before the decision or any external effect is recorded.
+func (s *Service) checkNoGo(ctx context.Context, matter domain.ID) error {
+	for _, party := range s.db.Parties(matter, "") {
+		if party.Role != "client" {
+			continue
+		}
+		for _, email := range s.db.Emails(party.ContactID) {
+			if email.EffectiveTo == "" && email.Email != "" {
+				if s.noGo.CheckMail != nil {
+					return s.noGo.CheckMail(ctx)
+				}
+				return nil
+			}
+		}
+		break
+	}
+	return domain.Conflict("Client email for matter not found")
 }

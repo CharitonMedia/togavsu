@@ -1644,7 +1644,7 @@ def _practice(api: Contract) -> None:
         description="An attorney records clear, escalate, or no go for one hit. Staff cannot call this.",
         tag="Conflicts",
         features=["conflicts"],
-        roles=ATTORNEY,
+        roles=["attorney"],
         scopes=["conflicts:decide"],
         body="ConflictDecision",
         response="ConflictCheck",
@@ -2292,7 +2292,7 @@ def _billing(api: Contract) -> None:
         operation_id="initiateProcessorPayment",
         summary="Authorize a registered payment processor",
         description=(
-            "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact, with destination trust, or operating only with the client's own open invoice. "
+            "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact and the selected processor: trust deposits use the configured trust account and deposit limits; operating consultation fees use fee_type and the current server fee. Direct client invoice payment is refused. "
             "The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. "
             "This call does not create a payment and does not post trust. "
             "The initiation response does not contain the grant. "
@@ -2312,7 +2312,7 @@ def _billing(api: Contract) -> None:
         events=["payment.processor_authorized"],
         error_codes=["forbidden", "scope_denied"],
         replaceable="time",
-        extra_access={**WALL, "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
+        extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )
     api.add(
         "post",
@@ -5806,20 +5806,20 @@ def _payments(api: Contract) -> None:
                 "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
     pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
     operations = [
-        ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", DIRECTORY, ["payments:write","trust:write"], init, "200"),
-        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it atomically", DIRECTORY, ["payments:write","trust:write"], pay, "200"),
-        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a browser payment error; silently ignore callers without a portal client session", None, [], obj({"matter_id":ident,"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
-        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the server-authoritative consultation fee", STAFF, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored; the current consultation fee setting supplies the charge amount."},"token_id":ident,"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident},["token_id","fee_type"]), "200"),
-        ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read staff Hosted Fields configuration and consultation fees", BILLING, ["payments:read"], None, "200"),
+        ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
+        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it atomically", CLIENT, ["payments:write","trust:write"], pay, "200"),
+        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client payment error", CLIENT, ["payments:write"], obj({"matter_id":ident,"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
+        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the server-authoritative consultation fee", DIRECTORY, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored; the current consultation fee setting supplies the charge amount."},"token_id":{**ident,"description":"Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident},["fee_type"]), "200"),
+        ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
         ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
-                tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=op=="logPaymentClientError",
+                description="PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,
                 events=["payment.created","payment.completed"] if op=="chargePortalPay" else [],
-                extra_access={**WALL,"module_delegation":"delegated_viewer_or_noninteractive" if op in {"chargeOperatingFee","getPaymentHostedFields"} else "delegated_viewer"})
+                extra_access={**WALL,"client":"own","module_delegation":"delegated_viewer"})
     api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Requires the admin-entered URL token. Unset, missing or wrong tokens receive 401 with no storage or changes. Only application/json is accepted (415 otherwise); bodies over 1 MiB receive 413. Accepted deliveries return 200. Saves the raw payload first; only known pending LawPay payments can become completed or failed. Completed, failed and reversed payments remain untouched. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing or wrong; no storage or changes."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])

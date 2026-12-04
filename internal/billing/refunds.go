@@ -351,6 +351,9 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 }
 
 func (s *Service) refundGrant(ctx context.Context, p domain.Principal, credential string) (Refund, domain.Principal, error) {
+	if ClientOnly(p) {
+		return Refund{}, domain.Principal{}, domain.Forbidden("client context cannot write generic refunds, including with a refund grant")
+	}
 	denied := domain.Forbidden("the refund authorization is missing, invalid, expired or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), refundGrantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")

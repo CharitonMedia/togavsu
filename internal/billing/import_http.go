@@ -193,6 +193,7 @@ func skippedInvoiceResults(results []BulkInvoiceResult) []BulkInvoiceResult {
 func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
 		ProcessorModuleID      string        `json:"processor_module_id"`
+		FeeType                string        `json:"fee_type"`
 		ContactID              domain.ID     `json:"contact_id"`
 		MatterID               domain.ID     `json:"matter_id"`
 		AmountCents            *domain.Cents `json:"amount_cents"`
@@ -205,7 +206,7 @@ func (h *Handler) initiateProcessor(w http.ResponseWriter, r *http.Request, p do
 		if body.AmountCents == nil {
 			return 0, nil, domain.Invalid("amount_cents", "is required")
 		}
-		in := ProcessorInput{ProcessorModuleID: body.ProcessorModuleID, ContactID: body.ContactID, MatterID: body.MatterID,
+		in := ProcessorInput{FeeType: body.FeeType, ProcessorModuleID: body.ProcessorModuleID, ContactID: body.ContactID, MatterID: body.MatterID,
 			AmountCents: *body.AmountCents, Destination: body.Destination}
 		if body.TrustAccountID != nil {
 			in.TrustAccountID = *body.TrustAccountID

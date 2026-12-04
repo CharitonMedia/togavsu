@@ -196,8 +196,21 @@ func TestPMSProcessorModuleOverrideUsesExistingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	init, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "trust_deposit", MatterID: m, AmountCents: 1000})
-	if err != nil || init.Processor != "alternate-pay" || init.SessionToken != "" || len(capture.creds) != 1 || g.Calls() != 0 {
+	if err != nil || init.Processor != "alternate-pay" || init.SessionToken != "" || len(capture.creds) != 0 || g.Calls() != 0 {
 		t.Fatalf("module init %+v %v", init, err)
+	}
+	_, err = f.svc.InitiateProcessorPayment(f.ctx, client, ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: m, AmountCents: 1000, Destination: DestTrust, TrustAccountID: f.account})
+	if err != nil || len(capture.creds) != 1 {
+		t.Fatalf("processor route: %v", err)
+	}
+	delegated := client
+	delegated.Source = domain.SourceModule
+	delegated.ModuleID = "alternate-pay"
+	if _, err := f.svc.CreateProcessorPayment(f.ctx, delegated, capture.creds[0], PaymentInput{ContactID: contact, MatterID: m, AmountCents: 1000, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayCompleted, ReferenceNumber: "module-charge"}); err == nil {
+		t.Fatal("client context used processor grant on generic create")
+	}
+	if _, err := f.svc.UpdateProcessorPaymentStatus(f.ctx, delegated, capture.creds[0], "", PayCompleted); err == nil {
+		t.Fatal("client context used processor grant on generic status")
 	}
 	row, err := f.svc.CreateProcessorPayment(f.ctx, domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}, capture.creds[0], PaymentInput{ContactID: contact, MatterID: m, AmountCents: 1000, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayCompleted, ReferenceNumber: "module-charge"})
 	if err != nil || row.Source != "alternate-pay" || countKind(t, f, kindPayment) != 1 || countKind(t, f, "fake_trust") != 1 {
