@@ -2220,10 +2220,6 @@
         "internal/domain/",
         "internal/dashboard/",
         "web/templates/",
-        "api/contract/",
-        "api/openapi/v1/",
-        "api/tests/",
-        "docs/api/",
         "docs/payments/",
         "docs/build/desk-fixes/settings-labels.md",
         "internal/modules/core_tables.txt",
@@ -2299,7 +2295,11 @@
         "scripts/ci/test-render-compose.sh",
         "scripts/ci/test-sign-release.sh",
         "scripts/ci/test-package-skill.sh",
-        "scripts/ci/testdata/"
+        "scripts/ci/testdata/",
+        "api/contract/",
+        "api/openapi/v1/",
+        "api/tests/",
+        "docs/api/"
       ],
       "prd_sections": [
         "3",
@@ -2329,7 +2329,7 @@
         "Core tests",
         "Release checks"
       ],
-      "prompt": "Patrick's Dec 3, 2026 alpha release decision, confirmed Dec 4 (docs/decisions/2026-12-04-alpha-release-pipeline.md; core PRD 11.1 and 9.3): GitHub Actions builds and pushes all 14 alpha images (core, supervisor and the 12 modules in deploy/release/modules.txt) and never signs. Keep the Cosign release key and the one Chariton Media Ed25519 module key for all 12 modules off GitHub on Render-1, with the module key's encrypted backup on the NLF925; no GitHub secret holds either private key. Return image signatures through the verifying attach-signature job. Pin the image digest before signing each <id>.signed.json on its module repository release, and list all 12 in modules.json on the core release with URLs and hashes. Core embeds the module public key, trusted by default without a key step; the firm admin can remove and restore it in Admin > Modules and the API, with persistent removal across restarts/upgrades and audited actions. Keep its name/public key fixed and ordinary duplicate local-key rows visible and removable; the template uses BuiltIn and Removed flags. Publish release-index.json and candidate-index.json on the release-index branch, verify the core signature before publishing either, keep the public channel forward-only with unchanged-digest reruns, and use the candidate channel for rc builds. Generate release compose.yaml with tag-and-digest pins and the matching index URL; preserve the supervisor's signature check on every update. Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the tag; refuse missing SKILL.md and verify the zip. Pipeline PR 104 merges first, setup skill PR 106 right after, both before any release tag. Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, the signed module release assets listed in modules.json, the skill zip and release notes. This supersedes per-module-repo GitHub Actions secret signing in initial modules PRD 11.1 and CORE-CHANGES-2.md 17.5. Add Release checks on pull requests and pushes to batch2 and main: pinned, checksum-verified actionlint and cosign v2.4.1; build cmd/togavsu-module; run the five release test scripts using committed scripts/ci/testdata/ fixtures by default, with MODULES_DIR override and no fixture skips. Run Docker signature-attachment tests in CI; skip only when Docker is unavailable locally. Add no timeouts. Satisfy REL-01 through REL-14 in docs/build/acceptance-release.json with positive and refusal-path tests; run Setup checks, Core tests and Release checks."
+      "prompt": "Patrick's Dec 3, 2026 alpha release decision, confirmed Dec 4 (docs/decisions/2026-12-04-alpha-release-pipeline.md; core PRD 11.1 and 9.3): GitHub Actions builds and pushes all 14 alpha images (core, supervisor and the 12 modules in deploy/release/modules.txt) and never signs. Keep the Cosign release key and the one Chariton Media Ed25519 module key for all 12 modules off GitHub on Render-1, with the module key's encrypted backup on the NLF925; no GitHub secret holds either private key. Return image signatures through the verifying attach-signature job. Pin the image digest before signing each <id>.signed.json on its module repository release, and list all 12 in modules.json on the core release with URLs and hashes. Core embeds the module public key, trusted by default without a key step; the firm admin can remove and restore it in Admin > Modules and the API, with persistent removal across restarts/upgrades and audited actions. Keep its name/public key fixed and ordinary duplicate local-key rows visible and removable; the template uses BuiltIn and Removed flags. Publish release-index.json and candidate-index.json on the release-index branch, verify the core signature before publishing either, keep the public channel forward-only with unchanged-digest reruns, and use the candidate channel for rc builds. Generate release compose.yaml with tag-and-digest pins and the matching index URL; preserve the supervisor's signature check on every update. Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the tag; refuse missing SKILL.md and verify the zip. Pipeline PR 104 merges first, setup skill PR 106 right after, both before any release tag. Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, the signed module release assets listed in modules.json, the skill zip and release notes. This supersedes per-module-repo GitHub Actions secret signing in initial modules PRD 11.1 and CORE-CHANGES-2.md 17.5. Add Release checks on pull requests and pushes to batch2 and main: pinned, checksum-verified actionlint and cosign v2.4.1; build cmd/togavsu-module; run the five release test scripts using committed scripts/ci/testdata/ fixtures by default, with MODULES_DIR override and no fixture skips. Run Docker signature-attachment tests in CI; skip only when Docker is unavailable locally. Carry REL-06 through the API contract: add built_in and removed to the trusted signing key read, the restore operation and its audit event in api/contract/, regenerate api/openapi/v1/ and docs/api/, and extend api/tests/. Add no timeouts. Satisfy REL-01 through REL-14 in docs/build/acceptance-release.json with positive and refusal-path tests; run Setup checks, Core tests and Release checks."
     }
   ],
   "max_repairs": 1,
