@@ -7,6 +7,7 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -18,6 +19,10 @@ import (
 )
 
 func (a *App) demoSignIn(w http.ResponseWriter, r *http.Request) {
+	if !demoSameOrigin(r) {
+		a.renderLogin(w, r, http.StatusForbidden, demo.Locked+": sign in from this site's own sign-in page", nil)
+		return
+	}
 	role := domain.Role(strings.ToLower(r.PathValue("role")))
 	res, err := a.Identity.DemoSignIn(r.Context(), role)
 	if err != nil {
@@ -30,6 +35,23 @@ func (a *App) demoSignIn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.loginStep(w, r, res)
+}
+
+// demoSameOrigin refuses a role button posted from another site, so a page
+// elsewhere can't sign a visitor into a sample account behind their back. A
+// browser sends Sec-Fetch-Site or Origin on a form post; a request with
+// neither (curl, a test) is not a cross-site browser post.
+func demoSameOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	return true
 }
 
 // These routes can invoke remote services, execute module code, change storage

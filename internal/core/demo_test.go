@@ -331,3 +331,46 @@ func TestPublicDemoRestoreHoldOpens(t *testing.T) {
 		t.Fatal("a public demo core stayed held waiting on the supervisor")
 	}
 }
+
+func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	if _, err := a.LoadSampleFirm(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	post := func(headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/demo/sign-in/Admin", nil)
+		r.Host = "demo.example.test"
+		r.RemoteAddr = "8.8.8.8:51000"
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, r)
+		return w
+	}
+	for name, h := range map[string]map[string]string{
+		"cross-site fetch": {"Sec-Fetch-Site": "cross-site"},
+		"same-site fetch":  {"Sec-Fetch-Site": "same-site"},
+		"foreign origin":   {"Origin": "https://attacker.example"},
+		"null origin":      {"Origin": "null"},
+	} {
+		w := post(h)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), demo.Locked) {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookie && c.Value != "" {
+				t.Fatalf("%s set a session", name)
+			}
+		}
+	}
+	for name, h := range map[string]map[string]string{
+		"same origin": {"Sec-Fetch-Site": "same-origin", "Origin": "https://demo.example.test"},
+		"no headers":  {},
+	} {
+		if w := post(h); w.Code != http.StatusSeeOther {
+			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+}

@@ -153,6 +153,8 @@ jobs:
         run: |
           sh scripts/ci/test-core.sh
           sh scripts/ci/test-compose-first-run.sh
+      - name: Demo build tests
+        run: sh scripts/ci/test-demo.sh
 
   api-contract:
     name: API contract tests
