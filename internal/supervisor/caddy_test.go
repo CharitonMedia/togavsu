@@ -534,6 +534,11 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	script := strings.ReplaceAll(string(raw), "/run/caddy-admin", filepath.Join(dir, "admin"))
 	script = strings.ReplaceAll(script, "/runtime/upstream", upstream)
 	script = strings.ReplaceAll(script, "/etc/caddy/Caddyfile", caddyfile)
+	tlsMode, err := filepath.Abs(filepath.Join("..", "..", "deploy", "caddy", "tls-mode.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script = strings.ReplaceAll(script, "/etc/caddy/tls-mode.sh", tlsMode)
 	script = strings.ReplaceAll(script, "exec caddy ", "exec "+bin+" ")
 	entry := filepath.Join(dir, "entrypoint.sh")
 	if err := os.WriteFile(entry, []byte(script), 0o755); err != nil {
