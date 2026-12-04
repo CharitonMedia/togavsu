@@ -18,6 +18,22 @@ var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
+	{Key: "lawpay.hosted_fields_url", Label: "LawPay Hosted Fields Script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", Tab: TabPayments, Help: "LawPay hosted fields script address.", Special: "https_url"},
+	{Key: "payments.processor", Label: "Payment Processor", Kind: KindString, Default: "lawpay", Tab: TabPayments, Help: "LawPay (built in), or the id of an installed and enabled payment processor module."},
+	{Key: "lawpay.secret_key", Label: "LawPay Secret Key", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter at runtime. Stored sealed; never shown in settings or audit values.", Secret: true, Optional: true},
+	{Key: "lawpay.public_key", Label: "Hosted Fields Public Key", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter at runtime. Stored sealed; never shown in settings or audit values.", Secret: true, Optional: true},
+	{Key: "lawpay.operating_account", Label: "LawPay Operating Account", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter at runtime. Stored sealed; never shown in settings or audit values.", Secret: true, Optional: true},
+	{Key: "lawpay.trust_account", Label: "LawPay Trust Account", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter at runtime. Stored sealed; never shown in settings or audit values.", Secret: true, Optional: true},
+	{Key: "lawpay.core_trust_account", Label: "Togavsu Trust Account", Kind: KindString, Default: "", Tab: TabPayments, Help: "Active Togavsu trust account that receives LawPay trust deposits.", Optional: true, Special: "file_id"},
+	{Key: "lawpay.api_url", Label: "LawPay API Address", Kind: KindString, Default: "https://api.8am.com/v1", Tab: TabPayments, Help: "LawPay API address. Requires HTTPS.", Special: "https_url"},
+
+	{Key: "lawpay.consult_fee_cents", Label: "Consultation Fee", Kind: KindCents, Default: "17500", Tab: TabPayments, Help: "Server-authoritative standard consultation fee in cents.", Min: 1, HasMin: true},
+	{Key: "lawpay.emergency_fee_cents", Label: "Emergency Consultation Fee", Kind: KindCents, Default: "50000", Tab: TabPayments, Help: "Server-authoritative emergency consultation fee in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.min_deposit_cents", Label: "Minimum Deposit", Kind: KindCents, Default: "100", Tab: TabPayments, Help: "Smallest client trust deposit in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.max_deposit_cents", Label: "Maximum Deposit", Kind: KindCents, Default: "5000000", Tab: TabPayments, Help: "Largest client trust deposit in cents.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.pay_session_minutes", Label: "Pay Session Length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "Minutes a signed pay session remains valid.", Min: 1, HasMin: true, PRD: true},
+	{Key: "lawpay.webhook_token", Label: "Webhook Token", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter your token; Togavsu never generates it. Stored sealed and redacted. Copy the full webhook URL into LawPay.", Secret: true, Optional: true, PRD: true},
+	{Key: "lawpay.missed_charge_email_extra", Label: "Extra Missed-Charge Recipients", Kind: KindString, Default: "", Tab: TabPayments, Help: "Extra email addresses separated by commas, semicolons or spaces. Admins and the responsible attorney always receive missed-charge mail.", PRD: true},
 	{Key: "firm.name", Label: "Firm Name", Kind: KindString, Tab: TabFirm, Help: "Firm name shown on documents and invoices.", Special: "required"},
 	{Key: "firm.short_name", Label: "Short Name", Kind: KindString, Tab: TabFirm, Help: "Short name shown in the sidebar."},
 	{Key: "firm.address", Label: "Firm Mailing Address", Kind: KindString, Tab: TabFirm, Help: "Firm mailing address."},

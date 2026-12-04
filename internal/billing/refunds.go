@@ -87,6 +87,9 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 		if err := s.allowPayment(t.ctx, p, domain.ActionWrite, pay); err != nil {
 			return err
 		}
+		if pay.Source == BuiltinLawPay {
+			return domain.Forbidden("Handle LawPay refunds in the LawPay console")
+		}
 		if pay.Status != PayCompleted {
 			return domain.Conflict("only a completed payment can be refunded")
 		}
@@ -223,6 +226,9 @@ func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Princi
 		if err := s.allowPayment(t.ctx, dp, domain.ActionWrite, pay); err != nil {
 			return err
 		}
+		if pay.Source == BuiltinLawPay {
+			return domain.Forbidden("Handle LawPay refunds in the LawPay console")
+		}
 		out = row
 		if row.Status == status {
 			return nil
@@ -345,6 +351,9 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 }
 
 func (s *Service) refundGrant(ctx context.Context, p domain.Principal, credential string) (Refund, domain.Principal, error) {
+	if ClientOnly(p) {
+		return Refund{}, domain.Principal{}, domain.Forbidden("client context cannot write generic refunds, including with a refund grant")
+	}
 	denied := domain.Forbidden("the refund authorization is missing, invalid, expired or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), refundGrantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")

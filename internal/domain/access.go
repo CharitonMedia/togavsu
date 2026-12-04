@@ -155,7 +155,7 @@ func Decide(p Principal, in AccessInput) Decision {
 		}
 		return Decision{Allow: false, Reason: ReasonRole}
 	}
-	if attorneyOnly(in) && !p.HasRole(RoleAdmin) && !p.HasRole(RoleAttorney) {
+	if attorneyOnly(in) && !p.HasRole(RoleAttorney) && (!p.HasRole(RoleAdmin) || in.Resource == ResConflictReason) {
 		// An attorney-only file is hidden. A client-only principal does not get redacted field access,
 		// but another role that already grants the read keeps that redacted access.
 		if in.Resource == ResFile || in.Action != ActionRead || !redactedFieldRead(p) {
@@ -174,7 +174,7 @@ func attorneyOnly(in AccessInput) bool {
 // RoleClient does not, and it does not cancel a role that does.
 func redactedFieldRead(p Principal) bool {
 	for _, role := range p.Roles {
-		if role == RoleStaff {
+		if role == RoleStaff || role == RoleAdmin {
 			return true
 		}
 	}

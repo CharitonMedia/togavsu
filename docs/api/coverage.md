@@ -143,7 +143,7 @@ It does not claim the handlers or the MCP server are implemented.
 | conflicts | `POST` | `/api/v1/matters/{matter_id}/conflict-checks` | `runConflictCheck` | required:runConflictCheck | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks` | `listConflictChecks` | required:listConflictChecks | admin, attorney, staff | conflicts:read |
 | conflicts | `GET` | `/api/v1/conflict-checks/{conflict_check_id}` | `getConflictCheck` | required:getConflictCheck | admin, attorney, staff | conflicts:read |
-| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | admin, attorney | conflicts:decide |
+| conflicts | `POST` | `/api/v1/conflict-checks/{conflict_check_id}/decisions` | `decideConflictHit` | required:decideConflictHit | attorney | conflicts:decide |
 | practice-areas | `GET` | `/api/v1/practice-areas` | `listPracticeArea` | required:listPracticeArea | admin, attorney, staff | settings:read |
 | practice-areas | `POST` | `/api/v1/practice-areas` | `createPracticeArea` | required:createPracticeArea | admin | settings:write |
 | practice-areas | `GET` | `/api/v1/practice-areas/{practice_area_id}` | `getPracticeArea` | required:getPracticeArea | admin, attorney, staff | settings:read |
@@ -480,5 +480,16 @@ It does not claim the handlers or the MCP server are implemented.
 | domain-replacement | `GET` | `/api/v1/domain-handlers` | `listDomainHandlers` | required:listDomainHandlers | admin | modules:read |
 | domain-replacement | `PUT` | `/api/v1/domain-handlers/{domain}` | `putDomainHandler` | required:putDomainHandler | admin | modules:write |
 | modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
+| payments | `POST` | `/api/v1/portal/pay/init` | `initPortalPay` | required:initPortalPay | client | payments:write, trust:write |
+| payments | `POST` | `/api/v1/portal/pay` | `chargePortalPay` | required:chargePortalPay | client | payments:write, trust:write |
+| payments | `POST` | `/api/v1/portal/pay/client-error` | `logPaymentClientError` | required:logPaymentClientError | admin, attorney, staff, client | payments:write |
+| payments | `POST` | `/api/v1/operating/pay` | `chargeOperatingFee` | required:chargeOperatingFee | admin, attorney, staff, client | payments:write |
+| payments | `GET` | `/api/v1/payments/hosted-fields` | `getPaymentHostedFields` | required:getPaymentHostedFields | admin, attorney, staff, accountant, client | payments:read |
+| payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |
+| payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
+| conflicts | `GET` | `/api/v1/matters/{matter_id}/conflict-audit-records` | `listConflictAuditRecords` | required:listConflictAuditRecords | admin, attorney, staff | conflicts:read, matters:read |
+| payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
+| payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
+| payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 475.
+Operations: 486.

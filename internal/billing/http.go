@@ -930,6 +930,8 @@ func (h *Handler) replenish(w http.ResponseWriter, r *http.Request, p domain.Pri
 // Payments.
 
 type paymentBody struct {
+	FeeType                string        `json:"fee_type"`
+	IsProBono              bool          `json:"is_pro_bono"`
 	ContactID              domain.ID     `json:"contact_id"`
 	MatterID               domain.ID     `json:"matter_id"`
 	AmountCents            *domain.Cents `json:"amount_cents"`
@@ -947,7 +949,7 @@ func (b paymentBody) input() (PaymentInput, error) {
 	if b.AmountCents == nil {
 		return PaymentInput{}, domain.Invalid("amount_cents", "is required")
 	}
-	in := PaymentInput{ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
+	in := PaymentInput{FeeType: b.FeeType, IsProBono: b.IsProBono, ContactID: b.ContactID, MatterID: b.MatterID, AmountCents: *b.AmountCents, Destination: b.Destination,
 		Method: b.Method, ReferenceNumber: b.ReferenceNumber, Status: b.Status, Source: b.Source}
 	if b.TrustAccountID != nil {
 		in.TrustAccountID = *b.TrustAccountID
@@ -1020,6 +1022,15 @@ func (h *Handler) getPayment(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 func (h *Handler) paymentStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	pay, err := h.Svc.Payment(r.Context(), p, domain.ID(r.PathValue("payment_id")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if pay.Source == BuiltinLawPay {
+		writeErr(w, domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook"))
+		return
+	}
 	var body struct {
 		Status string `json:"status"`
 	}

@@ -9,27 +9,48 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
+// nullableIntake distinguishes an omitted field from an explicit JSON null.
+type nullableIntake struct {
+	value   *string
+	present bool
+}
+
+func (n *nullableIntake) UnmarshalJSON(raw []byte) error {
+	n.present = true
+	return json.Unmarshal(raw, &n.value)
+}
+func (n nullableIntake) patch() **string {
+	if !n.present {
+		return nil
+	}
+	return &n.value
+}
+
 type matterWrite struct {
-	Name                  *string     `json:"name"`
-	PracticeAreaID        *domain.ID  `json:"practice_area_id"`
-	Status                *string     `json:"status"`
-	Stage                 *string     `json:"stage"`
-	CaseNumber            *string     `json:"case_number"`
-	Court                 *string     `json:"court"`
-	CountyID              *domain.ID  `json:"county_id"`
-	ClientPosition        *string     `json:"client_position"`
-	OpenedOn              *string     `json:"opened_on"`
-	StatuteOfLimitations  *string     `json:"statute_of_limitations_on"`
-	BillingType           *string     `json:"billing_type"`
-	FlatFeeCents          *int64      `json:"flat_fee_cents"`
-	MatterRateCents       *int64      `json:"matter_rate_cents"`
-	ResponsibleAttorneyID *domain.ID  `json:"responsible_attorney_user_id"`
-	AssignedStaffUserIDs  []domain.ID `json:"assigned_staff_user_ids"`
-	ReferralSourceID      *domain.ID  `json:"referral_source_id"`
+	IntakeDOB             nullableIntake `json:"intake_dob"`
+	OpposingParty         nullableIntake `json:"opposing_party"`
+	SituationBrief        nullableIntake `json:"situation_brief"`
+	IntakeFlags           []string       `json:"intake_flags"`
+	Name                  *string        `json:"name"`
+	PracticeAreaID        *domain.ID     `json:"practice_area_id"`
+	Status                *string        `json:"status"`
+	Stage                 *string        `json:"stage"`
+	CaseNumber            *string        `json:"case_number"`
+	Court                 *string        `json:"court"`
+	CountyID              *domain.ID     `json:"county_id"`
+	ClientPosition        *string        `json:"client_position"`
+	OpenedOn              *string        `json:"opened_on"`
+	StatuteOfLimitations  *string        `json:"statute_of_limitations_on"`
+	BillingType           *string        `json:"billing_type"`
+	FlatFeeCents          *int64         `json:"flat_fee_cents"`
+	MatterRateCents       *int64         `json:"matter_rate_cents"`
+	ResponsibleAttorneyID *domain.ID     `json:"responsible_attorney_user_id"`
+	AssignedStaffUserIDs  []domain.ID    `json:"assigned_staff_user_ids"`
+	ReferralSourceID      *domain.ID     `json:"referral_source_id"`
 }
 
 func (w matterWrite) input() MatterInput {
-	in := MatterInput{}
+	in := MatterInput{IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags}
 	if w.Name != nil {
 		in.Name = *w.Name
 	}
@@ -85,6 +106,7 @@ func (w matterWrite) input() MatterInput {
 
 func (w matterWrite) patch() MatterPatch {
 	patch := MatterPatch{
+		IntakeDOB: w.IntakeDOB.patch(), OpposingParty: w.OpposingParty.patch(), SituationBrief: w.SituationBrief.patch(), IntakeFlags: w.IntakeFlags,
 		Name: w.Name, PracticeAreaID: w.PracticeAreaID, Status: w.Status, Stage: w.Stage,
 		CaseNumber: w.CaseNumber, Court: w.Court, CountyID: w.CountyID, ClientPosition: w.ClientPosition,
 		OpenedOn: w.OpenedOn, StatuteOfLimitations: w.StatuteOfLimitations, BillingType: w.BillingType,
@@ -514,10 +536,14 @@ func checkDoc(run ConflictRun) map[string]any {
 		if hit.Reason != "" {
 			reason = hit.Reason
 		}
-		hits = append(hits, map[string]any{
+		doc := map[string]any{
 			"id": hit.ID, "matched_record_type": hit.MatchedRecordType, "matched_id": hit.MatchedID,
 			"score": hit.Score, "name": hit.Name, "decision": decision, "reason": reason,
-		})
+		}
+		if hit.NoGo != nil {
+			doc["no_go"] = hit.NoGo
+		}
+		hits = append(hits, doc)
 	}
 	return map[string]any{
 		"id": run.ID, "created_at": when(run.CreatedAt), "created_by": run.CreatedBy,

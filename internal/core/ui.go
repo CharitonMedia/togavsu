@@ -24,6 +24,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -158,6 +159,26 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	}
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
+	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
+		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
+		if app.Modules == nil {
+			return out, nil
+		}
+		mods, err := app.Modules.Enabled(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range mods {
+			approved, _, ok, err := app.Modules.Processor(ctx, m.Manifest.ID)
+			if err != nil {
+				return nil, err
+			}
+			if ok && approved["payments:write"] {
+				out = append(out, dashboard.PaymentProcessorChoice{ID: m.Manifest.ID, Label: m.Manifest.Name})
+			}
+		}
+		return out, nil
+	}
 	if app.ext != nil {
 		dh.Modules = modulesAdmin{x: app.ext}
 		dh.AICalls = func(r *http.Request, p domain.Principal) (any, error) {

@@ -463,6 +463,25 @@ SETTINGS: list[dict] = [
 ]
 
 
+SETTINGS.extend([
+    _s("lawpay.hosted_fields_url", "string", "payments", "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", "LawPay hosted fields script address."),
+    _s('lawpay.consult_fee_cents', 'integer', 'payments', 17500, 'Server-authoritative standard consultation fee in cents.'),
+    _s('lawpay.emergency_fee_cents', 'integer', 'payments', 50000, 'Server-authoritative emergency consultation fee in cents.'),
+    _s('lawpay.min_deposit_cents', 'integer', 'payments', 100, 'Smallest client trust deposit in cents.'),
+    _s('lawpay.max_deposit_cents', 'integer', 'payments', 5000000, 'Largest client trust deposit in cents.'),
+    _s('lawpay.pay_session_minutes', 'integer', 'payments', 30, 'Minutes a signed pay session remains valid.'),
+    _s('lawpay.webhook_token', 'string', 'payments', '', 'Admin-entered URL token; sealed and redacted.', secret=True),
+    _s('lawpay.missed_charge_email_extra', 'string', 'payments', '', 'Extra missed-charge recipients; admins and responsible attorney always receive mail.'),
+    _s('payments.processor', 'string', "payments", 'lawpay', 'LawPay (built in), or the id of an installed and enabled payment processor module.'),
+    _s('lawpay.secret_key', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.public_key', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.operating_account', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.trust_account', 'string', "payments", '', 'Enter at runtime. Stored sealed; never shown in settings or audit values.', secret=True),
+    _s('lawpay.core_trust_account', 'string', "payments", '', 'Active Togavsu trust account that receives LawPay trust deposits.'),
+    _s('lawpay.api_url', 'string', "payments", 'https://api.8am.com/v1', 'LawPay API address. Requires HTTPS.'),
+])
+
+
 def setting_keys() -> list[str]:
     keys = [item["key"] for item in SETTINGS]
     if len(keys) != len(set(keys)):

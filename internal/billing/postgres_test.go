@@ -76,18 +76,21 @@ func billingDBWith(t *testing.T, extra ...db.Migration) *sql.DB {
 	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: append(append(core, mine...), extra...)}); err != nil {
 		t.Fatal(err)
 	}
-	// Match the composed core's late update order; never apply 1550 before domains.
-	attributionSQL, err := os.ReadFile("../core/migrations/1550_event_module.sql")
-	if err != nil {
-		t.Fatal(err)
+	// Apply the core migrations used by this standalone domain after its tables.
+	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
+		raw, err := os.ReadFile("../core/migrations/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ms, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	attribution, err := db.LoadFS(fstest.MapFS{"1550_event_module.sql": {Data: attributionSQL}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: attribution}); err != nil {
-		t.Fatal(err)
-	}
+
 	_ = plain.Close()
 	pool, err := db.OpenPostgres(u.String(), "core")
 	if err != nil {

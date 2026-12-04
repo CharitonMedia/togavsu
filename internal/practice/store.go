@@ -65,6 +65,7 @@ type Store interface {
 	Conflict(_ context.Context, id domain.ID) (domain.ConflictRecord, error)
 	ConflictRecords() []domain.ConflictRecord
 	InsertReview(ctx context.Context, row domain.ConflictReview) error
+	EarliestConflictReview(matter domain.ID) (time.Time, bool)
 	PutInvoice(ctx context.Context, row domain.Invoice) error
 	Invoices() []domain.Invoice
 	PutTrust(ctx context.Context, row domain.TrustBalance) error
@@ -110,6 +111,7 @@ type Store interface {
 	IdemComplete(ctx context.Context, key string, rec idemRecord) error
 	IdemAbort(key string, rec idemRecord)
 	IdemPut(ctx context.Context, key string, rec idemRecord) error
+	PurgeIntakeReplays(ctx context.Context, matter domain.ID) error
 }
 
 var _ Store = (*Memory)(nil)

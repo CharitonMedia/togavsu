@@ -951,3 +951,8 @@ Provider ids use the manifest's 2-to-42-character lowercase slug rule. New or
 changed hosts must be active; an unchanged host may remain after deactivation.
 Linked matter tabs preserve `matter_id` after checking viewer access, even when
 it is absent from `tabs[].params`; other undeclared params are dropped.
+
+
+### Built-in LawPay intake operating fees
+
+Use the [LawPay integration contract](../payments/lawpay.md) for `POST /api/v1/operating/pay`. A pre-matter call uses the module token with `payments:write` and supplies `contact_id` or the module's `intake_reference`, `fee_type` and the Hosted Fields `token_id`. Core stores and logs the approved operating fee and returns a durable `payment_id`; intake conversion stays in the module. Read the receipt with `GET /api/v1/operating/payments/{payment_id}` (`payments:read`). If the module's subsequent conversion write fails, call `POST /api/v1/operating/payments/{payment_id}/write-failure` (`payments:write`) with `error_message`. Core verifies the originating module, logs the failure, sends the LAW-06 missed-charge email using its stored transaction/amount/reference and returns the contact-the-firm message with the transaction id (HTTP 500). Show that message and do not charge again. These receipt routes also accept a module's signed staff viewer context; Client context is refused. The selected processor override continues to return the processor name without charging built-in LawPay.

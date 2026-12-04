@@ -182,6 +182,8 @@ func invoiceView(i Invoice, client bool) any {
 }
 
 type paymentJSON struct {
+	FeeType   string `json:"fee_type,omitempty"`
+	IsProBono bool   `json:"is_pro_bono,omitempty"`
 	metaJSON
 	ContactID              domain.ID  `json:"contact_id"`
 	MatterID               *domain.ID `json:"matter_id"`
@@ -209,7 +211,7 @@ func paymentView(p Payment) paymentJSON {
 	if state == "" {
 		state = RefundNone
 	}
-	return paymentJSON{metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
+	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
 		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source,
 		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported}
 }

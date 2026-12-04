@@ -592,6 +592,12 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if !area.Active && create {
 		return domain.Matter{}, domain.Invalid("practice_area_id", "practice area is inactive")
 	}
+	if in.Status == StatusConflictNoGo {
+		return domain.Matter{}, domain.Invalid("status", "record Conflict No-Go through the attorney conflict decision")
+	}
+	if prev.Status == StatusConflictNoGo && in.Status != "" && in.Status != prev.Status {
+		return domain.Matter{}, domain.Invalid("status", "a Conflict No-Go matter cannot change status through a generic matter write")
+	}
 	status := in.Status
 	if status == "" {
 		if create {
@@ -606,7 +612,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if prev.Status == StatusClosed {
 		status = StatusClosed
 	}
-	if status != StatusProspect && status != StatusOpen && status != StatusOnHold && status != StatusClosed {
+	if status != StatusProspect && status != StatusOpen && status != StatusOnHold && status != StatusClosed && status != StatusConflictNoGo {
 		return domain.Matter{}, domain.Invalid("status", "unknown status")
 	}
 	if in.Stage != "" && area.Stages != "" {
@@ -670,14 +676,35 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			opened = s.clock().Format("2006-01-02")
 		}
 	}
-	return domain.Matter{
+	row := domain.Matter{
 		Meta: meta, Number: prev.Number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
 		Stage: in.Stage, CaseNumber: in.CaseNumber, Court: in.Court, CountyID: in.CountyID,
 		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: prev.ClosedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
 		AssignedStaffID: in.AssignedStaffID, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,
-	}, nil
+		IntakeDOB: prev.IntakeDOB, OpposingParty: prev.OpposingParty, SituationBrief: prev.SituationBrief,
+		IntakeFlags: append([]string{}, prev.IntakeFlags...), IntakeConflictsResult: prev.IntakeConflictsResult,
+	}
+	if in.IntakeDOB != nil {
+		row.IntakeDOB = *in.IntakeDOB
+	}
+	if in.OpposingParty != nil {
+		row.OpposingParty = *in.OpposingParty
+	}
+	if in.SituationBrief != nil {
+		row.SituationBrief = *in.SituationBrief
+	}
+	if in.IntakeFlags != nil {
+		row.IntakeFlags = append([]string{}, in.IntakeFlags...)
+	}
+	if prev.Status == StatusConflictNoGo && (row.IntakeDOB != nil || row.OpposingParty != nil || row.SituationBrief != nil || len(row.IntakeFlags) != 0) {
+		return domain.Matter{}, domain.Conflict("intake cannot be restored after a Conflict No-Go")
+	}
+	if row.IntakeDOB != nil && !validDate(*row.IntakeDOB) {
+		return domain.Matter{}, domain.Invalid("intake_dob", "use YYYY-MM-DD")
+	}
+	return row, nil
 }
 
 func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
@@ -866,6 +893,11 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 		{"practice_area_id", string(prev.PracticeAreaID), string(next.PracticeAreaID)},
 		{"status", prev.Status, next.Status},
 		{"stage", prev.Stage, next.Stage},
+		{"intake_dob", intakeText(prev.IntakeDOB), intakeText(next.IntakeDOB)},
+		{"opposing_party", intakeText(prev.OpposingParty), intakeText(next.OpposingParty)},
+		{"situation_brief", intakeText(prev.SituationBrief), intakeText(next.SituationBrief)},
+		{"intake_flags", intakeList(prev.IntakeFlags), intakeList(next.IntakeFlags)},
+		{"intake_conflicts_result", prev.IntakeConflictsResult, next.IntakeConflictsResult},
 		{"case_number", prev.CaseNumber, next.CaseNumber},
 		{"court", prev.Court, next.Court},
 		{"county_id", string(prev.CountyID), string(next.CountyID)},
@@ -955,3 +987,11 @@ func containsString(list []string, want string) bool {
 func unmarshalList(raw string, dest *[]string) error {
 	return jsonUnmarshal([]byte(raw), dest)
 }
+
+func intakeText(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }

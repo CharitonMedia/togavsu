@@ -123,6 +123,9 @@ func actorID(p domain.Principal) domain.ID {
 
 // allow checks a trust action. matter may be empty for account-level checks.
 func (s *Service) allow(ctx context.Context, who domain.Principal, res domain.Resource, action domain.Action, matter domain.ID) error {
+	if action != domain.ActionRead && who.Source != domain.SourceSystem && clientOnly(who) {
+		return domain.Forbidden("client trust writes require a pay route")
+	}
 	ref := domain.ResourceRef{Resource: res, Action: action, MatterID: matter}
 	d, err := s.policy.Authorize(ctx, who, ref)
 	if err != nil {

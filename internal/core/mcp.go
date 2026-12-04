@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,7 +19,8 @@ import (
 // tool is one entry of api/openapi/v1/mcp-tools.json: an API operation and its scopes.
 type tool struct {
 	Transfer struct {
-		Headers []string `json:"headers"`
+		Headers   []string `json:"headers"`
+		Arguments []string `json:"arguments"`
 	} `json:"transfer"`
 	Name        string              `json:"name"`
 	Description string              `json:"description,omitempty"`
@@ -235,6 +237,9 @@ func (a *App) listTools() []map[string]any {
 			"query": map[string]any{"type": "object"}, "body": map[string]any{},
 			"context_token": map[string]any{"type": "string"},
 		}
+		if slices.Contains(t.Transfer.Arguments, "idempotency_key") {
+			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars}
+		}
 		if len(t.Transfer.Headers) > 0 {
 			headers := map[string]any{}
 			for _, name := range t.Transfer.Headers {
@@ -262,11 +267,12 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {
-			Path         map[string]string `json:"path"`
-			Query        map[string]any    `json:"query"`
-			Headers      map[string]string `json:"headers"`
-			ContextToken string            `json:"context_token"`
-			Body         json.RawMessage   `json:"body"`
+			Path           map[string]string `json:"path"`
+			Query          map[string]any    `json:"query"`
+			Headers        map[string]string `json:"headers"`
+			ContextToken   string            `json:"context_token"`
+			IdempotencyKey string            `json:"idempotency_key"`
+			Body           json.RawMessage   `json:"body"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -324,6 +330,13 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 		if v := r.Header.Get(h); v != "" {
 			inner.Header.Set(h, v)
 		}
+	}
+	if params.Arguments.IdempotencyKey != "" {
+		if !slices.Contains(t.Transfer.Arguments, "idempotency_key") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
+			return
+		}
+		inner.Header.Set("Idempotency-Key", params.Arguments.IdempotencyKey)
 	}
 	for key, value := range params.Arguments.Headers {
 		allowed := false

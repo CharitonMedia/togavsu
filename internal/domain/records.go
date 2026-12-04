@@ -103,25 +103,30 @@ func (ContactTag) TableName() string { return "contact_tags" }
 // Matter is a firm matter.
 type Matter struct {
 	Meta
-	Number                string `db:"number"`
-	Name                  string `db:"name"`
-	PracticeAreaID        ID     `db:"practice_area_id"`
-	Status                string `db:"status"`
-	Stage                 string `db:"stage"`
-	CaseNumber            string `db:"case_number"`
-	Court                 string `db:"court"`
-	CountyID              ID     `db:"county_id"`
-	ClientPosition        string `db:"client_position"`
-	OpenedOn              string `db:"opened_on"`
-	ClosedOn              string `db:"closed_on"`
-	CloseReason           string `db:"close_reason"`
-	StatuteOfLimitations  string `db:"statute_of_limitations"`
-	BillingType           string `db:"billing_type"`
-	FlatFeeCents          Cents  `db:"flat_fee_cents"`
-	MatterRateCents       Cents  `db:"matter_rate_cents"`
-	ResponsibleAttorneyID ID     `db:"responsible_attorney_id"`
-	AssignedStaffID       ID     `db:"assigned_staff_id"`
-	ReferralSourceID      ID     `db:"referral_source_id"`
+	Number                string   `db:"number"`
+	Name                  string   `db:"name"`
+	PracticeAreaID        ID       `db:"practice_area_id"`
+	Status                string   `db:"status"`
+	Stage                 string   `db:"stage"`
+	IntakeDOB             *string  `db:"intake_dob"`
+	OpposingParty         *string  `db:"opposing_party"`
+	SituationBrief        *string  `db:"situation_brief"`
+	IntakeFlags           []string `db:"intake_flags"`
+	IntakeConflictsResult string   `db:"intake_conflicts_result"`
+	CaseNumber            string   `db:"case_number"`
+	Court                 string   `db:"court"`
+	CountyID              ID       `db:"county_id"`
+	ClientPosition        string   `db:"client_position"`
+	OpenedOn              string   `db:"opened_on"`
+	ClosedOn              string   `db:"closed_on"`
+	CloseReason           string   `db:"close_reason"`
+	StatuteOfLimitations  string   `db:"statute_of_limitations"`
+	BillingType           string   `db:"billing_type"`
+	FlatFeeCents          Cents    `db:"flat_fee_cents"`
+	MatterRateCents       Cents    `db:"matter_rate_cents"`
+	ResponsibleAttorneyID ID       `db:"responsible_attorney_id"`
+	AssignedStaffID       ID       `db:"assigned_staff_id"`
+	ReferralSourceID      ID       `db:"referral_source_id"`
 	// Archived is set by archiveMatter (core migration 1244, internal/core/migrations). It is not closed: an archived
 	// matter stays readable and drops out of default lists.
 	Archived bool `db:"-"`

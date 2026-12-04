@@ -213,6 +213,7 @@ type Service struct {
 	mu   sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
+	lawpay     LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
 }
@@ -338,6 +339,9 @@ func actor(p domain.Principal) domain.ID {
 
 // allow checks one action on a resource of a matter. A wall answers not_found.
 func (s *Service) allow(ctx context.Context, p domain.Principal, res domain.Resource, act domain.Action, matter domain.ID) error {
+	if res == domain.ResPayment && act != domain.ActionRead && p.Source != domain.SourceSystem && ClientOnly(p) {
+		return domain.Forbidden("client payment writes require a pay route")
+	}
 	return s.gate.Allow(ctx, p, domain.ResourceRef{Resource: res, Action: act, MatterID: matter})
 }
 
