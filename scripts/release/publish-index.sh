@@ -2,6 +2,7 @@
 # Verify an image and update a local channel file. Git operations belong to the workflow.
 # Usage: publish-index.sh <tag> <public|candidate> <digests.json> <index-directory>
 # Optional COSIGN_BIN and RELEASE_KEY have the same meaning as in attach-signature.sh.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 if [ "$#" -ne 4 ]; then

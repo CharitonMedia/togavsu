@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: render-compose.sh <digests.json> [source-compose.yaml] > release-compose.yaml
 # Keep the source byte-for-byte except the core/supervisor image, build and index lines.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -30,9 +31,10 @@ for name in ("togavsu-core", "togavsu-supervisor"):
     digest = images[0].get("digest", "")
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
         refuse("invalid digest for " + name)
-    refs[name] = "ghcr.io/charitonmedia/" + name + "@" + digest
-    if images[0].get("ref") != refs[name]:
+    ref = "ghcr.io/charitonmedia/" + name + "@" + digest
+    if images[0].get("ref") != ref:
         refuse("ref does not match digest for " + name)
+    refs[name] = "ghcr.io/charitonmedia/" + name + ":" + tag + "@" + digest
 
 channel = "candidate-index.json" if ".rc." in tag else "release-index.json"
 url = "https://raw.githubusercontent.com/CharitonMedia/togavsu/release-index/" + channel

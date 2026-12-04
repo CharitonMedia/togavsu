@@ -5,6 +5,7 @@
 # a payload naming another digest, and a signature the release key did not make, attach
 # nothing when it refuses, and attach a good signature that cosign verify --key then
 # accepts. Synthetic images only; everything is removed on exit.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Real images and signatures; all release/dispatch operations stay on local disk.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
 [[ $# -le 1 ]] || release_fail "usage: local-dry-run.sh [module sources directory] (or MODULES_DIR)"
@@ -69,6 +70,14 @@ release_write_local_gh "$GH"
 tag=v0.0.0-alpha.1.rc.1
 revision=$(git -C "$release_root" rev-parse HEAD)
 mkdir -p "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag"
+unset TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK
+if [[ -d $release_root/skills/togavsu-setup ]]; then
+  (cd "$release_root" && bash scripts/release/package-skill.sh "$revision" \
+    "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip")
+else
+  export TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1
+  echo "SKIP packaging setup skill: local worktree has no skills/togavsu-setup tree"
+fi
 printf '[]\n' > "$work/core-images.json"
 build_push() { # image, tag, context, dockerfile
   local name=$1 image_tag=$2 context=$3 dockerfile=$4 digest

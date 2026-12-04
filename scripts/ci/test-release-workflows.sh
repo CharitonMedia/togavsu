@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # No GitHub or Docker needed: exercise the scripts and the workflow's manifest parser.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 actionlint "$root/.github/workflows/release.yml" "$root/.github/workflows/module-release.yml" \
@@ -16,6 +17,15 @@ import sys
 import textwrap
 
 root, work, modules_dir = map(Path, sys.argv[1:])
+core_workflow = (root / ".github/workflows/release.yml").read_text()
+package_command = 'bash scripts/release/package-skill.sh "$TAG" "$RUNNER_TEMP/togavsu-setup-skill.zip"'
+assert package_command in core_workflow
+assert core_workflow.index(package_command) < core_workflow.index('      - name: Build and push\n')
+upload = next(line for line in core_workflow.splitlines() if 'gh release upload ' in line)
+for asset in ('digests.json', 'compose.yaml', 'togavsu-setup-skill.zip'):
+    assert '"$RUNNER_TEMP/' + asset + '"' in upload, upload
+assert '--clobber' not in upload
+print("core publish: skill packaged from the tag before image builds and uploaded with digests/compose")
 cosign = work / "cosign"
 cosign.write_text('''#!/usr/bin/env python3
 import json, os, sys

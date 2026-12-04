@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "publish images and compose; attach a signature made off GitHub; or publish a verified index"
+        description: "publish images, compose and setup skill; attach a signature made off GitHub; or publish a verified index"
         type: choice
         options:
           - publish
@@ -111,6 +111,8 @@ jobs:
             echo "could not look up release $TAG; refusing to push images" >&2
             exit 1
           fi
+      - name: Package setup skill from the tag
+        run: bash scripts/release/package-skill.sh "$TAG" "$RUNNER_TEMP/togavsu-setup-skill.zip"
       - name: Log in to ghcr.io
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and push
@@ -157,7 +159,7 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes "Images are unsigned until the integration lead attaches the release signatures. digests.json records each image digest."
           fi
-          gh release upload "$TAG" "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-setup-skill.zip" --repo "$GITHUB_REPOSITORY"
 
   attach-signature:
     name: Attach a release signature

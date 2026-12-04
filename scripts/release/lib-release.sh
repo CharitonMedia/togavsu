@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Shared release plumbing. Source from bash with set -euo pipefail.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 
 release_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -182,7 +183,7 @@ def main(args):
             ident, version = row['id'], row['version']
             check_tag(row['tag'], version)
             repo = org + '/togavsu-' + ident
-            package = ident + '-' + version + '.signed.json'
+            package = ident + '.signed.json'
             image = registry + '/togavsu-' + ident + '@' + row['digest']
             need(re.fullmatch(DIGEST, row['digest']), 'invalid module digest')
             need(row['repo'] == repo and row['package'] == package and row['image'] == image, 'inconsistent modules.json record')

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
@@ -34,6 +35,7 @@ for channel in ("public", "candidate"):
     for name, dockerfile, count in (("togavsu-core", "deploy/core.Dockerfile", 2), ("togavsu-supervisor", "Dockerfile", 1)):
         record = json.loads((work / (channel + ".json")).read_text())
         ref = next(image["ref"] for image in record["images"] if image["name"] == name)
+        ref = ref.replace("@", ":" + record["tag"] + "@", 1)
         old = f"    build:\n      context: .\n      dockerfile: {dockerfile}\n    image: {name}:local\n"
         assert expected.count(old) == count
         expected = expected.replace(old, f"    image: {ref}\n")
@@ -46,7 +48,7 @@ for channel in ("public", "candidate"):
     for service in ("core", "migrate", "supervisor"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
-        assert "@sha256:" in block, service
+        assert ":" + record["tag"] + "@sha256:" in block, service
     # The optional marketplace service still builds locally under its existing profile.
     marketplace = source[source.index("  togavsu-marketplace:\n"):]
     assert rendered[rendered.index("  togavsu-marketplace:\n"):] == marketplace
@@ -80,8 +82,20 @@ python3 "$root/scripts/ci/check-compose.py"
 if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
   for channel in public candidate; do
     docker compose --project-directory "$root" -f "$work/$channel.yaml" config --quiet
+    docker compose --project-directory "$root" -f "$work/$channel.yaml" config --images > "$work/$channel.images"
+    python3 - "$work/$channel.json" "$work/$channel.images" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+record = json.loads(Path(sys.argv[1]).read_text())
+images = Path(sys.argv[2]).read_text().splitlines()
+for image in record["images"]:
+    ref = image["ref"].replace("@", ":" + record["tag"] + "@", 1)
+    assert ref in images, (ref, images)
+PY
   done
 else
-  echo "SKIP compose config: Docker engine unavailable; static and diff checks passed"
+  echo "SKIP compose config --images: Docker engine unavailable; Python text assertions verify tag and digest, and full-file diffs passed"
 fi
 echo "release compose tests passed (public and candidate)"

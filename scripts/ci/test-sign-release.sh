@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Offline signer/verifier coverage, then a real modulekit round trip. No Docker.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
 source "$root/scripts/release/lib-release.sh"
@@ -107,7 +108,7 @@ export LOCAL_RELEASE_ATTACH_SCRIPT=$test_work/attach.sh FAKE_STATE=$test_work/st
 export RELEASE_KEY=$test_work/cosign.key MODULE_KEY=$test_work/module.seed
 export RELEASE_PUBLIC_KEY=$test_work/cosign.pub MODULE_PUBLIC_KEY=$test_work/module.pub
 export REGISTRY=ghcr.io/charitonmedia ORG=CharitonMedia
-unset WORKDIR TOGAVSU_RELEASE_REGISTRY COSIGN_REGISTRY_FLAGS
+unset WORKDIR TOGAVSU_RELEASE_REGISTRY COSIGN_REGISTRY_FLAGS TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK
 mkdir "$FAKE_STATE"
 printf 'test-release-public\n' > "$RELEASE_PUBLIC_KEY"
 printf 'test-module-public\n' > "$MODULE_PUBLIC_KEY"
@@ -127,7 +128,7 @@ expect_refusal '12 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
 # Generate workflow-shaped assets and GitHub-shaped source tarballs for all 12
 # unmodified reference packages. Patch tests compare every byte outside two lines.
 python3 - "$modules_dir" "$test_work" "$tag" <<'PY'
-import hashlib, json, pathlib, re, sys, tarfile
+import hashlib, json, pathlib, re, sys, tarfile, zipfile
 sources, work, tag = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3]
 ids = (work / 'ids').read_text().splitlines()
 registry, org = 'ghcr.io/charitonmedia', 'CharitonMedia'
@@ -140,6 +141,8 @@ def write(repo, tag, images, extra):
     record = dict(tag=tag, revision='a' * 40, signed=False, transparency_log=False, images=images, **extra)
     (directory / 'digests.json').write_text(json.dumps(record))
 write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor')], {})
+with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / 'togavsu-setup-skill.zip', 'w') as archive:
+    archive.writestr('togavsu-setup/SKILL.md', '# Setup fixture\n')
 with (work / 'tags').open('w') as tags:
     for ident in ids:
         source = sources / ident / 'package'
@@ -229,6 +232,9 @@ for row in calls:
     if row[0] not in ['api', 'release', 'workflow', 'run'] or '--clobber' in row:
         sys.exit('unexpected GitHub mutation')
 for row in json.loads(index.read_text())['modules']:
+    assert row['package'] == row['id'] + '.signed.json', row
+    assert row['package_url'] == ('https://github.com/' + row['repo'] + '/releases/download/'
+                                  + row['tag'] + '/' + row['id'] + '.signed.json'), row
     package = root / 'releases/assets' / row['repo'] / row['tag'] / row['package']
     if hashlib.sha256(package.read_bytes()).hexdigest() != row['package_sha256']:
         sys.exit('modules.json package hash mismatch')
@@ -249,6 +255,24 @@ for path, prefix, forbidden in [('gh.log', 'first-gh.log', [('workflow', 'run'),
 PY
 echo "PASS skip-if-verified and byte-identical package/index rerun"
 env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier" > "$test_work/verify.log"
+grep -q '^verified togavsu-setup-skill.zip contains togavsu-setup/SKILL.md' "$test_work/verify.log" || fail 'skill was not verified'
+skill=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-setup-skill.zip
+mv "$skill" "$test_work/skill.good.zip"
+expect_refusal 'togavsu-setup-skill.zip' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+env TOGAVSU_RELEASE_TAG="$tag" TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1 sh "$verifier" > "$test_work/skip-skill.log"
+grep -q '^SKIP setup skill check: local dry run' "$test_work/skip-skill.log" || fail 'dry-run flag did not skip explicitly'
+expect_refusal 'skill check may only be skipped for a local dry run' env -u LOCAL_RELEASES_DIR \
+  TOGAVSU_RELEASE_TAG="$tag" TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1 sh "$verifier"
+python3 - "$skill" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as archive:
+    archive.writestr('wrong-prefix/SKILL.md', '# Wrong path\n')
+PY
+expect_refusal 'must contain readable togavsu-setup/SKILL.md' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+printf 'not a zip\n' > "$skill"
+expect_refusal 'must contain readable togavsu-setup/SKILL.md' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+mv "$test_work/skill.good.zip" "$skill"
+echo "PASS setup skill required by default, missing/invalid/wrong-content ZIP refusals and explicit local dry-run skip"
 for name in togavsu-core togavsu-supervisor; do
   expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$REGISTRY/$name:$tag" sh "$verifier"
 done

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Sign locally; GitHub receives only attach-signature dispatches and release assets.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 source "$(dirname -- "$0")/lib-release.sh"
 [[ $# == 2 ]] || release_fail "usage: sign-release.sh <core tag> <module tags file>"
@@ -76,7 +77,7 @@ while read -r id module_tag; do
   read -r name ref digest < "$dir/images"
   image=$REGISTRY/$name
   version=$(release_data patch "$dir/package/togavsu-module.yaml" "$id" "$module_tag" "$image" "$digest")
-  package=$id-$version.signed.json
+  package=$id.signed.json
   "$TOGAVSU_MODULE_BIN" package -installable -dir "$dir/package" -key "$MODULE_KEY" -out "$dir/$package"
   "$TOGAVSU_MODULE_BIN" verify -pub "$work/module.pub" -file "$dir/$package"
   release_data package "$dir/$package" "$id" "$version" "$image" "$digest"

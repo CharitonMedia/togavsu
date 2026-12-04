@@ -48,7 +48,7 @@ The gates are decided only by the full run (release-final and main). The first t
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
-| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 14 release images and 12 signed module packages verify against the committed keys and `modules.json`, and the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`. |
+| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 14 release images and 12 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, and the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`. |
 | docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
@@ -74,7 +74,13 @@ Use the accepted core revision on the signing machine. Prerequisites: Bash, Pyth
    as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
    one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
 2. Wait for all 13 repositories' `release.yml` publish runs. Each draft release must
-   have `digests.json`; core also has pinned `compose.yaml`. Use a new tag for a rebuild.
+   have `digests.json`; core also has pinned `compose.yaml` and `togavsu-setup-skill.zip`.
+   Core, migrate and supervisor images in the release compose use
+   `ghcr.io/charitonmedia/togavsu-<image>:<tag>@sha256:<digest>`; the tag stays visible
+   while the digest pins the image. Use a new tag for a rebuild.
+   The publish job runs `bash scripts/release/package-skill.sh <tag> <out.zip>` from
+   the repository root. It uses `git archive` on `skills/togavsu-setup` at that tag
+   with the `togavsu-setup/` ZIP prefix, and fails if `SKILL.md` is missing there.
 3. Sign, attach, package, upload and verify from the signing machine:
 
    ```bash
@@ -84,6 +90,10 @@ Use the accepted core revision on the signing machine. Prerequisites: Bash, Pyth
 
    The script watches every attach-signature run. Reruns skip verified images and
    byte-identical assets; different existing package or index bytes are refused.
+   Each module release receives `<id>.signed.json` (for example,
+   `documents.signed.json`). Core's `modules.json` records that filename as `package`
+   and its `https://github.com/CharitonMedia/togavsu-<id>/releases/download/<tag>/<id>.signed.json`
+   download URL as `package_url`, alongside the version, image digest and package hash.
 4. Advance the candidate update index, then watch the dispatched run:
 
    ```bash
@@ -96,7 +106,9 @@ Use the accepted core revision on the signing machine. Prerequisites: Bash, Pyth
    `channel=public`. An older index version is refused unless its digest is unchanged.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
    all 14 images, 12 package signatures/hashes and packaged image digests must verify,
-   and the supervisor must ship the committed cosign key. Rerun full acceptance on the
+   the supervisor must ship the committed cosign key, and the core release must hold
+   `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` (checked with Python's
+   `zipfile`, without `unzip`). Rerun full acceptance on the
    tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
 
 Defaults: `RELEASE_KEY=~/.local/share/togavsu-release/cosign.key`,
@@ -109,13 +121,19 @@ and `deploy/release/module-key.pub`; local tests can override `RELEASE_PUBLIC_KE
 supports `TOGAVSU_RELEASE_REGISTRY` and defaults to the exact HEAD tag.
 
 Offline tests: `bash scripts/ci/test-sign-release.sh` (reference sources from `MODULES_DIR`,
-default `/work/zz-alpha-relmods`). On a Docker machine:
+default `/work/zz-alpha-relmods`) and `sh scripts/ci/test-package-skill.sh` (a temporary
+Git repository with a synthetic skill tree). Bash release entry points and release
+tests re-exec Bash when invoked through `sh`. On a Docker machine:
 `MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh` (or pass
 the directory as its sole argument). It builds all 14 images, signs/verifies and reruns
 using a temporary loopback registry, throwaway keys and local release directories;
 GitHub release calls are replaced with local file operations. Containers use the
 `zz-alpha-dry` prefix; the registry and temporary directory are removed on exit. Without
 Docker it prints a skip. Image builds still need their normal source/base-image dependencies.
+If `skills/togavsu-setup` exists in the worktree, the dry run packages it from HEAD.
+Otherwise only the dry run sets `TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1` and prints an explicit
+skip. Verification requires the skill by default; that flag is refused without
+`LOCAL_RELEASES_DIR` and must never be set for a published release.
 
 ## Proposed CI change
 

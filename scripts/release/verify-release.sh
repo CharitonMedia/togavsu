@@ -34,6 +34,27 @@ release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Only the local dry run may omit the skill before its source PR is merged.
+if [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} == 1 ]]; then
+  [[ -n ${LOCAL_RELEASES_DIR:-} ]] || release_fail "skill check may only be skipped for a local dry run"
+  echo "SKIP setup skill check: local dry run has no skills/togavsu-setup tree"
+else
+  release_download "$ORG/togavsu" "$tag" togavsu-setup-skill.zip "$work/core"
+  python3 - "$work/core/togavsu-setup-skill.zip" <<'PY'
+import sys
+import zipfile
+
+try:
+    with zipfile.ZipFile(sys.argv[1]) as archive:
+        skill = archive.getinfo('togavsu-setup/SKILL.md')
+        if skill.is_dir():
+            raise ValueError('SKILL.md must be a file')
+        archive.read(skill)
+except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
+    sys.exit('release refused: togavsu-setup-skill.zip must contain readable togavsu-setup/SKILL.md: ' + str(error))
+print('verified togavsu-setup-skill.zip contains togavsu-setup/SKILL.md')
+PY
+fi
 for image in togavsu-core togavsu-supervisor; do
   ref=$REGISTRY/$image:$tag
   release_verify_image "$ref"
