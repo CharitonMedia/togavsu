@@ -17,9 +17,6 @@ func TestScanSource(t *testing.T) {
 	}{
 		{"internal/core/setup_code.go", "package core\nfunc matchesSetupCode() int { return 1 }\n", false},
 		{"internal/core/setup_code.go", "package core\nfunc unrelatedLimit() int { return 25 }\n", true},
-		{"internal/core/login_client.go", "package core\nfunc resolveLoginClientIP(headers []string) bool { return len(headers) != 1 }\n", false},
-		{"internal/core/login_client.go", "package core\nfunc unrelatedLimit(headers []string) bool { return len(headers) != 1 }\n", true},
-		{"internal/core/other.go", "package core\nfunc resolveLoginClientIP(headers []string) bool { return len(headers) != 1 }\n", true},
 		{"cmd/core/main.go", "package main\nfunc setupCode() int { return 2 }\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ os.Getenv(\"TOGAVSU_DATABASE_URL\") }\n", true},
 		{"cmd/core/alias.go", "package main\nimport env \"os\"\nfunc f(){ env.Getenv(\"X\") }\n", true},

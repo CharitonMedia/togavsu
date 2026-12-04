@@ -1,8 +1,8 @@
 {
 	admin unix//run/caddy-admin/admin.sock
 	default_sni {$TOGAVSU_DOMAIN:localhost}
-	# The explicit HTTP routes below own readiness, internal-path rejection and
-	# redirects. Automatic redirect routes would precede those catch-all rules.
+	# The explicit HTTP routes below own readiness and redirects. Automatic
+	# redirect routes would precede those catch-all rules.
 	auto_https disable_redirects
 	# Runtime proxy errors can include the request URI. Redact setup credentials.
 	log {
@@ -29,9 +29,6 @@
 }
 
 http:// {
-	handle /internal/v1/* {
-		respond 404
-	}
 	handle /ready {
 		respond "ok" 200
 	}
@@ -42,16 +39,10 @@ http:// {
 
 https://{$TOGAVSU_DOMAIN:localhost} {
 	import {$TOGAVSU_TLS:internal}
-	# Host-only CLI transports must never reach core through the edge proxy.
-	handle /internal/v1/* {
-		respond 404
-	}
 	handle /ready {
 		respond "ok" 200
 	}
 	handle {
-		reverse_proxy {$CORE_UPSTREAM:core:8080} {
-			header_up X-Forwarded-For {remote_host}
-		}
+		reverse_proxy {$CORE_UPSTREAM:core:8080}
 	}
 }

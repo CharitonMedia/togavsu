@@ -10,9 +10,6 @@
 //	                  supervisor's update migrator run it
 //	core setup-link   print the first-run URL with its current code; refuse a finished install
 //	core setup-code   replace the first-run code and print it; refuse a finished install
-//	core setup-test-install --firm-name NAME --time-zone ZONE --admin-name NAME --admin-email EMAIL
-//	                  finish a test install with email-only sign-in, without setup credentials
-//	core load-sample-firm  load a fictional firm once, only on a test install
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
 package main
 
@@ -49,8 +46,6 @@ func main() {
 			os.Exit(setupLink(context.Background(), os.Stdout, os.Stderr))
 		case "setup-code":
 			os.Exit(setupCode(context.Background(), os.Stdout, os.Stderr))
-		case "setup-test-install", "load-sample-firm":
-			os.Exit(testInstallCommand(context.Background(), os.Args[1], os.Args[2:], os.Stdout, os.Stderr, openTestInstall))
 		case "migrate":
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()

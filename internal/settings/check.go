@@ -490,10 +490,6 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/core/mail.go"):
 		// The RFC 2045 base64 line length of a mail attachment. Not a firm limit.
 		return fn == "base64Lines"
-	case strings.HasSuffix(slash, "internal/core/login_client.go"):
-		// The bundled proxy sends exactly one forwarded address. Rejecting
-		// missing/repeated fields is a security protocol rule, not a firm limit.
-		return fn == "resolveLoginClientIP"
 	case strings.HasSuffix(slash, "internal/db/ranges.go"):
 		// Version allocation bands and the "exactly one band" invariant.
 		switch fn {
@@ -527,13 +523,6 @@ func fixedSite(path, fn string) bool {
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
 		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
-	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
-		// Exit statuses and argument-count checks are command protocol, not firm settings.
-		return fn == "testInstallCommand"
-	case strings.HasSuffix(slash, "internal/core/sample_firm.go"):
-		// Fixed fictional fixture sizes, prices, dates and calendar durations; these
-		// values are sample records, not configuration for the running firm.
-		return fn == "LoadSampleFirm"
 	case strings.HasSuffix(slash, "internal/core/setup_code.go"):
 		// The requested 12-character credential and five-guess retirement rule are
 		// fixed security rules, not firm tunables. Other functions remain checked.
