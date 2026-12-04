@@ -57,7 +57,7 @@
   },
   {
     "id": "LAW-15",
-    "requirement": "The LawPay secret key, account ids and webhook token are entered at runtime, sealed and redacted on every settings, audit and API read; the public key is stored sealed in settings and sent only to the Hosted Fields iframe."
+    "requirement": "The LawPay secret key, account ids and webhook token are entered at runtime, sealed and redacted on every settings, audit and API read; the one exception is the admin-only Payments tab, which shows the full webhook URL with the token. The non-secret public key is returned only by GET /api/v1/payments/hosted-fields to callers with payments:read, to set up the Hosted Fields iframe."
   },
   {
     "id": "LAW-16",
