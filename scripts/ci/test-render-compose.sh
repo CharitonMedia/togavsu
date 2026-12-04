@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+work = Path(sys.argv[1])
+for tag, channel in (("v1.0.0-alpha.1", "public"), ("v1.0.0-alpha.1.rc.2", "candidate")):
+    images = []
+    for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b")):
+        digest = "sha256:" + hex_digit * 64
+        images.append({"name": name, "digest": digest, "ref": "ghcr.io/charitonmedia/" + name + "@" + digest})
+    (work / (channel + ".json")).write_text(json.dumps({"tag": tag, "images": images}))
+PY
+for channel in public candidate; do
+  bash "$root/scripts/release/render-compose.sh" "$work/$channel.json" > "$work/$channel.yaml"
+done
+python3 - "$root" "$work" <<'PY'
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root, work = map(Path, sys.argv[1:])
+source = (root / "compose.yaml").read_text()
+for channel in ("public", "candidate"):
+    rendered = (work / (channel + ".yaml")).read_text()
+    expected = source
+    for name, dockerfile, count in (("togavsu-core", "deploy/core.Dockerfile", 2), ("togavsu-supervisor", "Dockerfile", 1)):
+        record = json.loads((work / (channel + ".json")).read_text())
+        ref = next(image["ref"] for image in record["images"] if image["name"] == name)
+        old = f"    build:\n      context: .\n      dockerfile: {dockerfile}\n    image: {name}:local\n"
+        assert expected.count(old) == count
+        expected = expected.replace(old, f"    image: {ref}\n")
+        assert rendered.count(f"    image: {ref}\n") == count
+    filename = "release-index.json" if channel == "public" else "candidate-index.json"
+    index_line = "      TOGAVSU_RELEASE_INDEX: ${TOGAVSU_RELEASE_INDEX:-https://raw.githubusercontent.com/CharitonMedia/togavsu/release-index/" + filename + "}\n"
+    # Independent expected edit at the supervisor's first environment key.
+    expected = expected.replace("      SUPERVISOR_TOKEN_FILE:", index_line + "      SUPERVISOR_TOKEN_FILE:", 1)
+    (work / (channel + ".expected.yaml")).write_text(expected)
+    for service in ("core", "migrate", "supervisor"):
+        block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+        assert ":local" not in block and "    build:" not in block, service
+        assert "@sha256:" in block, service
+    # The optional marketplace service still builds locally under its existing profile.
+    marketplace = source[source.index("  togavsu-marketplace:\n"):]
+    assert rendered[rendered.index("  togavsu-marketplace:\n"):] == marketplace
+    assert index_line in rendered
+
+for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag"):
+    record = json.loads((work / "public.json").read_text())
+    if fault == "missing":
+        record["images"].pop()
+    elif fault == "duplicate":
+        record["images"].append(dict(record["images"][0]))
+    elif fault == "invalid-digest":
+        record["images"][0]["digest"] = "sha256:bad"
+    elif fault == "foreign-registry":
+        record["images"][0]["ref"] = record["images"][0]["ref"].replace("charitonmedia", "foreign")
+    else:
+        record["tag"] = "not-a-release"
+    bad = work / "invalid.json"
+    bad.write_text(json.dumps(record))
+    result = subprocess.run(["bash", str(root / "scripts/release/render-compose.sh"), str(bad)],
+                            text=True, capture_output=True)
+    assert result.returncode != 0 and not result.stdout, fault
+PY
+# This diff proves every other byte, including comments, is preserved.
+for channel in public candidate; do
+  diff -u "$work/$channel.expected.yaml" "$work/$channel.yaml"
+done
+python3 "$root/scripts/ci/check-compose.py"
+# The source checker requires the development build sections. The full-file diff
+# above checks that the renderer preserves its other invariants unchanged.
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  for channel in public candidate; do
+    docker compose --project-directory "$root" -f "$work/$channel.yaml" config --quiet
+  done
+else
+  echo "SKIP compose config: Docker engine unavailable; static and diff checks passed"
+fi
+echo "release compose tests passed (public and candidate)"
