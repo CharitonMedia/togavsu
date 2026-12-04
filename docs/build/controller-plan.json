@@ -2267,6 +2267,50 @@
         "Supervisor tests"
       ],
       "prompt": "Patrick's Dec 3, 2026 decision: LawPay card payments move into core as the default processor (togavsu-core-prd.md section 8.23). Build LawPay exactly as the firm's current PMS (Nolan PMS Unified) does it, with the webhook URL token and missed-charge email Patrick approved on Dec 3, 2026 at 7:29 PM CT: LawPay's Hosted Fields iframe tokenizes the card (never pre-filled); the client portal trust deposit and replenishment flow only (direct invoice payment returns 422, deposits leave invoices unchanged until staff apply trust), with a signed pay session, min/max deposit, and the charge then ledger deposit, payment and replenishment satisfaction in one transaction; operating charges for the intake consult fee and staff phone intake; the webhook that gets its sealed URL token from Admin > Payments (entered by the admin, never generated, with the full URL, token included, shown only on the admin-only Payments tab to paste into LawPay), refuses every request while unset, returns 401 and stores or changes nothing on a missing or wrong token, and with the right token logs every payload and only moves known pending LawPay payments to completed or failed without writing the ledger or changing completed, failed or reversed payments; refuse bodies over 1 MiB and make no live transaction read; the No-Go sequence in section 8.23 when an attorney records a No-Go decision on a conflict hit for a matter: inspect its most recent completed payment, refund a LawPay operating card consultation fee (standard or emergency) in full outside the core transaction and immediately record reversed with reason \"Conflict No-Go refund\" and the refund id, skip non-card, pro bono or missing payments with a recorded refund error, then email the client. Section 5 defines four core intake fields on every matter (intake_dob, opposing_party, situation_brief and intake_flags), written by intake modules through core and separate from admin custom fields. In one core transaction clear the first three to null and intake_flags to an empty list, keep name, email, phone, conflict flag and audit timestamps, deactivate the core Client user or record \"not locked\" when none exists, set the matter lifecycle status to the fixed system-defined Conflict No-Go (conflict_no_go), which the admin stage list does not control, and set intake_conflicts_result to no_go. Write core's own conflict audit record (separate from trust ledger sealing) with the matter, client name and email, conflict type client_level or matter_level, reason, conflict flag, decided by, all eight section 8.23 timestamps, refund id/amount in cents/error, deleted and retained field lists, account lock outcome, email delivery confirmation and login attempts. Validate the required timestamps and lists and refund outcome (issued or recorded error), accepting \"not locked\" with no lock timestamp for a client without a core user, then set sealed_at; sealed records only permit appended login attempts and no audit record may be deleted. Leave contacts and matter parties unchanged. Advisory refund/no-user problems are recorded in the audit and shown to staff and permit commitment when email, transaction and seal succeed. If email fails to send or the core transaction fails, roll back that whole transaction (fields, lock, lifecycle status, intake conflicts result, audit and seal); the issued LawPay refund and already reversed payment with reason and refund id stand, as does any email already sent, and staff see the error on the decision with the refund outcome. No retry or queue; all Payments-tab settings and defaults from section 8.7, including the emergency fee, deposit limits and pay session length, with the secret key, account ids and webhook token sealed and redacted on every settings, audit and API read, except the admin-only Payments tab's full webhook URL, and the non-secret public key returned only by GET /api/v1/payments/hosted-fields to callers with payments:read for the card iframe; the missed-charge email through system mail to admins, the responsible attorney and extra Payments-tab recipients with client, matter, amount, trust or operating account, LawPay transaction id and time when an approved charge cannot be recorded, alongside the log and client contact-the-firm message; Admin > Payments processor choice with module override; API endpoints for each route. Source lawpay is reserved to the built-in charge path. Refunds otherwise happen in the LawPay console: no refund UI, no hand status edits of LawPay payments, no retry, recovery or exceptions queue. Describe the built flow in docs/payments/lawpay.md. Run gofmt, go vet, sh api/check.sh, scripts/check_setup.py, the core settings checks and go test -race for every internal package. If staff record the No-Go again after such a rollback, core reuses the matter's existing reversed payment with reason \"Conflict No-Go refund\": its LawPay refund id, amount and time go into the conflict audit as the refund outcome, and no new refund is started. Use the exact routes, scopes and callers in section 8.23's Routes and authorization bullet. Only an attorney may record the No-Go decision (section 4: conflict decisions are attorney-only); the conflict reason in the conflict audit record is attorney-only and redacted for every other role on every read, including the timeline, API and MCP; staff see the refund outcome and errors but not the reason. When the admin picks an enabled payment processor module, POST /api/v1/portal/pay/init and POST /api/v1/operating/pay name that processor and the existing processor.payment.v1 contract (POST /api/v1/payments/processor-initializations) carries the charge; built-in LawPay charges only while the processor setting is LawPay. Before any refund, core checks that the client has an email address and system mail is set up; if either is missing the No-Go does not start, nothing is refunded or changed, and staff see why (as the PMS refuses a No-Go with no client email). Core also commits a refund-started mark on the selected payment before it calls LawPay. If LawPay refunds but the reversal write fails, core logs the refund id, shows it to staff and sends the missed-charge email (naming it a No-Go refund) to the same recipients. A later No-Go that finds a refund-started mark on the matter's consultation payment without a reversal starts no new refund; it records \"refund outcome unknown: check the LawPay console\" as the refund error. payments:write and trust:write held by a Client session or a module carrying a client context token allow only these pay routes; the generic payment and trust write endpoints refuse Client sessions and client context tokens."
+    },
+    {
+      "id": "alpha-first-run",
+      "wave": "alpha-first-run",
+      "phase": 9,
+      "depends_on": [
+        "alpha-lawpay-core"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "internal/bootstrap/",
+        "internal/core/",
+        "internal/identity/",
+        "internal/settings/",
+        "internal/db/",
+        "internal/supervisor/",
+        "deploy/",
+        "compose.yaml",
+        "scripts/",
+        ".github/workflows/",
+        "api/contract/",
+        "api/openapi/v1/",
+        "api/tests/",
+        "docs/api/",
+        "docs/platform/",
+        "docs/release/",
+        "docs/build/",
+        "PONYTAIL-DEBT.md"
+      ],
+      "prd_sections": [
+        "5",
+        "8.7",
+        "11",
+        "12"
+      ],
+      "acceptance_ids": [],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "Setup checks",
+        "Supervisor tests"
+      ],
+      "prompt": "Patrick's Dec 4, 2026 decision from testing the alpha: the first-run setup must not make a tester hunt for anything. Build these for the public alpha. (1) core setup-test-install and core load-sample-firm: from the command line, set up a test install with a firm name and an admin email and no password (the admin signs in by email alone, as the existing password-optional test switch allows, recorded by the install.test_install setting), generate the backup passphrase, and load a fictional sample firm (users, clients, matters, time, invoices, trust, documents, calendar) with no real client data. (2) Every core subcommand (serve, migrate, check, setup-code, setup-link, setup-test-install, load-sample-firm) loads the installed secret files (database_url, field_key, supervisor_token, domain) when the environment does not supply them, so the documented docker compose exec commands work; explicit environment values win and the installed-domain mismatch refusal stays. (3) core setup-link prints a link that opens the first-run setup with the setup code filled in; the page removes the code from the address bar. (4) Caddy: installs reached by IP address work (default_sni); public hostnames get public ACME certificates; localhost, IP addresses and private suffixes keep internal certificates; TOGAVSU_TLS overrides. No Cloudflare. Document all of it in docs/release/INSTALL.md. Builds on alpha-lawpay-core, merged in. Read docs/build/alpha-first-run.md for the built scope and the owner's Dec 4, 2026 private-network-only test sign-in decision."
     }
   ],
   "max_repairs": 1,
