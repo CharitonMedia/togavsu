@@ -2306,7 +2306,7 @@
         "Setup checks",
         "Supervisor tests"
       ],
-      "prompt": "Improve first-run installation under core PRD sections 6 and 12 (AC-001). core setup-link prints the first-run URL with the current setup code filled in; the setup page removes it from the address bar and validates it on submission. Core subcommands read installed database_url, field_key, supervisor_token and domain secret files when environment values are absent; explicit values win and an installed-domain mismatch is refused. IP-address installs work through Caddy default_sni. Public domains receive public ACME certificates, while localhost, IP addresses and private names use internal certificates; TOGAVSU_TLS overrides automatic selection. Supervisor upstream switches preserve TLS policy, readiness and setup-code log redaction. Document the remaining behavior in docs/build/alpha-first-run.md and docs/release/INSTALL.md."
+      "prompt": "Read docs/build/alpha-first-run.md and build exactly what it requires, including its required checks (core PRD sections 6 and 12, AC-001). Keep docs/release/INSTALL.md in step with that behavior. Do not edit docs/build/alpha-first-run.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
     }
   ],
   "max_repairs": 3
