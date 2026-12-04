@@ -698,6 +698,9 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if in.IntakeFlags != nil {
 		row.IntakeFlags = append([]string{}, in.IntakeFlags...)
 	}
+	if prev.Status == StatusConflictNoGo && (row.IntakeDOB != nil || row.OpposingParty != nil || row.SituationBrief != nil || len(row.IntakeFlags) != 0) {
+		return domain.Matter{}, domain.Conflict("intake cannot be restored after a Conflict No-Go")
+	}
 	if row.IntakeDOB != nil && !validDate(*row.IntakeDOB) {
 		return domain.Matter{}, domain.Invalid("intake_dob", "use YYYY-MM-DD")
 	}

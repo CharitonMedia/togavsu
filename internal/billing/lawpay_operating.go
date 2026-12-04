@@ -49,6 +49,8 @@ func (s *Service) ValidateIntakePayment(ctx context.Context, p domain.Principal,
 }
 
 func (s *Service) RecordIntakePayment(ctx context.Context, p domain.Principal, contact domain.ID, reference, fee string, tx adapters.Transaction) (PayResult, error) {
+	// The gateway has approved; request cancellation must not lose the receipt or mail.
+	ctx = context.WithoutCancel(ctx)
 	var row OperatingPayment
 	err := s.write(ctx, p, func(t *txn) error {
 		// The route validated before charging; a failed recheck after approval is

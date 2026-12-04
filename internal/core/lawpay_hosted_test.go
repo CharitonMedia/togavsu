@@ -43,7 +43,7 @@ func TestPMSHostedFieldsTokenizesOnlyAfterTypedInput(t *testing.T) {
  for(const id of ['pay-error','pay-submit','pay-amount','fee-type','fee-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])element(id);
  elements['fee-type'].value='standard_consultation';
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){s.onload();}}};
- const window={location:{href:'/portal/pay'},AffiniPay:{HostedFields:{initializeFields(config,cb){configs.push(config);cb({isReady:true});return{async getPaymentToken(data){metadata.push(data);return{id:'synthetic-token'};}};}}}};
+ const window={crypto:require('node:crypto').webcrypto,location:{href:'/portal/pay'},AffiniPay:{HostedFields:{initializeFields(config,cb){configs.push(config);cb({isReady:true});return{async getPaymentToken(data){metadata.push(data);return{id:'synthetic-token'};}};}}}};
  async function fetch(path,request){requests.push({path,body:request&&JSON.parse(request.body)});return{ok:true,async json(){if(path.endsWith('/init'))return{session_token:'signed-session',amount_cents:100,processor:'lawpay'};if(path.endsWith('/hosted-fields'))return{processor:'lawpay',public_key:'synthetic-public',hosted_fields_url:'/fake-sdk.js',fees:{standard_consultation:17500,emergency_consultation:50000}};return{ok:true,payment_id:'payment',lawpay_transaction_id:'transaction',status:'COMPLETED'};}};}
  vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
  assert.equal(configs.length,1);assert.deepEqual(JSON.parse(JSON.stringify(configs[0])),{publicKey:'synthetic-public',fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]});
@@ -106,7 +106,7 @@ func TestCheckpoint7HostedFieldsRequiresConfirmedPayment(t *testing.T) {
  for(const id of ['pay-error','pay-submit','pay-amount','fee-type','fee-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])element(id);
  elements['pay-submit'].disabled=true;elements['fee-type'].value='standard_consultation';elements['pay-amount'].value='12.34';
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){loaded++;s.onload();}}};
- const window={location:{href:'/original'},AffiniPay:{HostedFields:{initializeFields(c,cb){cb({isReady:true});return{async getPaymentToken(){tokenized++;return{id:'token'};}};}}}};
+ const window={crypto:require('node:crypto').webcrypto,location:{href:'/original'},AffiniPay:{HostedFields:{initializeFields(c,cb){cb({isReady:true});return{async getPaymentToken(){tokenized++;return{id:'token'};}};}}}};
  async function fetch(path,request){requests.push(path);let data={};
   if(path.endsWith('/init'))data={processor:scenario==='module-at-start'?'selected-module':'lawpay',session_token:'session'};
   else if(path.endsWith('/hosted-fields'))data={processor:scenario==='module-at-start'?'selected-module':'lawpay',public_key:'key',hosted_fields_url:'/sdk',fees:{standard_consultation:17500}};

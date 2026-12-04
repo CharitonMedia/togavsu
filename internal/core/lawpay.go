@@ -181,10 +181,6 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if !billing.ClientOnly(p) {
-		writeErr(w, domain.Forbidden("client payment identity required"))
-		return
-	}
 	var in struct {
 		MatterID     domain.ID `json:"matter_id"`
 		ErrorCode    string    `json:"error_code"`
@@ -195,7 +191,10 @@ func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL)
+	if err = a.Billing.LogPaymentClientError(r.Context(), p, in.MatterID, in.ErrorCode, in.ErrorMessage, r.UserAgent(), in.PageURL); err != nil {
+		writeErr(w, err)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {

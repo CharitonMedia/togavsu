@@ -20245,6 +20245,9 @@
         "payments:write"
       ],
       "roles": [
+        "admin",
+        "attorney",
+        "staff",
         "client"
       ],
       "module_delegation": "delegated_viewer",

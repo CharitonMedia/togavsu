@@ -165,6 +165,9 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 		if err := s.db.UpdateMatter(ctx, m); err != nil {
 			return err
 		}
+		if err := s.db.PurgeIntakeReplays(ctx, matter); err != nil {
+			return err
+		}
 		record.DataPurgeAt = s.clock()
 		if s.noGo.LockPortal == nil {
 			return errors.New("portal lock is unavailable")
