@@ -81,7 +81,7 @@ Empty output means no release is published yet: use the source route at the end 
 With a release (tag `$TAG`):
 
 1. Get that release's files: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .` (or download and unpack the tag's source zip on Windows). If the release lists a `compose.yaml` asset, download it over the cloned one.
-2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` is the release tag with its leading `v` (for example `v1.0.0-alpha.1`). If either is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source; say so and follow the source route below.
+2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` is the release tag with its leading `v` (for example `v1.0.0-alpha.1`). If the release has no `compose.yaml` asset, or either image is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source: build the tag you just cloned (skip steps 3 and 4 and don't clone again), tell the person there are no signatures to check, and put that in the report.
 3. Pull the images, then verify the core and supervisor signatures by the exact digest that was pulled, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker, so there is nothing to install:
 
    ```sh
@@ -106,7 +106,7 @@ With a release (tag `$TAG`):
    In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume and get each digest with `docker image inspect` the same way, and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
 4. Any failure: stop here. Start nothing. Tell the person which image failed and show cosign's error.
 
-No release yet: clone the default branch and build from source (`git clone https://github.com/CharitonMedia/togavsu .`). Tell the person there are no signatures to check on a source build, and put that in the report. Don't report a signature check you didn't run.
+No release yet: clone the default branch and build from source (`git clone https://github.com/CharitonMedia/togavsu .`). Never fall back to this when a release exists; build that release's tag instead. Tell the person there are no signatures to check on a source build, and put that in the report. Don't report a signature check you didn't run.
 
 ## 5. Start the stack
 

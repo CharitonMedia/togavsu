@@ -15,7 +15,8 @@ if [[ -z "$id" || "$id" == *[!A-Za-z0-9._-]* ]]; then
 fi
 
 token_file="${SUPERVISOR_TOKEN_FILE:-/appsecrets/supervisor_token}"
-port="${SUPERVISOR_LISTEN##*:}"
+listen="${SUPERVISOR_LISTEN:-:8081}"
+port="${listen##*:}"
 port="${port:-8081}"
 token="$(tr -d '\r\n' < "$token_file")"
 body="{\"backup_id\":\"$id\"}"

@@ -48,13 +48,15 @@ Sign in and issue the setup token. The session lives in a cookie jar in a scratc
 
 ```sh
 JAR=$(mktemp)
-CSRF=$(jq -n --arg e "<admin email>" --arg p "$ADMIN_PW" '{email:$e,password:$p}' \
-  | curl $C -c "$JAR" -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' --data-binary @- \
-  | jq -r .csrf_token)
+LOGIN=$(jq -n --arg e "<admin email>" --arg p "$ADMIN_PW" '{email:$e,password:$p}' \
+  | curl $C -c "$JAR" -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' --data-binary @-)
+[ "$(printf %s "$LOGIN" | jq -r .status)" = authenticated ] || { echo "login status: $(printf %s "$LOGIN" | jq -r '.status // .code')"; rm -f "$JAR"; exit 1; }
+CSRF=$(printf %s "$LOGIN" | jq -r .csrf_token)
 TOK=$(curl $C -b "$JAR" -X POST $BASE/api/v1/api-tokens -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
   -d '{"name":"togavsu-setup","scopes":["settings:read","settings:write","modules:read","modules:write","ai:admin","backups:admin","tokens:read","tokens:write","updates:admin"]}')
-T=$(printf %s "$TOK" | jq -r .secret); TOKEN_ID=$(printf %s "$TOK" | jq -r .token.id)
-rm -f "$JAR"; unset ADMIN_PW PASSPHRASE CODE TOK CSRF
+T=$(printf %s "$TOK" | jq -r '.secret // empty'); TOKEN_ID=$(printf %s "$TOK" | jq -r '.token.id // empty')
+[ -n "$T" ] && [ -n "$TOKEN_ID" ] || { echo "token not issued: $(printf %s "$TOK" | jq -r '.code // "no answer"')"; rm -f "$JAR"; exit 1; }
+rm -f "$JAR"; unset ADMIN_PW PASSPHRASE CODE TOK CSRF LOGIN
 ```
 
 Login answers `status: authenticated` when signed in. Any other status (for example `totp_required`), the account already has two-factor on; use route A instead.
