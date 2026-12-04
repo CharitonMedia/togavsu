@@ -8,7 +8,8 @@
     "core-update-2g",
     "core-update-2h",
     "core-update-2i",
-    "alpha-lawpay-core"
+    "alpha-lawpay-core",
+    "alpha-first-run"
   ],
   "alert_email": "",
   "idle_alert_seconds": 3600,
@@ -2285,9 +2286,6 @@
         "deploy/caddy/entrypoint.sh",
         "deploy/caddy/tls-mode.sh",
         "deploy/core/entrypoint.sh",
-        "docs/build/alpha-first-run.md",
-        "docs/build/controller-plan.json",
-        "docs/build/tasks.json",
         "docs/platform/interfaces.md",
         "docs/release/INSTALL.md",
         "internal/bootstrap/config.go",
