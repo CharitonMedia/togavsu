@@ -10,9 +10,9 @@ Togavsu is a ground-up practice management system for solo and small law firms. 
 
 The core ships as signed Docker images that a firm installs with Docker Desktop. It's free to download, self-install and modify. Togavsu is source-available, not open source.
 
-Core scope, in one line: contacts, matters, time with invoicing, trust balances, calendar and deadlines, files and storage, the document editor, Doc Tender, the database, the starting dashboards, the admin dashboard, and the module runtime.
+Core scope, in one line: contacts, matters, time with invoicing, trust balances, calendar and deadlines, files and storage, the document editor, Doc Tender, the database, the starting dashboards, the admin dashboard, LawPay card payments (section 8.23), and the module runtime.
 
-Out of core scope (modules, interface only): document templates and assembly, discovery/RFP, intake and questionnaires, email, Zoom, LawPay, client portal, QuickBooks sync, record importers, the matter wiki, and a self-hosted mail server later.
+Out of core scope (modules, interface only): document templates and assembly, discovery/RFP, intake and questionnaires, email, Zoom, client portal, QuickBooks sync, record importers, the matter wiki, and a self-hosted mail server later. LawPay card payments moved into core by Patrick's decision of Dec 3, 2026 (section 8.23).
 
 ## 2. Fixed decisions
 
@@ -107,7 +107,7 @@ fee\_agreements: matter, fee type, amount, services description, status (draft, 
 
 - invoices: matter, number, date, status (draft, sent, viewed, paid, void), line items (time, expense, flat fee, adjustment), subtotal, adjustment and reason, interest, total, amount paid, balance due, write-off and reason, void reason, dispute status and notes, sent at, paid at, client message, internal notes.
 - Billing flow: draft from unbilled time and expenses, attorney approves, the system sends the PDF by system mail or the user downloads it. Voiding an invoice releases its time and expenses back to unbilled.
-- payments: contact, matter, amount, destination (operating or trust), method (cash, check, card, ACH, internal transfer, other), reference number, status (pending, completed, failed, reversed), applied invoice, related trust entry, source (manual, API, module id). Payment processor modules such as LawPay write payments through the API.
+- payments: contact, matter, amount, destination (operating or trust), method (cash, check, card, ACH, internal transfer, other), reference number, status (pending, completed, failed, reversed), applied invoice, related trust entry, source (manual, API, module id). The built-in LawPay processor (section 8.23) writes payments with source lawpay, which only it may set; other payment processor modules write payments through the API.
 
 **Trust**
 
@@ -522,6 +522,19 @@ API: /api/v1/doc-tender/jobs (list, status, retry), /api/v1/doc-tender/exception
 
 Opening invoice import. The approved requirement and its acceptance criteria (IMP-01 to IMP-08) are docs/modules/CORE-CHANGES-2.md section 6, copied unchanged from the batch 2 modules PRD Patrick approved on 2026-11-16.
 
+### 8.23 LawPay card payments
+
+By Patrick's decision of Dec 3, 2026, LawPay is the core's default card processor; a payment module the admin picks overrides it (Admin > Payments). It works exactly the way the firm's current PMS (Nolan PMS Unified) handles LawPay, with nothing added:
+
+- **Card entry:** LawPay's own Hosted Fields iframe takes the card and returns a token; Togavsu never sees the card number. The iframe is never pre-filled. Billing ZIP and expiry are plain fields the person types.
+- **Client trust deposit:** the client portal opens a pay dialog with a signed, short-lived pay session. The server verifies the session and the client, enforces the minimum and maximum deposit, charges the token to the trust account, and on success writes the trust ledger deposit and the payment, and marks a named replenishment request satisfied, in one transaction. A decline shows the client LawPay's message and is logged. If the database write fails after a charge, the client is told to contact the firm with the transaction id, and it is logged. Browser-side errors are logged too.
+- **Consult fee and phone intake:** the online intake fee and the staff phone-intake card are charged to the operating account at the fee the server sets, then the intake continues its own conversion.
+- **Webhook:** always answers 200, logs the raw payload first, and acts only on a transaction it already has a payment for: pending to completed, or pending to failed. Unknown transactions, including refunds made in LawPay, are logged only. It never writes the trust ledger.
+- **No-Go refund:** on a conflict No-Go decision, a card-paid consult fee is refunded in full, the client is emailed, then the intake data is purged, the portal account locked and the audit record sealed in one transaction. This is the only refund Togavsu starts.
+- **Refunds and corrections:** staff do every other refund in the LawPay console. LawPay payments can't be edited, reversed or refunded by hand in Togavsu; manual cash and check payments work as before. There is no retry, recovery or exceptions queue.
+- **Credentials:** the LawPay keys are sealed runtime settings, redacted on read.
+- **API:** pay init, pay, client-error, operating pay, hosted-fields config and the webhook have API endpoints like every other feature.
+
 ## 9. Module interface
 
 ### 9.1 What a module is
@@ -570,7 +583,7 @@ One module runs the firm's whole mail system, sending and receiving, and files m
 
 ### 9.7 Modules named for later
 
-Document templates and assembly, discovery/RFP, intake and questionnaires, email, Zoom, LawPay, client portal, QuickBooks sync, record importers (MyCase, Clio and others), the matter wiki, self-hosted mail server. The core ships with none of them; this build proves the interface with one sample module (section 11).
+Document templates and assembly, discovery/RFP, intake and questionnaires, email, Zoom, client portal, QuickBooks sync, record importers (MyCase, Clio and others), the matter wiki, self-hosted mail server. The core ships with none of them; this build proves the interface with one sample module (section 11).
 
 ### 9.8 Planned modules
 
@@ -583,7 +596,7 @@ These come from Nolan PMS Unified and Doc Tender and are built later as modules,
 5. Email filing: unfiled email queue, IMAP filing, Outlook add-in, quick email.
 6. Client portal and messages.
 7. Zoom: softphone, click-to-call, call triage, call log.
-8. LawPay refunds and DocuSeal signing for fee agreements.
+8. DocuSeal signing for fee agreements. LawPay card payments are in core (section 8.23); refunds are done in the LawPay console.
 9. Opening invoice import.
 10. Workflows.
 11. Google account banner and NotebookLM panel.
@@ -611,7 +624,7 @@ There's one database. Core records live in the Postgres schema core and each mod
 
 ### 9.10 Initial modules
 
-The first five modules are documents and templates, email, client portal and messages, LawPay and DocuSeal, and QuickBooks Online sync. They are marketplace modules, specified in togavsu-initial-modules-prd.md, which Patrick approved on Nov 12, 2026. They build in their own repositories (CharitonMedia/togavsu-<id>) beside the core release, by Patrick's decision of Nov 14, 2026, and are listed after the module API update releases, under every rule of sections 9 and 10, as signed packages listed free in the marketplace with author Chariton Media. The core release doesn't wait on them, and the core installs and runs with none of them.
+The first five modules are documents and templates, email, client portal and messages, LawPay and DocuSeal, and QuickBooks Online sync. Since Patrick's decision of Dec 3, 2026, LawPay card payments are in core (section 8.23); the lawpay-docuseal module keeps DocuSeal, and the intake and client portal modules call the core LawPay charge. They are marketplace modules, specified in togavsu-initial-modules-prd.md, which Patrick approved on Nov 12, 2026. They build in their own repositories (CharitonMedia/togavsu-<id>) beside the core release, by Patrick's decision of Nov 14, 2026, and are listed after the module API update releases, under every rule of sections 9 and 10, as signed packages listed free in the marketplace with author Chariton Media. The core release doesn't wait on them, and the core installs and runs with none of them.
 
 ## 10. Marketplace
 
