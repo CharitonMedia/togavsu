@@ -16,12 +16,12 @@ The Release checks workflow (`.github/workflows/release-checks.yml`) runs the re
 
 Release candidates stay draft releases with private images. Publishing `v1.0.0-alpha.1` waits for Patrick's yes; on publish day the 14 images and the nine batch 2 module repositories go public and the drafts are published. The alpha does not use the public marketplace.
 
-## Derived requirements
+## Release details approved Dec 4
 
-These are the integration lead's requirements, derived from the approved plan and the review of pull request 104. They are not Patrick's words, and he can overrule any of them:
+The integration lead derived these from the approved plan and the review of pull request 104, and Patrick approved them on Dec 4, 2026 (see Record):
 
 - The firm admin can remove and restore the built-in Chariton Media module key, with removal persisting and both actions audited (REL-06; core PRD 8.7 and 9.3). This keeps the existing rule that the firm admin controls which signers the core trusts.
-- The marketplace transports a correctly signed package installs over (REL-05).
+- A correctly signed package installs from the marketplace only over a secure or local connection: HTTPS, or plain HTTP only to a loopback host or the install's own `togavsu-marketplace` compose service (REL-05).
 - The candidate channel, `candidate-index.json`, and the forward-only public channel (REL-07), so the supervisor can update from one candidate to the next as the plan's install test requires.
 - The Release checks workflow details (REL-12) and the tag formats (REL-14).
 
@@ -32,3 +32,5 @@ This decision replaces the per-module-repository GitHub Actions secret signing d
 - Dec 3, 2026, 1:14 AM CT: Patrick approved the Togavsu public alpha release plan ("approved."). Its release lines: "Signed module packages attach to the GitHub release. Core ships the Chariton Media module key as trusted, so installing needs no key step." "Images are signed on Render-1 with the release key that never touches GitHub, the same flow that worked on Nov 15." "Module packages are signed with a new Chariton Media module key, also kept only on Render-1, with an encrypted backup on the NLF925." "The release workflow publishes release-index.json on a release-index branch; compose points the supervisor at it. The signature check still guards every update." "Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, module packages, the skill zip and release notes attached."
 - Same plan, also approved Dec 3: "Togavsu v1.0.0-alpha.1 goes public on Dec 15, with Dec 16 and 17 as buffer." "Approving this plan starts the work. Publishing waits for your yes on Dec 14." "Version: v1.0.0-alpha.1, marked as a prerelease on GitHub." "On publish day, the org setting that blocks public packages gets turned on, and the 14 images go public." "Make the nine batch 2 module repos public on GitHub, each as its fresh single commit." "rc1 built, signed, kept private." The install test passes when "the supervisor updates from one candidate to the next through the release index".
 - Dec 4, 2026, 3:52 PM CT: Patrick: "merge 104 and 106 when green".
+- Dec 4, 2026, 5:29 PM CT, question put to Patrick: "The release pipeline's rules change (PR 108) is held up on four details your plan didn't spell out. The builder would add all four: 1. A firm's admin can switch off trust in the built-in Chariton Media module key, and switch it back on. 2. Test builds update on their own channel, separate from the public one, and public updates only move forward. 3. Modules install from the store only over a secure or local connection. 4. Routine version-number and release-check details."
+- Dec 4, 2026, 5:52 PM CT: Patrick: "Yes".

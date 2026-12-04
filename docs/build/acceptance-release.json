@@ -17,7 +17,7 @@
   },
   {
     "id": "REL-05",
-    "requirement": "Core embeds the Chariton Media module public key and trusts it by default on fresh installs and upgrades. A correctly signed package installs without a key step from a local file and from the marketplace over HTTPS, loopback and plain HTTP; unsigned or tampered packages remain refused."
+    "requirement": "Core embeds the Chariton Media module public key and trusts it by default on fresh installs and upgrades. A correctly signed package installs without a key step from a local file and from the marketplace only over a secure or local connection: HTTPS, or plain HTTP only to a loopback host or the install's own togavsu-marketplace compose service; unsigned or tampered packages remain refused."
   },
   {
     "id": "REL-06",
