@@ -134,7 +134,7 @@ func (a *App) screens(next http.Handler) http.Handler {
 // stays open so an admin whose first code was wrong can sign in again and re-enroll.
 func openBeforeSetup(path string) bool {
 	switch path {
-	case "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
+	case "/hooks/lawpay", "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
 		"/api/v1/auth/login", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/login", "/favicon.ico",
 		fileBytesPath:
 		return true

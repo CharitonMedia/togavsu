@@ -19,6 +19,7 @@ import (
 
 // Service is the practice application service.
 type Service struct {
+	noGo     *NoGoDeps
 	db       Store
 	settings *settings.Registry
 	Policy   domain.Policy

@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -11,308 +12,188 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
 )
 
-func TestLawPayIntentExpiryAndLiveWall(t *testing.T) {
-	f := newFx(t)
-	m, contact := f.matter("Synthetic LawPay estate", "hourly", 0, 0)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.core_trust_account": string(f.account)})
-	defer restore()
-	gateway := fake.NewLawPay()
-	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
+type paymentFailStore struct {
+	Store
+	fail bool
+}
 
-	in := PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating}
-	row, err := f.svc.CreatePayIntent(f.ctx, f.staff, in)
+func (s *paymentFailStore) Put(ctx context.Context, kind, id string, v any) error {
+	if s.fail && kind == kindPayment {
+		return errors.New("synthetic payment write failure")
+	}
+	return s.Store.Put(ctx, kind, id, v)
+}
+func pmsFixture(t *testing.T) (*fx, *fake.LawPay, domain.Principal, domain.ID, domain.ID, *paymentFailStore) {
+	st := &paymentFailStore{Store: NewMemory()}
+	f := newFxStore(t, st)
+	m, contact := f.matter("PMS deposit", "hourly", 0, 0)
+	client := f.clientUser(contact)
+	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.core_trust_account": string(f.account)})
+	t.Cleanup(restore)
+	g := fake.NewLawPay()
+	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return g }, SigningKey: []byte("synthetic-signing-key"), TrustAccount: func(context.Context, domain.ID) error { return nil }})
+	return f, g, client, m.ID, contact, st
+}
+func pmsInit(t *testing.T, f *fx, p domain.Principal, m domain.ID) PayInit {
+	t.Helper()
+	v, err := f.svc.InitPortalPay(f.ctx, p, PayRequest{Purpose: "trust_deposit", MatterID: m})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.now = f.now.Add(31 * time.Minute)
-	expired, err := f.svc.SubmitPayIntent(f.ctx, f.staff, row.ID, fake.CardToken)
-	if err != nil || expired.State != "expired" || gateway.ChargeCalls != 0 {
-		t.Fatalf("expiry %+v %v calls=%d", expired, err, gateway.ChargeCalls)
-	}
-	// A staff member cannot read another client's intent after a matter wall excludes them.
-	row, err = f.svc.CreatePayIntent(f.ctx, f.staff, in)
+	return v
+}
+func countKind(t *testing.T, f *fx, kind string) int {
+	t.Helper()
+	rows, err := f.st.List(f.ctx, kind)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.ps.SetWall(f.ctx, f.admin, m.ID, []domain.ID{f.attorney.UserID}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.SubmitPayIntent(f.ctx, f.staff, row.ID, fake.CardToken); err == nil {
-		t.Fatal("live wall bypassed")
-	}
-	if gateway.ChargeCalls != 0 {
-		t.Fatal("walled submit charged")
-	}
-	if _, err := f.svc.CreatePayIntent(f.ctx, f.accountant, in); err == nil {
-		t.Fatal("accountant charge allowed")
-	}
-
+	return len(rows)
 }
-
-func TestLawPayWebhookRefundCandidates(t *testing.T) {
-	ids, refund := lawPayCandidates(map[string]any{"event": "REFUND.COMPLETED", "charge_id": "charge", "data": map[string]any{"transaction_id": "refund"}})
-	if !refund || !strings.Contains(strings.Join(ids, ","), "refund") {
-		t.Fatalf("candidates %v refund=%v", ids, refund)
-	}
-}
-
-func TestLawPayNoGoRefundProposalReplaysOnce(t *testing.T) {
-	f := newFx(t)
-	m, contact := f.matter("Synthetic no-go estate", "hourly", 0, 0)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
-	defer restore()
-	gateway := fake.NewLawPay()
-	alerts := 0
-	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }, NoGoDecisions: func(context.Context) ([]NoGoPaymentDecision, error) {
-		return []NoGoPaymentDecision{{ID: tid(900), MatterID: m.ID}}, nil
-	}, Alert: func(context.Context, LawPayException) error { alerts++; return nil }})
-	c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 17500, Destination: DestOperating})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 2; i++ {
-		if err := f.svc.SweepLawPay(f.ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	es, err := f.svc.LawPayExceptions(f.ctx, f.attorney)
-	if err != nil || len(es) != 1 || es[0].Kind != "refund_proposed" || alerts != 1 {
-		t.Fatalf("proposals %+v alerts=%d err=%v", es, alerts, err)
-	}
-	ref, err := f.svc.IssueProposedLawPayRefund(f.ctx, f.attorney, es[0].ID)
-	if err != nil || ref.AmountCents != 17500 || ref.Status != RefundCompleted {
-		t.Fatalf("refund %+v %v", ref, err)
-	}
-	if _, err := f.svc.IssueProposedLawPayRefund(f.ctx, f.attorney, es[0].ID); err == nil {
-		t.Fatal("resolved proposal issued again")
-	}
-	if gateway.RefundCalls != 1 {
-		t.Fatal("duplicate no-go refund")
-	}
-}
-
-type mismatchedLawPay struct{ *fake.LawPay }
-
-func (f mismatchedLawPay) Charge(ctx context.Context, in adapters.ChargeRequest) (adapters.Transaction, error) {
-	tx, err := f.LawPay.Charge(ctx, in)
-	tx.AmountCents++
-	return tx, err
-}
-func TestLawPayMismatchedChargeCannotPostOnSweep(t *testing.T) {
-	f := newFx(t)
-	m, contact := f.matter("Synthetic mismatch estate", "hourly", 0, 0)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
-	defer restore()
-	gateway := mismatchedLawPay{fake.NewLawPay()}
-	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
-	c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
-	if err != nil || c.State != "verification_failed" {
-		t.Fatalf("mismatch %+v %v", c, err)
-	}
-	if err := f.svc.SweepLawPay(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.Payment(f.ctx, f.admin, c.PaymentID); err == nil {
-		t.Fatal("mismatched charge posted")
-	}
-	es, err := f.svc.LawPayExceptions(f.ctx, f.attorney)
-	if err != nil || len(es) != 1 || es[0].Kind != "amount_mismatch" {
-		t.Fatalf("exceptions %+v %v", es, err)
-	}
-}
-
-func TestLawPayRefundCompletionNeedsProviderConfirmation(t *testing.T) {
-	f := newFx(t)
-	m, contact := f.matter("Synthetic uncertain refund", "hourly", 0, 0)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
-	defer restore()
-	gateway := fake.NewLawPay()
-	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
-	c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
-	if err != nil {
-		t.Fatal(err)
-	}
-	gateway.Script("network")
-	if _, err := f.svc.CreatePaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic refund"}); err == nil {
-		t.Fatal("unconfirmed refund reported success")
-	}
-	rs, err := f.svc.ListPaymentRefunds(f.ctx, f.attorney, c.PaymentID)
-	if err != nil || len(rs) != 1 {
-		t.Fatalf("refunds %+v %v", rs, err)
-	}
-	if _, err := f.svc.UpdatePaymentRefundStatus(f.ctx, f.attorney, c.PaymentID, rs[0].ID, RefundCompleted, ""); err == nil {
-		t.Fatal("unverified refund posted through generic status endpoint")
-	}
-	pay, err := f.svc.Payment(f.ctx, f.attorney, c.PaymentID)
-	if err != nil || pay.RefundedCents != 0 {
-		t.Fatalf("unverified refund changed payment %+v %v", pay, err)
-	}
-}
-
-// Every ambiguous state is recovered by a read, never by issuing another refund.
-func TestLawPaySweepStaleRefunds(t *testing.T) {
-	for _, state := range []string{"refunding", "uncertain", "unverified"} {
-		for _, status := range []string{"COMPLETED", "FAILED", "PENDING", "missing_id", "read_error"} {
-			t.Run(state+"/"+status, func(t *testing.T) {
-				f := newFx(t)
-				m, contact := f.matter("Synthetic stale refund", "hourly", 0, 0)
-				restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.retry_limit": "2", "lawpay.reconcile_interval_minutes": "5"})
-				defer restore()
-				gateway := fake.NewLawPay()
-				alerts := 0
-				f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }, Alert: func(context.Context, LawPayException) error { alerts++; return nil }})
-				c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
-				if err != nil {
-					t.Fatal(err)
-				}
-				c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
-				if err != nil {
-					t.Fatal(err)
-				}
-				ref, err := f.svc.createPaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic recovery", Status: RefundPending})
-				if err != nil {
-					t.Fatal(err)
-				}
-				tx := gateway.DashboardRefund(c.TransactionID, 500)
-				gateway.Settle(tx.ID, status)
-				r := lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: m.ID, Actor: f.attorney.UserID, ChargeID: c.TransactionID, Destination: DestOperating, TransactionID: tx.ID, AmountCents: 500, State: state}
-				if status == "missing_id" {
-					r.TransactionID = ""
-				}
-				if err := f.svc.saveLawPayRefund(f.ctx, r); err != nil {
-					t.Fatal(err)
-				}
-				// A newly ambiguous refund must not alert before the configured window.
-				if status == "read_error" {
-					gateway.Script("read_network", "read_network")
-				}
-				if err := f.svc.SweepLawPay(f.ctx); err != nil {
-					t.Fatal(err)
-				}
-				if alerts != 0 {
-					t.Fatal("alert before retry window")
-				}
-				f.now = f.now.Add(10 * time.Minute)
-				for i := 0; i < 3; i++ {
-					if status == "read_error" {
-						gateway.Script("read_network", "read_network")
-					}
-					if err := f.svc.SweepLawPay(f.ctx); err != nil {
-						t.Fatal(err)
-					}
-				}
-				got, err := f.svc.refund(f.ctx, ref.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				pay, err := f.svc.Payment(f.ctx, f.admin, c.PaymentID)
-				if err != nil {
-					t.Fatal(err)
-				}
-				es, err := f.svc.LawPayExceptions(f.ctx, f.admin)
-				if err != nil {
-					t.Fatal(err)
-				}
-				switch status {
-				case "COMPLETED":
-					if got.Status != RefundCompleted || got.ReferenceNumber != tx.ID || pay.RefundedCents != 500 || len(es) != 0 {
-						t.Fatalf("confirmed: refund=%+v payment=%+v exceptions=%+v", got, pay, es)
-					}
-				case "FAILED":
-					if got.Status != RefundFailed || pay.RefundedCents != 0 || len(es) != 0 {
-						t.Fatalf("failed: refund=%+v payment=%+v exceptions=%+v", got, pay, es)
-					}
-				default:
-					if got.Status != RefundPending || pay.RefundedCents != 0 || len(es) != 1 || es[0].Kind != "refund_unconfirmed" || alerts != 1 {
-						t.Fatalf("unknown: refund=%+v exceptions=%+v alerts=%d", got, es, alerts)
-					}
-					if err := f.svc.ResolveLawPayException(f.ctx, f.admin, es[0].ID, "Processor investigation recorded"); err != nil {
-						t.Fatal(err)
-					}
-					if err := f.svc.SweepLawPay(f.ctx); err != nil {
-						t.Fatal(err)
-					}
-					es, err = f.svc.LawPayExceptions(f.ctx, f.admin)
-					if err != nil || len(es) != 1 || es[0].Status != "resolved" || alerts != 1 {
-						t.Fatalf("resolved exception duplicated: %+v %v", es, err)
-					}
-				}
-				if gateway.RefundCalls != 0 {
-					t.Fatal("sweep issued a processor refund")
-				}
-			})
-		}
-	}
-}
-
-func TestLawPaySweepRefundRejectsUnboundConfirmation(t *testing.T) {
-	for _, mismatch := range []string{"id", "type", "account", "charge", "amount"} {
-		t.Run(mismatch, func(t *testing.T) {
-			f := newFx(t)
-			m, contact := f.matter("Synthetic refund mismatch", "hourly", 0, 0)
-			restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
-			defer restore()
-			gateway := fake.NewLawPay()
-			f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return gateway }})
-			c, err := f.svc.CreatePayIntent(f.ctx, f.staff, PayRequest{Purpose: "staff_charge", MatterID: m.ID, ContactID: contact, AmountCents: 1000, Destination: DestOperating})
-			if err != nil {
-				t.Fatal(err)
+func TestPMSLawPayTrustSuccessDeclineAndPostChargeFailure(t *testing.T) {
+	for _, scenario := range []string{"success", "decline", "database_failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, g, client, m, _, st := pmsFixture(t)
+			v := pmsInit(t, f, client, m)
+			amount := domain.Cents(12345)
+			if scenario == "decline" {
+				g.Script("decline")
 			}
-			c, err = f.svc.SubmitPayIntent(f.ctx, f.staff, c.ID, fake.CardToken)
-			if err != nil {
-				t.Fatal(err)
+			st.fail = scenario == "database_failure"
+			result, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: v.SessionToken, AmountCents: &amount}, "synthetic browser")
+			if g.ChargeCalls != 1 || g.Charges[0].AccountID != "tr" || g.Charges[0].AmountCents != 12345 || g.Charges[0].Reference != "" {
+				t.Fatalf("charge %+v", g.Charges)
 			}
-			ref, err := f.svc.createPaymentRefund(f.ctx, f.attorney, c.PaymentID, RefundInput{AmountCents: 500, Reason: "Synthetic recovery", Status: RefundPending})
-			if err != nil {
-				t.Fatal(err)
-			}
-			tx := gateway.DashboardRefund(c.TransactionID, 500)
-			gateway.Update(tx.ID, func(tx *adapters.Transaction) {
-				switch mismatch {
-				case "id":
-					tx.ID = "another-refund"
-				case "type":
-					tx.Type = "CHARGE"
-				case "account":
-					tx.AccountID = "other"
-				case "charge":
-					tx.ChargeID = "other"
-				case "amount":
-					tx.AmountCents++
+			if scenario == "success" {
+				if err != nil || !result.OK || result.LedgerID.IsZero() {
+					t.Fatalf("%+v %v", result, err)
 				}
-			})
-			r := lawPayRefund{ID: ref.ID, PaymentID: c.PaymentID, MatterID: m.ID, Actor: f.attorney.UserID, ChargeID: c.TransactionID, Destination: DestOperating, TransactionID: tx.ID, AmountCents: 500, State: "unverified"}
-			if err := f.svc.saveLawPayRefund(f.ctx, r); err != nil {
-				t.Fatal(err)
-			}
-			for i := 0; i < 2; i++ {
-				if err := f.svc.SweepLawPay(f.ctx); err != nil {
-					t.Fatal(err)
+				if countKind(t, f, kindPayment) != 1 || countKind(t, f, "fake_trust") != 1 || countKind(t, f, "payment_error_log") != 0 {
+					t.Fatal("deposit was not written exactly once")
 				}
-			}
-			got, err := f.svc.refund(f.ctx, ref.ID)
-			if err != nil || got.Status != RefundPending {
-				t.Fatalf("unbound refund posted: %+v %v", got, err)
-			}
-			pay, err := f.svc.Payment(f.ctx, f.admin, c.PaymentID)
-			if err != nil || pay.RefundedCents != 0 {
-				t.Fatalf("unbound refund changed payment: %+v %v", pay, err)
-			}
-			es, err := f.svc.LawPayExceptions(f.ctx, f.admin)
-			if err != nil || len(es) != 1 || es[0].Kind != "amount_mismatch" {
-				t.Fatalf("exceptions: %+v %v", es, err)
+			} else {
+				var pe *PaymentError
+				if !errors.As(err, &pe) {
+					t.Fatalf("missing PMS error: %v", err)
+				}
+				if countKind(t, f, kindPayment) != 0 || countKind(t, f, "fake_trust") != 0 || countKind(t, f, "payment_error_log") != 1 {
+					t.Fatal("failed payment left money rows or no diagnostic")
+				}
+				if scenario == "database_failure" && (pe.TransactionID == "" || !strings.Contains(pe.Message, pe.TransactionID) || pe.Code != "post_charge_write_failed") {
+					t.Fatalf("missing charged transaction: %+v", pe)
+				}
+				if scenario == "decline" && pe.HTTPStatus != 422 {
+					t.Fatalf("decline status %d", pe.HTTPStatus)
+				}
 			}
 		})
+	}
+}
+func TestPMSPaySessionIdentityExpiryAndDepositBounds(t *testing.T) {
+	f, g, client, m, _, _ := pmsFixture(t)
+	init := pmsInit(t, f, client, m)
+	_, otherContact := f.matter("Other identity", "hourly", 0, 0)
+	other := f.clientUser(otherContact)
+	amount := domain.Cents(100)
+	if _, err := f.svc.PortalPay(f.ctx, other, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+		t.Fatal("identity mismatch charged")
+	}
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken + "bad", AmountCents: &amount}, ""); err == nil {
+		t.Fatal("tampered signature charged")
+	}
+	for _, n := range []domain.Cents{0, 99, 5000001} {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}, ""); err == nil {
+			t.Fatalf("out of range %d charged", n)
+		}
+	}
+	if g.ChargeCalls != 0 {
+		t.Fatal("invalid payment contacted processor")
+	}
+	for _, n := range []domain.Cents{100, 5000000} {
+		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &n}, ""); err != nil {
+			t.Fatalf("boundary %d: %v", n, err)
+		}
+	}
+	f.now = f.now.Add(31 * time.Minute)
+	if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err == nil {
+		t.Fatal("expired session charged")
+	}
+	if _, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "invoice_pay", MatterID: m}); err == nil {
+		t.Fatal("direct invoice payment enabled")
+	}
+}
+func TestPMSWebhookLogsEveryPayloadAndNeverPostsTrust(t *testing.T) {
+	for _, status := range []string{"COMPLETED", "AUTHORIZED", "SETTLED", "FAILED", "DECLINED", "VOIDED", "pending"} {
+		t.Run(status, func(t *testing.T) {
+			f, g, _, m, c, _ := pmsFixture(t)
+			pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: c, MatterID: m, AmountCents: 100, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayPending, Source: BuiltinLawPay, ReferenceNumber: "known"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := []byte(`{"transaction_id":"known","status":"` + status + `","extra":"preserve me"}`)
+			f.svc.LawPayWebhook(f.ctx, body)
+			f.svc.LawPayWebhook(f.ctx, body)
+			f.svc.LawPayWebhook(f.ctx, []byte(`{"id":"unknown-refund","type":"REFUND","status":"COMPLETED"}`))
+			f.svc.LawPayWebhook(f.ctx, []byte(`not-json`))
+			if countKind(t, f, "lawpay_webhook_log") != 4 || countKind(t, f, kindPayment) != 1 || countKind(t, f, "fake_trust") != 0 || g.Calls() != 0 {
+				t.Fatal("webhook caused external or ledger effects")
+			}
+			got, err := f.svc.Payment(f.ctx, f.staff, pay.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := PayCompleted
+			if status == "pending" {
+				want = PayPending
+			}
+			if status == "FAILED" || status == "DECLINED" || status == "VOIDED" {
+				want = PayFailed
+			}
+			if got.Status != want || got.WebhookPayload != string(body) {
+				t.Fatalf("status/payload %+v", got)
+			}
+			if _, err = f.svc.UpdatePaymentStatus(f.ctx, f.admin, pay.ID, PayCompleted); err == nil {
+				t.Fatal("generic endpoint changed LawPay status")
+			}
+		})
+	}
+}
+func TestPMSOperatingFeeIsServerAuthoritative(t *testing.T) {
+	f, g, _, _, _, _ := pmsFixture(t)
+	restore := overrideSettings(f.svc, settingOverride{"lawpay.consult_fee_cents": "19123", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
+	defer restore()
+	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "standard_consultation"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "emergency_consultation"); err != nil {
+		t.Fatal(err)
+	}
+	if g.Charges[0].AccountID != "op" || g.Charges[0].AmountCents != 19123 || g.Charges[1].AmountCents != 50000 {
+		t.Fatalf("fees %+v", g.Charges)
+	}
+	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.accountant, fake.CardToken, "standard_consultation"); err == nil {
+		t.Fatal("accountant charged")
+	}
+	if countKind(t, f, kindPayment) != 0 || countKind(t, f, "fake_trust") != 0 {
+		t.Fatal("operating charge rebuilt module conversion")
+	}
+}
+
+func TestPMSProcessorModuleOverrideUsesExistingGrant(t *testing.T) {
+	f, g, client, m, contact, _ := pmsFixture(t)
+	capture := &grantCapture{}
+	f.svc.SetProcessors(capture)
+	restore := overrideSettings(f.svc, settingOverride{"payments.processor": "alternate-pay", "lawpay.core_trust_account": string(f.account)})
+	defer restore()
+	if err := f.svc.ValidatePaymentProcessor(f.ctx, "alternate-pay"); err != nil {
+		t.Fatal(err)
+	}
+	init, err := f.svc.InitPortalPay(f.ctx, client, PayRequest{Purpose: "trust_deposit", MatterID: m, AmountCents: 1000})
+	if err != nil || init.Processor != "alternate-pay" || init.SessionToken != "" || len(capture.creds) != 1 || g.Calls() != 0 {
+		t.Fatalf("module init %+v %v", init, err)
+	}
+	row, err := f.svc.CreateProcessorPayment(f.ctx, domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}, capture.creds[0], PaymentInput{ContactID: contact, MatterID: m, AmountCents: 1000, Destination: DestTrust, TrustAccountID: f.account, Method: "card", Status: PayCompleted, ReferenceNumber: "module-charge"})
+	if err != nil || row.Source != "alternate-pay" || countKind(t, f, kindPayment) != 1 || countKind(t, f, "fake_trust") != 1 {
+		t.Fatalf("module posting %+v %v", row, err)
 	}
 }

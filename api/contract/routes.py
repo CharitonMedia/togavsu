@@ -235,7 +235,6 @@ def add_routes(api: Contract) -> None:
     _admin(api)
     _modules(api)
     _payments(api)
-    api.spec["paths"]["/api/v1/payments/{payment_id}/refunds"]["post"]["description"] += " Built-in LawPay payments are refunded through LawPay, then posted as core refunds. Installed processor payments retain the existing module grant workflow."
     finalize(api.spec)
 
 
@@ -2415,10 +2414,7 @@ def _billing(api: Contract) -> None:
         description=(
             "Records a refund on a completed payment. Admin and attorney only. "
             "payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. "
-            "Viewer call; Idempotency-Key. For built-in LawPay, the durable refund reservation owns the key. "
-            "The same key and refund reuse or reconcile that reservation without a second processor refund, even after cancellation or an uncertain result. "
-            "A changed refund with the same key is idempotency_conflict (409). Unresolved built-in refunds block additional refunds until reconciled. "
-            "Every retry rechecks current roles, scopes and matter access. "
+            "Viewer call; Idempotency-Key. Built-in LawPay rows refuse generic status changes, reversals and refunds; staff use the LawPay console. "
             "Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. "
             "A non-completed payment is conflict. "
             "status may be pending or completed (default pending). "
@@ -5802,49 +5798,27 @@ def _report_description(report_id: str) -> str:
 
 def _payments(api: Contract) -> None:
     ident = {"type": "string"}
-    cents = {"type": "integer", "minimum": 1}
     def obj(properties, required=()):
         return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
-    intent = obj({"purpose": {"type": "string", "enum": ["invoice_pay", "trust_deposit", "staff_charge"]},
-                  "matter_id": ident, "contact_id": ident, "invoice_id": ident,
-                  "replenishment_request_id": ident, "destination": {"type": "string", "enum": ["operating", "trust"]}, "amount_cents": cents})
     result = {"type": "object", "additionalProperties": True}
-    intent_result = obj({"id": ident, "processor": ident, "matter_id": ident, "contact_id": ident, "invoice_id": ident,
-                         "core_invoice_id": ident, "replenishment_request_id": ident, "trust_account_id": ident,
-                         "initialization_id": ident, "payment_id": ident, "amount_cents": cents, "destination": ident,
-                         "online_reopened": {"type": "boolean"}, "completed_verified_at": {"type": "string", "format": "date-time"},
-                         "state": ident, "method": ident, "transaction_id": ident, "processor_status": ident, "code": ident,
-                         "message": ident, "attempts": {"type": "integer"}, "expires_at": {"type": "string", "format": "date-time"},
-                         "created_at": {"type": "string", "format": "date-time"}, "updated_at": {"type": "string", "format": "date-time"}, "created_by": ident},
-                        ["id", "processor", "matter_id", "contact_id", "amount_cents", "state", "payment_id"])
-    invoice_payability = obj({"invoice_id": ident, "payable": {"type": "boolean"}, "unpayable_reason": {"type": "string", "enum": ["", "not_configured", "zero_balance", "in_progress"]}, "in_progress_cents": {"type": "integer", "minimum": 0}}, ["invoice_id", "payable", "unpayable_reason", "in_progress_cents"])
-    matter_payability = obj({"matter_id": ident, "trust_deposits_enabled": {"type": "boolean"}, "minimum_deposit_cents": cents}, ["matter_id", "trust_deposits_enabled", "minimum_deposit_cents"])
-    ok_result = obj({"ok": {"type": "boolean"}}, ["ok"])
-    responses = {"createPayIntent": intent_result, "getPayIntent": intent_result, "submitPayIntent": intent_result,
-                 "getInvoicePayability": invoice_payability, "getMatterPayability": matter_payability,
-                 "resolvePaymentException": ok_result, "reopenOnlinePayment": ok_result, "reconcilePayments": ok_result}
+    amount = {"type": "integer", "minimum": 100, "maximum": 5000000}
+    init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
+                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"maximum":5000000}}, ["purpose","matter_id"])
+    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
     operations = [
-        ("post", "/api/v1/payments/connection-check", "testPaymentConnection", "Test runtime LawPay credentials without charging", ADMIN, ["settings:write"], obj({}), "200"),
-        ("post", "/api/v1/payment-exceptions/{exception_id}/issue-refund", "issueProposedProcessorRefund", "Issue an attorney-approved no-go refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),
-        ("post", "/api/v1/payment-exceptions/{exception_id}/record-payment", "recordUnknownPayment", "Record a verified unknown LawPay charge", ATTORNEY, ["payments:write", "trust:write"], obj({"matter_id":ident,"contact_id":ident}, ["matter_id","contact_id"]), "200"),
-        ("post", "/api/v1/payment-exceptions/{exception_id}/post-refund", "postExternalProcessorRefund", "Post a verified dashboard refund", ATTORNEY, ["payments:write", "trust:withdraw"], obj({}), "200"),
-        ("put", "/api/v1/matters/{matter_id}/payment-options", "setClientPaymentOptions", "Set client deposit availability", STAFF, ["payments:write"], obj({"trust_deposits_enabled":{"type":"boolean"}}, ["trust_deposits_enabled"]), "200"),
-        ("get", "/api/v1/payment-transactions", "getPaymentTransactions", "Read payment reconciliation transactions", BILLING, ["payments:read"], None, "200"),
-        ("post", "/api/v1/pay-intents", "createPayIntent", "Create a payment intent", DIRECTORY, ["payments:write"], intent, "201"),
-        ("get", "/api/v1/pay-intents/{intent_id}", "getPayIntent", "Read a payment intent", DIRECTORY, ["payments:read"], None, "200"),
-        ("post", "/api/v1/pay-intents/{intent_id}/submit", "submitPayIntent", "Submit a hosted fields token once", DIRECTORY, ["payments:write"], obj({"token": ident}, ["token"]), "200"),
+        ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", DIRECTORY, ["payments:write","trust:write"], init, "200"),
+        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it atomically", DIRECTORY, ["payments:write","trust:write"], pay, "200"),
+        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a browser payment error; silently ignore callers without a portal client session", None, [], obj({"matter_id":ident,"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
+        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the server-authoritative consultation fee", STAFF, ["payments:write"], obj({"token_id":ident,"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident},["token_id","fee_type"]), "200"),
+        ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read staff Hosted Fields configuration and consultation fees", BILLING, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
         ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
-        ("get", "/api/v1/payment-exceptions", "listPaymentExceptions", "List payment reconciliation exceptions", ATTORNEY, ["payments:read"], None, "200"),
-        ("post", "/api/v1/payment-exceptions/{exception_id}/resolve", "resolvePaymentException", "Resolve, release or settle a payment exception", ATTORNEY, ["payments:write"], obj({"note": ident, "resolution": {"type": "string", "enum": ["release", "settle"]}, "transaction_id": ident}, ["note"]), "200"),
-        ("post", "/api/v1/invoices/{invoice_id}/reopen-online-payment", "reopenOnlinePayment", "Reopen online invoice payment after trust funding", STAFF, ["payments:write"], obj({}), "200"),
-        ("post", "/api/v1/payments/reconcile", "reconcilePayments", "Reconcile LawPay and retry unrecorded payments", ADMIN, ["payments:write"], obj({}), "200"),
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description=("Matterless LawPay records and exceptions are admin-only for reads and actions. " if op in {"getPaymentTransactions", "listPaymentExceptions", "resolvePaymentException", "recordUnknownPayment", "postExternalProcessorRefund", "issueProposedProcessorRefund"} else "") + ("Interrupted charges require resolution=release or resolution=settle and a verified transaction_id. Settlement retains the original invoice and contact and additionally requires trust:write. " if op == "resolvePaymentException" else "") + ("Creates an intent without charging the processor. Idempotency-Key is scoped to the caller and operation. The same key and body replay the first stored response without another intent or event; a different body returns idempotency_conflict (409). Keys follow api.idempotency_retention_hours. HTTP and MCP share this behavior. " if op == "createPayIntent" else "") + "Built-in LawPay or the selected installed processor. Amounts are integer cents. Client access is limited to the linked contact and own readable matter/invoice; core decides invoice and replenishment amounts. Trust writes additionally require trust:write; refunds require trust:withdraw when applicable. Credentials and account settings are sealed and redacted. A payment retains its original processor. No raw card or bank details are accepted.",
-                tag="Billing", features=["payments"], roles=roles, scopes=scopes, paginate=op=="listPaymentExceptions",
-                body_schema=body, response_schema=responses.get(op,result), success=success,
-                extra_parameters=[{"name": name, "in": "query", "schema": {"type": "string"}} for name in ["kind", "state"]] if op=="getPaymentTransactions" else [], events=[{"createPayIntent":"payment.intent_created", "submitPayIntent":"payment.created", "resolvePaymentException":"payment.exception_resolved", "reopenOnlinePayment":"payment.online_reopened", "reconcilePayments":"payment.reconciliation_completed"}.get(op,"payment.updated")] if method in {"post","put"} else [],
-                extra_access={**WALL, "module_delegation": "delegated_viewer"})
-    api.add("post", "/hooks/lawpay/{token}", operation_id="receiveLawPayWebhook", summary="Receive a verified LawPay transaction", description="Public POST receiver protected by an unguessable URL token, core inbound-hook size and rate limits. Verifies by reading LawPay before any write; refunds are detected first. No processor module required.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, events=["payment.webhook_verified"])
+                description="PMS LawPay flow. Portal payments require the signed session and matching client identity, accept editable deposits from $1 through $50,000, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id and asks the client to contact the firm. Module processor selection uses the existing processor authorization. Credentials remain sealed and redacted.",
+                tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=op=="logPaymentClientError",
+                body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
+                events=["payment.created","payment.completed"] if op=="chargePortalPay" else [],
+                extra_access={**WALL,"module_delegation":"delegated_viewer_or_noninteractive" if op in {"chargeOperatingFee","getPaymentHostedFields"} else "delegated_viewer"})
+    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Always returns 200. Saves the raw payload first; only existing pending payments can become completed or failed. Otherwise attaches the payload. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result)

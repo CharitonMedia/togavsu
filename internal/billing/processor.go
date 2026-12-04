@@ -86,21 +86,6 @@ var processorFields = []string{"status", "method", "reference_number"}
 // payment and posts no trust. The caller's token scopes (payments:write, and trust:write for
 // trust) are the handler's; the module's approved scopes are checked here, before delivery.
 func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Principal, in ProcessorInput) (ProcessorInit, error) {
-	return s.initiateProcessorPayment(ctx, p, in, false)
-}
-
-func (s *Service) initiateProcessorPayment(ctx context.Context, p domain.Principal, in ProcessorInput, builtin bool) (ProcessorInit, error) {
-	var row ProcessorInit
-	err := s.write(ctx, p, func(t *txn) error {
-		var err error
-		row, err = s.initializeProcessorPayment(t, in, builtin)
-		return err
-	})
-	return row, err
-}
-
-func (s *Service) initializeProcessorPayment(t *txn, in ProcessorInput, builtin bool) (ProcessorInit, error) {
-	ctx, p := t.ctx, t.p
 	if p.UserID.IsZero() {
 		return ProcessorInit{}, domain.Forbidden("a signed-in user authorizes a payment processor")
 	}
@@ -213,31 +198,29 @@ func (s *Service) initializeProcessorPayment(t *txn, in ProcessorInput, builtin 
 			return ProcessorInit{}, domain.NotFound("trust_replenishment")
 		}
 	}
-	if !builtin {
-		if s.processors == nil {
-			return ProcessorInit{}, domain.Forbidden("no payment processor is registered")
+	if s.processors == nil {
+		return ProcessorInit{}, domain.Forbidden("no payment processor is registered")
+	}
+	approved, destinations, registered, err := s.processors.Processor(ctx, in.ProcessorModuleID)
+	if err != nil {
+		return ProcessorInit{}, err
+	}
+	if !registered {
+		return ProcessorInit{}, domain.Forbidden("that module is not a registered payment processor")
+	}
+	destOK := false
+	for _, d := range destinations {
+		if d == in.Destination {
+			destOK = true
+			break
 		}
-		approved, destinations, registered, err := s.processors.Processor(ctx, in.ProcessorModuleID)
-		if err != nil {
-			return ProcessorInit{}, err
-		}
-		if !registered {
-			return ProcessorInit{}, domain.Forbidden("that module is not a registered payment processor")
-		}
-		destOK := false
-		for _, d := range destinations {
-			if d == in.Destination {
-				destOK = true
-				break
-			}
-		}
-		if !destOK {
-			return ProcessorInit{}, domain.Forbidden("the processor module is not registered for " + in.Destination)
-		}
-		for _, sc := range scopes {
-			if !approved[sc] {
-				return ProcessorInit{}, domain.Forbidden("the processor module is not approved for " + sc)
-			}
+	}
+	if !destOK {
+		return ProcessorInit{}, domain.Forbidden("the processor module is not registered for " + in.Destination)
+	}
+	for _, sc := range scopes {
+		if !approved[sc] {
+			return ProcessorInit{}, domain.Forbidden("the processor module is not approved for " + sc)
 		}
 	}
 	meta, err := s.meta(p)
@@ -265,22 +248,24 @@ func (s *Service) initializeProcessorPayment(t *txn, in ProcessorInput, builtin 
 		AuthorizedBy: p.UserID,
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
-
-	if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+	err = s.write(ctx, p, func(t *txn) error {
+		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
+			return err
+		}
+		if err := t.created("processor_initialization", row.ID, ProcessorInitView(row), "authorized "+row.ProcessorModuleID); err != nil {
+			return err
+		}
+		if err := t.event(ProcessorEvent, "processor_initialization", row.ID, row.MatterID,
+			"Payment processor "+row.ProcessorModuleID+" authorized for "+money(row.AmountCents), false); err != nil {
+			return err
+		}
+		ev := t.events[len(t.events)-1]
+		return s.processors.DeliverGrant(t.ctx, row.ProcessorModuleID, ev, "processor_authorization", authorizationView(row), credential)
+	})
+	if err != nil {
 		return ProcessorInit{}, err
 	}
-	if err := t.created("processor_initialization", row.ID, ProcessorInitView(row), "authorized "+row.ProcessorModuleID); err != nil {
-		return ProcessorInit{}, err
-	}
-	if err := t.event(ProcessorEvent, "processor_initialization", row.ID, row.MatterID,
-		"Payment processor "+row.ProcessorModuleID+" authorized for "+money(row.AmountCents), false); err != nil {
-		return ProcessorInit{}, err
-	}
-	ev := t.events[len(t.events)-1]
-	if builtin {
-		return row, nil
-	}
-	return row, s.processors.DeliverGrant(t.ctx, row.ProcessorModuleID, ev, "processor_authorization", authorizationView(row), credential)
+	return row, nil
 }
 
 // processorGrant resolves a grant a processor module presents. The module token must be the

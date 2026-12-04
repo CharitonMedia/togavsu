@@ -7,11 +7,9 @@ package fake
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
@@ -25,7 +23,6 @@ const (
 
 const (
 	CardToken = "tok_test_card"
-	BankToken = "tok_test_bank"
 )
 
 // ErrNetwork is a scripted network failure.
@@ -72,8 +69,7 @@ func (f *LawPay) id(prefix string) string {
 	return fmt.Sprintf("%s_%04d", prefix, f.seq)
 }
 
-// Charge charges the account. A bank token is authorized and settles later; a card token
-// completes at once.
+// Charge completes a card payment unless a decline or network error was scripted.
 func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.Transaction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -86,11 +82,7 @@ func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.T
 		return adapters.Transaction{}, ErrNetwork
 	}
 	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", AccountID: r.AccountID, Reference: r.Reference, AmountCents: r.AmountCents}
-	if r.TokenID == BankToken {
-		tx.MethodType, tx.Status = "bank", "AUTHORIZED"
-	} else {
-		tx.MethodType, tx.Status = "card", "COMPLETED"
-	}
+	tx.MethodType, tx.Status = "card", "COMPLETED"
 	f.txs[tx.ID] = tx
 	return tx, nil
 }
@@ -134,106 +126,9 @@ func (f *LawPay) Transaction(_ context.Context, id string) (adapters.Transaction
 	return tx, nil
 }
 
-// Settle moves a transaction to status (delayed settlement or a later failure).
-func (f *LawPay) Settle(id, status string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	tx := f.txs[id]
-	tx.Status = status
-	f.txs[id] = tx
-}
-
-// Get returns a transaction as stored.
-func (f *LawPay) Get(id string) (adapters.Transaction, bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	tx, ok := f.txs[id]
-	return tx, ok
-}
-
-// AddCharge puts a charge into LawPay that the module never made (an unknown transaction).
-func (f *LawPay) AddCharge(accountID, methodType string, cents int64) adapters.Transaction {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", Status: "COMPLETED", AccountID: accountID, MethodType: methodType, AmountCents: cents}
-	f.txs[tx.ID] = tx
-	return tx
-}
-
-// DashboardRefund refunds a charge in the LawPay dashboard, outside the module.
-func (f *LawPay) DashboardRefund(chargeID string, cents int64) adapters.Transaction {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ch := f.txs[chargeID]
-	tx := adapters.Transaction{ID: f.id("rf"), Type: "REFUND", Status: "COMPLETED", AccountID: ch.AccountID, ChargeID: chargeID,
-		MethodType: ch.MethodType, AmountCents: cents}
-	f.txs[tx.ID] = tx
-	return tx
-}
-
 // Calls returns the number of adapter calls of every kind so far.
 func (f *LawPay) Calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.ChargeCalls + f.RefundCalls + f.ReadCalls
-}
-
-// ChargeWebhook is the body LawPay posts for a charge transaction's status.
-func ChargeWebhook(tx adapters.Transaction) []byte {
-	b, _ := json.Marshal(map[string]any{"event": "transaction." + strings.ToLower(tx.Status),
-		"data": map[string]any{"id": tx.ID, "type": "CHARGE", "status": tx.Status, "account_id": tx.AccountID,
-			"amount": tx.AmountCents, "method": map[string]string{"type": tx.MethodType}}})
-	return b
-}
-
-// RefundWebhook is the body LawPay posts for a refund. It carries the refunded charge's id
-// at the top level too, which is the trap the receiver must not fall into: a refund body
-// never completes the charge it names.
-func RefundWebhook(tx adapters.Transaction) []byte {
-	b, _ := json.Marshal(map[string]any{"id": tx.ID, "type": "REFUND", "status": tx.Status, "charge_id": tx.ChargeID,
-		"account_id": tx.AccountID, "amount": tx.AmountCents})
-	return b
-}
-
-// Update changes a stored transaction in place (a test that needs LawPay to disagree with
-// the module, such as a different account).
-func (f *LawPay) Update(id string, fn func(*adapters.Transaction)) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	tx := f.txs[id]
-	fn(&tx)
-	f.txs[id] = tx
-}
-
-// Check is the fake merchant connection check; it never opens a connection.
-func (f *LawPay) Check(context.Context) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.take("network") == "network" {
-		return ErrNetwork
-	}
-	return nil
-}
-
-// TransactionByReference models a complete merchant-wide reference search.
-func (f *LawPay) TransactionByReference(_ context.Context, reference string) (adapters.Transaction, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.ReadCalls++
-	if f.take("read_network") == "read_network" {
-		return adapters.Transaction{}, ErrNetwork
-	}
-	var found adapters.Transaction
-	for _, tx := range f.txs {
-		if tx.Reference == reference && tx.Type == "CHARGE" {
-			if found.ID != "" {
-				return adapters.Transaction{}, errors.New("fake: ambiguous reference")
-			}
-			found = tx
-		}
-	}
-	if found.ID == "" {
-		return adapters.Transaction{}, &adapters.LawPayError{HTTPStatus: http.StatusNotFound}
-	}
-	return found, nil
 }

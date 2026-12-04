@@ -193,6 +193,13 @@ func (i Invoice) matterFeeCents() domain.Cents {
 // Payment is money received. TrustAccountID is set for a trust deposit and for the account a
 // trust transfer drew on. ReceivedOn is the firm-date the money arrived.
 type Payment struct {
+	FeeType              string     `json:"fee_type,omitempty"`
+	IsProBono            bool       `json:"is_pro_bono,omitempty"`
+	ProcessedAt          *time.Time `json:"processed_at,omitempty"`
+	RefundedAt           *time.Time `json:"refunded_at,omitempty"`
+	RefundConfirmationID string     `json:"refund_confirmation_id,omitempty"`
+	WebhookPayload       string     `json:"webhook_payload,omitempty"`
+	FailureReason        string     `json:"failure_reason,omitempty"`
 	domain.Payment
 	TrustAccountID         domain.ID  `json:"trust_account_id,omitempty"`
 	ReceivedOn             string     `json:"received_on"`

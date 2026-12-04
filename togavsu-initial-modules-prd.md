@@ -11,7 +11,7 @@ Five signed marketplace modules for Togavsu, built after the core release and li
 1. **Documents and templates** (`documents`): the firm's template library, token-filled drafts and whole document packages on a matter, matter zips, and version notes, compare and copy.
 2. **Email** (`email`): reads, sends and files mail from the firm's existing Gmail, Microsoft 365 or Outlook.com, and standard IMAP/SMTP accounts; the unfiled queue; quick email; the Outlook add-in; system mail delivery. Running the firm's own mail server stays a later module.
 3. **Client portal and messages** (`client-portal`): the only screens a client ever sees, plus the staff Messages inbox and the Portal access panel.
-4. **LawPay and DocuSeal** (`lawpay-docuseal`): LawPay card and ACH payments into operating and trust, full and partial refunds, reconciliation, and DocuSeal e-signature for fee agreements.
+4. **LawPay and DocuSeal**: built-in PMS LawPay trust deposits and operating consultation charges, with an optional processor module override; DocuSeal e-signature remains in `lawpay-docuseal`. See the December LawPay decision in section 9.
 5. **QuickBooks Online sync** (`quickbooks`): a one-way push of the firm's money records into QuickBooks Online for the read-only accountant role.
 
 On Nov 12, 2026 Patrick decided: "close out the Togavsu build and then run a separate PRD for the 5 modules, and then we'll just submit them and enter them into the marketplace." So the core releases first, with no module. The modules aren't core build lanes; they're separate signed packages that any firm installs from the marketplace or from a local file. This PRD replaces the draft section 9.10 on branch control/prd-initial-modules, which held the core release until the modules shipped.
@@ -359,7 +359,7 @@ The only screens a client sees. A client signs in at the core's /login, lands in
 
 ### 8.4 Payments and signing contract with lawpay-docuseal
 
-The portal reads three optional published views of lawpay-docuseal (`invoice_payability`, `matter_payability`, `signature_requests`) with the client's context token and opens its `pay` and `sign` client tabs with `target="_top"`. When that module is missing or its scopes are declined, Pay, Make a deposit and Sign don't render and every page still works. The portal never decides an amount or a destination: Pay on an invoice passes the invoice id, a deposit passes the matter and any active replenishment request, and `return_to` is honored only under /portal/client-portal/. The invoice balance shown is always the core's; while a payment is pending or a trust deposit waits to be applied, the invoice reads "Payment processing". The view columns and rules are client-portal SPEC section 7, which lawpay-docuseal implements exactly.
+The December owner decision supersedes the former payment-module dependency. Read core invoice/matter payability and open `/portal/pay?matter_id=...&replenishment_request_id=...&return_to=...`, or use the same signed init/pay API in a blank Hosted Fields dialog. The client selects a matter, enters the billing fields and may edit the deposit amount within $1–$50,000. Deposits land in trust; direct invoice charging is disabled. Payments remain available without the signing module. Signature requests and the signing tab remain the optional lawpay-docuseal integration. Exact calls and module followups: [PMS port report](lawpay-report-pms.md).
 
 ### 8.5 Data
 
@@ -418,6 +418,8 @@ Synthetic fixtures: Ann Admin, Avery Attorney (responsible on every matter), Sam
 Discovery, questionnaires and intake, Zoom (each adds its own client tabs), charging and signing (lawpay-docuseal), upload conversion (core previews and Doc Tender), group threads, message editing, staff removal of client messages, text messages, self sign-up.
 
 ## 9. LawPay and DocuSeal (`lawpay-docuseal`)
+
+**December owner decision:** [the PMS port report](lawpay-report-pms.md) replaces every LawPay-specific requirement in the historical combined module plan below. Built-in LawPay owns the signed trust session, blank Hosted Fields, server-fee operating charge, error/webhook logs and conflicts No-Go refund/email/atomic purge-lock-audit. Refunds otherwise occur in the LawPay console. No LawPay refund UI/proposal, uncertain state, retry, sweep, reconciliation page, payment exception/alert, dashboard-refund importer or reopening action is required. Core payability is independent of signing. Administrative > Payments retains the processor-module override. The old LawPay acceptance criteria and settings below are historical, not implementation requirements; DocuSeal requirements are unchanged.
 
 ### 9.1 Purpose
 

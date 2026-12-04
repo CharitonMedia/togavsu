@@ -4,7 +4,15 @@ Module id `client-portal`. PRD 9.8 item 6. Status: approved for build. Every dec
 
 **Where this module builds (Nov 14, 2026).** This module builds in its own repository, CharitonMedia/togavsu-client-portal (modules PRD section 2), not in the core repository. Read each path below under `modules/client-portal/` as the same path at that repository's root, `cmd/client-portal/` as its `cmd/`, and `internal/modules/module_client_portal_pg_test.go` as that repository's Postgres acceptance suite. The suite runs on `pkg/modulekit/coretest` from the public module kit (modules PRD section 5), whose counterparts of the harness names used below (`newEnv`, `e.rt.handlers`, `e.rt.last`, `approveAll`, `contextFor`, `moduleDB`) are listed in docs/modules/MODULE-KIT.md. Packaging and signing go through `pkg/modulekit`, never `internal/marketplace`. "Lane" below means this module's build in its repository. The repository's go.mod requires the core module for the kit and only dependencies the core's go.mod pins. The spec itself stays here, at docs/modules/client-portal/SPEC.md.
 
-## 1. Purpose and scope
+## December LawPay contract update
+
+The owner's PMS port decision supersedes the payment portions of sections 1, 2, 3, 5, 7 and MOD-POR-30/31 below. The older combined payment/signing contract remains historical context for the separate signing integration.
+
+Read core `GET /api/v1/invoices/{invoice_id}/payability` and `GET /api/v1/matters/{matter_id}/payability` as the client. Payments do not depend on the signing module being installed. Offer a trust deposit on the explicitly selected matter through `/portal/pay`, or embed the same blank Hosted Fields dialog and call `POST /api/v1/portal/pay/init` followed by `/api/v1/portal/pay`; log browser errors through `/api/v1/portal/pay/client-error`. Ask the person to type billing address/ZIP/expiry; never pre-fill Hosted Fields. The deposit is editable within $1–$50,000. Direct `invoice_pay`, payment-processing/reopening state and a configurable invoice destination are removed. A post-charge database error must show the contact-the-firm instruction and transaction id, without automatic retry.
+
+Keep the optional `signature_requests` view and signing tab for DocuSeal. Exact scopes, request bodies, processor override handoff and remaining module work are in [the PMS port report](../../../lawpay-report-pms.md).
+
+## 1. Purpose and scope (earlier module plan)
 
 The client portal is the only screen a client user ever sees. A client signs in at the core's `/login`, lands in the portal, and works with their own matters: documents the firm shared, uploads, invoices, trust balance, next appointment, messages with the firm, contact details and, when the lawpay-docuseal module is installed, payments and signatures.
 

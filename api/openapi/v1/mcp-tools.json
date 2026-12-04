@@ -20142,103 +20142,9 @@
       }
     },
     {
-      "name": "testPaymentConnection",
+      "name": "initPortalPay",
       "method": "POST",
-      "path": "/api/v1/payments/connection-check",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "settings:write"
-      ],
-      "roles": [
-        "admin"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "issueProposedProcessorRefund",
-      "method": "POST",
-      "path": "/api/v1/payment-exceptions/{exception_id}/issue-refund",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write",
-        "trust:withdraw"
-      ],
-      "roles": [
-        "admin",
-        "attorney"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "recordUnknownPayment",
-      "method": "POST",
-      "path": "/api/v1/payment-exceptions/{exception_id}/record-payment",
+      "path": "/api/v1/portal/pay/init",
       "features": [
         "payments"
       ],
@@ -20248,7 +20154,9 @@
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff",
+        "client"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -20284,19 +20192,21 @@
       }
     },
     {
-      "name": "postExternalProcessorRefund",
+      "name": "chargePortalPay",
       "method": "POST",
-      "path": "/api/v1/payment-exceptions/{exception_id}/post-refund",
+      "path": "/api/v1/portal/pay",
       "features": [
         "payments"
       ],
       "scopes": [
         "payments:write",
-        "trust:withdraw"
+        "trust:write"
       ],
       "roles": [
         "admin",
-        "attorney"
+        "attorney",
+        "staff",
+        "client"
       ],
       "module_delegation": "delegated_viewer",
       "transfer": {
@@ -20332,9 +20242,50 @@
       }
     },
     {
-      "name": "setClientPaymentOptions",
-      "method": "PUT",
-      "path": "/api/v1/matters/{matter_id}/payment-options",
+      "name": "logPaymentClientError",
+      "method": "POST",
+      "path": "/api/v1/portal/pay/client-error",
+      "features": [
+        "payments"
+      ],
+      "scopes": [],
+      "roles": [],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "chargeOperatingFee",
+      "method": "POST",
+      "path": "/api/v1/operating/pay",
       "features": [
         "payments"
       ],
@@ -20346,7 +20297,7 @@
         "attorney",
         "staff"
       ],
-      "module_delegation": "delegated_viewer",
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -20355,6 +20306,16 @@
           "context_token": {
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "task_authorization": {
+            "header": "X-Togavsu-Task-Authorization",
+            "argument": "task_authorization",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "claims_from_arguments": false,
             "roles_from_arguments": false
           }
         },
@@ -20375,14 +20336,15 @@
           "query",
           "idempotency_key",
           "context_token",
+          "task_authorization",
           "body"
         ]
       }
     },
     {
-      "name": "getPaymentTransactions",
+      "name": "getPaymentHostedFields",
       "method": "GET",
-      "path": "/api/v1/payment-transactions",
+      "path": "/api/v1/payments/hosted-fields",
       "features": [
         "payments"
       ],
@@ -20395,7 +20357,7 @@
         "staff",
         "accountant"
       ],
-      "module_delegation": "delegated_viewer",
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -20404,6 +20366,16 @@
           "context_token": {
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "task_authorization": {
+            "header": "X-Togavsu-Task-Authorization",
+            "argument": "task_authorization",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "claims_from_arguments": false,
             "roles_from_arguments": false
           }
         },
@@ -20418,148 +20390,8 @@
         "arguments": [
           "path",
           "query",
-          "context_token"
-        ]
-      }
-    },
-    {
-      "name": "createPayIntent",
-      "method": "POST",
-      "path": "/api/v1/pay-intents",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write"
-      ],
-      "roles": [
-        "admin",
-        "attorney",
-        "staff",
-        "client"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
           "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "getPayIntent",
-      "method": "GET",
-      "path": "/api/v1/pay-intents/{intent_id}",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:read"
-      ],
-      "roles": [
-        "admin",
-        "attorney",
-        "staff",
-        "client"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "context_token"
-        ]
-      }
-    },
-    {
-      "name": "submitPayIntent",
-      "method": "POST",
-      "path": "/api/v1/pay-intents/{intent_id}/submit",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write"
-      ],
-      "roles": [
-        "admin",
-        "attorney",
-        "staff",
-        "client"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
+          "task_authorization"
         ]
       }
     },
@@ -20651,197 +20483,9 @@
       }
     },
     {
-      "name": "listPaymentExceptions",
-      "method": "GET",
-      "path": "/api/v1/payment-exceptions",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:read"
-      ],
-      "roles": [
-        "admin",
-        "attorney"
-      ],
-      "module_delegation": "delegated_viewer",
-      "limit": {
-        "type": "integer",
-        "minimum": 1,
-        "maximum": 10000,
-        "default": 50
-      },
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "context_token"
-        ]
-      }
-    },
-    {
-      "name": "resolvePaymentException",
-      "method": "POST",
-      "path": "/api/v1/payment-exceptions/{exception_id}/resolve",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write"
-      ],
-      "roles": [
-        "admin",
-        "attorney"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "reopenOnlinePayment",
-      "method": "POST",
-      "path": "/api/v1/invoices/{invoice_id}/reopen-online-payment",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write"
-      ],
-      "roles": [
-        "admin",
-        "attorney",
-        "staff"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
-      "name": "reconcilePayments",
-      "method": "POST",
-      "path": "/api/v1/payments/reconcile",
-      "features": [
-        "payments"
-      ],
-      "scopes": [
-        "payments:write"
-      ],
-      "roles": [
-        "admin"
-      ],
-      "module_delegation": "delegated_viewer",
-      "transfer": {
-        "shape": "path_query_body",
-        "path": "Object of path parameters.",
-        "query": "Object of query parameters.",
-        "credentials": {
-          "context_token": {
-            "header": "X-Togavsu-Context-Token",
-            "argument": "context_token",
-            "roles_from_arguments": false
-          }
-        },
-        "forbidden_header_overrides": [
-          "Authorization",
-          "Host"
-        ],
-        "body": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "result": {
-          "encoding": "json",
-          "media_type": "application/json"
-        },
-        "arguments": [
-          "path",
-          "query",
-          "idempotency_key",
-          "context_token",
-          "body"
-        ]
-      }
-    },
-    {
       "name": "receiveLawPayWebhook",
       "method": "POST",
-      "path": "/hooks/lawpay/{token}",
+      "path": "/hooks/lawpay",
       "features": [
         "payments"
       ],

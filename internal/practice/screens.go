@@ -2,6 +2,7 @@ package practice
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -108,8 +109,13 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	checkID := domain.ID(r.PathValue("conflict_check_id"))
-	if _, err := h.Svc.DecideConflictOnCheck(r.Context(), p, checkID, domain.ID(r.FormValue("hit_id")), r.FormValue("decision"), r.FormValue("reason")); err != nil {
+	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, checkID, domain.ID(r.FormValue("hit_id")), r.FormValue("decision"), r.FormValue("reason"))
+	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if hit.NoGo != nil && !hit.NoGo.Success {
+		writeErr(w, domain.Conflict("No-Go sequence failed: "+strings.Join(hit.NoGo.Errors, "; ")))
 		return
 	}
 	run, err := h.Svc.GetConflictCheck(r.Context(), p, checkID)

@@ -3,462 +3,341 @@ package core
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"fmt"
+	"encoding/json"
 	"io"
-	"log"
 	"net/http"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
-type verifyingLawPay struct {
-	*fake.LawPay
-	beforeRead   func()
-	beforeCharge func(context.Context)
-	alter        func(adapters.Transaction) adapters.Transaction
-}
-
-func (f *verifyingLawPay) Charge(ctx context.Context, in adapters.ChargeRequest) (adapters.Transaction, error) {
-	if f.beforeCharge != nil {
-		f.beforeCharge(ctx)
-	}
-	return f.LawPay.Charge(ctx, in)
-}
-
-func (f *verifyingLawPay) Transaction(ctx context.Context, id string) (adapters.Transaction, error) {
-	if f.beforeRead != nil {
-		f.beforeRead()
-	}
-	tx, err := f.LawPay.Transaction(ctx, id)
-	if f.alter != nil && err == nil {
-		tx = f.alter(tx)
-	}
-	return tx, err
-}
-func lawPayFixture(t *testing.T) (*ext, *verifyingLawPay) {
+func pmsCore(t *testing.T) (*fin, *fake.LawPay) {
 	t.Helper()
-	f := &verifyingLawPay{LawPay: fake.NewLawPay()}
-	x := newExt(t, func(c *Config) { c.LawPayGateway = func(string, string) adapters.LawPay { return f } })
-	for k, v := range map[string]string{"lawpay.secret_key": "synthetic-lawpay-secret", "lawpay.public_key": "synthetic-hosted-public", "lawpay.operating_account": "synthetic-operating", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": x.account, "lawpay.webhook_token": strings.Repeat("synthetic-hook-", 4)} {
-		x.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	g := fake.NewLawPay()
+	f := newFin(t, func(c *Config) {
+		c.NoBackground = true
+		c.LawPayGateway = func(string, string) adapters.LawPay { return g }
+	})
+	for k, v := range map[string]string{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+		f.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
-	return x, f
+	return f, g
 }
-func lpIntent(t *testing.T, x *ext, c *client, matter, contact, dest string, cents int64) string {
+func pmsClient(t *testing.T, f *fin, contact, email string) *client {
 	t.Helper()
-	r := c.must(201, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "staff_charge", "matter_id": matter, "contact_id": contact, "destination": dest, "amount_cents": cents})
-	return str(t, r.json, "id")
+	c, _ := testkit.EnrollUser(t, f.app.Identity, f.srv.URL, f.admin.kit(), "PMS Client", email, domain.ID(contact), domain.RoleClient)
+	return wrapClient(c)
 }
-func lpSubmit(t *testing.T, c *client, id, token string) resp {
+func portalInit(t *testing.T, c *client, matter string, extra map[string]any) string {
 	t.Helper()
-	return c.must(200, "POST", "/api/v1/pay-intents/"+id+"/submit", map[string]any{"token": token})
-}
-func lpHook(t *testing.T, x *ext, token string, raw []byte) int {
-	t.Helper()
-	req, err := http.NewRequest("POST", x.srv.URL+"/hooks/lawpay/"+token, bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
+	body := map[string]any{"purpose": "trust_deposit", "matter_id": matter}
+	for k, v := range extra {
+		body[k] = v
 	}
-	res, err := http.DefaultClient.Do(req)
+	return str(t, c.must(200, "POST", "/api/v1/portal/pay/init", body).json, "session_token")
+}
+func hookPMS(t *testing.T, f *fin, raw []byte) {
+	t.Helper()
+	res, err := http.Post(f.srv.URL+"/hooks/lawpay", "application/json", bytes.NewReader(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, res.Body)
-	return res.StatusCode
-}
-
-func TestLawPayCoreChargesRefundsWebhook(t *testing.T) {
-	x, f := lawPayFixture(t)
-	x.admin.must(200, "POST", "/api/v1/payments/connection-check", map[string]any{})
-	x.staff.must(403, "POST", "/api/v1/payments/connection-check", map[string]any{})
-	ctx := context.Background()
-	matter, contact := x.matter("Synthetic LawPay estate", "lawpay@example.test", nil)
-	x.staff.must(200, "GET", "/billing/take-payment?matter_id="+matter, nil)
-	x.admin.must(200, "GET", "/admin/payments/reconciliation", nil)
-	operating := lpSubmit(t, x.staff, lpIntent(t, x, x.staff, matter, contact, "operating", 10000), fake.CardToken)
-	if operating.json["state"] != "recorded_completed" {
-		t.Fatal(operating.body)
-	}
-	opPay, opTx := str(t, operating.json, "payment_id"), str(t, operating.json, "transaction_id")
-	x.staff.must(200, "GET", "/api/v1/payments/"+opPay, nil)
-	trustID := lpIntent(t, x, x.staff, matter, contact, "trust", 25000)
-	trust := lpSubmit(t, x.staff, trustID, fake.CardToken)
-	lpSubmit(t, x.staff, trustID, fake.CardToken)
-	if f.ChargeCalls != 2 || f.Charges[0].AccountID != "synthetic-operating" || f.Charges[1].AccountID != "synthetic-trust" {
-		t.Fatalf("charge calls: %#v", f.Charges)
-	}
-	if n := x.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, str(t, trust.json, "payment_id")); n != 1 {
-		t.Fatalf("trust deposits: %d", n)
-	}
-	refund := func(c *client, n int64, code int) resp {
-		return c.must(code, "POST", "/api/v1/payments/"+opPay+"/refunds", map[string]any{"amount_cents": n, "reason": "Synthetic refund"})
-	}
-	refund(x.staff, 4000, 403)
-	refund(x.acct, 4000, 403)
-	refund(x.atty, 4000, 201)
-	pay := x.admin.must(200, "GET", "/api/v1/payments/"+opPay, nil)
-	if pay.json["refund_state"] != "partial" || pay.json["refunded_cents"] != float64(4000) {
-		t.Fatal(pay.body)
-	}
-	refund(x.atty, 6000, 201)
-	refund(x.atty, 1, 400)
-	if f.RefundCalls != 2 {
-		t.Fatalf("refund calls %d", f.RefundCalls)
-	}
-	// A pending ACH makes no trust entry until a verified settlement. Refund-shaped
-	// payloads naming its charge may never run the charge-completed branch.
-	ach := lpSubmit(t, x.staff, lpIntent(t, x, x.staff, matter, contact, "trust", 5000), fake.BankToken)
-	achTx, achPay := str(t, ach.json, "transaction_id"), str(t, ach.json, "payment_id")
-	if ach.json["state"] != "recorded_pending" {
-		t.Fatal(ach.body)
-	}
-	token := strings.Repeat("synthetic-hook-", 4)
-	initial := x.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_hook'`)
-	f.beforeRead = func() {
-		if n := x.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_hook'`); n != initial {
-			t.Fatalf("write before verification: %d", n)
-		}
-	}
-	if got := lpHook(t, x, "forged-token", fake.ChargeWebhook(adapters.Transaction{ID: achTx})); got != 401 {
-		t.Fatalf("forged status %d", got)
-	}
-	if f.ReadCalls != 0 {
-		t.Fatal("forged hook called gateway")
-	}
-	if got := lpHook(t, x, token, []byte(`{"id":"unknown","type":"CHARGE"}`)); got != 200 {
-		t.Fatal(got)
-	}
-	if n := x.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_hook'`); n != initial {
-		t.Fatal("unverified receipt was persisted")
-	}
-	// A forged completion cannot settle an API-pending transaction. Replaying the
-	// exact body after the provider settles must re-evaluate the live status.
-	forged, _ := f.Get(achTx)
-	forged.Status = "COMPLETED"
-	forgedBody := fake.ChargeWebhook(forged)
-	if got := lpHook(t, x, token, forgedBody); got != 200 {
-		t.Fatal(got)
-	}
-	if n := x.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, achPay); n != 0 {
-		t.Fatal("forged completion posted trust")
-	}
-	f.beforeRead = nil
-	f.Settle(achTx, "COMPLETED")
-	if got := lpHook(t, x, token, []byte(fmt.Sprintf(`{"type":"REFUND","status":"COMPLETED","charge_id":%q}`, achTx))); got != 200 {
-		t.Fatal(got)
-	}
-	if n := x.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, achPay); n != 0 {
-		t.Fatal("refund trap completed charge")
-	}
-	tx, _ := f.Get(achTx)
-	raw := fake.ChargeWebhook(tx)
-	if got := lpHook(t, x, token, raw); got != 200 {
-		t.Fatal(got)
-	}
-	f.beforeRead = nil
-	if got := lpHook(t, x, token, raw); got != 200 {
-		t.Fatal(got)
-	}
-	if n := x.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, achPay); n != 1 {
-		t.Fatalf("settlement ledger rows %d", n)
-	}
-
-	external := f.DashboardRefund(achTx, 1000)
-	if got := lpHook(t, x, token, fake.RefundWebhook(external)); got != 200 {
-		t.Fatal(got)
-	}
-	es, err := x.app.Billing.LawPayExceptions(ctx, x.principal(x.atty))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range es {
-		if e.Kind == "external_refund" {
-			path := "/api/v1/payment-exceptions/" + string(e.ID) + "/post-refund"
-			x.atty.must(200, "POST", path, map[string]any{})
-			x.atty.must(200, "POST", path, map[string]any{})
-		}
-	}
-	if n := x.count(`SELECT count(*) FROM core.payment_refunds WHERE payment_id=$1`, achPay); n != 1 {
-		t.Fatalf("external refunds %d", n)
-	}
-	if p, err := x.app.Billing.Payment(ctx, x.principal(x.admin), domain.ID(opPay)); err != nil || p.RefundState != billing.RefundFull || p.ReferenceNumber != opTx {
-		t.Fatalf("refund result %+v %v", p, err)
-	}
-	// The API's new core reads also work through MCP.
-	r := mcpCall(x.admin, "getPayIntent", map[string]any{"path": map[string]any{"intent_id": trustID}})
-	if !strings.Contains(r.body, "recorded_completed") {
-		t.Fatal(r.body)
+	io.Copy(io.Discard, res.Body)
+	if res.StatusCode != 200 {
+		t.Fatalf("webhook status %d", res.StatusCode)
 	}
 }
-
-func TestLawPayCoreRecoveryReconcileSecrets(t *testing.T) {
-	x, f := lawPayFixture(t)
-	matter, contact := x.matter("Synthetic recovery estate", "recovery@example.test", nil)
-	ctx := context.Background()
-	var captured bytes.Buffer
-	old := log.Writer()
-	log.SetOutput(&captured)
-	defer log.SetOutput(old)
-	// Real Postgres transaction failure after the processor succeeded.
-	_, err := x.app.Pool.Exec(`CREATE FUNCTION core.reject_lawpay_payment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.kind='payment' THEN RAISE EXCEPTION 'synthetic payment write failure'; END IF; RETURN NEW; END $$`)
-	if err != nil {
+func TestPMSCoreTrustChargeAndFailures(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("PMS trust", "pms@example.test", nil)
+	c := pmsClient(t, f, contact, "pms@example.test")
+	repl := f.staff.must(201, "POST", "/api/v1/trust-replenishment-requests", map[string]any{"matter_id": matter, "client_id": contact, "amount_requested_cents": 2500, "message": "Synthetic replenishment"})
+	token := portalInit(t, c, matter, map[string]any{"replenishment_request_id": str(t, repl.json, "id")})
+	result := c.must(200, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 3000})
+	pay := str(t, result.json, "payment_id")
+	if g.ChargeCalls != 1 || g.Charges[0].AmountCents != 3000 || g.Charges[0].AccountID != "synthetic-trust" {
+		t.Fatalf("gateway %+v", g.Charges)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND source='lawpay' AND status='completed'`, pay) != 1 || f.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, pay) != 1 {
+		t.Fatal("money pair missing")
+	}
+	if f.count(`SELECT count(*) FROM core.trust_replenishment_requests WHERE id=$1 AND status='satisfied'`, str(t, repl.json, "id")) != 1 {
+		t.Fatal("replenishment not satisfied")
+	}
+	f.admin.must(403, "POST", "/api/v1/payments/"+pay+"/status", map[string]any{"status": "completed"})
+	f.atty.must(403, "POST", "/api/v1/payments/"+pay+"/reverse", map[string]any{"reason": "manual"})
+	f.atty.must(403, "POST", "/api/v1/payments/"+pay+"/refunds", map[string]any{"amount_cents": 100, "reason": "manual"})
+	if g.RefundCalls != 0 {
+		t.Fatal("generic refund called LawPay")
+	}
+	// Declines return the provider error and leave no payment or ledger rows.
+	g.Script("decline")
+	token = portalInit(t, c, matter, nil)
+	declined := c.must(422, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 100})
+	if declined.json["code"] != "card_declined" {
+		t.Fatal(declined.body)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay'`) != 1 || f.count(`SELECT count(*) FROM core.trust_ledger`) != 1 {
+		t.Fatal("decline wrote money")
+	}
+	// A relational payment failure occurs after the gateway call and trust INSERT.
+	su := f.superuser()
+	defer su.Close()
+	if _, err := su.Exec(`ALTER TABLE core.payments ADD CONSTRAINT synthetic_lawpay_failure CHECK (source <> 'lawpay') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	_, err = x.app.Pool.Exec(`CREATE TRIGGER reject_lawpay_payment BEFORE INSERT OR UPDATE ON core.billing_records FOR EACH ROW EXECUTE FUNCTION core.reject_lawpay_payment()`)
-	if err != nil {
+	token = portalInit(t, c, matter, nil)
+	failed := c.must(500, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 100})
+	txn := str(t, failed.json, "lawpay_transaction_id")
+	if txn == "" || !strings.Contains(failed.body, txn) || !strings.Contains(failed.body, "contact the firm") {
+		t.Fatal(failed.body)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay'`) != 1 || f.count(`SELECT count(*) FROM core.trust_ledger`) != 1 {
+		t.Fatal("post-charge failure did not roll back money pair")
+	}
+	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 2 {
+		t.Fatal("server errors not logged")
+	}
+	if _, err := su.Exec(`ALTER TABLE core.payments DROP CONSTRAINT synthetic_lawpay_failure`); err != nil {
 		t.Fatal(err)
 	}
-	id := lpIntent(t, x, x.staff, matter, contact, "operating", 12000)
-	charged := lpSubmit(t, x.staff, id, fake.CardToken)
-	if charged.json["state"] != "charged_unrecorded" || !strings.Contains(charged.body, "Contact the firm") || charged.json["transaction_id"] == "" {
-		t.Fatal(charged.body)
+	c.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101", "error_message": "Synthetic SDK failure", "page_url": "/portal/pay"})
+	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 3 {
+		t.Fatal("browser error not logged")
 	}
-	for i := 0; i < 4; i++ {
-		if err := x.app.Billing.SweepLawPay(ctx); err != nil {
-			t.Fatal(err)
-		}
+	// The PMS diagnostics route is a silent no-op without a portal client session.
+	for _, caller := range []*client{f.acct, newClient(t, f.srv.URL)} {
+		caller.must(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "PAY-101"})
 	}
-	if f.ChargeCalls != 1 {
-		t.Fatal("retry charged again")
+	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='payment_error_log'`) != 3 {
+		t.Fatal("non-client diagnostic wrote a firm record")
 	}
-	if n := x.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_exception' AND body::jsonb->>'kind'='charged_unrecorded'`); n != 1 {
-		t.Fatalf("exceptions %d", n)
-	}
-	if n := x.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_exception'`); n != 2 {
-		t.Fatalf("notifications %d", n)
-	}
-	if len(x.smtp.to(adminEmail)) != 1 || len(x.smtp.to(attyEmail)) != 1 {
-		t.Fatalf("exception email admin=%d attorney=%d", len(x.smtp.to(adminEmail)), len(x.smtp.to(attyEmail)))
-	}
-	_, err = x.app.Pool.Exec(`DROP TRIGGER reject_lawpay_payment ON core.billing_records`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := x.app.Billing.SweepLawPay(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if n := x.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1`, str(t, charged.json, "transaction_id")); n != 1 {
-		t.Fatalf("recovered payments %d", n)
-	}
-	// A verified transaction that disagrees with core raises one mismatch alert.
-	f.alter = func(tx adapters.Transaction) adapters.Transaction { tx.AmountCents++; return tx }
-	if err := x.app.Billing.SweepLawPay(ctx); err != nil {
-		t.Fatal(err)
-	}
-	f.alter = nil
-	if n := x.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_exception' AND body::jsonb->>'kind'='amount_mismatch'`); n != 1 {
-		t.Fatalf("amount mismatch exceptions %d", n)
-	}
-	unknown := f.AddCharge("synthetic-operating", "card", 1234)
-	if got := lpHook(t, x, strings.Repeat("synthetic-hook-", 4), fake.ChargeWebhook(unknown)); got != 200 {
-		t.Fatal(got)
-	}
-	if err := x.app.Billing.SweepLawPay(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if len(x.smtp.to(adminEmail)) != 3 {
-		t.Fatal("missing mismatch alert")
-	}
-
-	exceptions, err := x.app.Billing.LawPayExceptions(ctx, x.principal(x.admin))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range exceptions {
-		if e.Kind == "unknown_transaction" {
-			x.atty.must(403, "POST", "/api/v1/payment-exceptions/"+string(e.ID)+"/record-payment", map[string]any{"matter_id": matter, "contact_id": contact})
-			recorded := x.admin.must(200, "POST", "/api/v1/payment-exceptions/"+string(e.ID)+"/record-payment", map[string]any{"matter_id": matter, "contact_id": contact})
-			if recorded.json["state"] != "recorded_completed" {
-				t.Fatal(recorded.body)
+	page := c.must(200, "GET", "/portal/pay?matter_id="+matter, nil)
+	staffPage := f.staff.must(200, "GET", "/billing/take-payment?matter_id="+matter+"&contact_id="+contact, nil)
+	for _, body := range []string{page.body, staffPage.body} {
+		for _, field := range []string{"billing-name", "billing-email", "billing-address", "billing-postal", "exp-month", "exp-year"} {
+			tag := between(body, `id="`+field+`"`, `>`)
+			if strings.Contains(tag, "value=") {
+				t.Fatalf("field prefilled: %s", tag)
 			}
 		}
+		if !strings.Contains(body, `id="card-number"`) || strings.Contains(body, "bank-routing") {
+			t.Fatal("wrong Hosted Fields")
+		}
 	}
-	// Sealed settings, API, admin screen, recovery data and logs never carry credentials.
-	settings := x.admin.must(200, "GET", "/api/v1/settings", nil).body
-	admin := x.admin.must(200, "GET", "/admin?tab=payments", nil).body
-	var stored string
-	if err := x.app.Pool.QueryRow(`SELECT value FROM core.settings WHERE key='lawpay.secret_key'`).Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(stored, "enc:v1:") {
-		t.Fatal("secret stored unsealed")
-	}
-	var bodies string
-	if err := x.app.Pool.QueryRow(`SELECT coalesce(string_agg(body, ''),'') FROM core.billing_records`).Scan(&bodies); err != nil {
-		t.Fatal(err)
-	}
-	for _, secret := range []string{"synthetic-lawpay-secret", "synthetic-operating", "synthetic-trust", strings.Repeat("synthetic-hook-", 4)} {
-		for _, body := range []string{settings, admin, captured.String(), bodies} {
-			if strings.Contains(body, secret) {
-				t.Fatal("credential leaked")
-			}
+	// Legacy recovery and refund screens/routes are absent.
+	for _, path := range []string{"/admin/payments/reconciliation", "/api/v1/payment-exceptions", "/api/v1/payment-transactions"} {
+		r := f.admin.do("GET", path, nil)
+		if r.code != 404 {
+			t.Fatalf("removed endpoint %s: %d", path, r.code)
 		}
 	}
 }
-
-func TestLawPayCoreClientOwnershipAndProcessorSwitch(t *testing.T) {
-	x, f := lawPayFixture(t)
-	matter, contact := x.matter("Synthetic client estate", "payer@example.test", nil)
-	other, otherContact := x.matter("Other synthetic estate", "otherpayer@example.test", nil)
-	cliKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Synthetic Payer", "payer@example.test", domain.ID(contact), domain.RoleClient)
-	cli := wrapClient(cliKit)
-	repl := x.admin.must(201, "POST", "/api/v1/trust-replenishment-requests", map[string]any{"matter_id": matter, "client_id": contact, "amount_requested_cents": 50000, "message": "Synthetic deposit"})
-	replID := str(t, repl.json, "id")
-	cli.must(404, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "trust_deposit", "matter_id": other, "amount_cents": 50000})
-	cli.must(404, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "trust_deposit", "matter_id": matter, "replenishment_request_id": str(t, x.admin.must(201, "POST", "/api/v1/trust-replenishment-requests", map[string]any{"matter_id": other, "client_id": otherContact, "amount_requested_cents": 10000, "message": "Other deposit"}).json, "id")})
-	req := cli.must(201, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "trust_deposit", "matter_id": matter, "replenishment_request_id": replID, "amount_cents": 1})
-	if req.json["amount_cents"] != float64(50000) {
-		t.Fatal(req.body)
-	}
-	id := str(t, req.json, "id")
-	cli.must(200, "GET", "/portal/pay?purpose=trust_deposit&matter_id="+matter, nil)
-	original := lpSubmit(t, cli, id, fake.CardToken)
-	if got := x.admin.must(200, "GET", "/api/v1/trust-replenishment-requests/"+replID, nil); got.json["status"] != "satisfied" {
-		t.Fatal(got.body)
-	}
-	// A module can be selected only after installation, enabling and scope approval.
-	x.admin.must(400, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "missing-module"})
-	inbox := &processorInbox{}
-	x.trustKey("Synthetic processor key", x.priv.Public().(ed25519.PublicKey))
-	x.rt.Handle("pay-proc", inbox)
-	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extProcessorManifest))); problem != "" {
-		t.Fatal(problem)
-	}
-	x.approveOnTab("pay-proc")
-	x.admin.must(200, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
-	x.atty.must(201, "POST", "/api/v1/payments/"+str(t, original.json, "payment_id")+"/refunds", map[string]any{"amount_cents": 1000, "reason": "Original processor after switch"})
-	if f.RefundCalls != 1 {
-		t.Fatal("refund switched away from original processor")
-	}
-	module := x.staff.must(201, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "staff_charge", "matter_id": matter, "contact_id": contact, "destination": "operating", "amount_cents": 10000})
-	if module.json["state"] != "module_authorized" {
-		t.Fatal(module.body)
-	}
-	if _, err := x.app.Modules.Deliver(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	_, grant := inbox.last(t)
-	if grant == "" {
-		t.Fatal("no module grant")
-	}
-	modulePay, err := x.app.Billing.CreateProcessorPayment(context.Background(), domain.Principal{Source: domain.SourceModule, ModuleID: "pay-proc"}, grant, billing.PaymentInput{MatterID: domain.ID(matter), ContactID: domain.ID(contact), AmountCents: 10000, Destination: billing.DestOperating, Method: "card", Status: billing.PayCompleted, ReferenceNumber: "synthetic-module-charge"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r := x.staff.must(200, "GET", "/api/v1/pay-intents/"+str(t, module.json, "id"), nil); r.json["state"] != "recorded_completed" {
-		t.Fatal(r.body)
-	}
-	x.admin.must(200, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "lawpay"})
-	moduleRefund := x.atty.must(201, "POST", "/api/v1/payments/"+string(modulePay.ID)+"/refunds", map[string]any{"amount_cents": 1000, "reason": "Original module after switch back"})
-	if moduleRefund.json["source"] != "pay-proc" || moduleRefund.json["status"] != "pending" || f.RefundCalls != 1 {
-		t.Fatal(moduleRefund.body)
-	}
-
-	lpSubmit(t, x.staff, lpIntent(t, x, x.staff, matter, contact, "operating", 1000), fake.CardToken)
-	if f.ChargeCalls != 2 {
-		t.Fatalf("built-in charge calls %d", f.ChargeCalls)
-	}
-	// Two concurrent submits of one stored intent make one gateway call.
-	concurrent := lpIntent(t, x, x.staff, matter, contact, "operating", 1100)
-	p := x.principal(x.staff)
-	var wg sync.WaitGroup
-	errs := make(chan error, 2)
-	for i := 0; i < 2; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, err := x.app.Billing.SubmitPayIntent(context.Background(), p, domain.ID(concurrent), fake.CardToken)
-			errs <- err
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
+func TestPMSCoreWebhookLogsAndOnlyUpdatesKnownPayments(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Webhook PMS", "hook@example.test", nil)
+	ctx := context.Background()
+	p := testkit.Caller(t, f.app.Identity, f.staff.kit()).Principal
+	for _, test := range []struct{ id, status, want string }{{"complete", "COMPLETED", "completed"}, {"fail", "FAILED", "failed"}, {"attach", "PENDING", "pending"}} {
+		pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestTrust, TrustAccountID: domain.ID(f.account), Method: "card", Status: billing.PayPending, ReferenceNumber: test.id, Source: billing.BuiltinLawPay})
 		if err != nil {
 			t.Fatal(err)
 		}
+		body := []byte(`{"data":{"id":"` + test.id + `","status":"` + test.status + `"}}`)
+		hookPMS(t, f, body)
+		hookPMS(t, f, body)
+		row, err := f.app.Billing.Payment(ctx, p, pay.ID)
+		if err != nil || row.Status != test.want || row.WebhookPayload != string(body) {
+			t.Fatalf("%+v %v", row, err)
+		}
 	}
-	if f.ChargeCalls != 3 {
-		t.Fatalf("concurrent charge calls %d", f.ChargeCalls)
+	hookPMS(t, f, []byte(`{"id":"unknown-refund","type":"REFUND","status":"COMPLETED"}`))
+	hookPMS(t, f, []byte(`broken`))
+	if f.count(`SELECT count(*) FROM core.billing_records WHERE kind='lawpay_webhook_log'`) != 8 || f.count(`SELECT count(*) FROM core.trust_ledger`) != 0 || g.Calls() != 0 {
+		t.Fatal("webhook log or ledger effects differ from PMS")
+	}
+}
+func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
+	for _, scenario := range []string{"card", "cash", "pro_bono", "refund_failure", "refund_write_failure", "email_failure", "transaction_failure"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, g := pmsCore(t)
+			matter, contact := f.matter("No-Go PMS", "nogo@example.test", nil)
+			c := pmsClient(t, f, contact, "nogo@example.test")
+			ctx := context.Background()
+			p := testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal
+			for _, key := range []string{"intake_dob", "opposing_party", "situation_brief", "intake_flags"} {
+				def, err := f.app.Practice.CreateField(ctx, testkit.Caller(t, f.app.Identity, f.admin.kit()).Principal, practice.FieldDef{RecordType: "matter", Key: key, Label: key, FieldType: "text"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = f.app.Store.PutValue(ctx, practice.FieldValue{DefinitionID: def.ID, RecordType: "matter", RecordID: domain.ID(matter), Key: key, Value: "synthetic intake value"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "card" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" {
+				f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact})
+			} else {
+				pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestOperating, Method: "cash", Status: billing.PayCompleted, FeeType: "standard_consultation", IsProBono: scenario == "pro_bono"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = pay
+			}
+			if scenario == "refund_failure" {
+				g.Script("refund_fail")
+			}
+			if scenario == "email_failure" {
+				f.smtp.setReject(true)
+			}
+			var suClose func()
+			if scenario == "transaction_failure" {
+				su := f.superuser()
+				suClose = func() { su.Close() }
+				defer suClose()
+				if _, err := su.Exec(`ALTER TABLE core.users ADD CONSTRAINT synthetic_no_lock CHECK(active=1) NOT VALID`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if scenario == "refund_write_failure" {
+				su := f.superuser()
+				defer su.Close()
+				if _, err := su.Exec(`ALTER TABLE core.payments ADD CONSTRAINT synthetic_no_refund_record CHECK(status <> 'reversed') NOT VALID`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := f.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "No-Go PMS", Reason: "Synthetic conflict", Scope: "matter"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			run, err := f.app.Practice.RunConflictCheck(ctx, p, domain.ID(matter), "No-Go PMS")
+			if err != nil || len(run.Hits) == 0 {
+				t.Fatalf("run %+v %v", run, err)
+			}
+			var hit practice.Hit
+			if scenario == "card" {
+				result := f.atty.must(200, "POST", "/api/v1/conflict-checks/"+string(run.ID)+"/decisions", map[string]any{"hit_id": run.Hits[0].ID, "decision": "no_go", "reason": "Synthetic no-go"})
+				raw, _ := json.Marshal(result.json["no_go"])
+				var sequence practice.NoGoResult
+				if err = json.Unmarshal(raw, &sequence); err != nil {
+					t.Fatal(err)
+				}
+				hit.NoGo = &sequence
+			} else {
+				hit, err = f.app.Practice.DecideConflict(ctx, p, run.Hits[0].ID, practice.DecisionNoGo, "Synthetic no-go")
+			}
+			if err != nil || hit.NoGo == nil {
+				t.Fatalf("decision %+v %v", hit, err)
+			}
+			failed := scenario == "email_failure" || scenario == "transaction_failure"
+			if hit.NoGo.Success == failed {
+				t.Fatalf("unexpected sequence result %+v", hit.NoGo)
+			}
+			wantRefund := 1
+			if scenario == "cash" || scenario == "pro_bono" {
+				wantRefund = 0
+			}
+			if g.RefundCalls != wantRefund {
+				t.Fatalf("refund calls %d", g.RefundCalls)
+			}
+			for _, value := range f.app.Store.Values(domain.ID(matter)) {
+				if failed && value.Value != "synthetic intake value" || !failed && value.Value != "" && value.Value != "[]" {
+					t.Fatalf("purge atomicity %+v", value)
+				}
+			}
+			wantActive := 0
+			if failed {
+				wantActive = 1
+			}
+			if f.count(`SELECT count(*) FROM core.users WHERE contact_id=$1 AND active=1`, contact) != wantActive {
+				t.Fatal("portal lock atomicity")
+			}
+			audits := f.count(`SELECT count(*) FROM core.audit_log WHERE entity='conflict_no_go'`)
+			if failed && audits != 0 || !failed && audits != 1 {
+				t.Fatalf("sealed audit count %d", audits)
+			}
+			if scenario == "refund_write_failure" {
+				var raw string
+				if err := f.app.Pool.QueryRow(`SELECT new_value FROM core.audit_log WHERE entity='conflict_no_go'`).Scan(&raw); err != nil {
+					t.Fatal(err)
+				}
+				var record practice.NoGoAudit
+				if err := json.Unmarshal([]byte(raw), &record); err != nil || record.RefundConfirmationID == "" || record.RefundIssuedAt == nil || record.RefundAmountCents != 17500 || record.RefundError == "" {
+					t.Fatalf("external refund evidence missing after payment update failed: %+v %v", record, err)
+				}
+			}
+			if !failed {
+				if len(f.smtp.to("nogo@example.test")) == 0 {
+					t.Fatal("client not emailed")
+				}
+				if c.do("GET", "/api/v1/me", nil).code == 200 {
+					t.Fatal("locked portal session still authenticates")
+				}
+			}
+			if f.count(`SELECT count(*) FROM core.trust_ledger`) != 0 {
+				t.Fatal("No-Go touched trust")
+			}
+			// Ensure the refund remains recorded when later email/transaction steps fail.
+			if wantRefund == 1 && scenario != "refund_failure" && scenario != "refund_write_failure" {
+				if f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay' AND status='reversed' AND refund_state='full'`) != 1 {
+					t.Fatal("full refund not recorded")
+				}
+			}
+		})
 	}
 }
 
-func TestLawPayClientInvoicePayabilityLimits(t *testing.T) {
-	x, f := lawPayFixture(t)
-	matter, contact := x.matter("Synthetic invoice estate", "invoicepayer@example.test", nil)
-	other, _ := x.matter("Other invoice estate", "otherinvoice@example.test", nil)
-	cliKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Invoice Payer", "invoicepayer@example.test", domain.ID(contact), domain.RoleClient)
-	cli := wrapClient(cliKit)
-	makeInvoice := func(matter string) string {
-		x.timeEntry(matter, 10, 20000)
-		r := x.atty.must(201, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter})
-		id := str(t, items(t, r)[0], "id")
-		x.atty.must(200, "POST", "/api/v1/invoices/"+id+"/approve", nil)
-		x.atty.must(200, "POST", "/api/v1/invoices/"+id+"/send", map[string]any{"deliver": "file"})
-		return id
+func TestPMSCoreSessionIdentityAndAmountLimits(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("PMS identity", "identity@example.test", nil)
+	c := pmsClient(t, f, contact, "identity@example.test")
+	_, otherContact := f.matter("Other identity", "other.identity@example.test", nil)
+	other := pmsClient(t, f, otherContact, "other.identity@example.test")
+	token := portalInit(t, c, matter, nil)
+	other.must(403, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 100})
+	c.must(401, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token + "tamper", "amount_cents": 100})
+	for _, n := range []int{0, 99, 5000001} {
+		c.must(422, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": n})
 	}
-	inv, otherInv := makeInvoice(matter), makeInvoice(other)
-	cli.must(404, "GET", "/api/v1/invoices/"+otherInv+"/payability", nil)
-	cli.must(404, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "invoice_pay", "invoice_id": otherInv})
-	cli.must(404, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "invoice_pay", "invoice_id": inv, "matter_id": other})
-	if f.ChargeCalls != 0 {
-		t.Fatal("cross-client requests charged")
+	if g.Calls() != 0 {
+		t.Fatal("invalid pay reached gateway")
 	}
-	create := func() resp {
-		return cli.must(201, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "invoice_pay", "invoice_id": inv, "amount_cents": 1})
+	f.staff.must(201, "POST", "/api/v1/payments", map[string]any{"contact_id": contact, "matter_id": matter, "amount_cents": 100, "destination": "operating", "method": "cash", "status": "pending"})
+	var id string
+	if err := f.app.Pool.QueryRow(`SELECT id FROM core.payments WHERE method='cash'`).Scan(&id); err != nil {
+		t.Fatal(err)
 	}
-	intent := create()
-	if intent.json["amount_cents"] != float64(20000) {
-		t.Fatal(intent.body)
+	f.staff.must(200, "POST", "/api/v1/payments/"+id+"/status", map[string]any{"status": "completed"})
+	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND status='completed'`, id) != 1 {
+		t.Fatal("manual status update regressed")
 	}
-	paid := lpSubmit(t, cli, str(t, intent.json, "id"), fake.CardToken)
-	if paid.json["destination"] != "trust" {
-		t.Fatal(paid.body)
-	}
-	if r := cli.must(200, "GET", "/api/v1/invoices/"+inv, nil); r.json["balance_due_cents"] != float64(20000) {
-		t.Fatal(r.body)
-	}
-	if r := cli.must(200, "GET", "/api/v1/invoices/"+inv+"/payability", nil); r.json["unpayable_reason"] != "in_progress" {
-		t.Fatal(r.body)
-	}
-	x.atty.must(200, "POST", "/api/v1/invoices/"+inv+"/reopen-online-payment", map[string]any{})
-	x.admin.must(200, "PATCH", "/api/v1/settings/lawpay.invoice_pay_destination", map[string]any{"value": "operating"})
-	second := create()
-	paid = lpSubmit(t, cli, str(t, second.json, "id"), fake.CardToken)
-	if paid.json["destination"] != "operating" {
-		t.Fatal(paid.body)
-	}
-	if r := cli.must(200, "GET", "/api/v1/invoices/"+inv, nil); r.json["balance_due_cents"] != float64(0) {
-		t.Fatal(r.body)
-	}
-	// The core refund reverses only the refunded invoice cents.
-	payment := str(t, paid.json, "payment_id")
-	x.atty.must(201, "POST", "/api/v1/payments/"+payment+"/refunds", map[string]any{"amount_cents": 4000, "reason": "Partial invoice refund"})
-	if r := cli.must(200, "GET", "/api/v1/invoices/"+inv, nil); r.json["balance_due_cents"] != float64(4000) {
-		t.Fatal(r.body)
-	}
-	// Third card attempt is allowed, fourth is refused before an external call.
-	f.Script("decline")
-	third := create()
-	lpSubmit(t, cli, str(t, third.json, "id"), fake.CardToken)
-	fourth := create()
-	cli.must(429, "POST", "/api/v1/pay-intents/"+str(t, fourth.json, "id")+"/submit", map[string]any{"token": fake.CardToken})
-	if f.ChargeCalls != 3 {
-		t.Fatalf("rate limited charge calls %d", f.ChargeCalls)
-	}
+}
 
-	x.atty.must(200, "PUT", "/api/v1/matters/"+matter+"/payment-options", map[string]any{"trust_deposits_enabled": false})
-	if r := cli.must(200, "GET", "/api/v1/matters/"+matter+"/payability", nil); r.json["trust_deposits_enabled"] != false {
-		t.Fatal(r.body)
+func TestPMSRuntimeCredentialsRemainSealedAndRedacted(t *testing.T) {
+	f, _ := pmsCore(t)
+	api := f.admin.must(200, "GET", "/api/v1/settings", nil).body
+	page := f.admin.must(200, "GET", "/admin?tab=payments", nil).body
+	audit := f.admin.must(200, "GET", "/api/v1/audit-log?limit=200", nil).body
+	for _, key := range []string{"secret_key", "public_key", "operating_account", "trust_account"} {
+		var stored string
+		if err := f.app.Pool.QueryRow(`SELECT value FROM core.settings WHERE key=$1`, "lawpay."+key).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(stored, "enc:v1:") {
+			t.Fatalf("%s is not sealed", key)
+		}
 	}
-	cli.must(404, "POST", "/api/v1/pay-intents", map[string]any{"purpose": "trust_deposit", "matter_id": matter, "amount_cents": 1000})
+	for _, secret := range []string{"synthetic-secret", "synthetic-public", "synthetic-op", "synthetic-trust"} {
+		for _, body := range []string{api, page, audit} {
+			if strings.Contains(body, secret) {
+				t.Fatal("runtime credentials leaked")
+			}
+		}
+	}
 }

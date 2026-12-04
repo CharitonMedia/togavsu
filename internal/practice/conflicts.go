@@ -202,8 +202,6 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 
 // DecideConflictOnCheck records a decision only when the hit belongs to that check.
 func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal, checkID, hitID domain.ID, decision, reason string) (_ Hit, err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
 	run, _, ok := s.db.FindHit(hitID)
 	if !ok || run.ID != checkID {
 		return Hit{}, domain.NotFound("conflict hit")
@@ -212,7 +210,25 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 }
 
 // DecideConflict records an attorney decision. The reason is attorney-only.
-func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
+func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
+	hit, err := s.decideConflict(ctx, p, hitID, decision, reason)
+	if err == nil && decision == DecisionNoGo && s.noGo != nil {
+		run, _, ok := s.db.FindHit(hitID)
+		if ok {
+			conflictType := "matter_level"
+			if hit.MatchedRecordType == "conflict_record" {
+				if record, err := s.db.Conflict(ctx, hit.MatchedID); err == nil && record.Scope == "client" {
+					conflictType = "client_level"
+				}
+			}
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
+			hit.NoGo = &result
+		}
+	}
+	return hit, err
+}
+
+func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	switch decision {

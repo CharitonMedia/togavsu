@@ -1,36 +1,52 @@
 package core
 
 import (
+	"bytes"
 	"os/exec"
+	"regexp"
 	"testing"
 )
 
-// Execute the actual browser loader against provider/DOM fakes. The submit boundary
-// must contain only a token and core identifiers, for both card and ACH.
-func TestLawPayHostedFieldsSubmitOnlyToken(t *testing.T) {
-	const harness = `
-const vm=require('node:vm'), assert=require('node:assert/strict');
-const source=process.argv[1];
-(async()=>{for(const method of ['card','bank']){
- const elements={}, configurations=[], metadata=[], posts=[];
- function element(id,value=''){return elements[id]={id,value,hidden:false,handlers:{},addEventListener(name,fn){this.handlers[name]=fn;}};}
- const form=element('pay-form');form.action='/portal/pay/submit';
- form.elements={csrf:{value:'placeholder-csrf'},intent_id:{value:'placeholder-intent'},return_to:{value:'/portal'}};
- form.getAttribute=name=>name==='data-public-key'?'placeholder-public':'/fake-hosted-fields.js';
- for(const [id,value]of Object.entries({'pay-error':'','payment-method':method,'card-fields':'','bank-fields':'','exp-month':'12','exp-year':'2030','billing-address':'Synthetic street','billing-postal':'12345','bank-holder':'individual','bank-type':'checking','bank-given':'Synthetic','bank-surname':'Payer','bank-business':''}))element(id,value);
- const document={getElementById:id=>elements[id],head:{appendChild(script){script.onload();}},body:{appendChild(){}},createElement(type){if(type==='form')return{children:[],appendChild(input){this.children.push(input);},submit(){posts.push(this.children);}};return{};}};
- const window={AffiniPay:{HostedFields:{initializeFields(config){configurations.push(config);return{getPaymentToken(data){metadata.push(data);return Promise.resolve({id:'placeholder-token'});}};}}}};
- vm.runInNewContext(source,{document,window});
- form.handlers.submit({preventDefault(){}});await new Promise(resolve=>setImmediate(resolve));
- assert.deepEqual(JSON.parse(JSON.stringify(configurations.map(c=>c.fields.map(f=>f.input.type)))),[['credit_card_number','cvv'],['bank_account_number','routing_number']]);
- assert.equal(posts.length,1);assert.deepEqual(posts[0].map(x=>x.name),['csrf','intent_id','return_to','token']);
- assert.equal(posts[0][3].value,'placeholder-token');
- if(method==='card')assert.equal(metadata[0].exp_year,'2030');else assert.equal(metadata[0].account_holder_type,'individual');
-}})().catch(error=>{console.error(error);process.exitCode=1;});`
-	if _, err := exec.LookPath("node"); err != nil {
-		t.Fatal("node is required to verify hosted-field security")
+func TestPMSHostedFieldsRenderWithoutPrefill(t *testing.T) {
+	for _, staff := range []bool{false, true} {
+		var buf bytes.Buffer
+		if err := payScreen.Execute(&buf, payScreenView{Staff: staff, Public: "synthetic-public", Matter: "synthetic-matter"}); err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(buf.Bytes(), []byte("style=")) {
+			t.Fatal("inline style blocked by CSP")
+		}
+		for _, id := range []string{"billing-name", "billing-email", "billing-address", "billing-postal", "exp-month", "exp-year"} {
+			re := regexp.MustCompile(`<input[^>]*id="` + id + `"[^>]*>`)
+			tag := re.FindString(buf.String())
+			if tag == "" || regexp.MustCompile(`\bvalue=`).MatchString(tag) {
+				t.Fatalf("missing or prefilled field %s: %s", id, tag)
+			}
+		}
 	}
-	if output, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
-		t.Fatalf("hosted fields: %v\n%s", err, output)
+}
+func TestPMSHostedFieldsTokenizesOnlyAfterTypedInput(t *testing.T) {
+	const harness = `const vm=require('node:vm'),assert=require('node:assert/strict');
+(async()=>{for(const staff of [false,true]){
+ const elements={},configs=[],metadata=[],requests=[];
+ function element(id,value=''){return elements[id]={value,disabled:false,handlers:{},textContent:'',addEventListener(n,fn){this.handlers[n]=fn;}};}
+ const form=element('pay-form');form.elements={csrf:{value:'synthetic-csrf'}};
+ form.getAttribute=k=>({'data-staff':String(staff),'data-public-key':'synthetic-public','data-hosted-fields':'/fake-sdk.js','data-matter':'synthetic-matter','data-contact':'synthetic-contact','data-replenishment':'','data-return':'/portal'})[k];
+ for(const id of ['pay-error','pay-submit','pay-amount','fee-type','fee-amount','billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])element(id);
+ elements['fee-type'].value='standard_consultation';
+ const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(s){s.onload();}}};
+ const window={location:{href:'/portal/pay'},AffiniPay:{HostedFields:{initializeFields(config,cb){configs.push(config);cb({isReady:true});return{async getPaymentToken(data){metadata.push(data);return{id:'synthetic-token'};}};}}}};
+ async function fetch(path,request){requests.push({path,body:request&&JSON.parse(request.body)});return{ok:true,async json(){if(path.endsWith('/init'))return{session_token:'signed-session',amount_cents:100,processor:'lawpay'};if(path.endsWith('/hosted-fields'))return{fees:{standard_consultation:17500,emergency_consultation:50000}};return{ok:true,lawpay_transaction_id:'transaction'};}};}
+ vm.runInNewContext(process.argv[1],{window,document,fetch});await new Promise(setImmediate);
+ assert.equal(configs.length,1);assert.deepEqual(JSON.parse(JSON.stringify(configs[0])),{publicKey:'synthetic-public',fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]});
+ assert.equal(metadata.length,0);for(const id of ['billing-name','billing-email','billing-address','billing-postal','exp-month','exp-year'])assert.equal(elements[id].value,'');
+ Object.assign(elements['billing-name'],{value:'Typed Client'});elements['billing-email'].value='typed@example.test';elements['billing-address'].value='Typed Street';elements['billing-postal'].value='12345';elements['exp-month'].value='12';elements['exp-year'].value='2030';elements['pay-amount'].value='12.34';
+ await form.handlers.submit({preventDefault(){}});
+ assert.deepEqual(JSON.parse(JSON.stringify(metadata)),[{name:'Typed Client',email:'typed@example.test',address1:'Typed Street',postal_code:'12345',exp_month:'12',exp_year:'2030'}]);
+ const charge=requests.find(r=>r.path===(staff?'/api/v1/operating/pay':'/api/v1/portal/pay'));assert.ok(charge);
+ assert.deepEqual(charge.body,staff?{token_id:'synthetic-token',fee_type:'standard_consultation',matter_id:'synthetic-matter',contact_id:'synthetic-contact'}:{token_id:'synthetic-token',session_token:'signed-session',amount_cents:1234});
+}})().catch(e=>{console.error(e);process.exitCode=1;});`
+	if out, err := exec.Command("node", "-e", harness, payHostedFields).CombinedOutput(); err != nil {
+		t.Fatalf("Hosted Fields: %v\n%s", err, out)
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -212,16 +211,6 @@ func (s *Service) queueMail(ctx context.Context, who domain.Principal, kind stri
 	_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body) VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8)`,
 		string(id), micro(s.now()), string(actorID(who)), kind, string(record), to, subject, body)
 	return err
-}
-
-// QueueSystemMail queues core system mail without sending it. It joins the caller's
-// transaction so the originating record and mail commit together. DeliverMail uses
-// this row's stable id for retries through the system mail router.
-func (s *Service) QueueSystemMail(ctx context.Context, kind string, record domain.ID, to, subject, body string) error {
-	if audit.Tx(ctx, s.db) == nil {
-		return domain.Conflict("system mail requires the originating transaction")
-	}
-	return s.queueMail(ctx, domain.SystemPrincipal(), kind, record, to, subject, body)
 }
 
 // Section 8.9 notifications live here because trust is the first core event that notifies

@@ -263,6 +263,7 @@ type ConflictInput struct {
 
 // Hit is one scored conflict match.
 type Hit struct {
+	NoGo              *NoGoResult `json:"no_go,omitempty"`
 	ID                domain.ID
 	MatchedRecordType string
 	MatchedID         domain.ID

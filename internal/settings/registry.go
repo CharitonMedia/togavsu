@@ -529,10 +529,6 @@ func validateSpecial(def Definition, value string) error {
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 			return fmt.Errorf("%w: %s requires an HTTPS address", ErrInvalid, def.Key)
 		}
-	case "webhook_token":
-		if len(value) < 32 {
-			return fmt.Errorf("%w: %s needs at least 32 random characters", ErrInvalid, def.Key)
-		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
 	case "naming_pattern":
