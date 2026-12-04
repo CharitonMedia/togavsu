@@ -70,22 +70,27 @@ first = (index_dir / "candidate-index.json").stat().st_mtime_ns
 run("v1.0.0-alpha.1.rc.1")
 assert (index_dir / "candidate-index.json").stat().st_mtime_ns == first
 run("v1.0.0-alpha.1.rc.1", "b", success=False)  # Same version, conflicting digest.
-run("v1.0.0-alpha.1", "e", success=False)  # SemVer's shorter prerelease prefix sorts first.
+# The candidate channel takes any other signed version: rc tags sort after their final.
 run("v1.0.0-alpha.1.rc.2", "b")
-run("v1.0.0-alpha.1.rc.1", "c", success=False)
-run("v1.0.0-alpha.1.rc.10", "c")  # Numeric comparison, not lexical rc.10 < rc.2.
-run("v1.0.0-alpha.1.rc.2", "d", success=False)
-run("v1.0.0", "d")  # Final follows all prereleases.
-run("v1.0.0-alpha.1.rc.11", "e", success=False)
-assert current()["version"] == "1.0.0"
-run("v0.9.0", "d")  # The contract's same-digest exception never rewinds the file.
-assert current()["version"] == "1.0.0"
-run("v1.0.0", "d", fail_cosign=True, success=False)
-run("v1.0.0-alpha.1", "a", channel="public")
-assert current("public")["version"] == "1.0.0-alpha.1"
-assert current()["version"] == "1.0.0"
+run("v1.0.0-alpha.1", "e")  # Testers on candidates move to the final alpha.
+assert current()["version"] == "1.0.0-alpha.1"
+run("v1.0.0-alpha.1", "e")  # Idempotent.
+run("v1.0.0-alpha.1", "f", success=False)  # Same version, conflicting digest.
+run("v1.0.0-alpha.2.rc.1", "c")
+assert current()["version"] == "1.0.0-alpha.2.rc.1"
+run("v1.0.0-alpha.2.rc.1", "c", fail_cosign=True, success=False)
+# The public channel only moves forward under semver ordering.
+run("v1.0.0-alpha.1.rc.1", "a", channel="public")
+run("v1.0.0-alpha.1.rc.10", "c", channel="public")  # Numeric, not lexical: rc.10 > rc.2.
+run("v1.0.0-alpha.1.rc.2", "d", channel="public", success=False)
+run("v1.0.0", "d", channel="public")  # Final follows all prereleases.
+run("v1.0.0-alpha.1.rc.11", "e", channel="public", success=False)
+assert current("public")["version"] == "1.0.0"
+run("v0.9.0", "d", channel="public")  # Same digest is idempotent and never rewinds the file.
+assert current("public")["version"] == "1.0.0"
 run("v1.0.1", "e", channel="public")
 run("v1.0.0", "f", channel="public", success=False)
+assert current()["version"] == "1.0.0-alpha.2.rc.1"
 run("v1.0.2", "f", channel="other", success=False)
 for tag in ("1.0.0", "v01.0.0", "v1.0.0-rc.01", "v1.0.0-alpha..1", "v1.0.0-", "v1.0.0\n"):
     run(tag, "e", success=False)

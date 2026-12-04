@@ -84,8 +84,13 @@ if target.exists():
     if current["image"] == ref:
         print(f"{target}: same digest, already published")
         sys.exit(0)
-    if new_version <= old_version:
+    # The public channel only moves forward. Release candidates are tagged
+    # X.Y.Z-alpha.N.rc.M, which semver sorts after X.Y.Z-alpha.N, so the candidate
+    # channel accepts any other signed version (the supervisor updates on any change).
+    if channel == "public" and new_version <= old_version:
         refuse(f"{version} is not newer than {current['version']}")
+    if channel == "candidate" and version == current["version"]:
+        refuse(f"{version} is already on the candidate channel with a different digest")
 
 directory.mkdir(parents=True, exist_ok=True)
 temporary = None
