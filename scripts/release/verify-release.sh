@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Release gate (PRD 2, 3, 12): the release tag's core and supervisor images on
 # ghcr.io/charitonmedia verify with cosign against the Togavsu release public key,
 # deploy/release/cosign.pub, which the supervisor image also ships at
@@ -15,30 +15,44 @@
 # It fails, never passes, when the key is missing, the revision carries no release tag,
 # an image is missing or unsigned, or the supervisor image ships a different key.
 # Nothing here can sign.
-set -eu
-root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
-key=$root/deploy/release/cosign.pub
-registry=${TOGAVSU_RELEASE_REGISTRY:-ghcr.io/charitonmedia}
-if [ ! -s "$key" ]; then
-  echo "FAIL signed release: deploy/release/cosign.pub (the Togavsu release public key) is missing" >&2
-  exit 1
-fi
-tag=${TOGAVSU_RELEASE_TAG:-$(git -C "$root" describe --tags --exact-match HEAD 2>/dev/null || true)}
-if [ -z "$tag" ]; then
-  echo "PENDING signed release: $(git -C "$root" rev-parse HEAD) carries no release tag; the integration lead publishes and signs it off GitHub"
+# The acceptance map historically invokes this through sh.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -euo pipefail
+source "$(dirname -- "$0")/lib-release.sh"
+[[ $# == 0 ]] || release_fail "usage: TOGAVSU_RELEASE_TAG=<tag> verify-release.sh"
+[[ -s $RELEASE_PUBLIC_KEY ]] || release_fail "deploy/release/cosign.pub (the Togavsu release public key) is missing"
+tag=${TOGAVSU_RELEASE_TAG:-$(git -C "$release_root" describe --tags --exact-match HEAD 2>/dev/null || true)}
+if [[ -z $tag ]]; then
+  echo "PENDING signed release: $(git -C "$release_root" rev-parse HEAD) carries no release tag; the integration lead publishes and signs it off GitHub"
   exit 3
 fi
-cosign=${COSIGN_BIN:-cosign}
+release_tag "$tag" || release_fail "not a release tag: $tag"
 docker=${DOCKER:-docker}
-command -v "$cosign" >/dev/null 2>&1 || { echo "cosign is required" >&2; exit 1; }
-command -v "$docker" >/dev/null 2>&1 || { echo "docker is required to check the key in the supervisor image" >&2; exit 1; }
+release_require "$COSIGN_BIN" "$docker" "$GH" "$TOGAVSU_MODULE_BIN" python3 jq
+[[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
+release_work
+trap 'rm -rf -- "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 for image in togavsu-core togavsu-supervisor; do
-  ref=$registry/$image:$tag
-  "$cosign" verify --key "$key" --insecure-ignore-tlog=true "$ref" >/dev/null
+  ref=$REGISTRY/$image:$tag
+  release_verify_image "$ref"
   echo "verified $ref"
 done
-shipped=$(mktemp)
-trap 'rm -f "$shipped"' EXIT
-"$docker" run --rm --entrypoint cat "$registry/togavsu-supervisor:$tag" /usr/share/togavsu/cosign.pub > "$shipped"
-cmp -s "$shipped" "$key" || { echo "FAIL signed release: the $tag supervisor image ships a different cosign.pub" >&2; exit 1; }
-echo "release $tag images verify against the release key, and the supervisor image ships that key"
+"$docker" run --rm --entrypoint cat --name "${RELEASE_CONTAINER_PREFIX:-togavsu-release}-verify-$$" \
+  "$REGISTRY/togavsu-supervisor:$tag" /usr/share/togavsu/cosign.pub > "$work/shipped.pub"
+cmp -s "$work/shipped.pub" "$RELEASE_PUBLIC_KEY" || release_fail "the $tag supervisor image ships a different cosign.pub"
+release_download "$ORG/togavsu" "$tag" modules.json "$work/core"
+release_data index "$work/core/modules.json" "$tag" "$ORG" "$REGISTRY"
+jq -r '.modules[] | [.id,.repo,.tag,.version,.image,.digest,.package,.package_sha256] | @tsv' \
+  "$work/core/modules.json" > "$work/modules"
+while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
+  release_verify_image "$ref"
+  release_download "$repo" "$module_tag" "$package" "$work/$id"
+  file=$work/$id/$package
+  [[ $(release_data sha256 "$file") == "$sha" ]] || release_fail "$repo $package SHA-256 mismatch"
+  "$TOGAVSU_MODULE_BIN" verify -pub "$MODULE_PUBLIC_KEY" -file "$file"
+  release_data package "$file" "$id" "$version" "${ref%@*}" "$digest"
+  echo "verified $ref and $package"
+done < "$work/modules"
+echo "release $tag: all 14 images and 12 packages verify; the supervisor ships the release key"
