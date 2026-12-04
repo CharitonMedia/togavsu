@@ -81,7 +81,7 @@ Empty output means no release is published yet: use the source route at the end 
 With a release (tag `$TAG`):
 
 1. Get that release's files: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .` (or download and unpack the tag's source zip on Windows). If the release lists a `compose.yaml` asset, download it over the cloned one.
-2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` is the release tag with its leading `v` (for example `v1.0.0-alpha.1`). If the release has no `compose.yaml` asset, or either image is `togavsu-core:local` or `togavsu-supervisor:local`, this compose file builds from source: build the tag you just cloned (skip steps 3 and 4 and don't clone again), tell the person there are no signatures to check, and put that in the report.
+2. List the images it will run: `docker compose config --images`. The core and supervisor must be `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` is the release tag with its leading `v` (for example `v1.0.0-alpha.1`). Every published release attaches a `compose.yaml` that pins both images this way. If the release has no `compose.yaml` asset, or either image is not pinned to `@sha256:` (for example `togavsu-core:local`), the signed images can't be checked: stop and tell the person. Build that tag from source only if they say so, and then tell them, and say in the report, that no signatures were checked. Don't clone again; the tag is already here.
 3. Pull the images, then verify the core and supervisor signatures by the exact digest that was pulled, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker, so there is nothing to install:
 
    ```sh
@@ -188,7 +188,7 @@ AI: `PUT /api/v1/ai/providers/<provider>/key` (provider is `anthropic`, `openai`
 - `payments.processor` is `lawpay`, the default.
 - `updates.paused` is `false`; note the update window (`updates.window_start` and `updates.window_end`).
 - Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
-- Revoke the setup token: `DELETE /api/v1/api-tokens/<id>` answers `204`, and the token list then shows it with `revoked: true`. Revoke every `togavsu-setup` token you made. For a token the person made (route A), revoke it too, or tell them to at Administrative > Agents and API.
+- Revoke the setup token last: `DELETE /api/v1/api-tokens/<id>` with that token answers `204`, which confirms it. After that the token no longer works, so make every other check first. Revoke every `togavsu-setup` token you made. For a token the person made (route A), revoke it too, or tell them to at Administrative > Agents and API.
 - Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; staff need it to trust the local certificate.
 
 ## 11. Report

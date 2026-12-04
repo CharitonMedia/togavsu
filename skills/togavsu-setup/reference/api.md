@@ -39,10 +39,12 @@ jq -n --arg code "$CODE" --arg firm "<firm name>" --arg tz "<time zone>" \
       --arg name "<admin name>" --arg email "<admin email>" \
       --arg pw "$ADMIN_PW" --arg pp "$PASSPHRASE" \
   '{setup_code:$code, firm_name:$firm, time_zone:$tz, admin_name:$name, admin_email:$email, password:$pw, backup_passphrase:$pp}' \
-| curl $C -X POST $BASE/api/v1/setup -H 'Content-Type: application/json' --data-binary @- > /dev/null && echo setup done
+| { SETUP=$(curl $C -X POST $BASE/api/v1/setup -H 'Content-Type: application/json' --data-binary @-) \
+    && echo setup done || echo "setup failed: $(printf %s "$SETUP" | jq -r '.code // "no answer"')"; }
+unset SETUP
 ```
 
-The answer holds the admin's two-factor secret, so never print it; discard it as above. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-code` once more and retry once; if it fails again, stop and tell the person. `already_set_up` means someone finished setup already.
+The answer holds the admin's two-factor secret, so never print it; the block above prints only `setup done` or Togavsu's error code, then clears it. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-code` once more and retry once; if it fails again, stop and tell the person. `already_set_up` means someone finished setup already.
 
 Sign in and issue the setup token. The session lives in a cookie jar in a scratch folder; delete it afterwards.
 
@@ -130,7 +132,7 @@ The test restore has no core API yet. Run it inside the supervisor with `scripts
 ## Tokens
 
 ```sh
-curl $C "${A[@]}" $BASE/api/v1/api-tokens                     # data[]: id, name, revoked
-curl $C -H "Authorization: Bearer $T" -X DELETE $BASE/api/v1/api-tokens/$TOKEN_ID   # revoke the setup token last
+curl $C "${A[@]}" $BASE/api/v1/api-tokens                     # data[]: id, name, revoked; check before revoking your own token
+curl $C -H "Authorization: Bearer $T" -X DELETE $BASE/api/v1/api-tokens/$TOKEN_ID   # revoke the setup token last; 204 confirms it, and the token can't be used after
 unset T
 ```
