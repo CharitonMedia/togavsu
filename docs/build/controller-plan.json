@@ -2276,44 +2276,44 @@
         "alpha-lawpay-core"
       ],
       "owned_paths": [
-        "cmd/core/",
-        "internal/bootstrap/",
-        "internal/core/",
-        "internal/identity/",
-        "internal/settings/",
-        "internal/db/",
-        "internal/supervisor/",
-        "deploy/caddy/",
-        "deploy/core/",
-        "compose.yaml",
-        "scripts/check_caddy.py",
-        "scripts/ci/",
         ".github/workflows/setup-checks.yml",
-        "api/contract/",
-        "api/openapi/v1/",
-        "api/tests/",
-        "docs/api/",
-        "docs/platform/",
-        "docs/release/INSTALL.md",
+        "PONYTAIL-DEBT.md",
+        "cmd/core/main.go",
+        "cmd/core/setup_code_pg_test.go",
+        "compose.yaml",
+        "deploy/caddy/Caddyfile",
+        "deploy/caddy/entrypoint.sh",
+        "deploy/caddy/tls-mode.sh",
+        "deploy/core/entrypoint.sh",
         "docs/build/alpha-first-run.md",
-        "docs/build/desk-fixes/settings-labels.md",
-        "PONYTAIL-DEBT.md"
+        "docs/build/controller-plan.json",
+        "docs/build/tasks.json",
+        "docs/platform/interfaces.md",
+        "docs/release/INSTALL.md",
+        "internal/bootstrap/config.go",
+        "internal/bootstrap/installed_test.go",
+        "internal/core/app.go",
+        "internal/core/migrations/1802_setup_link.sql",
+        "internal/core/pages.go",
+        "internal/core/setup_code.go",
+        "internal/core/setup_code_pg_test.go",
+        "internal/core/setup_link_pg_test.go",
+        "internal/core/setup_link_test.go",
+        "internal/settings/check.go",
+        "internal/supervisor/caddy.go",
+        "internal/supervisor/caddy_preserve_test.go",
+        "internal/supervisor/caddy_test.go",
+        "scripts/check_caddy.py",
+        "scripts/ci/test-bootstrap.sh",
+        "scripts/ci/test-compose-first-run.sh"
       ],
       "prd_sections": [
-        "5",
-        "8.7",
-        "8.24",
+        "6",
         "11",
         "12"
       ],
       "acceptance_ids": [
-        "FR-01",
-        "FR-02",
-        "FR-03",
-        "FR-04",
-        "FR-05",
-        "FR-06",
-        "FR-07"
+        "AC-001"
       ],
       "required_checks": [
         "Core tests",
@@ -2322,7 +2322,7 @@
         "Setup checks",
         "Supervisor tests"
       ],
-      "prompt": "Patrick's Dec 4, 2026 decision from testing the alpha: the first-run setup must not make a tester hunt for anything. Build these for the public alpha. (1) core setup-test-install and core load-sample-firm: from the command line, set up a test install with a firm name and an admin email and no password (the admin signs in by email alone, as the existing password-optional test switch allows, recorded by the install.test_install setting), generate the backup passphrase, and load a fictional sample firm (users, clients, matters, time, invoices, trust, documents, calendar) with no real client data. (2) Every core subcommand (serve, migrate, check, setup-code, setup-link, setup-test-install, load-sample-firm) loads the installed secret files (database_url, field_key, supervisor_token, domain) when the environment does not supply them, so the documented docker compose exec commands work; explicit environment values win and the installed-domain mismatch refusal stays. (3) core setup-link prints a link that opens the first-run setup with the setup code filled in; the page removes the code from the address bar. (4) Caddy: installs reached by IP address work (default_sni); public hostnames get public ACME certificates; localhost, IP addresses and private suffixes keep internal certificates; TOGAVSU_TLS overrides. No Cloudflare. Document all of it in docs/release/INSTALL.md. Builds on alpha-lawpay-core, merged in. Core PRD sections 5 and 8.24 define test-install sign-in and the FR acceptance criteria; docs/build/alpha-first-run.md describes the built scope."
+      "prompt": "Improve first-run installation under core PRD sections 6 and 12 (AC-001). core setup-link prints the first-run URL with the current setup code filled in; the setup page removes it from the address bar and validates it on submission. Core subcommands read installed database_url, field_key, supervisor_token and domain secret files when environment values are absent; explicit values win and an installed-domain mismatch is refused. IP-address installs work through Caddy default_sni. Public domains receive public ACME certificates, while localhost, IP addresses and private names use internal certificates; TOGAVSU_TLS overrides automatic selection. Supervisor upstream switches preserve TLS policy, readiness and setup-code log redaction. Document the remaining behavior in docs/build/alpha-first-run.md and docs/release/INSTALL.md."
     }
   ],
   "max_repairs": 1,

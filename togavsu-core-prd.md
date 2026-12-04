@@ -87,7 +87,7 @@ The record set follows Nolan PMS Unified closely, cleaned up. All tables carry i
 - users: name, email, roles, active flag, default hourly rate, linked contact (for client users).
 - sessions, password credentials (Argon2id), TOTP secrets, recovery codes, API tokens.
 - TOTP two-factor is optional for every role by default; an admin can require it for any role, admin included. Any user can turn it on for their own account. (Changed 2026-11-13 at Patrick's direction; it was required for admin, attorney, staff and accountant.)
-- Sign In Without a Password is an admin setting on the Security tab, off by default, for test and demo installs. While it is on, a known, active account signs in with its email alone, except where the next step would be enrolling two-factor: then the real password is still required. A user with two-factor set up still gives a code. Each sign-in that skips the password is recorded in the audit log, and turning the setting off does not sign out anyone already signed in. (Added 2026-11-17 at Patrick's direction for his test install: "remove the password requirement completely.") On an install set up with core setup-test-install (section 8.24), the first admin has no usable password, and email-only sign-in works only from loopback and private-network addresses; from any other address the normal password check applies. The two-factor rules above still apply, so requiring two-factor for admins on such an install means the admin sets a password first. (Added 2026-12-04 at Patrick's direction that a test install needs no setup screen, password or setup-code hunt.)
+- Sign In Without a Password is an admin setting on the Security tab, off by default, for test and demo installs. While it is on, a known, active account signs in with its email alone, except where the next step would be enrolling two-factor: then the real password is still required. A user with two-factor set up still gives a code. Each sign-in that skips the password is recorded in the audit log, and turning the setting off does not sign out anyone already signed in. (Added 2026-11-17 at Patrick's direction for his test install: "remove the password requirement completely.")
 
 **Firm settings**
 
@@ -564,27 +564,6 @@ LAW-16 Admin > Payments processor choice switches from built-in LawPay to an ena
 LAW-17 Every LawPay route has an API endpoint at the section 8.23 path with the section 8.23 scopes: POST /api/v1/portal/pay/init, POST /api/v1/portal/pay, POST /api/v1/portal/pay/client-error, POST /api/v1/operating/pay, GET /api/v1/payments/hosted-fields and POST /hooks/lawpay; the client's own session on /portal/pay and a module with its module token plus the client's context token can both call the portal routes.
 LAW-18 Core's conflict audit record is separate from trust ledger sealing and keeps the matter, client name and email, conflict type (client_level or matter_level), reason, conflict flag, decided by, intake-submitted/check-run/flag-surfaced/No-Go-decision/refund-issued/data-purge/account-locked/email-sent timestamps, refund id and amount in cents and error, deleted and retained field lists, account lock outcome, email delivery confirmation, login attempts and sealed_at. The seal requires the intake-submitted, check-run, flag-surfaced, No-Go-decision, data-purge and email-sent timestamps and both field lists, plus the account-locked timestamp when a core user exists; it accepts recorded "not locked" with no lock timestamp when none exists. The refund outcome must have a refund-issued timestamp or a recorded error. Only then is sealed_at set. A sealed record allows only appended login attempts; no audit record can be deleted. The conflict reason is attorney-only and redacted for every other role on every read. A No-Go that cannot email the client does not start, so no unsealable record is left.
 LAW-19 The generic payment and trust write endpoints refuse a Client session and a module call carrying a client context token; those callers can write only through the section 8.23 pay routes.
-```
-
-### 8.24 Alpha first-run and test installs
-
-Added 2026-12-04 at Patrick's direction, from testing the alpha: setting up an install must not make the tester hunt for anything.
-
-- **Test installs:** core setup-test-install sets up a disposable install with fictional data from the command line: firm name, time zone, admin name and email, no password. It turns on Sign In Without a Password and marks the install as a test install, under the section 5 rules. core load-sample-firm then loads a fictional sample firm. These are operator commands, never an agent's procedure for a real firm.
-- **Setup link:** core setup-link prints the normal first-run address with the setup code filled in, so a regular install's setup needs no code hunt.
-- **Installed secrets:** core subcommands read the installed secret files when the environment does not supply them, so the documented docker compose exec commands work.
-- **Certificates:** installs reached by IP address work; public hostnames get public certificates, local names internal ones, with TOGAVSU_TLS as the override. No Cloudflare.
-
-**First-run acceptance criteria**
-
-```text
-FR-01 core setup-test-install finishes a fresh install from the command line with a firm name, time zone, admin name and admin email; it needs no setup screen, password or two-factor enrollment, and a completed install refuses another setup.
-FR-02 On a test install, email-only sign-in succeeds from loopback and private-network clients and fails from every other address; a forwarded client address is trusted only from the bundled Caddy proxy or loopback.
-FR-03 core load-sample-firm loads fictional users, contacts, matters, time, invoices, trust activity, documents and calendar items only on a test install, sends no email and refuses a second load.
-FR-04 core setup-link prints the first-run address with the setup code filled in; the setup page removes the code from the address bar and still checks it on submit, and a completed install refuses the command.
-FR-05 Every core subcommand reads the installed database_url, field_key, supervisor_token and domain secret files when the environment lacks them; explicit environment values win and the installed-domain mismatch refusal stays.
-FR-06 An install reached by IP address serves HTTPS; public hostnames get public ACME certificates and localhost, IP addresses and private names get internal ones; TOGAVSU_TLS overrides; a supervisor upstream switch keeps the same TLS policy and setup-code log redaction.
-FR-07 The edge proxy answers /internal/v1/* with 404, so host-only command routes never reach core from outside.
 ```
 
 ## 9. Module interface
