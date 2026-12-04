@@ -65,9 +65,40 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 			t.Fatal("missing demo audit", role)
 		}
 	}
+	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleClient} {
+		sample, err := demoAccount(ctx, b.mem.Users(), role)
+		if err != nil || sample.ID.IsZero() {
+			t.Fatal(role, err)
+		}
+		for _, change := range []func(*domain.User){
+			func(u *domain.User) { u.Active = false },
+			func(u *domain.User) { u.Name = "Renamed" },
+			func(u *domain.User) { u.Email = "other@example.test" },
+			func(u *domain.User) { u.Roles = "[]" },
+			func(u *domain.User) { u.MustChangePassword = true },
+		} {
+			next := sample
+			change(&next)
+			if err := b.mem.Users().Update(ctx, next); err == nil {
+				t.Fatalf("%s: a visitor changed the account behind a demo button: %+v", role, next)
+			}
+		}
+		if _, err := b.svc.DemoSignIn(ctx, role); err != nil {
+			t.Fatal(role, err)
+		}
+	}
+	extra, err := b.svc.CreateTestUser(ctx, caller, NewUser{Name: "Visitor made", Email: "visitor@example.test", Roles: []domain.Role{domain.RoleAttorney}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra.Name = "Visitor renamed"
+	extra.Active = false
+	if err := b.mem.Users().Update(ctx, extra); err != nil {
+		t.Fatal("a visitor-created account should stay editable", err)
+	}
 	user := admin.User
 	user.Email = "real@example.com"
-	if err := b.mem.Users().Update(ctx, user); err != nil {
+	if err := b.mem.Users().Update(demo.WithSetup(ctx), user); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.svc.DemoSignIn(ctx, domain.RoleAdmin); err == nil || !strings.Contains(err.Error(), "@example.test") {
