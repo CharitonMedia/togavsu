@@ -108,7 +108,10 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 			}
 			return
 		}
-		a.Billing.LawPayWebhook(r.Context(), raw)
+		if err := a.Billing.LawPayWebhook(r.Context(), raw); err != nil {
+			writeErr(w, err)
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)
@@ -157,16 +160,20 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in billing.PayInput
-	if err = decodeStrict(r, &in); err != nil {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	raw, err := readStrict(w, r, &in)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	v, err := a.Billing.PortalPay(r.Context(), p, in, r.UserAgent())
-	if err != nil {
-		writePaymentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	a.idempotentCharge(w, r, p, "chargePortalPay", raw, func(w http.ResponseWriter) {
+		v, err := a.Billing.PortalPay(r.Context(), p, in, r.UserAgent())
+		if err != nil {
+			writePaymentError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
+	})
 }
 func (a *App) paymentClientErrorJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "payments:write")
@@ -205,54 +212,58 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 		ContactID       domain.ID       `json:"contact_id"`
 		IntakeReference string          `json:"intake_reference"`
 	}
-	if err = decodeStrict(r, &in); err != nil {
-		writeErr(w, err)
-		return
-	}
-	// Existing-matter phone intake resolves the client's identity before charging.
-	if !in.MatterID.IsZero() {
-		if err = a.Billing.ValidateConsultPayment(r.Context(), p, in.ContactID, in.MatterID); err != nil {
-			writeErr(w, err)
-			return
-		}
-	} else if err = a.Billing.ValidateIntakePayment(r.Context(), p, in.ContactID, in.IntakeReference); err != nil {
-		writeErr(w, err)
-		return
-	}
-	processor, err := a.Billing.PaymentProcessor(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	raw, err := readStrict(w, r, &in)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if processor != billing.BuiltinLawPay {
-		fee, err := a.Billing.OperatingFee(r.Context(), in.FeeType)
+	a.idempotentCharge(w, r, p, "chargeOperatingFee", raw, func(w http.ResponseWriter) {
+		// Existing-matter phone intake resolves the client's identity before charging.
+		if !in.MatterID.IsZero() {
+			if err = a.Billing.ValidateConsultPayment(r.Context(), p, in.ContactID, in.MatterID); err != nil {
+				writeErr(w, err)
+				return
+			}
+		} else if err = a.Billing.ValidateIntakePayment(r.Context(), p, in.ContactID, in.IntakeReference); err != nil {
+			writeErr(w, err)
+			return
+		}
+		processor, err := a.Billing.PaymentProcessor(r.Context())
 		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": fee})
-		return
-	}
-	tx, err := a.Billing.CreateOperatingCharge(r.Context(), p, in.TokenID, in.FeeType)
-	if err != nil {
-		writePaymentError(w, err)
-		return
-	}
-	if !in.MatterID.IsZero() {
-		v, err := a.Billing.RecordConsultPayment(r.Context(), p, in.ContactID, in.MatterID, in.FeeType, tx)
+		if processor != billing.BuiltinLawPay {
+			fee, err := a.Billing.OperatingFee(r.Context(), in.FeeType)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": fee})
+			return
+		}
+		tx, err := a.Billing.CreateOperatingCharge(r.Context(), p, in.TokenID, in.FeeType)
+		if err != nil {
+			writePaymentError(w, err)
+			return
+		}
+		if !in.MatterID.IsZero() {
+			v, err := a.Billing.RecordConsultPayment(r.Context(), p, in.ContactID, in.MatterID, in.FeeType, tx)
+			if err != nil {
+				writePaymentError(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
+			return
+		}
+		v, err := a.Billing.RecordIntakePayment(r.Context(), p, in.ContactID, in.IntakeReference, in.FeeType, tx)
 		if err != nil {
 			writePaymentError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, v)
-		return
-	}
-	v, err := a.Billing.RecordIntakePayment(r.Context(), p, in.ContactID, in.IntakeReference, in.FeeType, tx)
-	if err != nil {
-		writePaymentError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, v)
+	})
 }
 func (a *App) invoicePayabilityJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "invoices:read")
@@ -288,12 +299,17 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = p
+	processor, err := a.Billing.PaymentProcessor(r.Context())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
 	script, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
 	standard, _ := a.Billing.OperatingFee(r.Context(), "standard_consultation")
 	emergency, _ := a.Billing.OperatingFee(r.Context(), "emergency_consultation")
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}})
+	writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}})
 }
 
 func (a *App) intakePaymentJSON(w http.ResponseWriter, r *http.Request) {

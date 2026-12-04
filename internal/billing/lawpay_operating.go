@@ -49,11 +49,13 @@ func (s *Service) ValidateIntakePayment(ctx context.Context, p domain.Principal,
 }
 
 func (s *Service) RecordIntakePayment(ctx context.Context, p domain.Principal, contact domain.ID, reference, fee string, tx adapters.Transaction) (PayResult, error) {
-	if err := s.ValidateIntakePayment(ctx, p, contact, reference); err != nil {
-		return PayResult{}, err
-	}
 	var row OperatingPayment
 	err := s.write(ctx, p, func(t *txn) error {
+		// The route validated before charging; a failed recheck after approval is
+		// still a post-charge recording failure with the receipt and diagnostics.
+		if err := s.ValidateIntakePayment(t.ctx, p, contact, reference); err != nil {
+			return err
+		}
 		meta, err := s.meta(p)
 		if err != nil {
 			return err

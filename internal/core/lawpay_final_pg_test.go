@@ -345,6 +345,9 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	bot.bearer = originalToken
 
 	x.admin.must(200, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+	if config := x.staff.must(200, "GET", "/api/v1/payments/hosted-fields", nil); config.json["processor"] != "pay-proc" {
+		t.Fatal("staff did not receive the selected processor", config.body)
+	}
 	if res := call(200, "POST", "/api/v1/portal/pay/init", initBody); res.json["processor"] != "pay-proc" {
 		t.Fatal(res.body)
 	}

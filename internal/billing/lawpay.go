@@ -267,7 +267,7 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, err
 	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.trust, TokenID: in.TokenID, AmountCents: int64(amount)})
-	if err = s.chargeError(ctx, tx, err, v.MatterID, userAgent); err != nil {
+	if err = s.chargeError(ctx, tx, err, amount, v.MatterID, userAgent); err != nil {
 		return PayResult{}, err
 	}
 	return s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
@@ -295,7 +295,7 @@ func (s *Service) activePayReplenishment(ctx context.Context, p domain.Principal
 	return id, nil
 }
 
-func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, matter domain.ID, ua string) error {
+func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err error, expected domain.Cents, matter domain.ID, ua string) error {
 	if err != nil {
 		var lp *adapters.LawPayError
 		if errors.As(err, &lp) {
@@ -312,6 +312,10 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")
 		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status), Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
+	}
+	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(expected) {
+		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+tx.Status, ua, "")
+		return &PaymentError{Message: "Payment outcome is not confirmed. Please contact the firm before attempting another payment.", Code: "payment_outcome_unknown", TransactionID: tx.ID, HTTPStatus: http.StatusBadGateway}
 	}
 	return nil
 }
@@ -384,11 +388,8 @@ func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal,
 		return adapters.Transaction{}, domain.Conflict("LawPay operating account is not configured")
 	}
 	tx, err := s.gateway(st).Charge(ctx, adapters.ChargeRequest{AccountID: st.operating, TokenID: token, AmountCents: int64(amount)})
-	if err = s.chargeError(ctx, tx, err, "", ""); err != nil {
+	if err = s.chargeError(ctx, tx, err, amount, "", ""); err != nil {
 		return tx, err
-	}
-	if tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" {
-		return tx, &PaymentError{Message: "Payment was declined. Please try a different card.", HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	tx.AmountCents = int64(amount)
 	return tx, nil
@@ -459,7 +460,7 @@ type LawPayWebhookLog struct {
 
 // LawPayWebhook logs every delivery, then changes only a known payment's pending
 // status and payload. Terminal rows are untouched. It never calls the gateway or writes the trust ledger.
-func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
+func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 	var body map[string]any
 	parseErr := json.Unmarshal(raw, &body)
 	transactionID, event, status := webhookFields(body)
@@ -469,15 +470,15 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 	meta, err := s.meta(domain.SystemPrincipal())
 	if err != nil {
 		log.Printf("lawpay webhook: %v", err)
-		return
+		return err
 	}
 	receipt := LawPayWebhookLog{Meta: meta, TransactionID: transactionID, EventType: event, Payload: string(raw)}
 	if err = s.d.Store.Put(ctx, "lawpay_webhook_log", string(meta.ID), receipt); err != nil {
 		log.Printf("lawpay_webhook_log insert failed: %v", err)
-		return
+		return err
 	}
 	if parseErr != nil || transactionID == "unknown" {
-		return
+		return nil
 	}
 	err = s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
 		pays, _, err := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{LawPayTransactionID: transactionID})
@@ -509,6 +510,7 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) {
 	if err != nil {
 		log.Printf("lawpay webhook update failed: %v", err)
 	}
+	return err
 }
 func webhookFields(p map[string]any) (string, string, string) {
 	nested := func(m map[string]any, k string) map[string]any { v, _ := m[k].(map[string]any); return v }

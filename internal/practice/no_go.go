@@ -129,8 +129,10 @@ func (s *Service) executeNoGo(ctx context.Context, p domain.Principal, matter do
 	if record.RefundError != "" {
 		result.Errors = append(result.Errors, record.RefundError)
 	}
-	note := "Your consultation fee has been refunded in full."
-	if payment != nil && payment.IsProBono {
+	note := "The firm will contact you about your consultation fee."
+	if record.RefundIssuedAt != nil && record.RefundConfirmationID != "" {
+		note = "Your consultation fee has been refunded in full."
+	} else if payment != nil && payment.IsProBono {
 		note = "As this was a pro bono matter, no refund is applicable."
 	}
 	firm := s.setting(ctx, "firm.name", "")
