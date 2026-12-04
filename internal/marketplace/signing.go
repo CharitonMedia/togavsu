@@ -95,12 +95,12 @@ func KeyProofMessage(keyID, challenge string) []byte {
 	return []byte("togavsu-marketplace-key-proof\n" + keyID + "\n" + challenge)
 }
 
-// TrustedKey is one signer a firm accepts: a key published through the marketplace or a
-// trusted local key the admin added (PRD 9.3).
+// TrustedKey is one signer a firm accepts: the built-in release key, a key published
+// through the marketplace or a trusted local key the admin added (PRD 9.3).
 type TrustedKey struct {
 	KeyID  string
 	Public ed25519.PublicKey
-	// Source is "marketplace" or "local".
+	// Source is "marketplace", "local" or "builtin".
 	Source string
 	Author string
 }

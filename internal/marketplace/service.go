@@ -71,6 +71,7 @@ type Deps struct {
 type Service struct {
 	d       Deps
 	checkMu sync.Mutex
+	builtIn TrustedKey
 }
 
 // New returns the service.
@@ -81,7 +82,7 @@ func New(d Deps) (*Service, error) {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	s := &Service{d: d}
+	s := &Service{d: d, builtIn: releaseKey()}
 	if s.d.Client == nil {
 		s.d.Client = &Client{Address: func(ctx context.Context) string { return s.setting(ctx, "modules.marketplace_address") }}
 	}
@@ -232,8 +233,8 @@ type Verified struct {
 }
 
 // trusted is every signer the firm accepts: the keys the marketplace publishes (fresh
-// when it answers, the last copy when it does not) plus the trusted local keys. Over
-// plain http to togavsu-marketplace, only trusted local keys are returned.
+// when it answers, the last copy when it does not), the trusted local keys and the
+// built-in release key. Plain http to togavsu-marketplace excludes published keys.
 func (s *Service) trusted(ctx context.Context) ([]TrustedKey, error) {
 	_ = s.refreshMarketplaceKeys(ctx)
 	q := `SELECT key_id, name, public_key_pem, 'local' FROM trusted_signing_keys ORDER BY 1`
@@ -241,7 +242,7 @@ func (s *Service) trusted(ctx context.Context) ([]TrustedKey, error) {
 		q = `SELECT key_id, author, public_key_pem, 'marketplace' FROM marketplace_signing_keys
 		UNION ALL SELECT key_id, name, public_key_pem, 'local' FROM trusted_signing_keys ORDER BY 1`
 	}
-	var out []TrustedKey
+	out := []TrustedKey{s.builtIn}
 	rows, err := s.d.DB.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
@@ -365,6 +366,10 @@ func decodePackage(b64 string) ([]byte, error) {
 }
 
 func (s *Service) verify(ctx context.Context, pkg []byte, digest, signature, keyID string) (Verified, error) {
+	// The built-in root needs neither a marketplace response nor database trust rows.
+	if keyID == s.builtIn.KeyID {
+		return VerifyPackage(pkg, digest, signature, keyID, []TrustedKey{s.builtIn})
+	}
 	keys, err := s.trusted(ctx)
 	if err != nil {
 		return Verified{}, err
@@ -390,7 +395,8 @@ func VerifyPackage(pkg []byte, digest, signature, keyID string, trusted []Truste
 // VerifyLocal checks a package the admin uploaded from a file (PRD 9.3, 10.4). The
 // marketplace's pull and flag state never blocks it: the marketplace doesn't control
 // code a firm already has. The signer must still be a marketplace-published key or a
-// trusted local key. When the marketplace knows the module, its warning is attached.
+// trusted local key, or the built-in release key. When the marketplace knows the
+// module, its warning is attached.
 func (s *Service) VerifyLocal(ctx context.Context, p domain.Principal, pkg []byte, signature, keyID string) (Verified, error) {
 	if err := admin(p); err != nil {
 		return Verified{}, err
@@ -493,6 +499,9 @@ func (s *Service) CreateKey(ctx context.Context, p domain.Principal, in KeyInput
 	if err != nil {
 		return LocalKey{}, err
 	}
+	if keyID == s.builtIn.KeyID {
+		return s.builtInLocalKey(), nil
+	}
 	id, err := domain.NewID()
 	if err != nil {
 		return LocalKey{}, err
@@ -524,7 +533,7 @@ func actor(p domain.Principal) domain.ID {
 	return p.UserID
 }
 
-// Keys lists the trusted local keys, oldest first.
+// Keys lists the built-in key followed by trusted local keys, oldest first.
 func (s *Service) Keys(ctx context.Context, p domain.Principal) ([]LocalKey, error) {
 	if err := admin(p); err != nil {
 		return nil, err
@@ -533,12 +542,18 @@ func (s *Service) Keys(ctx context.Context, p domain.Principal) ([]LocalKey, err
 }
 
 func (s *Service) keys(ctx context.Context, id domain.ID) ([]LocalKey, error) {
+	out := []LocalKey{}
+	if id == "" || id == builtInKeyID {
+		out = append(out, s.builtInLocalKey())
+		if id != "" {
+			return out, nil
+		}
+	}
 	rows, err := audit.Conn(ctx, s.d.DB).QueryContext(ctx, `SELECT id, created_at, updated_at, created_by, name, key_id, public_key_pem FROM trusted_signing_keys WHERE ($1 = '' OR id = $1) ORDER BY id`, string(id))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []LocalKey
 	for rows.Next() {
 		var k LocalKey
 		var c, u int64
@@ -546,6 +561,10 @@ func (s *Service) keys(ctx context.Context, id domain.ID) ([]LocalKey, error) {
 			return nil, err
 		}
 		k.CreatedAt, k.UpdatedAt = fromMicro(c), fromMicro(u)
+		// A firm may already have trusted this key before it was built in.
+		if k.KeyID == s.builtIn.KeyID && id == "" {
+			continue
+		}
 		out = append(out, k)
 	}
 	return out, rows.Err()
@@ -571,9 +590,15 @@ func (s *Service) UpdateKey(ctx context.Context, p domain.Principal, id domain.I
 	if err := admin(p); err != nil {
 		return LocalKey{}, err
 	}
+	if id == builtInKeyID {
+		return LocalKey{}, builtInKeyReadOnly()
+	}
 	name, pemText, keyID, err := cleanKey(in, false)
 	if err != nil {
 		return LocalKey{}, err
+	}
+	if keyID == s.builtIn.KeyID {
+		return LocalKey{}, domain.Conflict("Chariton Media (built in) is already trusted")
 	}
 	var out LocalKey
 	err = s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
@@ -585,6 +610,9 @@ func (s *Service) UpdateKey(ctx context.Context, p domain.Principal, id domain.I
 			return domain.NotFound("trusted signing key")
 		}
 		old := ks[0]
+		if old.KeyID == s.builtIn.KeyID {
+			return builtInKeyReadOnly()
+		}
 		out = old
 		if in.Name != nil {
 			out.Name = name
@@ -620,6 +648,9 @@ func (s *Service) DeleteKey(ctx context.Context, p domain.Principal, id domain.I
 	if err := admin(p); err != nil {
 		return err
 	}
+	if id == builtInKeyID {
+		return builtInKeyReadOnly()
+	}
 	return s.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		ks, err := s.keys(ctx, id)
 		if err != nil {
@@ -627,6 +658,9 @@ func (s *Service) DeleteKey(ctx context.Context, p domain.Principal, id domain.I
 		}
 		if len(ks) == 0 {
 			return domain.NotFound("trusted signing key")
+		}
+		if ks[0].KeyID == s.builtIn.KeyID {
+			return builtInKeyReadOnly()
 		}
 		if _, err := audit.Conn(ctx, s.d.DB).ExecContext(ctx, `DELETE FROM trusted_signing_keys WHERE id = $1`, string(id)); err != nil {
 			return err
