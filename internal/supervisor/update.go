@@ -129,7 +129,7 @@ func (u *Updater) now() time.Time {
 // Apply checks the window, signature, backup, migration, health, and proxy
 // switch, in that order.
 func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
-	if err := refusePublicDemo(ctx, u.PublicDemo); err != nil {
+	if err := refusePublicDemo(ctx, u.PublicDemo, false); err != nil {
 		return UpdateResult{Status: "refused", Reason: err.Error()}, err
 	}
 	now := u.now()

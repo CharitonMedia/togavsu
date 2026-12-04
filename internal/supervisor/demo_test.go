@@ -56,8 +56,21 @@ func TestPublicDemoSupervisorNoScheduledEgress(t *testing.T) {
 	if demo.Enabled {
 		return
 	}
-	if _, err := (&Operations{PublicDemo: check}).CreateBackup(ctx, "nightly"); !errors.Is(err, denied) {
-		t.Fatal("failed open", err)
+	// A firm install's backups and schedule go ahead when the label can't be read.
+	shutting := &Operations{PublicDemo: check}
+	shutting.shutting.Store(true)
+	if _, err := shutting.CreateBackup(ctx, "nightly"); !errors.Is(err, ErrShuttingDown) {
+		t.Fatal("backup stopped at the demo check", err)
+	}
+	if err := (&Operations{PublicDemo: check}).Prune(ctx, 0); err != nil {
+		t.Fatal("prune stopped at the demo check", err)
+	}
+	if err := (&Scheduler{Ops: &Operations{PublicDemo: check}}).Tick(ctx, time.Now()); err == nil || errors.Is(err, denied) {
+		t.Fatal("tick stopped at the demo check", err)
+	}
+	// An update still waits for a clear answer.
+	if _, err := (&Updater{PublicDemo: check}).Apply(ctx, true); !errors.Is(err, denied) {
+		t.Fatal("update went ahead without reading the label", err)
 	}
 }
 

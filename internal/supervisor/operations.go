@@ -209,7 +209,7 @@ func (o *Operations) snapshotPass() (string, error) {
 }
 
 func (o *Operations) CreateBackup(ctx context.Context, reason string) (BackupMeta, error) {
-	if err := refusePublicDemo(ctx, o.PublicDemo); err != nil {
+	if err := refusePublicDemo(ctx, o.PublicDemo, true); err != nil {
 		return BackupMeta{}, err
 	}
 	if o.shutting.Load() {
@@ -291,7 +291,7 @@ func (o *Operations) DeleteBackup(ctx context.Context, id string) error {
 
 func (o *Operations) Prune(ctx context.Context, local time.Duration) error {
 	if o != nil {
-		if err := refusePublicDemo(ctx, o.PublicDemo); err != nil {
+		if err := refusePublicDemo(ctx, o.PublicDemo, true); err != nil {
 			return err
 		}
 	}

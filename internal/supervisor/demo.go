@@ -32,7 +32,11 @@ func PublicDemoCore(ctx context.Context, runtime interface {
 	return false, nil
 }
 
-func refusePublicDemo(ctx context.Context, check DemoCheck) error {
+// refusePublicDemo stops supervisor work on a demo core. When the image label
+// can't be read, openOnError decides: a firm's backups and scheduled work go
+// ahead rather than skip a night on a passing Docker error, while an update
+// waits for a clear answer.
+func refusePublicDemo(ctx context.Context, check DemoCheck, openOnError bool) error {
 	if demo.Enabled {
 		return ErrPublicDemo
 	}
@@ -41,6 +45,9 @@ func refusePublicDemo(ctx context.Context, check DemoCheck) error {
 	}
 	on, err := check(ctx)
 	if err != nil {
+		if openOnError {
+			return nil
+		}
 		return err
 	}
 	if on {

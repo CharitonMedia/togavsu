@@ -206,7 +206,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 	ctx = Scheduled(ctx)
 	o := s.Ops
 	if o != nil {
-		if err := refusePublicDemo(ctx, o.PublicDemo); errors.Is(err, ErrPublicDemo) {
+		if err := refusePublicDemo(ctx, o.PublicDemo, true); errors.Is(err, ErrPublicDemo) {
 			return nil
 		} else if err != nil {
 			return err
