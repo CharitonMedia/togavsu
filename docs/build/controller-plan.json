@@ -3,7 +3,6 @@
   "worker_backend": "cursor",
   "cursor_model": "auto",
   "held_tasks": [
-    "alpha-setup-skill",
     "module-core",
     "core-update-2d",
     "core-update-2g",
@@ -2203,27 +2202,6 @@
         "Backup integration"
       ],
       "prompt": "A fix from Patrick's testing of Togavsu 1.0 on his own install: once modules are installed, core migrate fails with 'seal ledgers: dependent privileges exist (SQLSTATE 2BP01)', so no core update can be applied. Read docs/build/desk-fixes/ledger-seal-module-grants.md and build it exactly as it says: in internal/ledgerseal Script, revoke only UPDATE, DELETE, TRUNCATE, TRIGGER and MAINTAIN and the grant option on SELECT and INSERT from the application role (and ALL from PUBLIC) instead of REVOKE ALL from the application role, never CASCADE, keeping the existing grants, writer-role lines and VerifySealed unchanged; and add the Postgres tests the spec lists (re-seal after the application role has passed REFERENCES (id) on core.trust_ledger to another role, ApplySealed of a migration naming trust_ledger after that, and installing a ledger-extending module then running the core migrate path twice). Change nothing else; do not touch internal/supervisor/ beyond what its existing tests need (they should need nothing). Run go vet ./... and go test ./internal/... and record the results and the tested SHA in docs/build/reports/desk-fix-ledger-seal-module-grants.json."
-    },
-    {
-      "id": "alpha-setup-skill",
-      "wave": "alpha",
-      "phase": 9,
-      "depends_on": [],
-      "owned_paths": [
-        "skills/togavsu-setup/",
-        ".claude-plugin/",
-        "AGENTS.md",
-        "README.md"
-      ],
-      "prd_sections": [
-        "5",
-        "9.8"
-      ],
-      "acceptance_ids": [],
-      "required_checks": [
-        "Setup checks"
-      ],
-      "prompt": "Add skills/togavsu-setup/SKILL.md, an agent skill that installs and sets up Togavsu for a firm from a signed release, with reference/api.md and scripts/test-restore.sh. It asks the person for every choice and secret first and never invents a password or turns on password_optional, setup-test-install or load-sample-firm. It checks release image signatures with cosign and stops on any failure. It never prints the setup code, the two-factor secret, passwords or tokens, and revokes its own API token at the end. It covers first-run setup, modules, mail, AI provider, a backup and a test restore, and never calls POST /api/v1/restores. .claude-plugin/marketplace.json and plugin.json let Claude Code install it with /plugin install, AGENTS.md points Codex at it, and README.md names both routes."
     },
     {
       "id": "alpha-lawpay-core",
