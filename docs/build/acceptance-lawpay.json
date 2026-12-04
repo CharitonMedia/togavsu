@@ -65,7 +65,7 @@
   },
   {
     "id": "LAW-17",
-    "requirement": "Every LawPay route has an API endpoint, including pay init, pay, client-error, operating pay, hosted-fields config and the webhook."
+    "requirement": "Every LawPay route has an API endpoint at the section 8.23 path with the section 8.23 scopes: POST /api/v1/portal/pay/init, POST /api/v1/portal/pay, POST /api/v1/portal/pay/client-error, POST /api/v1/operating/pay, GET /api/v1/payments/hosted-fields and POST /hooks/lawpay; the client's own session on /portal/pay and a module with its module token plus the client's context token can both call the portal routes."
   },
   {
     "id": "LAW-18",
