@@ -53,11 +53,11 @@
   },
   {
     "id": "LAW-14",
-    "requirement": "When staff record a No-Go decision on a conflict hit for a matter, core looks at that matter's most recent completed payment: a card-paid standard or emergency consultation fee charged through LawPay to operating is refunded in full and recorded as reversed with reason \"Conflict No-Go refund\" and the LawPay refund id; a non-card, pro bono or missing payment is not refunded and is noted in the audit. Core then emails the client and, in one core transaction, clears intake_dob, opposing_party, situation_brief and intake_flags (section 8.14), keeps name, email, phone, the conflict flag and audit timestamps, deactivates the client's core user account (role Client) or records \"not locked\" when none exists, sets the matter stage to conflict No-Go and seals the audit. Contact records and matter parties are unchanged. Advisory problems (no card payment, refund failed, no user account) are listed in the audit and shown to staff; they do not undo the decision or turn it into an error."
+    "requirement": "When staff record a No-Go decision on a conflict hit for a matter, core looks at that matter's most recent completed payment: a card-paid standard or emergency consultation fee charged through LawPay to operating is refunded in full, outside the core transaction, and immediately recorded as reversed with reason \"Conflict No-Go refund\" and the LawPay refund id; a non-card, pro bono or missing payment is not refunded and its reason is recorded in the conflict audit. The client email follows the refund attempt. In one core transaction, core clears the four core-defined matter intake fields (section 5): intake_dob, opposing_party and situation_brief to null and intake_flags to an empty list; keeps name, email, phone, conflict flag and audit timestamps; deactivates the client's core user account (role Client) or records \"not locked\" when none exists; sets the matter lifecycle status to the fixed Conflict No-Go (conflict_no_go) and intake_conflicts_result to no_go; and writes and seals core's conflict audit record. Contact records and matter parties are unchanged. Advisory problems (no card payment, refund failed, no user account) are recorded in the audit and shown to staff and allow the decision to commit when the email sends and the transaction and seal succeed. If the email does not send or the core transaction fails, the whole transaction rolls back (intake fields, lock, status, intake conflicts result, audit and seal); the issued refund and reversed payment with its reason and refund id stand, as does an email already sent. Staff see the error on the decision with the refund outcome. There is no retry or queue."
   },
   {
     "id": "LAW-15",
-    "requirement": "The LawPay secret key, account ids and webhook token are entered at runtime, sealed and redacted on every settings, audit and API read; the public key reaches only the Hosted Fields iframe."
+    "requirement": "The LawPay secret key, account ids and webhook token are entered at runtime, sealed and redacted on every settings, audit and API read; the public key is stored sealed in settings and sent only to the Hosted Fields iframe."
   },
   {
     "id": "LAW-16",
@@ -66,5 +66,9 @@
   {
     "id": "LAW-17",
     "requirement": "Every LawPay route has an API endpoint, including pay init, pay, client-error, operating pay, hosted-fields config and the webhook."
+  },
+  {
+    "id": "LAW-18",
+    "requirement": "Core's conflict audit record is separate from trust ledger sealing and keeps the matter, client name and email, conflict type (client_level or matter_level), reason, conflict flag, decided by, intake-submitted/check-run/flag-surfaced/No-Go-decision/refund-issued/data-purge/account-locked/email-sent timestamps, refund id and amount in cents and error, deleted and retained field lists, account lock outcome, email delivery confirmation, login attempts and sealed_at. The seal requires the intake-submitted, check-run, flag-surfaced, No-Go-decision, data-purge and email-sent timestamps and both field lists, plus the account-locked timestamp when a core user exists; it accepts recorded \"not locked\" with no lock timestamp when none exists. The refund outcome must have a refund-issued timestamp or a recorded error. Only then is sealed_at set. A sealed record allows only appended login attempts; no audit record can be deleted."
   }
 ]
