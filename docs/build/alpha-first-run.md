@@ -40,10 +40,10 @@ private suffixes. `TOGAVSU_TLS=internal` or `public` overrides that selection;
 See [Installing and running Togavsu](../release/INSTALL.md) for commands and
 operator details.
 
-## Owner decision: December 4, 2026
+## Test-install sign-in (core PRD sections 5 and 8.24)
 
-On installs with `install.test_install=true`, the owner keeps email-only sign-in,
-with no password or two-factor, from loopback and private-network clients only.
+On installs with `install.test_install=true`, email-only sign-in, with no
+password or two-factor, works from loopback and private-network clients only.
 The allowed addresses are loopback, RFC 1918, RFC 4193 ULA, unicast link-local
 and `100.64.0.0/10`. Empty and wrong passwords may use the password-optional path
 only from those clients. Other clients must pass the normal password check;
