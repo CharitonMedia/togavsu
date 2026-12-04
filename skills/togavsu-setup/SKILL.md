@@ -13,7 +13,8 @@ This skill takes a firm from an empty computer to a working Togavsu install: Doc
 - Tell the person to write the backup passphrase down and keep it off this computer. Without it no backup can be restored.
 - Never turn on Sign In Without a Password (`security.password_optional`). Never run `core setup-test-install` or `core load-sample-firm`; they are for throwaway demo installs only.
 - If a signature check fails, stop. Start nothing, and tell the person which image failed.
-- Never print, log or save a password, passphrase, API key, setup code or token. Keep them in shell variables for the one call that needs them, then clear the variables. Don't put them in files, in `.env` or in your report.
+- Never print, log or save a password, passphrase, API key, setup code or token. Keep them in shell variables for the one call that needs them, then clear the variables. Don't put them in files, in `.env` or in your report. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup link in route A, which you show to the person and nowhere else.
+- Steps 6 to 10 need the token to survive from call to call. If your tool starts a fresh shell for every command, run those steps as one script that reads the secrets from environment variables, not as separate commands, and never write a secret into the script file.
 - Use the API with an admin token for every setting it covers. Open the browser only for the steps marked below.
 - Get the person's yes before you install software on their computer, open a firewall port, or approve a module's permissions.
 - Don't edit an existing `.env` file. Create one only when none exists.
@@ -29,8 +30,8 @@ Ask these questions in one message before you start, and note the answers:
 5. How to handle the admin password and the backup passphrase:
    - A (recommended): the person types both into the setup page in their own browser, then makes an API token for you there.
    - B: the person tells you both, and you finish setup through the API.
-6. Which modules to install. List the ones in step 7 and let them pick; "all" is fine.
-7. Mail: SMTP host, port, user name, the From address, whether the server uses STARTTLS, and an address to send a test message to. The SMTP password is a secret; ask for it when you set it.
+6. Which modules to install. Togavsu's 12 free modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google and Phone: Zoom. Let them pick; "all" is fine.
+7. Mail: SMTP host, port, user name, the From address, and an address to send a test message to. Togavsu encrypts mail with STARTTLS (usually port 587); it doesn't speak implicit TLS on port 465. It sends a user name and password only over STARTTLS, so a server without STARTTLS works only as a relay that needs no sign-in. The SMTP password is a secret; ask for it when you set it.
 8. AI: the provider (Anthropic, OpenAI, an OpenAI-compatible endpoint with its URL, or a local endpoint with its URL), and which strong and fast models to use. The API key is a secret; ask for it when you set it.
 
 If they don't have an answer for mail or AI yet, finish the rest and list what's left in the report.
@@ -58,12 +59,12 @@ If something is listening on 80 or 443, tell the person what it is and stop unti
 
 ## 3. Install Docker
 
-Check first: `docker version` and `docker compose version`. If both answer, skip to step 4.
+Check first: `docker version` and `docker compose version`. If both answer, Docker is ready; skip to step 4.
 
 - Windows: Docker Desktop with the WSL 2 backend. With the person's yes, run `winget install -e --id Docker.DockerDesktop`, then have them start Docker Desktop once and accept its terms themselves. Under Settings > Resources, give it at least 4 CPUs, 8 GB of memory and 40 GB of disk.
 - Linux: Docker Engine with the Compose plugin from Docker's own packages for the distribution (docs.docker.com/engine/install). With the person's yes, install it with `sudo`, then `sudo systemctl enable --now docker`. Add the person's user to the `docker` group only if they ask.
 
-Run `docker run --rm hello-world` to prove it works.
+After a fresh install, run `docker run --rm hello-world` to prove it works.
 
 ## 4. Get the release and check its signatures
 
@@ -72,8 +73,10 @@ Make a folder for the install (for example `~/togavsu` or `C:\togavsu`) and work
 Find the newest published release:
 
 ```sh
-curl -fsSL https://api.github.com/repos/CharitonMedia/togavsu/releases | jq -r '[.[] | select(.draft == false)][0] | .tag_name, (.assets[].name)'
+curl -fsSL https://api.github.com/repos/CharitonMedia/togavsu/releases | jq -r '[.[] | select(.draft == false)][0] // empty | .tag_name, (.assets[].name)'
 ```
+
+Empty output means no release is published yet: use the source route at the end of this step.
 
 With a release (tag `$TAG`):
 
@@ -98,19 +101,13 @@ No release yet: clone the default branch and build from source (`git clone https
 
 If the address isn't `localhost` and the folder has no `.env`, write one line so later restarts keep it: `TOGAVSU_DOMAIN=<address>`. If `.env` already exists, leave it alone and pass the domain on the command line each time.
 
-Linux:
+Start it. Linux: `TOGAVSU_DOMAIN=<address> docker compose up -d --wait`. Windows PowerShell: `$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait`.
 
-```sh
-TOGAVSU_DOMAIN=<address> docker compose up -d --wait && docker compose exec -T core /usr/local/bin/core setup-link
-```
+A source build takes about ten minutes the first time; let it finish. The install guide's one-line start also prints the setup link, which would put the code in your output, so start the stack on its own and get the link in step 6.
 
-Windows PowerShell:
+`docker compose exec -T core /usr/local/bin/core setup-link` prints `https://<address>/setup?code=<code>`. The code is also in the core's log as `TOGAVSU SETUP CODE:`. It changes when the core restarts before setup, after five wrong guesses, or on `core setup-code`; get the link again if it stops working.
 
-```powershell
-$env:TOGAVSU_DOMAIN="<address>"; docker compose up -d --wait; if ($LASTEXITCODE -eq 0) { docker compose exec -T core /usr/local/bin/core setup-link }
-```
-
-A source build takes several minutes the first time. `setup-link` prints `https://<address>/setup?code=<code>`. The code is also in the log as `TOGAVSU SETUP CODE:`. The code changes when the core restarts before setup, after five wrong guesses, or on `core setup-code`; run `setup-link` again if it stops working.
+Right after the first start, the supervisor may try a backup before setup has stored the backup passphrase. That attempt fails and queues a "Nightly backup failed" notice, which arrives once mail is set up. Tell the person to expect it; step 9 checks that later backups work.
 
 If `up` fails: `docker compose ps -a`, then `docker compose logs core supervisor migrate`, and the Troubleshooting section of the install guide.
 
@@ -120,24 +117,26 @@ Local certificate: `localhost`, IP addresses and private names (`.local`, `.lan`
 
 ## 6. First-run setup
 
-Route A (browser): give the person the link and ask them to fill in the firm name, time zone, their name, email, password and the backup passphrase. Remind them to write the passphrase down. Two-factor sign-in is offered next; they can turn it on or skip it. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
+Route A (browser): run `setup-link` and give the person the link, in your message to them only, and ask them to fill in the firm name, time zone, their name, email, password and the backup passphrase. Remind them to write the passphrase down. Two-factor sign-in is offered next; they can turn it on or skip it. Then ask them to make a token for you at Administrative > Agents and API, named `togavsu-setup`, with these scopes:
 
 `settings:read settings:write modules:read modules:write ai:admin backups:admin tokens:read tokens:write updates:admin`
 
 They paste the token secret to you. Keep it in a variable only.
 
-Route B (API): with the setup code from `setup-link` and the person's password and passphrase, call `POST /api/v1/setup`, sign in, and issue the same token yourself. The exact calls are in [reference/api.md](reference/api.md). Don't enroll two-factor for them; tell them they can turn it on from their profile.
+Route B (API): capture the setup code from `setup-link` into a variable without printing it, then with the person's password and passphrase call `POST /api/v1/setup`, sign in, and issue the same token yourself. The exact calls are in [reference/api.md](reference/api.md). Don't enroll two-factor for them; tell them they can turn it on from their profile.
 
 Either way, check `GET /api/v1/setup` now answers `ready: true`.
 
 ## 7. Install modules
 
-Togavsu ships 12 modules, each in its own `CharitonMedia/togavsu-<module>` repository with a signed package named `<module>.signed.json` on its release. List what's published:
+Each module lives in its own `CharitonMedia/togavsu-<module>` repository with a signed package named `<module>.signed.json` on its release. List what's published:
 
 ```sh
 curl -fsSL "https://api.github.com/orgs/CharitonMedia/repos?per_page=100" | jq -r '.[].name | select(startswith("togavsu-"))'
-curl -fsSL "https://api.github.com/repos/CharitonMedia/togavsu-<module>/releases/latest" | jq -r '.tag_name, (.assets[].browser_download_url)'
+curl -sSL "https://api.github.com/repos/CharitonMedia/togavsu-<module>/releases/latest" | jq -r '.tag_name // "no release", (.assets[]?.browser_download_url)'
 ```
+
+A chosen module with no repository listed, or with "no release", isn't published yet; skip it and list it in the report. Check `GET /api/v1/trusted-signing-keys` too: the release ships with the Chariton Media module key trusted, and an empty list means modules can't install on this version.
 
 For each module the person chose:
 
@@ -154,14 +153,14 @@ A module with no published release can't be installed yet. List it in the report
 
 ## 8. Mail and the AI provider
 
-Mail: `PATCH` each of `mail.smtp_host`, `mail.smtp_port`, `mail.smtp_username`, `mail.smtp_from` and `mail.smtp_starttls`; set the password with `PUT /api/v1/mail/smtp-password`; then `POST /api/v1/mail/test` to the address they gave. Ask the person whether the test message arrived.
+Mail: `PATCH` each of `mail.smtp_host`, `mail.smtp_port`, `mail.smtp_username`, `mail.smtp_from` and `mail.smtp_starttls` (true unless the server is a no-sign-in relay without STARTTLS); set the password with `PUT /api/v1/mail/smtp-password`; then `POST /api/v1/mail/test` to the address they gave. A 400 names the problem: "unencrypted connection" means a user name is set on a server without STARTTLS, and "does not offer STARTTLS" means the server can't encrypt. Tell the person which, and fix it with their answer rather than dropping the user name on your own. Ask the person whether the test message arrived.
 
 AI: `PUT /api/v1/ai/providers/<provider>/key` (provider is `anthropic`, `openai`, `openai_compatible` or `local`; only the last two take `base_url`), then `POST /api/v1/ai/providers/<provider>/check` must answer `ok: true`. Then set `ai.primary_provider` (`anthropic`, `openai`, `compatible` or `local`; note `compatible`, not `openai_compatible`), `ai.primary_strong_model` and `ai.primary_fast_model`. Until a provider is set, Doc Tender stores files and waits.
 
 ## 9. Backups
 
 1. Read the backup settings: `backups.nightly_time` (default 01:00), `backups.local_retention_days` (30) and `backups.test_restore_day`. Tell the person, and change them only if they ask.
-2. Make one backup now: `POST /api/v1/backups`. Note its `id`.
+2. Make one backup now: `POST /api/v1/backups`. It answers `202` with `status: completed` when done; note its `id`. Look at `GET /api/v1/backups` too: if an automatic backup failed before setup (step 5), the next one should be listed as completed.
 3. Test-restore it. This restores into a temporary database, compares record counts and touches nothing live. It runs inside the supervisor, using the helper in this skill:
 
    ```sh
@@ -176,16 +175,16 @@ AI: `PUT /api/v1/ai/providers/<provider>/key` (provider is `anthropic`, `openai`
 - `GET /api/v1/health` answers `status: ok`.
 - `security.password_optional` is `false`. If it's `true`, tell the person; this install was made as a test install and must not hold client data.
 - `payments.processor` is `lawpay`, the default.
-- `updates.paused` is `false`; note the update window.
+- `updates.paused` is `false`; note the update window (`updates.window_start` and `updates.window_end`).
 - Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
-- If you issued the token yourself (route B), revoke it: `DELETE /api/v1/api-tokens/<id>`. If the person made it (route A), revoke it too, or tell them to at Administrative > Agents and API.
+- Revoke the setup token: `DELETE /api/v1/api-tokens/<id>` answers `204`, and the token list then shows it with `revoked: true`. Revoke every `togavsu-setup` token you made. For a token the person made (route A), revoke it too, or tell them to at Administrative > Agents and API.
 - Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; staff need it to trust the local certificate.
 
 ## 11. Report
 
 End with a short report in plain words:
 
-- The address to open, the Togavsu version, and whether the signatures were checked (or that it's a source build with none).
+- The address to open, the Togavsu version, and whether the signatures were checked. A source build reports version `dev`; give the git tag or commit instead and say it's a source build with no signatures.
 - Who the first admin is (name and email only).
 - Modules installed and healthy, and any that couldn't be installed and why.
 - Mail: set, and whether the test arrived. AI: provider, models, check result.
