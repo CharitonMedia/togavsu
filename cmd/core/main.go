@@ -8,6 +8,7 @@
 //	                  core.MigrateSealed), verify the seal,
 //	                  print migrated=true|false, and exit; Compose's migrate one-shot and the
 //	                  supervisor's update migrator run it
+//	core setup-link   print the first-run URL with its current code; refuse a finished install
 //	core setup-code   replace the first-run code and print it; refuse a finished install
 //	core setup-test-install --firm-name NAME --time-zone ZONE --admin-name NAME --admin-email EMAIL
 //	                  finish a test install with email-only sign-in, without setup credentials
@@ -44,6 +45,8 @@ func main() {
 			os.Exit(bootstrap.Run(os.Args, os.Stdout, os.Stderr))
 		case "healthcheck":
 			os.Exit(healthcheck(healthURL, os.Stderr))
+		case "setup-link":
+			os.Exit(setupLink(context.Background(), os.Stdout, os.Stderr))
 		case "setup-code":
 			os.Exit(setupCode(context.Background(), os.Stdout, os.Stderr))
 		case "setup-test-install", "load-sample-firm":
@@ -134,13 +137,26 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 
 // setupCode shares the serving core's database without opening another core process.
 func setupCode(ctx context.Context, stdout, stderr io.Writer) int {
-	dsn, err := bootstrap.SetupDatabaseURL()
+	cfg, err := bootstrap.Load()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
-	if err := core.RegenerateSetupCode(ctx, dsn, stdout); err != nil {
+	if err := core.RegenerateSetupCode(ctx, cfg.DatabaseURL, cfg.EncryptionKey, stdout); err != nil {
 		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	return 0
+}
+
+func setupLink(ctx context.Context, stdout, stderr io.Writer) int {
+	cfg, err := bootstrap.Load()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := core.PrintSetupLink(ctx, cfg.DatabaseURL, cfg.EncryptionKey, cfg.Domain, stdout); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	return 0

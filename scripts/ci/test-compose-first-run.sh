@@ -28,6 +28,7 @@ trap cleanup EXIT INT TERM
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 # Include the marketplace profile so a permissions mistake on marketsecrets fails CI.
 compose --profile marketplace up -d --build --wait --wait-timeout 300
+compose exec -T core /usr/local/bin/core setup-link
 
 # Startup check: GET /v1/listings answers 200 from inside the network (no published port).
 # caddy is alpine and already on the compose network.

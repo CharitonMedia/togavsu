@@ -516,13 +516,13 @@ func fixedSite(path, fn string) bool {
 		// RowsAffected of zero means the setting key is absent, so Put inserts it.
 		return fn == "Put"
 	case strings.HasSuffix(slash, "internal/bootstrap/config.go"):
-		// Process status 0 and 2, the 32-byte encryption key, and the 16-character supervisor secret.
+		// Process status 0 and 2, AES/base64/hex key widths, and the 16-character supervisor secret.
 		// Those exist before the registry can be read. A different function in this file is still reported.
-		return fn == "RunFrom" || fn == "LoadFrom"
+		return fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
-		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode"
+		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
 	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
 		// Exit statuses and argument-count checks are command protocol, not firm settings.
 		return fn == "testInstallCommand"

@@ -93,3 +93,7 @@ for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/buil
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
 print(f"PASS: 52 core, 25 batch 2 and {len(acceptance_lawpay)} LawPay criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
+
+# Executable edge configuration checks are also part of the setup CI job.
+from check_caddy import check as check_caddy
+check_caddy()

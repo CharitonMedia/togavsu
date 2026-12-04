@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -37,8 +40,35 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	defer app.Close()
 	server := httptest.NewServer(app.Handler())
 	defer server.Close()
-	open := func(context.Context) (testInstallApp, error) {
-		return newLocalTestClient(server.URL, secret), nil
+	dir := t.TempDir()
+	for _, name := range []string{"TOGAVSU_DATABASE_URL", "TOGAVSU_ENCRYPTION_KEY", "TOGAVSU_DOMAIN", "TOGAVSU_SUPERVISOR_SECRET"} {
+		t.Setenv(name, "")
+	}
+	t.Setenv("TOGAVSU_SECRETS_DIR", dir)
+	for file, value := range map[string]string{"database_url": role, "field_key": base64.StdEncoding.EncodeToString(cfg.Key), "domain": cfg.Domain, "supervisor_token": secret} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(ctx context.Context) (testInstallApp, error) {
+		app, err := openTestInstall(ctx)
+		if err == nil {
+			app.(*localTestClient).base = server.URL
+		}
+		return app, err
+	}
+	var link, linkErr bytes.Buffer
+	if got := setupLink(ctx, &link, &linkErr); got != 0 {
+		t.Fatal(got, linkErr.String())
+	}
+	address, err := url.Parse(strings.TrimSpace(link.String()))
+	if err != nil || address.Scheme != "https" || address.Host != cfg.Domain || address.Path != "/setup" || address.Query().Get("code") == "" {
+		t.Fatal("setup-link output", link.String(), err)
+	}
+	firstLink := link.String()
+	link.Reset()
+	if got := setupLink(ctx, &link, &linkErr); got != 0 || link.String() != firstLink {
+		t.Fatal("setup-link must reuse current code", got, linkErr.String())
 	}
 	var out, errout bytes.Buffer
 	run := func(command string, args []string, want int) {
@@ -71,6 +101,10 @@ func TestTestInstallCommandsOnPostgres(t *testing.T) {
 	initial := viewer.Must(http.StatusOK, "GET", "/api/v1/matters", nil)
 	if len(initial.JSON["data"].([]any)) != 0 {
 		t.Fatal("expected empty practice cache")
+	}
+	link.Reset()
+	if got := setupLink(ctx, &link, &linkErr); got != 1 || link.Len() != 0 || !strings.Contains(linkErr.String(), "already complete") {
+		t.Fatal("finished setup-link", got, linkErr.String())
 	}
 	run("setup-test-install", setupArgs(), 1)
 	if !strings.Contains(errout.String(), "already complete") {

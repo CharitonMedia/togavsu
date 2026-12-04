@@ -1,6 +1,28 @@
 {
 	admin unix//run/caddy-admin/admin.sock
-	local_certs
+	default_sni {$TOGAVSU_DOMAIN:localhost}
+	# Runtime proxy errors can include the request URI. Redact setup credentials.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ""
+				request>headers>Referer delete
+			}
+		}
+	}
+}
+
+(internal) {
+	tls internal
+}
+
+(public) {
+	# Explicit public issuers honor the override even for a private name.
+	tls {
+		issuer acme
+		issuer acme https://acme.zerossl.com/v2/DV90
+	}
 }
 
 http:// {
@@ -13,7 +35,7 @@ http:// {
 }
 
 https://{$TOGAVSU_DOMAIN:localhost} {
-	tls internal
+	import {$TOGAVSU_TLS:internal}
 	handle /ready {
 		respond "ok" 200
 	}

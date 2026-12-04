@@ -84,7 +84,7 @@ func TestCoreSetupTestInstallRetiresCodeAndSyncsBackup(t *testing.T) {
 	if err := a.SetupTestInstall(ctx, identity.TestInstallInput{FirmName: "Other", TimeZone: "UTC", AdminName: "Other", AdminEmail: "other@example.test"}); !errors.Is(err, errSetupComplete) {
 		t.Fatal(err)
 	}
-	if err := RegenerateSetupCode(ctx, aDSN(t, a), os.Stdout); !errors.Is(err, errSetupComplete) {
+	if err := RegenerateSetupCode(ctx, aDSN(t, a), a.setupKey, os.Stdout); !errors.Is(err, errSetupComplete) {
 		t.Fatal(err)
 	}
 	if _, err := a.Settings.Set(ctx, "security.password_optional", "false", admin); err != nil {
