@@ -1,7 +1,11 @@
+//go:build demo
+
 package identity
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"sort"
 	"strings"
 
@@ -14,20 +18,10 @@ import (
 // DemoSignIn uses the regular session writer, with a separate compile-time gate.
 // It deliberately does not relax LoginFrom's private-network restriction.
 func (s *Service) DemoSignIn(ctx context.Context, role domain.Role) (LoginResult, error) {
-	if !demo.Enabled {
-		return LoginResult{}, domain.NotFound("demo sign-in")
-	}
 	switch role {
 	case domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant, domain.RoleClient:
 	default:
 		return LoginResult{}, domain.Forbidden("Unknown demo role")
-	}
-	test, err := s.flag(ctx, "install.test_install")
-	if err != nil {
-		return LoginResult{}, err
-	}
-	if !test {
-		return LoginResult{}, domain.Forbidden("Demo sign-in requires a test install")
 	}
 	selected, err := demoAccount(ctx, s.users, role)
 	if err != nil {
@@ -105,7 +99,7 @@ func demoAccount(ctx context.Context, users repository.Users, role domain.Role) 
 // account, including ones visitors create, stays fully editable. The host-only
 // setup commands carry demo.WithSetup and are not limited.
 func guardDemoSample(ctx context.Context, users repository.Users, next domain.User) error {
-	if !demo.Enabled || demo.IsSetup(ctx) {
+	if demo.IsSetup(ctx) {
 		return nil
 	}
 	have, err := users.Get(ctx, next.ID)
@@ -126,4 +120,65 @@ func guardDemoSample(ctx context.Context, users repository.Users, next domain.Us
 		}
 	}
 	return nil
+}
+
+// TestInstallInput identifies the demo's fictional installation. No credentials are accepted.
+type TestInstallInput struct {
+	FirmName   string
+	TimeZone   string
+	AdminName  string
+	AdminEmail string
+}
+
+// ValidateTestInstall lets the CLI reject arguments before connecting to the core.
+func ValidateTestInstall(in TestInstallInput) error {
+	if strings.TrimSpace(in.FirmName) == "" || strings.TrimSpace(in.AdminName) == "" || normalizeEmail(in.AdminEmail) == "" {
+		return domain.Invalid("firm_name", "firm name, admin name, and email are required")
+	}
+	if strings.TrimSpace(in.TimeZone) == "" {
+		return domain.Invalid("time_zone", "time zone is required")
+	}
+	if _, err := domain.LoadZone(in.TimeZone); err != nil {
+		return domain.Invalid("time_zone", "time zone is not recognized")
+	}
+	if !strings.HasSuffix(normalizeEmail(in.AdminEmail), "@example.test") {
+		return domain.Invalid("admin_email", "the demo admin must be an @example.test address")
+	}
+	return nil
+}
+
+// SetupTestInstall runs the normal first-admin setup with a password and backup
+// passphrase nobody ever sees. Demo visitors sign in only through the role buttons.
+func (s *Service) SetupTestInstall(ctx context.Context, in TestInstallInput) error {
+	if err := ValidateTestInstall(in); err != nil {
+		return err
+	}
+	pass, err := demoSecret()
+	if err != nil {
+		return err
+	}
+	phrase, err := demoSecret()
+	if err != nil {
+		return err
+	}
+	_, err = s.Setup(demo.WithSetup(ctx), SetupInput{FirmName: in.FirmName, TimeZone: in.TimeZone, AdminName: in.AdminName, AdminEmail: in.AdminEmail, Password: pass, BackupPassphrase: phrase})
+	return err
+}
+
+// CreateTestUser creates a sample account through the normal path with an unseen password.
+func (s *Service) CreateTestUser(ctx context.Context, caller Caller, in NewUser) (domain.User, error) {
+	pass, err := demoSecret()
+	if err != nil {
+		return domain.User{}, err
+	}
+	in.Password = pass
+	return s.CreateUser(ctx, caller, in)
+}
+
+func demoSecret() (string, error) {
+	var raw [24]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
 }

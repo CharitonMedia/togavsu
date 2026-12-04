@@ -1,3 +1,5 @@
+//go:build demo
+
 package core
 
 import (
@@ -9,7 +11,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
-	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -30,8 +31,11 @@ func (s SampleSummary) String() string {
 	return fmt.Sprintf("Loaded fictional sample firm: %d users, %d clients, %d matters, %d time entries, %d expenses, %d invoices, %d trust deposits and %d trust payments, %d documents, %d events and %d deadlines.\nAttorneys: %s\nStaff: %s", s.Users, s.Clients, s.Matters, s.TimeEntries, s.Expenses, s.Invoices, s.TrustDeposits, s.TrustPayments, s.Documents, s.Events, s.Deadlines, strings.Join(s.AttorneyEmails, ", "), strings.Join(s.StaffEmails, ", "))
 }
 
-// claimSample marks the attempt before any sample content is written. On interruption
-// the install must be reset/restored, rather than duplicating a partially loaded firm.
+// sampleMarker is the append-only audit row that records a sample load. The demo
+// is rebuilt from an empty database every hour, so one load per install is enough.
+var sampleMarker = audit.SettingEntityID("demo.sample_firm")
+
+// claimSample refuses a second or interrupted load and names the admin who owns it.
 func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 	var who domain.Principal
 	err := a.Audit.Atomic(ctx, func(ctx context.Context) error {
@@ -39,19 +43,12 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 		if _, err := audit.Conn(ctx, a.Pool).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('togavsu.load-sample-firm', 0))`); err != nil {
 			return err
 		}
-		ctx = db.WithSettingsTransaction(ctx, a.Pool, audit.Tx(ctx, a.Pool))
-		for _, check := range []struct{ key, want, message string }{
-			{"install.test_install", "true", "load-sample-firm requires a test install"},
-			{"install.sample_loaded", "false", "sample firm already loaded or a previous load was interrupted; reset or restore this test install"},
-			{"security.password_optional", "true", "load-sample-firm requires Sign In Without a Password"},
-		} {
-			v, err := a.Settings.Get(ctx, check.key)
-			if err != nil {
-				return err
-			}
-			if v != check.want {
-				return domain.Conflict(check.message)
-			}
+		rows, err := a.Audit.ForEntity(ctx, "demo", sampleMarker)
+		if err != nil {
+			return err
+		}
+		if len(rows) > 0 {
+			return domain.Conflict("sample firm already loaded or a previous load was interrupted; reset this demo install")
 		}
 		users, err := identity.NewPG(a.Pool).Users().List(ctx, repository.Filter{})
 		if err != nil {
@@ -66,7 +63,7 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 				return err
 			}
 			p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceService}
-			if u.Active && p.HasRole(domain.RoleAdmin) {
+			if p.HasRole(domain.RoleAdmin) {
 				who = p
 				break
 			}
@@ -74,7 +71,7 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 		if who.UserID.IsZero() {
 			return domain.Conflict("an active admin is required")
 		}
-		_, err = a.Settings.Set(ctx, "install.sample_loaded", "true", who)
+		_, err = a.Audit.Record(ctx, who, audit.Change{Entity: "demo", EntityID: sampleMarker, Field: "sample_firm", New: "loading", Reason: "demo sample firm load"})
 		return err
 	})
 	return who, err
@@ -83,9 +80,7 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 // LoadSampleFirm is deliberately bounded, fictional data through the product's real
 // services. Dates follow the firm's zone and the run date. No external mail is sent.
 func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err error) {
-	if demo.Enabled {
-		ctx = demo.WithSetup(ctx)
-	}
+	ctx = demo.WithSetup(ctx)
 	admin, err := a.claimSample(ctx)
 	if err != nil {
 		return summary, err

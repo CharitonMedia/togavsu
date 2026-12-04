@@ -100,7 +100,7 @@ func TestPublicDemoProduct(t *testing.T) {
 	if w := demoRequest(a, "PATCH", "/api/v1/settings/firm.name", `{"value":"Fictional visitor firm"}`, adminCookies, adminCSRF); w.Code != 200 {
 		t.Fatal("ordinary settings locked", w.Code, w.Body.String())
 	}
-	for _, key := range []string{"security.password_optional", "install.test_install", "backups.passphrase", "mail.smtp_host", "payments.processor", "lawpay.api_url", "ai.openai_api_key", "modules.marketplace_address", "updates.paused", "api.webhook_attempts"} {
+	for _, key := range []string{"security.password_optional", "backups.passphrase", "mail.smtp_host", "payments.processor", "lawpay.api_url", "ai.openai_api_key", "modules.marketplace_address", "updates.paused", "api.webhook_attempts"} {
 		w := demoRequest(a, "PATCH", "/api/v1/settings/"+key, `{"value":"anything"}`, adminCookies, adminCSRF)
 		if w.Code != 403 || !strings.Contains(w.Body.String(), demo.Locked) {
 			t.Fatal("unlocked", key, w.Code, w.Body.String())

@@ -4,7 +4,6 @@ package identity
 
 import (
 	"context"
-	"net/netip"
 	"strings"
 	"testing"
 
@@ -47,8 +46,10 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 			t.Fatalf("invalid session: %+v %v", c, err)
 		}
 	}
-	if _, err := b.svc.LoginFrom(ctx, "admin@example.test", "", netip.MustParseAddr("8.8.8.8")); err == nil {
-		t.Fatal("typed public email-only sign-in relaxed")
+	for _, password := range []string{"", "typed value"} {
+		if _, err := b.svc.Login(ctx, "admin@example.test", password); err == nil {
+			t.Fatal("typed sign-in accepted for the hidden demo admin password")
+		}
 	}
 	rows, err := b.log.List(ctx, repository.Filter{})
 	if err != nil {

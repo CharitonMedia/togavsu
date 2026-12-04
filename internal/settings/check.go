@@ -529,6 +529,13 @@ func fixedSite(path, fn string) bool {
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
 		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
+	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
+		// Demo build only. Exit statuses and argument-count checks are command protocol.
+		return fn == "testInstallCommand"
+	case strings.HasSuffix(slash, "internal/core/sample_firm.go"):
+		// Demo build only. Fixed fictional fixture sizes, prices, dates and calendar
+		// durations; these are sample records, not configuration for a running firm.
+		return fn == "LoadSampleFirm"
 	case strings.HasSuffix(slash, "internal/core/setup_code.go"):
 		// The requested 12-character credential and five-guess retirement rule are
 		// fixed security rules, not firm tunables. Other functions remain checked.
