@@ -48,8 +48,10 @@ func resolveLoginClientIP(r *http.Request, lookup func(context.Context, string, 
 		return netip.Addr{}
 	}
 	client, err := netip.ParseAddr(strings.TrimSpace(forwarded[0]))
-	if err != nil || client.Zone() != "" {
+	if err != nil {
 		return netip.Addr{}
 	}
-	return client.Unmap()
+	// Caddy retains an IPv6 link-local client's interface zone. It identifies
+	// an interface on the proxy, not a different client address.
+	return client.WithZone("").Unmap()
 }

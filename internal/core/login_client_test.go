@@ -27,7 +27,8 @@ func TestLoginClientIPTrustsOnlyCaddyAndLoopback(t *testing.T) {
 		{"malformed", "127.0.0.1:1234", []string{"garbage"}, ""},
 		{"chained", "127.0.0.1:1234", []string{"192.168.1.2, 8.8.8.8"}, ""},
 		{"repeated", "127.0.0.1:1234", []string{"192.168.1.2", "8.8.8.8"}, ""},
-		{"zone in header", "127.0.0.1:1234", []string{"fe80::1%eth0"}, ""},
+		{"link-local zone", "127.0.0.1:1234", []string{"fe80::1%eth0"}, "fe80::1"},
+		{"public zone", "127.0.0.1:1234", []string{"2001:4860::1%eth0"}, "2001:4860::1"},
 		{"invalid peer", "broken", []string{"127.0.0.1"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
