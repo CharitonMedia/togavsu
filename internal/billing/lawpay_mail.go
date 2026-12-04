@@ -1,0 +1,76 @@
+package billing
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// sendMissedChargeEmail attempts one system-mail delivery after a charged payment
+// could not be recorded. Failure remains diagnostic; there is no retry or queue.
+func (s *Service) sendMissedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) {
+	if err := s.missedChargeEmail(ctx, contact, matter, amount, account, transaction); err != nil {
+		log.Printf("LawPay missed-charge email for transaction %s failed: %v", transaction, err)
+	}
+}
+
+func (s *Service) missedChargeEmail(ctx context.Context, contact, matter domain.ID, amount domain.Cents, account, transaction string) error {
+	return s.missedChargeEmailReference(ctx, contact, matter, "", amount, account, transaction)
+}
+
+func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matter domain.ID, reference string, amount domain.Cents, account, transaction string) error {
+	if s.d.Mail == nil || s.lawpay.Users == nil {
+		return domain.Conflict("system mail or recipients unavailable")
+	}
+	clientName := "Intake " + reference
+	if !contact.IsZero() {
+		client, err := s.d.Practice.Contact(ctx, contact)
+		if err != nil {
+			return err
+		}
+		clientName = client.FullName
+	}
+	m := domain.Matter{Name: "Pre-matter intake " + reference}
+	if !matter.IsZero() {
+		var err error
+		m, err = s.d.Practice.Matter(ctx, matter)
+		if err != nil {
+			return err
+		}
+	}
+	users, err := s.lawpay.Users(ctx)
+	if err != nil {
+		return err
+	}
+	var to []string
+	seen := map[string]bool{}
+	add := func(addr string) {
+		addr = strings.TrimSpace(addr)
+		key := strings.ToLower(addr)
+		if addr != "" && !seen[key] {
+			seen[key] = true
+			to = append(to, addr)
+		}
+	}
+	for _, u := range users {
+		roles, _ := domain.ParseRoles(u.Roles)
+		if (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin) || u.ID == m.ResponsibleAttorneyID {
+			add(u.Email)
+		}
+	}
+	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
+		add(addr)
+	}
+	if len(to) == 0 {
+		return domain.Conflict("missed-charge recipients unavailable")
+	}
+	subject, description := "LawPay charge could not be recorded", "LawPay approved a charge, but Togavsu could not record it."
+	if strings.Contains(account, "No-Go refund") {
+		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued a No-Go refund, but Togavsu could not record its reversal."
+	}
+	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\nClient: %s (%s)\nMatter: %s — %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+}

@@ -259,7 +259,7 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
 
 _ROLE = _enum(["admin", "attorney", "staff", "accountant", "client"], "One role. A user may hold several.")
 _KIND = _enum(["person", "organization"])
-_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed"])
+_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed", "conflict_no_go"])
 _BILLING = _enum(["flat", "hourly", "mixed", "contingency", "pro_bono"])
 _PARTY = _enum(
     [
@@ -492,6 +492,11 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
+                "intake_conflicts_result": {"type":"string", "readOnly":True, "description":"Core sets no_go after the No-Go transaction and seal succeed."},
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -541,6 +546,10 @@ SCHEMAS = _register(
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -562,7 +571,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["name", "practice_area_id", "billing_type", "opened_on"],
-            "Writable matter fields. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
+            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
         ),
         "MatterGlance": _obj(
             {
@@ -1090,7 +1099,9 @@ SCHEMAS = _register(
                 "invoice_id": _null(_uuid()),
                 "trust_account_id": _null(_uuid("Set when destination is trust. Null when destination is operating.")),
                 "trust_entry_id": _null(_uuid()),
-                "source": {"type": "string", "description": "manual, api, or a module id."},
+                "fee_type": {"type":"string"},
+                "is_pro_bono": {"type":"boolean"},
+                "source": {"type": "string", "description": "manual, api, lawpay or a module id."},
                 "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
                 "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
                 "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
@@ -1116,6 +1127,8 @@ SCHEMAS = _register(
                         "reference_number": {"type": "string"},
                         "status": _PAY_STATUS,
                         "invoice_id": _null(_uuid()),
+                        "fee_type": {"type":"string"},
+                        "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
                         "replenishment_request_id": _null(_uuid()),
                     },
@@ -1132,6 +1145,8 @@ SCHEMAS = _register(
                         "reference_number": {"type": "string"},
                         "status": _PAY_STATUS,
                         "invoice_id": _null(_uuid()),
+                        "fee_type": {"type":"string"},
+                        "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
                         "replenishment_request_id": _null(_uuid()),
                     },
@@ -1204,6 +1219,7 @@ SCHEMAS = _register(
                         "amount_cents": _cents(),
                         "destination": {"const": "operating"},
                         "invoice_id": _null(_uuid()),
+                        "fee_type": _enum(["standard_consultation", "emergency_consultation"]),
                         "replenishment_request_id": _null(_uuid()),
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination"],
@@ -3748,6 +3764,7 @@ SCHEMAS = _register(
         "ConflictHit": _obj(
             {
                 "id": _uuid(),
+                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Recorded refund outcome and errors visible to staff; contains no conflict reason."},
                 "matched_record_type": _enum(["contact", "party", "conflict_record"]),
                 "matched_id": _uuid(),
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -3758,14 +3775,15 @@ SCHEMAS = _register(
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
         "ConflictCheck": _meta(
-            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "hits": _arr(_ref("ConflictHit"))},
+            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."}},"required":["success","errors"],"additionalProperties":False},
+                "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
             "Hits at or above practice.conflict_score_floor. Scoring runs in the application, not in SQL.",
         ),
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. The reason is attorney-only.",
+            "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue.",
         ),
         "PracticeArea": _meta(
             {
@@ -4151,6 +4169,7 @@ QUERY = {
 }
 
 PARAM_SCHEMA = {
+    "token": {"type": "string", "minLength": 32},
     "setting_key": _ref("SettingKey"),
     "module_id": _module_id(),
     "contract": {

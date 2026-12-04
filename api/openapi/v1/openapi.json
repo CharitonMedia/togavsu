@@ -85,6 +85,9 @@
     },
     {
       "name": "Updates"
+    },
+    {
+      "name": "Practice"
     }
   ],
   "paths": {
@@ -19452,7 +19455,6 @@
         ],
         "x-togavsu-access": {
           "roles": [
-            "admin",
             "attorney"
           ],
           "scopes": [
@@ -30744,7 +30746,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact, with destination trust, or operating only with the client's own open invoice. The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. This call does not create a payment and does not post trust. The initiation response does not contain the grant. An unregistered module, a different recipient, or a module id that is not the processor receives no grant. A walled matter the caller cannot see is not_found and issues nothing. Operating needs payments:write on the caller and on the module. Trust also needs trust:write on both, checked before delivery. The grant is not an admin or firm-wide token. The later callback does not need an iframe or a signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact and the selected processor: trust deposits use the configured trust account and deposit limits; operating consultation fees use fee_type and the current server fee. Direct client invoice payment is refused. The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. This call does not create a payment and does not post trust. The initiation response does not contain the grant. An unregistered module, a different recipient, or a module id that is not the processor receives no grant. A walled matter the caller cannot see is not_found and issues nothing. Operating needs payments:write on the caller and on the module. Trust also needs trust:write on both, checked before delivery. The grant is not an admin or firm-wide token. The later callback does not need an iframe or a signed-in viewer.",
         "tags": [
           "Billing"
         ],
@@ -30809,7 +30811,7 @@
           ],
           "public": false,
           "matter_wall": true,
-          "client": "deny",
+          "client": "own_matter",
           "access_inherits": "matter",
           "processor_issuance": "payment_processor",
           "event_read_scopes": [
@@ -31509,7 +31511,7 @@
       "post": {
         "operationId": "createPaymentRefund",
         "summary": "Create a payment refund",
-        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module.",
+        "description": "Records a refund on a completed payment. Admin and attorney only. payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. Viewer call; Idempotency-Key. Built-in LawPay rows refuse generic status changes, reversals and refunds; staff use the LawPay console. Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. A non-completed payment is conflict. status may be pending or completed (default pending). Completing a trust refund posts one trust ledger entry of type refund in the same transaction; an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module.",
         "tags": [
           "Billing"
         ],
@@ -66811,7 +66813,10 @@
               "listFileRenditions",
               "downloadFileRendition",
               "createFileArchive",
-              "getClientNavContext"
+              "getClientNavContext",
+              "getPaymentHostedFields",
+              "getInvoicePayability",
+              "getMatterPayability"
             ],
             "grants_admin": false,
             "firmwide_bypass": false
@@ -69326,6 +69331,1479 @@
           }
         }
       }
+    },
+    "/api/v1/portal/pay/init": {
+      "post": {
+        "operationId": "initPortalPay",
+        "summary": "Sign a portal trust-deposit session",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "client"
+          ],
+          "scopes": [
+            "payments:write",
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Signs a stateless pay session; processor module authorization emits its existing event.",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "initPortalPay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "purpose": {
+                    "type": "string",
+                    "enum": [
+                      "trust_deposit"
+                    ]
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "replenishment_request_id": {
+                    "type": "string"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."
+                  }
+                },
+                "required": [
+                  "purpose",
+                  "matter_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portal/pay": {
+      "post": {
+        "operationId": "chargePortalPay",
+        "summary": "Charge a portal trust deposit and record it atomically",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "description": "Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "client"
+          ],
+          "scopes": [
+            "payments:write",
+            "trust:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "payment.created",
+          "payment.completed"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "chargePortalPay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token_id": {
+                    "type": "string"
+                  },
+                  "session_token": {
+                    "type": "string"
+                  },
+                  "amount_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."
+                  }
+                },
+                "required": [
+                  "token_id",
+                  "session_token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/portal/pay/client-error": {
+      "post": {
+        "operationId": "logPaymentClientError",
+        "summary": "Log a client or staff payment error",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No content.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "event_exemption": "Best-effort payment error diagnostic only.",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "logPaymentClientError",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "empty"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "matter_id": {
+                    "type": "string",
+                    "description": "Required for staff; payments:write and matter-wall access are checked on this matter."
+                  },
+                  "error_code": {
+                    "type": "string"
+                  },
+                  "error_message": {
+                    "type": "string"
+                  },
+                  "page_url": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/operating/pay": {
+      "post": {
+        "operationId": "chargeOperatingFee",
+        "summary": "Charge the server-authoritative consultation fee",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer_or_service_principal",
+          "event_exemption": "External operating charge; the intake module owns conversion events, or the existing payment transaction emits payment.created.",
+          "events_on_failure": "none",
+          "admin_bypasses_wall": false,
+          "effect_order": "authorize_before_external_effect"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "chargeOperatingFee",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "amount_cents": {
+                    "type": "integer",
+                    "description": "Ignored; the current consultation fee setting supplies the charge amount."
+                  },
+                  "token_id": {
+                    "type": "string",
+                    "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."
+                  },
+                  "fee_type": {
+                    "type": "string",
+                    "enum": [
+                      "standard_consultation",
+                      "emergency_consultation"
+                    ]
+                  },
+                  "matter_id": {
+                    "type": "string"
+                  },
+                  "contact_id": {
+                    "type": "string"
+                  },
+                  "intake_reference": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fee_type"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/payments/hosted-fields": {
+      "get": {
+        "operationId": "getPaymentHostedFields",
+        "summary": "Read Hosted Fields configuration and consultation fees",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPaymentHostedFields",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoices/{invoice_id}/payability": {
+      "get": {
+        "operationId": "getInvoicePayability",
+        "summary": "Read core invoice payability",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "invoice_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter invoice_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "invoices:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoicePayability",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/matters/{matter_id}/payability": {
+      "get": {
+        "operationId": "getMatterPayability",
+        "summary": "Read core matter payability",
+        "description": "PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter matter_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "matters:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getMatterPayability",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/matters/{matter_id}/conflict-audit-records": {
+      "get": {
+        "operationId": "listConflictAuditRecords",
+        "summary": "Read sealed No-Go audit records and appended login attempts",
+        "description": "Matter walls apply. Only attorneys receive conflict_reason; every other role receives [redacted]. Staff can read refund outcomes and errors. Sealed records cannot be changed except to append rejected logins by the deactivated No-Go Client account.",
+        "tags": [
+          "Practice"
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter matter_id."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "conflicts"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "conflicts:read",
+            "matters:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listConflictAuditRecords",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/operating/payments/{payment_id}": {
+      "get": {
+        "operationId": "getOperatingIntakePayment",
+        "summary": "Read an intake operating receipt",
+        "description": "Only the originating module can access the core receipt. Core stores a pre-matter operating payment bound to contact_id or the module's intake_reference. Reports use core's amount and transaction id, log PAY-DB-POST and send the LAW-06 missed-charge email to admins and extra Payments recipients. A failure report returns 500 with post_charge_write_failed and the contact-the-firm message and transaction id. It neither charges nor retries nor changes the durable payment receipt.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter payment_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getOperatingIntakePayment",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/operating/payments/{payment_id}/write-failure": {
+      "post": {
+        "operationId": "reportOperatingIntakeWriteFailure",
+        "summary": "Report failed module intake recording after an approved charge",
+        "description": "Only the originating module can access the core receipt. Core stores a pre-matter operating payment bound to contact_id or the module's intake_reference. Reports use core's amount and transaction id, log PAY-DB-POST and send the LAW-06 missed-charge email to admins and extra Payments recipients. A failure report returns 500 with post_charge_write_failed and the contact-the-firm message and transaction id. It neither charges nor retries nor changes the durable payment receipt.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "payment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter payment_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "module_delegation": "delegated_viewer_or_service_principal",
+          "event_exemption": "Failure diagnostic and LAW-06 system mail only; the approved charge remains recorded.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reportOperatingIntakeWriteFailure",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "error_message": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hooks/lawpay": {
+      "post": {
+        "operationId": "receiveLawPayWebhook",
+        "summary": "Log every LawPay webhook",
+        "description": "Requires the admin-entered URL token. Unset, missing or wrong tokens receive 401 with no storage or changes. Only application/json is accepted (415 otherwise); bodies over 1 MiB receive 413. Accepted deliveries return 200. Saves the raw payload first; only known pending LawPay payments can become completed or failed. Completed, failed and reversed payments remain untouched. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "name": "token",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Sealed runtime webhook token from Admin > Payments."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "401": {
+            "description": "Webhook token unset, missing or wrong; no storage or changes."
+          },
+          "413": {
+            "description": "Body exceeds 1 MiB."
+          },
+          "415": {
+            "description": "Content-Type must be application/json."
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [],
+          "scopes": [],
+          "public": true,
+          "matter_wall": false,
+          "client": "public",
+          "event_exemption": "Raw delivery log and known pending payment payload/status only; never a ledger or event-producing payment completion.",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "receiveLawPayWebhook",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {
@@ -70914,8 +72392,52 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
+          },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "intake_conflicts_result": {
+            "type": "string",
+            "readOnly": true,
+            "description": "Core sets no_go after the No-Go transaction and seal succeed."
           },
           "stage": {
             "type": "string"
@@ -70972,7 +72494,8 @@
                   "prospect",
                   "open",
                   "on_hold",
-                  "closed"
+                  "closed",
+                  "conflict_no_go"
                 ]
               },
               {
@@ -71151,7 +72674,8 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
           },
           "practice_area_name": {
@@ -71208,8 +72732,47 @@
               "prospect",
               "open",
               "on_hold",
-              "closed"
+              "closed",
+              "conflict_no_go"
             ]
+          },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "stage": {
             "type": "string"
@@ -71364,7 +72927,7 @@
           "billing_type",
           "opened_on"
         ],
-        "description": "Writable matter fields. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
+        "description": "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present."
       },
       "MatterGlance": {
         "type": "object",
@@ -73661,9 +75224,15 @@
               }
             ]
           },
+          "fee_type": {
+            "type": "string"
+          },
+          "is_pro_bono": {
+            "type": "boolean"
+          },
           "source": {
             "type": "string",
-            "description": "manual, api, or a module id."
+            "description": "manual, api, lawpay or a module id."
           },
           "refunded_cents": {
             "type": "integer",
@@ -73777,6 +75346,12 @@
                   }
                 ]
               },
+              "fee_type": {
+                "type": "string"
+              },
+              "is_pro_bono": {
+                "type": "boolean"
+              },
               "source": {
                 "type": "string"
               },
@@ -73862,6 +75437,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fee_type": {
+                "type": "string"
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "source": {
                 "type": "string"
@@ -74137,6 +75718,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "fee_type": {
+                "type": "string",
+                "enum": [
+                  "standard_consultation",
+                  "emergency_consultation"
                 ]
               },
               "replenishment_request_id": {
@@ -80069,7 +81657,22 @@
           "modules.public_page_rate_per_minute",
           "modules.public_page_max_bytes",
           "modules.contract_call_max_bytes",
-          "modules.staff_banner_order"
+          "modules.staff_banner_order",
+          "lawpay.hosted_fields_url",
+          "lawpay.consult_fee_cents",
+          "lawpay.emergency_fee_cents",
+          "lawpay.min_deposit_cents",
+          "lawpay.max_deposit_cents",
+          "lawpay.pay_session_minutes",
+          "lawpay.webhook_token",
+          "lawpay.missed_charge_email_extra",
+          "payments.processor",
+          "lawpay.secret_key",
+          "lawpay.public_key",
+          "lawpay.operating_account",
+          "lawpay.trust_account",
+          "lawpay.core_trust_account",
+          "lawpay.api_url"
         ]
       },
       "SettingUpdate": {
@@ -85351,6 +86954,29 @@
             "format": "uuid",
             "description": "UUIDv7."
           },
+          "no_go": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "type": "boolean"
+              },
+              "audit_record_id": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "success",
+              "errors"
+            ],
+            "additionalProperties": false,
+            "description": "Recorded refund outcome and errors visible to staff; contains no conflict reason."
+          },
           "matched_record_type": {
             "type": "string",
             "enum": [
@@ -85466,6 +87092,29 @@
               "type": "string"
             }
           },
+          "no_go": {
+            "type": "object",
+            "properties": {
+              "success": {
+                "type": "boolean"
+              },
+              "audit_record_id": {
+                "type": "string"
+              },
+              "errors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."
+              }
+            },
+            "required": [
+              "success",
+              "errors"
+            ],
+            "additionalProperties": false
+          },
           "hits": {
             "type": "array",
             "items": {
@@ -85511,7 +87160,7 @@
           "hit_id",
           "decision"
         ],
-        "description": "An attorney records one decision. The reason is attorney-only."
+        "description": "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue."
       },
       "PracticeArea": {
         "type": "object",
@@ -87302,6 +88951,44 @@
             ],
             "description": "PATCH may move among prospect, open, and on_hold. closed is closeMatter only. A closed matter is not updated here."
           },
+          "intake_dob": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date",
+                "description": "Core matter intake date of birth; separate from custom fields."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opposing_party": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "situation_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "intake_flags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "stage": {
             "type": "string"
           },
@@ -87993,6 +89680,12 @@
                   }
                 ]
               },
+              "fee_type": {
+                "type": "string"
+              },
+              "is_pro_bono": {
+                "type": "boolean"
+              },
               "source": {
                 "type": "string"
               },
@@ -88078,6 +89771,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fee_type": {
+                "type": "string"
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "source": {
                 "type": "string"
@@ -88202,6 +89901,13 @@
                   {
                     "type": "null"
                   }
+                ]
+              },
+              "fee_type": {
+                "type": "string",
+                "enum": [
+                  "standard_consultation",
+                  "emergency_consultation"
                 ]
               },
               "replenishment_request_id": {
@@ -93103,6 +94809,141 @@
       "secret": false,
       "locked": false,
       "help": "Ordered list of module ids whose staff banners appear above staff pages. Empty keeps install order (CORE-34)."
+    },
+    {
+      "key": "lawpay.hosted_fields_url",
+      "type": "string",
+      "tab": "payments",
+      "default": "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay hosted fields script address."
+    },
+    {
+      "key": "lawpay.consult_fee_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 17500,
+      "secret": false,
+      "locked": false,
+      "help": "Server-authoritative standard consultation fee in cents."
+    },
+    {
+      "key": "lawpay.emergency_fee_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 50000,
+      "secret": false,
+      "locked": false,
+      "help": "Server-authoritative emergency consultation fee in cents."
+    },
+    {
+      "key": "lawpay.min_deposit_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 100,
+      "secret": false,
+      "locked": false,
+      "help": "Smallest client trust deposit in cents."
+    },
+    {
+      "key": "lawpay.max_deposit_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 5000000,
+      "secret": false,
+      "locked": false,
+      "help": "Largest client trust deposit in cents."
+    },
+    {
+      "key": "lawpay.pay_session_minutes",
+      "type": "integer",
+      "tab": "payments",
+      "default": 30,
+      "secret": false,
+      "locked": false,
+      "help": "Minutes a signed pay session remains valid."
+    },
+    {
+      "key": "lawpay.webhook_token",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Admin-entered URL token; sealed and redacted."
+    },
+    {
+      "key": "lawpay.missed_charge_email_extra",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Extra missed-charge recipients; admins and responsible attorney always receive mail."
+    },
+    {
+      "key": "payments.processor",
+      "type": "string",
+      "tab": "payments",
+      "default": "lawpay",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay (built in), or the id of an installed and enabled payment processor module."
+    },
+    {
+      "key": "lawpay.secret_key",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.public_key",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.operating_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.trust_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Enter at runtime. Stored sealed; never shown in settings or audit values."
+    },
+    {
+      "key": "lawpay.core_trust_account",
+      "type": "string",
+      "tab": "payments",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Active Togavsu trust account that receives LawPay trust deposits."
+    },
+    {
+      "key": "lawpay.api_url",
+      "type": "string",
+      "tab": "payments",
+      "default": "https://api.8am.com/v1",
+      "secret": false,
+      "locked": false,
+      "help": "LawPay API address. Requires HTTPS."
     }
   ],
   "x-togavsu-seeds": {
@@ -93573,6 +95414,7 @@
     "client_access.password_reset",
     "client_access.reactivated",
     "conflict.checked",
+    "conflict.no_go",
     "conflict_check.created",
     "conflict_check.decided",
     "conflict_record.created",

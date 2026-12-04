@@ -21,6 +21,13 @@ func TestPRDDefaults(t *testing.T) {
 	markers, _ := json.Marshal([]string{"Pro bono", "Zero fee", "Also asked about"})
 	folders, _ := json.Marshal([]string{"Correspondence", "Pleadings", "Discovery", "Evidence", "Client documents", "Billing", "Notes"})
 	want := map[string]string{
+		"lawpay.emergency_fee_cents":       "50000",
+		"lawpay.min_deposit_cents":         "100",
+		"lawpay.max_deposit_cents":         "5000000",
+		"lawpay.pay_session_minutes":       "30",
+		"lawpay.webhook_token":             "",
+		"lawpay.missed_charge_email_extra": "",
+
 		"firm.matter_number_format":                            "YYYY-NNNN",
 		"security.totp_required.admin":                         "false",
 		"security.totp_required.attorney":                      "false",

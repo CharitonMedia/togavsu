@@ -1025,6 +1025,8 @@ func matterItem(view MatterView) map[string]any {
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"number": row.Number, "name": row.Name, "practice_area_id": row.PracticeAreaID, "status": row.Status,
+		"intake_dob": row.IntakeDOB, "opposing_party": row.OpposingParty, "situation_brief": row.SituationBrief,
+		"intake_flags": append([]string{}, row.IntakeFlags...), "intake_conflicts_result": row.IntakeConflictsResult,
 		"stage": row.Stage, "case_number": row.CaseNumber, "court": row.Court, "county_id": idOrNil(row.CountyID),
 		"client_position": row.ClientPosition, "opened_on": row.OpenedOn, "closed_on": row.ClosedOn,
 		"close_reason": row.CloseReason, "statute_of_limitations_on": row.StatuteOfLimitations,

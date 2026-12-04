@@ -43,6 +43,7 @@ func (s *Service) SetProcessors(p Processors) { s.processors = p }
 
 // ProcessorInput asks the core to authorize one processor for one payment.
 type ProcessorInput struct {
+	FeeType                string
 	ProcessorModuleID      string
 	ContactID              domain.ID
 	MatterID               domain.ID
@@ -99,6 +100,33 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		return ProcessorInit{}, err
 	}
 	client := ClientOnly(p)
+	if client {
+		selected, err := s.PaymentProcessor(ctx)
+		if err != nil {
+			return ProcessorInit{}, err
+		}
+		if in.ProcessorModuleID != selected || selected == BuiltinLawPay {
+			return ProcessorInit{}, domain.Forbidden("use the selected payment processor")
+		}
+		if !in.InvoiceID.IsZero() {
+			return ProcessorInit{}, domain.Invalid("invoice_id", "Direct invoice payment not enabled on client portal. Use trust deposit.")
+		}
+		if in.Destination == DestOperating {
+			amount, err := s.OperatingFee(ctx, in.FeeType)
+			if err != nil {
+				return ProcessorInit{}, err
+			}
+			in.AmountCents = amount
+		}
+		if in.Destination == DestTrust {
+			if err := s.depositAmount(ctx, in.AmountCents, false); err != nil {
+				return ProcessorInit{}, err
+			}
+			if in.TrustAccountID != domain.ID(s.setting(ctx, "lawpay.core_trust_account")) {
+				return ProcessorInit{}, domain.Forbidden("use the configured trust account")
+			}
+		}
+	}
 	scopes := []string{"payments:write"}
 	if client {
 		if err := s.gate.Allow(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead,
@@ -120,13 +148,7 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			if !in.TrustAccountID.IsZero() {
 				return ProcessorInit{}, domain.Invalid("trust_account_id", "an operating payment has no trust account")
 			}
-			if in.InvoiceID.IsZero() {
-				return ProcessorInit{}, domain.Forbidden("a client operating payment names the client's own invoice")
-			}
-			inv, err := s.invoice(ctx, in.InvoiceID)
-			if err != nil || inv.MatterID != in.MatterID || !inv.Open() {
-				return ProcessorInit{}, domain.NotFound("invoice")
-			}
+
 		case DestTrust:
 			if in.TrustAccountID.IsZero() {
 				return ProcessorInit{}, domain.Invalid("trust_account_id", "a trust payment names its trust account")
@@ -273,6 +295,9 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 // is the authorizing staff member's current access, acting through the module, so roles and
 // walls still apply to the bound payment.
 func (s *Service) processorGrant(ctx context.Context, p domain.Principal, credential string) (ProcessorInit, domain.Principal, error) {
+	if ClientOnly(p) {
+		return ProcessorInit{}, domain.Principal{}, domain.Forbidden("client context cannot write generic payments, including with a processor grant")
+	}
 	denied := domain.Forbidden("the processor authorization is missing, invalid, expired or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), grantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")

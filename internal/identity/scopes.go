@@ -122,7 +122,7 @@ func roleScopes(role domain.Role) map[string]struct{} {
 		return scopeSet(
 			"profile:read", "profile:write", "sessions:read", "sessions:write", "tokens:read",
 			"matters:read", "files:read", "invoices:read", "notes:read", "calendar:read", "deadlines:read",
-			"trust:read", "firm:read", "users:directory",
+			"trust:read", "firm:read", "users:directory", "payments:read", "payments:write", "trust:write",
 		)
 	default:
 		return map[string]struct{}{}

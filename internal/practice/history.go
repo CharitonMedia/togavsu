@@ -283,6 +283,11 @@ func (s *Service) historyRow(ctx context.Context, p domain.Principal, row stored
 		Old: row.Entry.OldValue, New: row.Entry.NewValue, Kind: kindOf(row.Entry.OldValue, row.Entry.NewValue),
 		Reason: row.Entry.Reason,
 	}
+	// Also protect reads of audit rows written by older versions, without
+	// rewriting or deleting anything from the append-only ledger.
+	if row.Entry.Entity == "matter" && purgedIntakeField(row.Entry.Field) {
+		out.Old, out.New, out.Redacted = Redacted, Redacted, true
+	}
 	if row.AttorneyOnly || row.Entry.Field == "conflict_reason" || row.Entry.Field == "ssn_ein_ciphertext" {
 		d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
 		if err != nil || d.Redact || !d.Allow {

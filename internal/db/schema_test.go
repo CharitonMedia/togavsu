@@ -118,6 +118,12 @@ func TestSchemaContract(t *testing.T) {
 	for _, m := range eventModuleMigration(t) {
 		sqlText += "\n" + m.SQL
 	}
+	// Matter intake ships in the late core range, beyond installed batch2 heads.
+	intake, err := os.ReadFile("../core/migrations/1801_matter_intake.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText += "\n" + string(intake)
 	for _, re := range []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bjsonb\b`),
 		regexp.MustCompile(`(?i)\bpg_trgm\b`),
@@ -762,7 +768,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms = append(ms, eventModuleMigration(t)...)
-	if len(ms) != 3 || ms[2].Version != 1550 {
+	if len(ms) != 3 || ms[len(ms)-1].Version != 1550 {
 		t.Fatalf("event module migration not last: %v", ms)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {

@@ -10,6 +10,8 @@ import (
 
 // PaymentInput records a payment. Status defaults to completed.
 type PaymentInput struct {
+	FeeType                string
+	IsProBono              bool
 	ContactID              domain.ID
 	MatterID               domain.ID
 	AmountCents            domain.Cents
@@ -122,6 +124,9 @@ func (s *Service) Payments(ctx context.Context, p domain.Principal, f PaymentFil
 }
 
 func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in PaymentInput) (Payment, error) {
+	if strings.EqualFold(strings.TrimSpace(sourceOf(p, in.Source)), BuiltinLawPay) {
+		return Payment{}, domain.Invalid("source", "lawpay is reserved for the built-in payment flow")
+	}
 	if err := viewerless(p); err != nil {
 		return Payment{}, err
 	}
@@ -181,7 +186,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if err != nil {
 		return Payment{}, err
 	}
-	row := Payment{TrustAccountID: in.TrustAccountID, ReceivedOn: in.ReceivedOn, ReplenishmentRequestID: in.ReplenishmentRequestID}
+	row := Payment{FeeType: in.FeeType, IsProBono: in.IsProBono, TrustAccountID: in.TrustAccountID, ReceivedOn: in.ReceivedOn, ReplenishmentRequestID: in.ReplenishmentRequestID}
 	row.Payment = domain.Payment{
 		Meta: meta, ContactID: in.ContactID, MatterID: in.MatterID, AmountCents: in.AmountCents,
 		Destination: in.Destination, Method: in.Method, ReferenceNumber: strings.TrimSpace(in.ReferenceNumber),
@@ -274,6 +279,14 @@ func (s *Service) complete(t *txn, row *Payment) error {
 			return err
 		}
 		row.TrustEntryID = t.trusted(posted).EntryID
+		if row.Source == BuiltinLawPay && !row.ReplenishmentRequestID.IsZero() {
+			// Post holds the trust transaction lock. Re-check under that lock:
+			// a concurrent deposit, or this deposit's evergreen check, can close it.
+			row.ReplenishmentRequestID, err = s.activePayReplenishment(t.ctx, t.p, row.ReplenishmentRequestID, row.MatterID, row.ContactID)
+			if err != nil {
+				return err
+			}
+		}
 		if !row.ReplenishmentRequestID.IsZero() {
 			sat, err := s.d.Trust.SatisfyReplenishment(t.ctx, t.p, row.ReplenishmentRequestID)
 			if err != nil {
@@ -370,6 +383,9 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 			return err
 		}
 		out = row
+		if row.Source == BuiltinLawPay {
+			return domain.Forbidden("LawPay payment status is maintained by its payment flow and webhook")
+		}
 		if row.Status == status {
 			return nil
 		}
@@ -433,6 +449,9 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 		}
 		if err := s.allowPayment(t.ctx, p, domain.ActionApproveInvoice, row); err != nil {
 			return err
+		}
+		if row.Source == BuiltinLawPay {
+			return domain.Forbidden("Handle LawPay refunds in the LawPay console")
 		}
 		if !row.TrustEntryID.IsZero() {
 			if err := s.allow(t.ctx, p, domain.ResTrust, domain.ActionTrustWithdraw, row.MatterID); err != nil {

@@ -621,7 +621,8 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("body", "body is invalid"))
 		return
 	}
-	if _, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason); err != nil {
+	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -630,7 +631,11 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, checkDoc(run))
+	out := checkDoc(run)
+	if hit.NoGo != nil {
+		out["no_go"] = hit.NoGo
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) createMarkerJSON(w http.ResponseWriter, r *http.Request) {

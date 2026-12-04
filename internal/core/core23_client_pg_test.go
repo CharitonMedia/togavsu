@@ -14,7 +14,7 @@ import (
 )
 
 // TestCORE23ClientProcessorPayment covers CORE-23 client-initiated payments: own matter
-// and contact, operating with own sent invoice, trust destination, refusals, pending grant
+// and contact, server-priced operating consultations, trust-only invoice funding, refusals, pending grant
 // lifetime past expires_at, and replenishment_request_id satisfaction. Also asserts a
 // client session cannot write trust deposits or close replenishment requests directly.
 func TestCORE23ClientProcessorPayment(t *testing.T) {
@@ -28,6 +28,8 @@ func TestCORE23ClientProcessorPayment(t *testing.T) {
 		t.Fatalf("install pay-proc: %s", problem)
 	}
 	x.approveOnTab("pay-proc")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.core_trust_account", map[string]any{"value": x.account})
 
 	matter, contactID := x.matter("Client Pay Estate", "core23.client@client.example", nil)
 	other, otherContact := x.matter("Other Estate", "other.core23@client.example", nil)
@@ -60,7 +62,7 @@ func TestCORE23ClientProcessorPayment(t *testing.T) {
 		return c.do("POST", "/api/v1/payments/processor-initializations", body)
 	}
 
-	// Operating needs the client's own sent invoice.
+	// Section 8.23 supersedes direct client invoice payment: only trust deposits fund invoices.
 	x.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{
 		"matter_id": matter, "worked_on": time.Now().UTC().Format("2006-01-02"), "increments": 10,
 		"description": "Draft", "activity_type_id": x.activity, "billable": true, "rate_cents": 200_00,
@@ -73,25 +75,28 @@ func TestCORE23ClientProcessorPayment(t *testing.T) {
 	if r := initiate(cli, map[string]any{
 		"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": matter,
 		"amount_cents": 25_00, "destination": "operating",
-	}); r.code != http.StatusForbidden {
-		t.Fatalf("client operating without invoice: %d %s", r.code, r.body)
+	}); r.code != http.StatusBadRequest {
+		t.Fatalf("client operating without consultation fee type: %d %s", r.code, r.body)
 	}
 	if r := initiate(cli, map[string]any{
 		"processor_module_id": "pay-proc", "contact_id": otherContact, "matter_id": matter,
-		"amount_cents": 25_00, "destination": "operating", "invoice_id": invID,
+		"amount_cents": 25_00, "destination": "operating", "fee_type": "standard_consultation",
 	}); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
 		t.Fatalf("other contact: %d %s", r.code, r.body)
 	}
 	if r := initiate(cli, map[string]any{
 		"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": other,
-		"amount_cents": 25_00, "destination": "operating", "invoice_id": invID,
+		"amount_cents": 25_00, "destination": "operating", "fee_type": "standard_consultation",
 	}); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
 		t.Fatalf("other matter: %d %s", r.code, r.body)
 	}
 
+	if r := initiate(cli, map[string]any{"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": matter, "amount_cents": 25_00, "destination": "operating", "invoice_id": invID}); r.code != http.StatusBadRequest {
+		t.Fatalf("direct invoice payment accepted: %d %s", r.code, r.body)
+	}
 	r := initiate(cli, map[string]any{
 		"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": matter,
-		"amount_cents": 25_00, "destination": "operating", "invoice_id": invID,
+		"amount_cents": 25_00, "destination": "operating", "fee_type": "standard_consultation",
 	})
 	if r.code != http.StatusCreated || r.json["status"] != "authorized" {
 		t.Fatalf("client operating initiate: %d %s", r.code, r.body)
@@ -104,13 +109,17 @@ func TestCORE23ClientProcessorPayment(t *testing.T) {
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("pay-proc").Secrets["togavsu_api_token"]
 	r = bot.do("POST", "/api/v1/payments", map[string]any{
-		"contact_id": contactID, "matter_id": matter, "amount_cents": 25_00, "destination": "operating",
-		"invoice_id": invID, "method": "card", "reference_number": "ch_cli",
+		"contact_id": contactID, "matter_id": matter, "amount_cents": 17500, "destination": "operating",
+		"method": "card", "reference_number": "ch_cli",
 	}, modules.TaskAuthorizationHeader, opGrant)
 	if r.code != http.StatusCreated || r.json["id"] != opPay || r.json["source"] != "pay-proc" {
 		t.Fatalf("client-authorized operating payment: %d %s", r.code, r.body)
 	}
 
+	invoice := x.atty.must(http.StatusOK, "GET", "/api/v1/invoices/"+invID, nil)
+	if num(t, invoice.json, "amount_paid_cents") != 0 {
+		t.Fatal("consultation paid an invoice", invoice.body)
+	}
 	// Trust destination under a client-authorized grant posts via the system principal.
 	r = initiate(cli, map[string]any{
 		"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": matter,

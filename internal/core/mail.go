@@ -401,3 +401,31 @@ func base64Lines(data []byte) []byte {
 }
 
 func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
+
+// Configured checks the current system-mail route before starting a No-Go refund.
+func (m *systemMailer) Configured(ctx context.Context) error {
+	routeOn, err := m.Settings.Get(ctx, "mail.route_through_email_module")
+	if err != nil {
+		return err
+	}
+	if routeOn == "true" && m.Modules != nil {
+		_, ok, err := m.Modules.SystemMailRoute(ctx)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return nil
+		}
+	}
+	host, _ := m.Settings.Get(ctx, "mail.smtp_host")
+	from, _ := m.Settings.Get(ctx, "mail.smtp_from")
+	port, _ := m.Settings.Get(ctx, "mail.smtp_port")
+	_, err = strconv.Atoi(port)
+	if host == "" || from == "" || err != nil {
+		return domain.Conflict(errMailNotConfigured.Error())
+	}
+	if _, err := mail.ParseAddress(from); err != nil {
+		return domain.Conflict(errMailNotConfigured.Error())
+	}
+	return nil
+}

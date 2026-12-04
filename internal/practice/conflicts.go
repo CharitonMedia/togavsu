@@ -202,8 +202,6 @@ func (s *Service) RunConflictCheck(ctx context.Context, p domain.Principal, matt
 
 // DecideConflictOnCheck records a decision only when the hit belongs to that check.
 func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal, checkID, hitID domain.ID, decision, reason string) (_ Hit, err error) {
-	ctx, done := s.unit(ctx)
-	defer func() { err = done(err) }()
 	run, _, ok := s.db.FindHit(hitID)
 	if !ok || run.ID != checkID {
 		return Hit{}, domain.NotFound("conflict hit")
@@ -212,7 +210,47 @@ func (s *Service) DecideConflictOnCheck(ctx context.Context, p domain.Principal,
 }
 
 // DecideConflict records an attorney decision. The reason is attorney-only.
-func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
+func (s *Service) DecideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (Hit, error) {
+	if decision == DecisionNoGo {
+		if !p.HasRole(domain.RoleAttorney) {
+			return Hit{}, domain.Forbidden("only an attorney may record No-Go")
+		}
+		run, _, ok := s.db.FindHit(hitID)
+		if !ok {
+			return Hit{}, domain.NotFound("conflict hit")
+		}
+		if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionConflictDecide, MatterID: run.MatterID}); err != nil {
+			return Hit{}, err
+		}
+		if s.noGo != nil {
+			if err := s.checkNoGo(ctx, run.MatterID); err != nil {
+				return Hit{}, err
+			}
+		}
+	}
+	hit, err := s.decideConflict(ctx, p, hitID, decision, reason)
+	if err == nil && decision == DecisionNoGo && s.noGo != nil {
+		run, _, ok := s.db.FindHit(hitID)
+		if ok {
+			conflictType := "matter_level"
+			if hit.MatchedRecordType == "conflict_record" {
+				if record, err := s.db.Conflict(ctx, hit.MatchedID); err == nil && record.Scope == "client" {
+					conflictType = "client_level"
+				}
+			}
+			result := s.executeNoGo(ctx, p, run.MatterID, conflictType, reason)
+			hit.NoGo = &result
+			// Keep the staff-visible outcome even if the destructive sequence rolled back.
+			outcomeCtx, done := s.unit(ctx)
+			if err := done(s.db.SaveHit(outcomeCtx, hit)); err != nil {
+				return hit, err
+			}
+		}
+	}
+	return hit, err
+}
+
+func (s *Service) decideConflict(ctx context.Context, p domain.Principal, hitID domain.ID, decision, reason string) (_ Hit, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
 	switch decision {
@@ -310,7 +348,7 @@ func (s *Service) visibleHit(ctx context.Context, p domain.Principal, hit Hit) b
 
 func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hit {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead})
-	if err != nil || d.Redact || !d.Allow {
+	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
 		if hit.Reason != "" {
 			hit.Reason = Redacted
 		}
@@ -320,7 +358,7 @@ func (s *Service) redactHit(ctx context.Context, p domain.Principal, hit Hit) Hi
 
 func (s *Service) redactConflict(ctx context.Context, p domain.Principal, row domain.ConflictRecord) domain.ConflictRecord {
 	d, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResConflictReason, Action: domain.ActionRead, MatterID: row.MatterID})
-	if err != nil || d.Redact || !d.Allow {
+	if err != nil || d.Redact || !d.Allow || !p.HasRole(domain.RoleAttorney) {
 		if row.Reason != "" {
 			row.Reason = Redacted
 		}

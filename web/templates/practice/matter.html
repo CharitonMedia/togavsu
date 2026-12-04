@@ -72,6 +72,7 @@
     <ul>
     {{range .Hits}}
       <li>{{.Name}} · {{.Score}} {{if .Decision}}· {{.Decision}}{{end}}
+    {{if .NoGo}}<p>Conflict No-Go: {{if .NoGo.Success}}recorded{{else}}incomplete{{end}}{{if .NoGo.AuditRecordID}} (audit {{.NoGo.AuditRecordID}}){{end}}</p>{{range .NoGo.Errors}}<p role="status">{{.}}</p>{{end}}{{end}}
         {{if not .Decision}}
         <form method="post" action="/practice/conflict-checks/{{$check.ID}}/decisions">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">

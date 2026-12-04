@@ -133,3 +133,12 @@ func HighTierCategories() []string {
 		"police_criminal", "estate_planning", "contracts_agreements",
 	}
 }
+
+// LawPay PMS diagnostic field limits.
+const (
+	PaymentErrorCodeMaxChars    = 16
+	PaymentErrorMessageMaxChars = 2000
+	PaymentErrorContextMaxChars = 1000
+	LawPayErrorCodeChars        = 10
+	LawPayChargeStatusChars     = 8
+)

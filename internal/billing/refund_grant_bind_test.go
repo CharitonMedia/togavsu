@@ -73,6 +73,10 @@ func TestRefundGrantBoundToRefundID(t *testing.T) {
 
 	modA := domain.Principal{Source: domain.SourceModule, ModuleID: "pay-proc"}
 	modB := domain.Principal{Source: domain.SourceModule, ModuleID: "pay-lite"}
+	delegated := f.clientUser(client)
+	delegated.Source = domain.SourceModule
+	delegated.ModuleID = "pay-proc"
+	wantCode(t, mustErr(f.svc.UpdatePaymentRefundStatus(f.ctx, delegated, paySame.ID, refA.ID, RefundCompleted, grantA)), domain.CodeForbidden)
 
 	// Same processor: grant for A presented for B.
 	wantCode(t, mustErr(f.svc.UpdatePaymentRefundStatus(f.ctx, modA, paySame.ID, refB.ID, RefundCompleted, grantA)), domain.CodeForbidden)
