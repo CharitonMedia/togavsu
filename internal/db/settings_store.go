@@ -16,10 +16,36 @@ type SettingsStore struct {
 	Dialect string
 }
 
+// settingsUnit binds settings to an explicitly shared setup transaction. Ordinary
+// registry calls retain their independent transactions.
+type settingsUnit struct {
+	pool *sql.DB
+	tx   *sql.Tx
+}
+type settingsUnitKey struct{}
+
+func WithSettingsTransaction(ctx context.Context, pool *sql.DB, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, settingsUnitKey{}, settingsUnit{pool, tx})
+}
+
+func (s SettingsStore) unit(ctx context.Context) *sql.Tx {
+	u, _ := ctx.Value(settingsUnitKey{}).(settingsUnit)
+	if u.pool == s.DB {
+		return u.tx
+	}
+	return nil
+}
+
 // Get returns one override.
 func (s SettingsStore) Get(ctx context.Context, key string) (string, bool, error) {
 	var value string
-	err := s.DB.QueryRowContext(ctx, Rebind(`SELECT value FROM settings WHERE key = ?`, s.Dialect), key).Scan(&value)
+	var conn interface {
+		QueryRowContext(context.Context, string, ...any) *sql.Row
+	} = s.DB
+	if tx := s.unit(ctx); tx != nil {
+		conn = tx
+	}
+	err := conn.QueryRowContext(ctx, Rebind(`SELECT value FROM settings WHERE key = ?`, s.Dialect), key).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -65,6 +91,9 @@ func (s SettingsStore) Delete(ctx context.Context, key string) error {
 
 // Transact commits the setting change and its audit row together. The advisory lock serializes the read.
 func (s SettingsStore) Transact(ctx context.Context, fn func(settings.Store) error) error {
+	if tx := s.unit(ctx); tx != nil {
+		return fn(&settingsTx{tx: tx, dialect: s.Dialect, locked: map[string]bool{}})
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err

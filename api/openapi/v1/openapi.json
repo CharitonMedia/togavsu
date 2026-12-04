@@ -81058,6 +81058,8 @@
           "security.totp_required.accountant",
           "security.totp_required.client",
           "security.password_optional",
+          "install.test_install",
+          "install.sample_loaded",
           "security.idle_timeout_seconds",
           "security.failed_sign_in_limit",
           "security.lockout_seconds",
@@ -92579,6 +92581,24 @@
       "secret": false,
       "locked": false,
       "help": "Lets users sign in with their email alone. For test and demo installs only: anyone who knows an account's email can sign in. Turning it off does not sign out anyone already signed in; each sign-in without a password is in the audit log. Default off."
+    },
+    {
+      "key": "install.test_install",
+      "type": "boolean",
+      "tab": "security",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Set by setup-test-install. Marks this install as a test or demo copy, never a firm's real data."
+    },
+    {
+      "key": "install.sample_loaded",
+      "type": "boolean",
+      "tab": "security",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Set by load-sample-firm before loading. Prevents a second load, including after an interrupted load."
     },
     {
       "key": "security.idle_timeout_seconds",

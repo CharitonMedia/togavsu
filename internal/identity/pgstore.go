@@ -560,3 +560,8 @@ func scanToken(sc rowScanner) (domain.APIToken, error) {
 	}
 	return row, nil
 }
+
+// SetupSettingsContext joins test setup's settings writes to its identity/audit unit.
+func (s pgUsers) SetupSettingsContext(ctx context.Context) context.Context {
+	return db.WithSettingsTransaction(ctx, s.db, audit.Tx(ctx, s.db))
+}

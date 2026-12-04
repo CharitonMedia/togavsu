@@ -84,3 +84,40 @@ To move Togavsu to a new computer: install it there (Install, steps 1 to 4), com
 - `docker compose up` says port 80 or 443 is in use: stop the other web server on the computer, or run Togavsu on a computer of its own.
 - The core keeps restarting: `docker compose logs core`. The core never prints passwords, keys or tokens. "refusing to serve: the append-only tables are not sealed" means the `migrate` step has not run or failed: `docker compose logs migrate`, then `docker compose up -d --wait` again.
 - Report a problem from inside Togavsu with the sidebar's Report a problem link; the report goes to the firm's admins.
+
+## Test and demo installs
+
+For a disposable test or demo copy, finish setup from the host shell without opening
+the setup screen or entering credentials:
+
+```sh
+docker compose exec core /usr/local/bin/core setup-test-install \
+  --firm-name "Fictional Quill Firm" --time-zone America/Chicago \
+  --admin-name "Fictional Admin" --admin-email admin@example.test
+docker compose exec core /usr/local/bin/core load-sample-firm
+```
+
+A test install lets **anyone who knows an account email sign in** at `/login` with
+that email alone. It must **never hold real client data**. These commands are for
+fictional data only; normal first-run setup stays available for real firms.
+
+`setup-test-install` refuses a finished installation. It sets `install.test_install`
+and `security.password_optional`, creates the admin without a usable password or
+two-factor enrollment, retires the setup code and generates the backup passphrase.
+The passphrase stays in the encrypted `backups.passphrase` setting and is synced to
+the supervisor's passphrase file; it is never printed by the command.
+
+`load-sample-firm` requires a test install with email-only sign-in enabled. It adds
+fictional people and a business, attorney/staff/accountant and client accounts,
+matters, a historical No-Go conflict decision, time and expenses, draft and delivered
+invoices, trust activity, plain text documents and upcoming calendar items. Invoice
+delivery is by file; no sample email is sent. Document arrivals enter the existing
+Doc Tender queue. Dates are relative to the run date in the firm's time zone. The
+command prints the attorney and staff emails; client logins are
+`client1@example.test` through `client3@example.test` and the accountant is
+`taylor.sum@example.test`.
+
+The `install.sample_loaded` setting marks the **start** of a load, so a second run
+is refused even after interruption. Reset this disposable installation or restore
+a backup taken before loading before trying again. Clearing the marker alone would
+leave duplicate sample data and is not a supported reset procedure.

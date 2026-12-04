@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
@@ -29,6 +30,56 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 	if _, err := domain.LoadZone(in.TimeZone); err != nil {
 		return Enrollment{}, domain.Invalid("time_zone", "time zone is not recognized")
 	}
+	return s.setup(ctx, in, false)
+}
+
+// TestInstallInput identifies a fictional installation. No credentials are accepted.
+type TestInstallInput struct {
+	FirmName   string
+	TimeZone   string
+	AdminName  string
+	AdminEmail string
+}
+
+// SetupTestInstall uses the first-admin setup claim without a password or enrollment.
+// On Postgres the admin, settings and audit rows all join this one transaction.
+func (s *Service) SetupTestInstall(ctx context.Context, in TestInstallInput) error {
+	if err := ValidateTestInstall(in); err != nil {
+		return err
+	}
+	pass, err := bootstrap.RandomSecret()
+	if err != nil {
+		return err
+	}
+	return s.audit.Atomic(ctx, func(ctx context.Context) error {
+		if binder, ok := s.users.(interface {
+			SetupSettingsContext(context.Context) context.Context
+		}); ok {
+			ctx = binder.SetupSettingsContext(ctx)
+		}
+		_, err := s.setup(ctx, SetupInput{FirmName: in.FirmName, TimeZone: in.TimeZone, AdminName: in.AdminName, AdminEmail: in.AdminEmail, BackupPassphrase: pass}, true)
+		return err
+	})
+}
+
+// ValidateTestInstall lets the CLI reject arguments before connecting to the database.
+func ValidateTestInstall(in TestInstallInput) error {
+	if strings.TrimSpace(in.FirmName) == "" || strings.TrimSpace(in.AdminName) == "" || normalizeEmail(in.AdminEmail) == "" {
+		return domain.Invalid("firm_name", "firm name, admin name, and email are required")
+	}
+	if strings.TrimSpace(in.TimeZone) == "" {
+		return domain.Invalid("time_zone", "time zone is required")
+	}
+	if _, err := domain.LoadZone(in.TimeZone); err != nil {
+		return domain.Invalid("time_zone", "time zone is not recognized")
+	}
+	return nil
+}
+
+func (s *Service) setup(ctx context.Context, in SetupInput, testInstall bool) (Enrollment, error) {
+	if err := ctx.Err(); err != nil {
+		return Enrollment{}, err
+	}
 	// One setup at a time in this process, and one across processes on Postgres.
 	// The first-admin check and insert, the password, their audit rows and the TOTP
 	// enrollment commit together. A failure anywhere in that unit leaves no admin behind.
@@ -43,9 +94,12 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 			}
 		}
 		var err error
-		user, err = s.claimFirstAdmin(ctx, in)
+		user, err = s.claimFirstAdmin(ctx, in, testInstall)
 		if err != nil {
 			return err
+		}
+		if testInstall {
+			return nil
 		}
 		enroll, err = s.beginEnrollment(ctx, user)
 		if err != nil {
@@ -57,14 +111,24 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 		return Enrollment{}, err
 	}
 	who := principalOf(user, []domain.Role{domain.RoleAdmin})
-	// Settings commit on their own, after the admin. A failure here deactivates the
-	// admin; the same email can resume and any other caller stays closed.
-	for _, pair := range []struct{ key, value string }{
+	// Normal setup commits settings on their own, after the admin. A failure here
+	// deactivates the admin; the same email can resume and other callers stay closed.
+	// Test setup binds these writes to its outer identity/audit transaction.
+	pairs := []struct{ key, value string }{
 		{"firm.name", in.FirmName},
 		{"firm.time_zone", in.TimeZone},
 		{"backups.passphrase", in.BackupPassphrase},
-	} {
+	}
+	if testInstall {
+		pairs = append(pairs, struct{ key, value string }{"security.password_optional", "true"}, struct{ key, value string }{"install.test_install", "true"})
+	}
+	for _, pair := range pairs {
 		if _, err := s.settings.Set(ctx, pair.key, pair.value, who); err != nil {
+			return Enrollment{}, s.undoSetup(ctx, user, err)
+		}
+	}
+	if testInstall {
+		if err := s.record(ctx, who, audit.Change{Entity: "install", EntityID: user.ID, Field: "test_install", New: "true", Reason: "setup-test-install: " + in.FirmName}); err != nil {
 			return Enrollment{}, s.undoSetup(ctx, user, err)
 		}
 	}
@@ -76,8 +140,9 @@ type setupLock interface {
 	LockSetup(ctx context.Context) error
 }
 
-// claimFirstAdmin checks that setup is still open and creates the first admin with a password.
-func (s *Service) claimFirstAdmin(ctx context.Context, in SetupInput) (domain.User, error) {
+// claimFirstAdmin checks that setup is open and creates the first admin with
+// either a password or an explicitly disabled credential for a test install.
+func (s *Service) claimFirstAdmin(ctx context.Context, in SetupInput, testInstall bool) (domain.User, error) {
 	firm, err := s.settings.Get(ctx, "firm.name")
 	if err != nil {
 		return domain.User{}, err
@@ -122,7 +187,13 @@ func (s *Service) claimFirstAdmin(ctx context.Context, in SetupInput) (domain.Us
 	if err != nil {
 		return domain.User{}, err
 	}
-	if err := s.setPassword(ctx, user, []domain.Role{domain.RoleAdmin}, in.Password, ""); err != nil {
+	var passwordErr error
+	if testInstall {
+		passwordErr = s.storePassword(ctx, user, []domain.Role{domain.RoleAdmin}, "", "")
+	} else {
+		passwordErr = s.setPassword(ctx, user, []domain.Role{domain.RoleAdmin}, in.Password, "")
+	}
+	if err := passwordErr; err != nil {
 		return domain.User{}, s.undoSetup(ctx, user, err)
 	}
 	if err := s.auditCreatedUser(ctx, principalOf(user, []domain.Role{domain.RoleAdmin}), user); err != nil {
@@ -269,6 +340,24 @@ type NewUser struct {
 
 // CreateUser adds a user. Only an admin may call it.
 func (s *Service) CreateUser(ctx context.Context, caller Caller, in NewUser) (domain.User, error) {
+	return s.createUser(ctx, caller, in, false)
+}
+
+// CreateTestUser creates an account with a deliberately empty, unusable hash only
+// on a test install. Normal CreateUser keeps requiring a password.
+func (s *Service) CreateTestUser(ctx context.Context, caller Caller, in NewUser) (domain.User, error) {
+	test, err := s.flag(ctx, "install.test_install")
+	if err != nil {
+		return domain.User{}, err
+	}
+	if !test {
+		return domain.User{}, domain.Forbidden("a test install is required")
+	}
+	in.Password = ""
+	return s.createUser(ctx, caller, in, true)
+}
+
+func (s *Service) createUser(ctx context.Context, caller Caller, in NewUser, testInstall bool) (domain.User, error) {
 	if !caller.Principal.HasRole(domain.RoleAdmin) {
 		return domain.User{}, domain.Forbidden("admin role is required")
 	}
@@ -276,7 +365,7 @@ func (s *Service) CreateUser(ctx context.Context, caller Caller, in NewUser) (do
 		return domain.User{}, err
 	}
 	email := normalizeEmail(in.Email)
-	if in.Name == "" || email == "" || len([]rune(in.Password)) < minPassword() {
+	if in.Name == "" || email == "" || (!testInstall && len([]rune(in.Password)) < minPassword()) {
 		return domain.User{}, domain.Invalid("email", "name, email, and password are required")
 	}
 	encoded, err := domain.MarshalRoles(in.Roles)
@@ -298,7 +387,13 @@ func (s *Service) CreateUser(ctx context.Context, caller Caller, in NewUser) (do
 			}
 			return err
 		}
-		if err := s.setPassword(ctx, user, in.Roles, in.Password, ""); err != nil {
+		var passwordErr error
+		if testInstall {
+			passwordErr = s.storePassword(ctx, user, in.Roles, "", "")
+		} else {
+			passwordErr = s.setPassword(ctx, user, in.Roles, in.Password, "")
+		}
+		if err := passwordErr; err != nil {
 			if derr := s.markInactive(ctx, user, in.Roles, "user create rolled back"); derr != nil {
 				return errors.Join(err, derr)
 			}

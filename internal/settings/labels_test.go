@@ -100,6 +100,8 @@ var expectedLabels = map[string]string{
 	"security.totp_required.staff":             "Require Two-Factor for Staff",
 	"security.totp_required.accountant":        "Require Two-Factor for Accountants",
 	"security.totp_required.client":            "Require Two-Factor for Clients",
+	"install.test_install":                     "Test Install",
+	"install.sample_loaded":                    "Sample Firm Loaded",
 	"security.password_optional":               "Sign In Without a Password",
 	"security.idle_timeout":                    "Idle Sign-Out Time",
 	"security.lockout_attempts":                "Failed Sign-Ins Before Lockout",

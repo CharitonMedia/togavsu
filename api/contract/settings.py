@@ -56,6 +56,8 @@ SETTINGS: list[dict] = [
         False,
         "Lets users sign in with their email alone. For test and demo installs only: anyone who knows an account's email can sign in. Turning it off does not sign out anyone already signed in; each sign-in without a password is in the audit log. Default off.",
     ),
+    _s("install.test_install", "boolean", "security", False, "Set by setup-test-install. Marks this install as a test or demo copy, never a firm's real data."),
+    _s("install.sample_loaded", "boolean", "security", False, "Set by load-sample-firm before loading. Prevents a second load, including after an interrupted load."),
     _s("security.idle_timeout_seconds", "integer", "security", 12 * 60 * 60, "Longest idle time before sign-out.", minimum=60),
     _s("security.failed_sign_in_limit", "integer", "security", 5, "Failed sign-ins before lockout.", minimum=1),
     _s("security.lockout_seconds", "integer", "security", 15 * 60, "Lockout length after repeated failed sign-ins.", minimum=1),
