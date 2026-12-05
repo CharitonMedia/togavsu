@@ -26,6 +26,11 @@ for asset in ('digests.json', 'compose.yaml', 'togavsu-setup-skill.zip'):
     assert '"$RUNNER_TEMP/' + asset + '"' in upload, upload
 assert '--clobber' not in upload
 print("core publish: skill packaged from the tag before image builds and uploaded with digests/compose")
+index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
+guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
+assert guard in index_job and "REF: ${{ github.ref }}" in index_job
+assert index_job.index(guard) < index_job.index("actions/checkout@"), "tag guard must run before checkout"
+print("publish-index: refuses a dispatch from anything but the release tag")
 cosign = work / "cosign"
 cosign.write_text('''#!/usr/bin/env python3
 import json, os, sys

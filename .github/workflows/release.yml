@@ -216,6 +216,17 @@ jobs:
       CHANNEL: ${{ github.event.inputs.channel }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # The index checks below run from the checked-out ref, so only the release tag
+      # itself may write the index; a dispatch from a branch fails here.
+      - name: Refuse a dispatch from anything but the release tag
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$REF" != "refs/tags/$TAG" ]; then
+            echo "publish-index must be dispatched with --ref $TAG, not $REF" >&2
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: true
