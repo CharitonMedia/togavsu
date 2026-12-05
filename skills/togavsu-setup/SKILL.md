@@ -95,7 +95,7 @@ With a release (tag `$TAG`):
      esac
      [ -n "$dig" ] || { echo "NO DIGEST FOR $ref"; exit 1; }
      docker run --rm -v "$PWD/deploy/release/cosign.pub:/cosign.pub:ro" \
-       ghcr.io/sigstore/cosign/cosign:v2.4.1 verify --key /cosign.pub --insecure-ignore-tlog=true \
+       ghcr.io/sigstore/cosign/cosign:v2.4.1@sha256:b03690aa52bfe94054187142fba24dc54137650682810633901767d8a3e15b31 verify --key /cosign.pub --insecure-ignore-tlog=true \
        "$dig" > /dev/null || { echo "SIGNATURE CHECK FAILED: $ref"; exit 1; }
      n=$((n+1))
    done
@@ -103,7 +103,7 @@ With a release (tag `$TAG`):
    ```
 
    Checking the digest, never the tag alone, means the image you start is the one whose signature passed; step 5 starts the stack without pulling again.
-   In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume and get each digest with `docker image inspect` the same way, and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
+   In PowerShell, use `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"` for the volume, keep the cosign image pinned to the same digest, and get each digest with `docker image inspect` the same way, and check `$LASTEXITCODE` after each run. `--insecure-ignore-tlog=true` skips only the public transparency log, because Togavsu's release signatures are made off GitHub; the signature is still checked against the release key.
 4. Any failure: stop here. Start nothing. Tell the person which image failed and show cosign's error.
 
 No release yet: clone the default branch and build from source (`git clone https://github.com/CharitonMedia/togavsu .`). Never fall back to this when a release exists; build that release's tag instead. Tell the person there are no signatures to check on a source build, and put that in the report. Don't report a signature check you didn't run.
