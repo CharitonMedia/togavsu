@@ -65,7 +65,8 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 
 	open, openClient := x.matter("CORE30 Open", "core30.open@client.example", nil)
 	walled, walledClient := x.matter("CORE30 Walled", "core30.walled@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID), wallAdminID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -284,7 +285,7 @@ func TestCORE30ServiceCallsWalls(t *testing.T) {
 	mustNotFound("GET", "/api/v1/files/"+wFileID+"/renditions/"+string(wMD.ID), nil)
 
 	// Lift wall → walled records return on the next read (CU2-02).
-	x.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{}})
+	wallAdmin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{}})
 	bot.must(http.StatusOK, "GET", "/api/v1/matters/"+walled, nil)
 	liftedMatters := bot.must(http.StatusOK, "GET", "/api/v1/matters", nil)
 	if !strings.Contains(liftedMatters.body, walled) {

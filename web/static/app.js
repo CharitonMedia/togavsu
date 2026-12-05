@@ -113,4 +113,18 @@
     });
     reset();
   }
+
+  // Early alpha notice: shown until this browser closes it.
+  var alpha = document.getElementById("alpha-notice");
+  if (alpha) {
+    var alphaKey = "togavsu.alphaNoticeClosed";
+    var alphaClosed = false;
+    try { alphaClosed = window.localStorage.getItem(alphaKey) === "1"; } catch (e) { alphaClosed = false; }
+    if (!alphaClosed) alpha.removeAttribute("hidden");
+    var alphaClose = alpha.querySelector(".alpha-close");
+    if (alphaClose) alphaClose.addEventListener("click", function () {
+      alpha.setAttribute("hidden", "");
+      try { window.localStorage.setItem(alphaKey, "1"); } catch (e) { /* closes for this page only */ }
+    });
+  }
 })();

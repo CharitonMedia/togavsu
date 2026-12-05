@@ -41,6 +41,8 @@ Staff and client frames listen for `togavsu:editor.open`, `togavsu:navigate` and
 
 Client tabs use `placement: client`, `/portal` and `/portal/{module_id}/{tab_id}`. Client matter reads, trust reads (`/api/v1/me/trust`, `/me/trust-ledger`), contact self-edit (`/api/v1/me/contact`), client access management (`client_access:*`), and appointments (`/api/v1/me/appointments`) apply the same walls and the `client_access.days_after_close` window.
 
+On `PATCH /api/v1/me/contact`, send `{"phone":""}` to remove the client's current effective primary phone. Core trims whitespace first, end-dates the old row and makes it non-primary, retains its history, and returns `"phone": null`. Removal is audited as the client and emits the client-visible `contact.updated` event. Clearing when no current primary phone exists succeeds without a change or event. Omitted or null phone leaves it unchanged; a nonempty value must be E.164. All supplied contact fields commit together or roll back together.
+
 ## Files, firm profile, directory, settings, archives (CORE-16–CORE-21)
 
 Module publication may set file `origin`. Library files have no matter or contact. `firm:read` and `users:directory` expose firm profile and the user directory. County, practice area, party role and custom field definition reads accept a module viewer call. Archive `entries` are checked as the viewer before the first byte.

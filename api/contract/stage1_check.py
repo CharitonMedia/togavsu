@@ -364,6 +364,11 @@ def write_stage1_documents() -> None:
         "artifacts": _file_hashes(),
         "intentional_generated_deltas": [
             {
+                "id": "lawlab-second-round-search-mail",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Search documents invoice and staff file targets and the Files service access checks. Invoice email returns 409 mail_not_configured with setup guidance while leaving the invoice unchanged. The MCP catalog and coverage do not inline these descriptions or error codes.",
+            },
+            {
                 "id": "merge-matter-both-walls",
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "mergeMatter's description now says both matters must be visible. The MCP catalog and coverage do not inline that description.",

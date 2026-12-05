@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contract.model import Contract, _batch
-from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, finalize, version_publication
+from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
 ATTORNEY = ["admin", "attorney"]
@@ -660,7 +660,11 @@ def _identity(api: Contract) -> None:
         summary="Update linked contact details",
         description=(
             "Changes the client caller's linked contact primary email, primary phone and/or mailing address. "
-            "A change sets effective_to on the old row and adds a new primary row. "
+            "A replacement sets effective_to on the old row and adds a new primary row. "
+            "For phone, an explicit empty string removes the current effective primary phone: "
+            "the old row is end-dated and made non-primary, no replacement is inserted, and the response phone is null. "
+            "Whitespace is trimmed before validation or removal. Omitted or null phone leaves it unchanged. "
+            "Clearing without a current primary phone succeeds without an event. "
             "Audited with the client as actor; emits contact.updated with a client-visible timeline row. "
             "Sign-in email stays on requestEmailChange."
         ),
@@ -2144,7 +2148,9 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/send",
         operation_id="sendInvoice",
         summary="Send an invoice",
-        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent.",
+        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent. If outgoing email is not configured, email delivery returns 409 mail_not_configured with: Email isn't set up yet. An administrator can set it up under Settings. The invoice stays unchanged.",
+        error_codes=["conflict", "mail_not_configured"],
+        extra_responses={"409": {"description": "Invoice cannot be sent in its current state, or outgoing email is not configured (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
         roles=ATTORNEY,
@@ -3934,7 +3940,11 @@ def _shell(api: Contract) -> None:
         description=(
             "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. "
             "q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. "
-            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden."
+            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden. "
+            "Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service, offered only to staff roles. "
+            "Matter file hits target /practice/matters/{matter_id}/files?q= followed by the URL query-escaped file name. "
+            "Files without a matter target the current version's /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline. "
+            "For files without a matter, a missing or quarantined current version causes the hit to be omitted. Search continues through accessible matches until the scope hit limit is filled or matches run out. Following a file hit takes no edit lock."
         ),
         tag="Shell",
         features=["search"],
@@ -5577,6 +5587,24 @@ def _modules(api: Contract) -> None:
         delete=True,
         events={"created": "signing_key.added", "deleted": "signing_key.removed"},
     )
+    api.add(
+        "post",
+        "/api/v1/trusted-signing-keys/{key_id}/restore",
+        operation_id="restoreTrustedKey",
+        summary="Restore the built-in signing key",
+        description="Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        response="TrustedKey",
+        events=["signing_key.restored"],
+    )
+    for path in ("/api/v1/trusted-signing-keys", "/api/v1/trusted-signing-keys/{key_id}",
+                 "/api/v1/trusted-signing-keys/{key_id}/restore"):
+        for operation in api.spec["paths"][path].values():
+            operation["description"] += " " + TRUSTED_KEY_DESCRIPTION
+            operation["x-togavsu-mcp"]["description"] = operation["description"]
     api.add(
         "get",
         "/api/v1/domain-handlers",

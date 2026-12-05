@@ -42,8 +42,9 @@ func (s *Service) GetMeContact(ctx context.Context, p domain.Principal) (MeConta
 }
 
 // UpdateMeContact versions primary email, phone and mailing address for the linked contact.
-// Each change sets effective_to on the old primary row and inserts a new primary row (PRD 5),
-// audits with the client as actor, and emits contact.updated with a client-visible timeline row.
+// Replacements end-date the old primary row and insert a new primary row (PRD 5).
+// An explicit empty phone only end-dates the old row; a nil phone leaves it unchanged.
+// Changes are audited with the client as actor and emit a client-visible contact.updated event.
 func (s *Service) UpdateMeContact(ctx context.Context, p domain.Principal, in MeContactPatch) (_ MeContact, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -71,18 +72,28 @@ func (s *Service) UpdateMeContact(ctx context.Context, p domain.Principal, in Me
 		}
 	}
 	if in.Phone != nil {
-		e164, err := domain.ParseE164(strings.TrimSpace(*in.Phone))
-		if err != nil {
-			return MeContact{}, domain.Invalid("phone", "phone must be E.164")
-		}
+		next := strings.TrimSpace(*in.Phone)
 		cur := currentPrimaryPhoneRow(s.db.Phones(id), today)
-		if cur == nil || cur.PhoneE164 != e164 {
-			rows, err := s.versionPrimaryPhone(ctx, p, id, cur, e164, today)
+		if next == "" {
+			rows, err := s.endPrimaryPhone(ctx, id, cur, today)
 			if err != nil {
 				return MeContact{}, err
 			}
 			audits = append(audits, rows...)
-			changed = true
+			changed = changed || cur != nil
+		} else {
+			e164, err := domain.ParseE164(next)
+			if err != nil {
+				return MeContact{}, domain.Invalid("phone", "phone must be E.164")
+			}
+			if cur == nil || cur.PhoneE164 != e164 {
+				rows, err := s.versionPrimaryPhone(ctx, p, id, cur, e164, today)
+				if err != nil {
+					return MeContact{}, err
+				}
+				audits = append(audits, rows...)
+				changed = true
+			}
 		}
 	}
 	if in.Address != nil {
@@ -208,7 +219,7 @@ func (s *Service) versionPrimaryEmail(ctx context.Context, p domain.Principal, c
 	return out, nil
 }
 
-func (s *Service) versionPrimaryPhone(ctx context.Context, p domain.Principal, contact domain.ID, prev *domain.ContactPhone, e164, from string) ([]change, error) {
+func (s *Service) endPrimaryPhone(ctx context.Context, contact domain.ID, prev *domain.ContactPhone, from string) ([]change, error) {
 	var out []change
 	if prev != nil {
 		oldTo := prev.EffectiveTo
@@ -231,6 +242,14 @@ func (s *Service) versionPrimaryPhone(ctx context.Context, p domain.Principal, c
 				Old: "true", New: "false", Kind: "update",
 			})
 		}
+	}
+	return out, nil
+}
+
+func (s *Service) versionPrimaryPhone(ctx context.Context, p domain.Principal, contact domain.ID, prev *domain.ContactPhone, e164, from string) ([]change, error) {
+	out, err := s.endPrimaryPhone(ctx, contact, prev, from)
+	if err != nil {
+		return nil, err
 	}
 	meta, err := s.meta(p)
 	if err != nil {

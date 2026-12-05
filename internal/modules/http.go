@@ -914,10 +914,11 @@ func BridgeNavigateURL(moduleID, page string, params map[string]string) (string,
 
 var framePage = template.Must(template.New("frame").Parse(`<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>{{.Title}}</title>
-<style>html,body{margin:0;height:100%}iframe{border:0;width:100%;height:100%}</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/ui/static/app.css">
 <script nonce="{{.Nonce}}">{{.Bridge}}</script>
 </head>
-<body><main aria-label="{{.Title}}" data-module="{{.Module}}">
+<body class="module-embed"><main aria-label="{{.Title}}" data-module="{{.Module}}">
 {{template "iframe" .}}
 </main></body></html>
 {{define "iframe"}}<iframe class="module-frame" title="{{.Title}}" src="{{.Src}}" sandbox="{{.Sandbox}}" referrerpolicy="no-referrer" data-module="{{.Module}}"></iframe>{{end}}`))
@@ -956,7 +957,7 @@ func writeFrameSandbox(w http.ResponseWriter, r *http.Request, screen bool, titl
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// connect-src 'self' lets the bridge fetch .../context-token (CORE-09 widgets and bare panels).
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; script-src 'nonce-"+nonce+"'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'")
 	if err := framePage.Execute(&buf, data); err != nil {
 		writeErr(w, err)
 		return

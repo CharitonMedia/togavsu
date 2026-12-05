@@ -2232,7 +2232,7 @@
       "patch": {
         "operationId": "updateMeContact",
         "summary": "Update linked contact details",
-        "description": "Changes the client caller's linked contact primary email, primary phone and/or mailing address. A change sets effective_to on the old row and adds a new primary row. Audited with the client as actor; emits contact.updated with a client-visible timeline row. Sign-in email stays on requestEmailChange.",
+        "description": "Changes the client caller's linked contact primary email, primary phone and/or mailing address. A replacement sets effective_to on the old row and adds a new primary row. For phone, an explicit empty string removes the current effective primary phone: the old row is end-dated and made non-primary, no replacement is inserted, and the response phone is null. Whitespace is trimmed before validation or removal. Omitted or null phone leaves it unchanged. Clearing without a current primary phone succeeds without an event. Audited with the client as actor; emits contact.updated with a client-visible timeline row. Sign-in email stays on requestEmailChange.",
         "tags": [
           "Identity"
         ],
@@ -28902,7 +28902,7 @@
       "post": {
         "operationId": "sendInvoice",
         "summary": "Send an invoice",
-        "description": "deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent.",
+        "description": "deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent. If outgoing email is not configured, email delivery returns 409 mail_not_configured with: Email isn't set up yet. An administrator can set it up under Settings. The invoice stays unchanged.",
         "tags": [
           "Billing"
         ],
@@ -28952,7 +28952,14 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Invoice cannot be sent in its current state, or outgoing email is not configured (mail_not_configured).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
@@ -29028,6 +29035,10 @@
           }
         ],
         "x-togavsu-replaceable-domain": "time",
+        "x-togavsu-error-codes": [
+          "conflict",
+          "mail_not_configured"
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -51607,7 +51618,7 @@
       "get": {
         "operationId": "search",
         "summary": "Search",
-        "description": "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. Matter walls and attorney-only fields apply in every scope. Client users receive forbidden.",
+        "description": "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. Matter walls and attorney-only fields apply in every scope. Client users receive forbidden. Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service, offered only to staff roles. Matter file hits target /practice/matters/{matter_id}/files?q= followed by the URL query-escaped file name. Files without a matter target the current version's /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline. For files without a matter, a missing or quarantined current version causes the hit to be omitted. Search continues through accessible matches until the scope hit limit is filled or matches run out. Following a file hit takes no edit lock.",
         "tags": [
           "Shell"
         ],
@@ -68382,7 +68393,7 @@
       "get": {
         "operationId": "listTrustedKey",
         "summary": "List trusted signing keys",
-        "description": "Cursor-paginated trusted signing keys the caller is allowed to see.",
+        "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68490,7 +68501,8 @@
               "path",
               "query"
             ]
-          }
+          },
+          "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68504,7 +68516,7 @@
       "post": {
         "operationId": "createTrustedKey",
         "summary": "Create a trusted signing key",
-        "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result.",
+        "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68595,7 +68607,8 @@
               "idempotency_key",
               "body"
             ]
-          }
+          },
+          "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68621,7 +68634,7 @@
       "get": {
         "operationId": "getTrustedKey",
         "summary": "Get a trusted signing key",
-        "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way.",
+        "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68699,7 +68712,8 @@
               "path",
               "query"
             ]
-          }
+          },
+          "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68713,7 +68727,7 @@
       "patch": {
         "operationId": "updateTrustedKey",
         "summary": "Update a trusted signing key",
-        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored.",
+        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68813,7 +68827,8 @@
               "idempotency_key",
               "body"
             ]
-          }
+          },
+          "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68837,7 +68852,7 @@
       "delete": {
         "operationId": "deleteTrustedKey",
         "summary": "Delete a trusted signing key",
-        "description": "Deletes the trusted signing key. Core client files and append-only ledgers do not use this method.",
+        "description": "Deletes the trusted signing key. Core client files and append-only ledgers do not use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68924,7 +68939,120 @@
               "query",
               "idempotency_key"
             ]
+          },
+          "description": "Deletes the trusted signing key. Core client files and append-only ledgers do not use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
           }
+        ]
+      }
+    },
+    "/api/v1/trusted-signing-keys/{key_id}/restore": {
+      "post": {
+        "operationId": "restoreTrustedKey",
+        "summary": "Restore the built-in signing key",
+        "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter key_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedKey"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "modules:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "signing_key.restored"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "restoreTrustedKey",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key"
+            ]
+          },
+          "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -71461,6 +71589,7 @@
               "forbidden",
               "not_found",
               "conflict",
+              "mail_not_configured",
               "idempotency_conflict",
               "append_only",
               "layout_limit",
@@ -81164,8 +81293,16 @@
             "format": "email"
           },
           "phone": {
-            "type": "string",
-            "pattern": "^\\+[1-9]\\d{1,14}$"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\s*(?:\\+[1-9]\\d{1,14})?\\s*$",
+                "description": "Trimmed E.164 phone. An explicit empty string removes the current primary phone, retaining its end-dated history row; the response phone is null. Whitespace-only strings also remove it. Omitted or null means no change."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "address": {
             "$ref": "#/components/schemas/MailingAddress"
@@ -84757,6 +84894,16 @@
           },
           "public_key_pem": {
             "type": "string"
+          },
+          "built_in": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "True for the fixed Chariton Media (built in) key."
+          },
+          "removed": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "True when built-in trust has been removed; false for ordinary local keys."
           }
         },
         "required": [
@@ -84765,8 +84912,11 @@
           "created_by",
           "updated_at",
           "name",
-          "public_key_pem"
-        ]
+          "public_key_pem",
+          "built_in",
+          "removed"
+        ],
+        "description": "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
       },
       "TrustedKeyWrite": {
         "type": "object",
@@ -90772,8 +90922,16 @@
             "format": "email"
           },
           "phone": {
-            "type": "string",
-            "pattern": "^\\+[1-9]\\d{1,14}$"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\s*(?:\\+[1-9]\\d{1,14})?\\s*$",
+                "description": "Trimmed E.164 phone. An explicit empty string removes the current primary phone, retaining its end-dated history row; the response phone is null. Whitespace-only strings also remove it. Omitted or null means no change."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "address": {
             "$ref": "#/components/schemas/MailingAddress"
@@ -92836,6 +92994,9 @@
       "modules:read"
     ],
     "signing_key.removed": [
+      "modules:read"
+    ],
+    "signing_key.restored": [
       "modules:read"
     ],
     "domain.switched": [
@@ -95552,6 +95713,7 @@
     "setting.updated",
     "signing_key.added",
     "signing_key.removed",
+    "signing_key.restored",
     "signing_key.updated",
     "storage_backend.created",
     "storage_backend.tested",

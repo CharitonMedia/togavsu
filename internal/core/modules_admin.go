@@ -297,6 +297,11 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return "", err
 		}
 		return "Trusted key " + k.Name + " added.", nil
+	case "key-restore":
+		if _, err := m.x.Market.RestoreKey(ctx, p, domain.ID(r.FormValue("key_id"))); err != nil {
+			return "", err
+		}
+		return "Built-in trusted key restored.", nil
 	case "key-delete":
 		if err := m.x.Market.DeleteKey(ctx, p, domain.ID(r.FormValue("key_id"))); err != nil {
 			return "", err

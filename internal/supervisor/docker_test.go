@@ -20,7 +20,7 @@ import (
 
 func TestDockerStartAndMissingHealth(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		if !strings.Contains(r.URL.Query().Get("filters"), "togavsu.module=clock") {
 			http.Error(w, "filter", 400)
 			return
@@ -30,20 +30,20 @@ func TestDockerStartAndMissingHealth(t *testing.T) {
 			"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_default": map[string]any{}}},
 		}})
 	})
-	mux.HandleFunc("/v1.43/containers/mod1/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mod1/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("name") != "togavsu-core-next" {
 			http.Error(w, "name", 400)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "new"})
 	})
-	mux.HandleFunc("/v1.43/containers/new/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/new/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 	})
-	mux.HandleFunc("/v1.43/containers/new/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/new/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"State": map[string]any{"Status": "running", "Health": map[string]any{"Status": "none"}}})
 	})
 	srv := httptest.NewServer(mux)
@@ -79,18 +79,18 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	var created map[string]any
 	var pulled string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		pulled = r.URL.Query().Get("fromImage")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		if err := json.NewDecoder(r.Body).Decode(&created); err != nil {
 			t.Fatal(err)
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "created"})
 	})
-	mux.HandleFunc("/v1.43/containers/created/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/created/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	srv := httptest.NewServer(mux)
@@ -183,11 +183,11 @@ func TestPullConsumesStream(t *testing.T) {
 func TestStartIsIdempotentWhenDockerSaysAlreadyRunning(t *testing.T) {
 	var starts int
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/core-1/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/start", func(w http.ResponseWriter, r *http.Request) {
 		starts++
 		w.WriteHeader(http.StatusNotModified)
 	})
-	mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id": "core-1", "Name": "/core",
 			"State": map[string]any{"Status": "running", "Running": true},
@@ -210,7 +210,7 @@ func TestStartIsIdempotentWhenDockerSaysAlreadyRunning(t *testing.T) {
 
 func TestDockerListReadsComposeNetworkAlias(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/togavsu-core-1"],"Image":"togavsu-core:local","Labels":{"togavsu.role":"core"},"State":"running","NetworkSettings":{"Networks":{"togavsu_default":{"Aliases":["core","togavsu-core-1"],"DNSNames":["core"]}}}}]`))
 	})
 	srv := httptest.NewServer(mux)
@@ -226,10 +226,10 @@ func TestDockerListReadsComposeNetworkAlias(t *testing.T) {
 func TestDockerListInspectsWhenListOmitsAliases(t *testing.T) {
 	inspectFails := false
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`[{"Id":"abc","Names":["/upd-load-core-1"],"Image":"upd-core:1.0.0","Labels":{"togavsu.role":"core","togavsu.version":"1.0.0"},"State":"running","NetworkSettings":{"Networks":{"upd-load_default":{"Aliases":null,"DNSNames":null}}}}]`))
 	})
-	mux.HandleFunc("/v1.43/containers/abc/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/abc/json", func(w http.ResponseWriter, r *http.Request) {
 		if inspectFails {
 			http.Error(w, "engine down", http.StatusInternalServerError)
 			return
@@ -253,7 +253,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 	for _, status := range []string{"exited", "paused", "dead"} {
 		t.Run(status, func(t *testing.T) {
 			mux := http.NewServeMux()
-			mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+			mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 				_ = json.NewEncoder(w).Encode(map[string]any{
 					"Id": "core-1", "State": map[string]any{
 						"Status": status, "Running": false,
@@ -270,7 +270,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 		})
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/core-1/json", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"Id": "core-1", "State": map[string]any{
 				"Status": "running", "Running": true,
@@ -288,7 +288,7 @@ func TestStaleHealthDoesNotCountAsServing(t *testing.T) {
 func TestListCoresStayOnTheInstallationNetwork(t *testing.T) {
 	var filters string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/json", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/json", func(w http.ResponseWriter, r *http.Request) {
 		filters = r.URL.Query().Get("filters")
 		_, _ = w.Write([]byte(`[
 			{"Id":"ours","Names":["/togavsu-core-1"],"Labels":{"togavsu.role":"core"},"State":"running","NetworkSettings":{"Networks":{"firm-a":{"Aliases":["core"],"DNSNames":["core"]}}}},
@@ -317,12 +317,12 @@ func TestListCoresStayOnTheInstallationNetwork(t *testing.T) {
 func TestMigratorPullsBeforeCreate(t *testing.T) {
 	var order []string
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/images/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
 		order = append(order, "pull")
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
 	})
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		order = append(order, "create")
 		if len(order) == 0 || order[0] != "pull" {
 			t.Fatal("create ran before pull")
@@ -346,13 +346,13 @@ func TestMigratorPullsBeforeCreate(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "mig"})
 	})
-	mux.HandleFunc("/v1.43/containers/mig/start", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/start", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/v1.43/containers/mig/wait", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/wait", func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
 	})
-	mux.HandleFunc("/v1.43/containers/mig/logs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/mig/logs", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("migrated=false"))
 	})
 	srv := httptest.NewServer(mux)
@@ -547,7 +547,7 @@ func TestCoreAndMigratorSecretMounts(t *testing.T) {
 	}
 	var created []map[string]any
 	mux := http.NewServeMux()
-	mux.HandleFunc("/v1.43/containers/create", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)

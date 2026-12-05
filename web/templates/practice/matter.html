@@ -4,6 +4,7 @@
   {{if .Matter.Unchecked}} <span class="badge">Unchecked conflicts</span>{{end}}
   {{range .Matter.Markers}} <span class="badge">{{.Label}}</span>{{end}}
 </p>
+{{if .CanFiles}}<nav class="page-actions" aria-label="Matter actions"><a class="button" href="/practice/matters/{{.Matter.Matter.ID}}/files">Files</a></nav>{{end}}
 <form class="card" method="post" action="/practice/matters/{{.Matter.Matter.ID}}">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <h2>Edit matter</h2>

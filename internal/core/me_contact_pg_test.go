@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -141,5 +142,138 @@ func TestMeContactSelfEdit(t *testing.T) {
 	}
 	if call := mcpCall(cli, patchTool, map[string]any{"body": map[string]any{"phone": "+15555550200"}}); !strings.Contains(call.body, "+15555550200") || strings.Contains(call.body, `"isError":true`) {
 		t.Fatalf("mcp patch: %s", call.body)
+	}
+}
+
+func TestMeContactClearPhone(t *testing.T) {
+	f := newFin(t)
+	matter, contact := f.matter("Phone removal", "phone.contact@client.example", nil)
+	cli, clientID := enrollUser(t, f.app, f.srv.URL, f.admin, "Phone Client", "phone.signin@client.example", domain.RoleClient)
+	// Clearing still requires a linked contact, even when there is nothing to remove.
+	cli.must(http.StatusNotFound, "PATCH", "/api/v1/me/contact", map[string]any{"phone": ""})
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/users/"+string(clientID), map[string]any{"linked_contact_id": contact})
+
+	assertNull := func(t *testing.T, r resp) {
+		t.Helper()
+		if phone, ok := r.json["phone"]; !ok || phone != nil {
+			t.Fatalf("expected phone null: %s", r.body)
+		}
+	}
+	events := func() int {
+		return f.count(`SELECT COUNT(*) FROM events WHERE action = 'contact.updated' AND record_id = $1`, contact)
+	}
+	audits := func() int {
+		return f.count(`SELECT COUNT(*) FROM audit_log WHERE actor_id = $1 AND entity IN ('contact_phone', 'contact')`, string(clientID))
+	}
+	// Both a first clear and a repeated clear must leave no trace when no phone exists.
+	t.Run("clear without a phone", func(t *testing.T) {
+		cli := *cli
+		cli.t = t
+		beforeEvents, beforeAudits := events(), audits()
+		assertNull(t, cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", map[string]any{"phone": ""}))
+		if events() != beforeEvents || audits() != beforeAudits {
+			t.Fatal("clearing an absent phone wrote events or audit")
+		}
+	})
+
+	for _, clear := range []string{"", " \t\n "} {
+		t.Run("clear "+clear, func(t *testing.T) {
+			cli := *cli
+			cli.t = t
+			cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", map[string]any{"phone": "+15555550199"})
+			phones := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones?contact_id="+contact, nil))
+			var current map[string]any
+			for _, phone := range phones {
+				if phone["primary"] == true {
+					current = phone
+				}
+			}
+			if current == nil {
+				t.Fatal("set did not create a primary phone")
+			}
+			id := str(t, current, "id")
+			beforeEvents, beforeAudits := events(), audits()
+			for _, body := range []map[string]any{{}, {"phone": nil}} {
+				r := cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", body)
+				if r.json["phone"] != "+15555550199" {
+					t.Fatalf("omitted/null phone changed: %s", r.body)
+				}
+			}
+			for _, bad := range []struct {
+				body  map[string]any
+				field string
+			}{
+				{map[string]any{"phone": "invalid"}, "phone"},
+				{map[string]any{"phone": clear, "address": map[string]any{"line1": " "}}, "address.line1"},
+			} {
+				r := cli.must(http.StatusBadRequest, "PATCH", "/api/v1/me/contact", bad.body)
+				if !strings.Contains(r.body, `"field":"`+bad.field+`"`) {
+					t.Fatalf("missing field %s: %s", bad.field, r.body)
+				}
+				if r := cli.must(http.StatusOK, "GET", "/api/v1/me/contact", nil); r.json["phone"] != "+15555550199" {
+					t.Fatalf("failed patch changed phone: %s", r.body)
+				}
+				row := f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+id, nil)
+				if row.json["primary"] != true || row.json["effective_to"] != current["effective_to"] || row.json["updated_at"] != current["updated_at"] {
+					t.Fatalf("failed patch changed stored phone: %s", row.body)
+				}
+			}
+			if events() != beforeEvents || audits() != beforeAudits {
+				t.Fatal("no-op or failed patch wrote events or audit")
+			}
+			f.restart()
+			if r := cli.must(http.StatusOK, "GET", "/api/v1/me/contact", nil); r.json["phone"] != "+15555550199" {
+				t.Fatalf("rollback did not preserve phone in Postgres: %s", r.body)
+			}
+
+			started := time.Now().UTC().Truncate(time.Second)
+			assertNull(t, cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", map[string]any{"phone": clear}))
+			finished := time.Now().UTC()
+			assertNull(t, cli.must(http.StatusOK, "GET", "/api/v1/me/contact", nil))
+			rows := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones?contact_id="+contact, nil))
+			if len(rows) != len(phones) {
+				t.Fatalf("clear inserted/deleted a phone row: %v", rows)
+			}
+			old := f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+id, nil)
+			updatedAt, err := time.Parse(time.RFC3339, str(t, old.json, "updated_at"))
+			if err != nil || updatedAt.Before(started) || updatedAt.After(finished) ||
+				old.json["primary"] != false || old.json["e164"] != "+15555550199" ||
+				old.json["created_at"] != current["created_at"] || old.json["created_by"] != current["created_by"] ||
+				(old.json["effective_to"] != started.Format("2006-01-02") && old.json["effective_to"] != finished.Format("2006-01-02")) {
+				t.Fatalf("retained phone: %s (timestamp error %v)", old.body, err)
+			}
+			if events() != beforeEvents+1 || audits() != beforeAudits+3 {
+				t.Fatalf("removal events/audits: %d/%d", events()-beforeEvents, audits()-beforeAudits)
+			}
+			history := items(t, f.admin.must(http.StatusOK, "GET", "/api/v1/contacts/"+contact+"/history", nil))
+			for field, values := range map[string][2]string{"effective_to": {"", str(t, old.json, "effective_to")}, "primary": {"true", "false"}} {
+				found := false
+				for _, entry := range history {
+					if entry["entity_id"] == id && entry["field"] == field && entry["old_value"] == values[0] && entry["new_value"] == values[1] && entry["actor_id"] == string(clientID) && entry["role"] == "client" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("missing removal history for %s: %v", field, history)
+				}
+			}
+			timeline := cli.must(http.StatusOK, "GET", "/api/v1/matters/"+matter+"/timeline", nil)
+			entries := items(t, timeline)
+			if len(entries) == 0 || entries[0]["action"] != "contact.updated" || entries[0]["record_id"] != contact ||
+				entries[0]["actor_id"] != string(clientID) || entries[0]["actor_kind"] != "client" || entries[0]["client_visible"] != true {
+				t.Fatalf("client timeline missing removal: %s", timeline.body)
+			}
+			beforeRepeat := old.body
+			assertNull(t, cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", map[string]any{"phone": clear}))
+			if events() != beforeEvents+1 || audits() != beforeAudits+3 ||
+				f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+id, nil).body != beforeRepeat {
+				t.Fatal("repeated clear changed the row, events or audit")
+			}
+			f.restart()
+			assertNull(t, cli.must(http.StatusOK, "GET", "/api/v1/me/contact", nil))
+			if r := f.admin.must(http.StatusOK, "GET", "/api/v1/contact-phones/"+id, nil); r.body != beforeRepeat {
+				t.Fatalf("removal did not persist in Postgres: %s", r.body)
+			}
+		})
 	}
 }

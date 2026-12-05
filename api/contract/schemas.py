@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION
+from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION, TRUSTED_KEY_DESCRIPTION
 from contract.settings import SETTINGS, setting_keys
 
 PROBLEM_CODES = [
@@ -17,6 +17,7 @@ PROBLEM_CODES = [
     "forbidden",
     "not_found",
     "conflict",
+    "mail_not_configured",
     "idempotency_conflict",
     "append_only",
     "layout_limit",
@@ -2338,7 +2339,11 @@ SCHEMAS = _register(
         "MeContactWrite": _obj(
             {
                 "email": {"type": "string", "format": "email"},
-                "phone": {"type": "string", "pattern": "^\\+[1-9]\\d{1,14}$"},
+                "phone": _null({
+                    "type": "string",
+                    "pattern": "^\\s*(?:\\+[1-9]\\d{1,14})?\\s*$",
+                    "description": "Trimmed E.164 phone. An explicit empty string removes the current primary phone, retaining its end-dated history row; the response phone is null. Whitespace-only strings also remove it. Omitted or null means no change.",
+                }),
                 "address": _ref("MailingAddress"),
             },
             description="Optional primary email, phone and mailing address. Omitted fields are left unchanged. Sign-in email stays on requestEmailChange.",
@@ -3235,7 +3240,16 @@ SCHEMAS = _register(
             ["data", "confirmation"],
             "delete drops the schema only after backup_id names a completed backup and confirmation equals the module id.",
         ),
-        "TrustedKey": _meta({"name": {"type": "string"}, "public_key_pem": {"type": "string"}}, ["name", "public_key_pem"]),
+        "TrustedKey": _meta(
+            {
+                "name": {"type": "string"},
+                "public_key_pem": {"type": "string"},
+                "built_in": {"type": "boolean", "readOnly": True, "description": "True for the fixed Chariton Media (built in) key."},
+                "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
+            },
+            ["name", "public_key_pem", "built_in", "removed"],
+            TRUSTED_KEY_DESCRIPTION,
+        ),
         "TrustedKeyWrite": _obj({"name": {"type": "string", "minLength": 1}, "public_key_pem": {"type": "string", "minLength": 1}}, ["name", "public_key_pem"]),
         "DomainHandler": _obj(
             {"domain": _enum(["time", "trust", "calendar"]), "module_id": {"type": "string"}, "handler": _enum(["core", "module"])},

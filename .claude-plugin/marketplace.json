@@ -1,0 +1,18 @@
+{
+  "name": "togavsu",
+  "owner": {
+    "name": "Chariton Media",
+    "url": "https://github.com/CharitonMedia"
+  },
+  "metadata": {
+    "description": "Togavsu, the law practice management system, and the skill that installs it."
+  },
+  "plugins": [
+    {
+      "name": "togavsu-setup",
+      "source": "./",
+      "description": "Install and set up Togavsu for a firm: Docker, the signed release, first-run setup, modules, mail, the AI provider and a checked backup.",
+      "category": "productivity"
+    }
+  ]
+}

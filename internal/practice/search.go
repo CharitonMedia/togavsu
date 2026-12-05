@@ -11,7 +11,13 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// Search finds matters, people, and invoices. Files are a known scope with no rows until the files package is mounted.
+// SetFileSearch mounts the owning files service through core's search composition.
+// The callback runs as the viewer, after the search scope's role check.
+func (s *Service) SetFileSearch(search func(context.Context, domain.Principal, string, int) ([]SearchHit, error)) {
+	s.fileSearch = search
+}
+
+// Search finds matters, people, invoices and files when the files service is mounted.
 // A walled matter, its invoice, and a person who appears only on walled matters are omitted.
 // Attorney-only values are not searched for a caller who cannot read them.
 func (s *Service) Search(ctx context.Context, p domain.Principal, query, scope string) (SearchResult, error) {
@@ -68,7 +74,15 @@ func (s *Service) Search(ctx context.Context, p domain.Principal, query, scope s
 			denied = err
 		} else {
 			allowed++
-			result.Groups = append(result.Groups, SearchGroup{Scope: ScopeFiles, Hits: []SearchHit{}})
+			hits := []SearchHit{}
+			if s.fileSearch != nil {
+				var err error
+				hits, err = s.fileSearch(ctx, p, query, limit)
+				if err != nil {
+					return SearchResult{}, err
+				}
+			}
+			result.Groups = append(result.Groups, SearchGroup{Scope: ScopeFiles, Hits: hits})
 		}
 	}
 	if allowed == 0 {
@@ -185,7 +199,7 @@ func (s *Service) searchInvoices(ctx context.Context, p domain.Principal, query 
 		}
 		hits = append(hits, SearchHit{
 			Title: row.Number, Subtitle: matterName, RecordType: "invoice",
-			RecordID: row.ID, TargetPath: "/practice/matters/" + string(row.MatterID),
+			RecordID: row.ID, TargetPath: "/billing/invoices/" + string(row.ID),
 		})
 	}
 	return hits

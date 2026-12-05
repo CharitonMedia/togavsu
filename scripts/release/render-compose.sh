@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Usage: render-compose.sh <digests.json> [source-compose.yaml] > release-compose.yaml
+# Keep the source byte-for-byte except the core/supervisor image, build and index lines,
+# and drop the optional source-built togavsu-marketplace service.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -euo pipefail
+root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
+if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
+  echo "usage: $0 <digests.json> [source-compose.yaml]" >&2
+  exit 1
+fi
+python3 - "$1" "${2:-$root/compose.yaml}" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+
+def refuse(message):
+    sys.exit("render-compose refused: " + message)
+
+
+record = json.loads(Path(sys.argv[1]).read_text())
+tag = record.get("tag", "")
+if not isinstance(tag, str) or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?", tag):
+    refuse("not a release tag")
+refs = {}
+for name in ("togavsu-core", "togavsu-supervisor"):
+    images = [image for image in record["images"] if image.get("name") == name]
+    if len(images) != 1:
+        refuse("expected exactly one " + name)
+    digest = images[0].get("digest", "")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        refuse("invalid digest for " + name)
+    ref = "ghcr.io/charitonmedia/" + name + "@" + digest
+    if images[0].get("ref") != ref:
+        refuse("ref does not match digest for " + name)
+    refs[name] = "ghcr.io/charitonmedia/" + name + ":" + tag + "@" + digest
+
+channel = "candidate-index.json" if ".rc." in tag else "release-index.json"
+url = "https://raw.githubusercontent.com/CharitonMedia/togavsu/release-index/" + channel
+text = Path(sys.argv[2]).read_text()
+seen = set()
+
+
+def render(match):
+    service, block = match.group(1), match.group(0)
+    if service in seen:
+        refuse("duplicate service " + service)
+    seen.add(service)
+    image = "togavsu-supervisor" if service == "supervisor" else "togavsu-core"
+    block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
+    block, images = re.subn(r"^    image: " + image + r":local$", "    image: " + refs[image], block, flags=re.M)
+    if builds != 1 or images != 1:
+        refuse("expected one local image and build section for " + service)
+    if service == "supervisor":
+        if "TOGAVSU_RELEASE_INDEX:" in block:
+            refuse("source already sets TOGAVSU_RELEASE_INDEX")
+        block, environments = re.subn(
+            r"^    environment:\n",
+            "    environment:\n      TOGAVSU_RELEASE_INDEX: ${TOGAVSU_RELEASE_INDEX:-" + url + "}\n",
+            block, flags=re.M)
+        if environments != 1:
+            refuse("expected supervisor environment section")
+    return block
+
+
+text = re.sub(r"^  (core|migrate|supervisor):\n(?:(?!^  \S|^\S)[^\n]*\n)*", render, text, flags=re.M)
+if seen != {"core", "migrate", "supervisor"}:
+    refuse("expected core, migrate and supervisor services")
+# The optional local marketplace builds from source, and no marketplace image is published,
+# so the release compose leaves it out (with its comment block). Firms on a release use the
+# marketplace address set in the admin page.
+text, markets = re.subn(r"^(?:  #[^\n]*\n)*  togavsu-marketplace:\n(?:(?!^  \S|^\S)[^\n]*\n)*", "", text, flags=re.M)
+if markets != 1:
+    refuse("expected one togavsu-marketplace service")
+if re.search(r"^\s+build:", text, re.M) or ":local" in text:
+    refuse("a build section or local image tag is left")
+sys.stdout.write(text)
+PY

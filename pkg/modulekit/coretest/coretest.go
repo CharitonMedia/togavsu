@@ -226,17 +226,42 @@ func (c *Core) Matter(name, clientEmail string, extra map[string]any) (matter, c
 	return testkit.Matter(c.T, c.Admin.Client, c.PracticeArea, c.Attorney.ID, name, clientEmail, extra)
 }
 
-// Wall limits matter to the users named. The admin is not added: a walled matter answers
-// 404 to anyone outside the wall, the admin included.
+// Wall replaces matter's wall with the named users; no users lifts the wall. It edits
+// through the wall API as a harness user allowed through the current wall, temporarily
+// granting admin through the users API if needed and restoring that user's exact roles
+// afterwards. It fails the test if no user in Users can act through the current wall.
+// The admin is not added to the wall: everyone outside it still receives 404.
 func (c *Core) Wall(matter string, allowed ...*User) {
 	c.T.Helper()
 	ids := make([]domain.ID, len(allowed))
 	for i, u := range allowed {
 		ids[i] = domain.ID(u.ID)
 	}
-	if err := c.app.Practice.SetWall(context.Background(), c.principal(c.Admin), domain.ID(matter), ids); err != nil {
-		c.T.Fatal(err)
+	// Prefer the admin for an open matter or a wall that already includes them.
+	users := []*User{c.Admin}
+	for _, u := range c.Users {
+		if u != c.Admin {
+			users = append(users, u)
+		}
 	}
+	for _, u := range users {
+		wall, err := c.app.Practice.Policy.Walls.View(context.Background(), domain.Principal{UserID: domain.ID(u.ID)}, domain.ID(matter))
+		if err != nil {
+			c.T.Fatal(err)
+		}
+		if wall.Walled && !wall.Allows {
+			continue
+		}
+		p := c.principal(u)
+		if !p.HasRole(domain.RoleAdmin) {
+			path := "/api/v1/users/" + u.ID
+			c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": append([]domain.Role{domain.RoleAdmin}, p.Roles...)})
+			defer c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": p.Roles})
+		}
+		u.Must(http.StatusOK, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": ids})
+		return
+	}
+	c.T.Fatalf("coretest: cannot change wall for matter %s: no current wall member the harness can act as", matter)
 }
 
 // LogTime records increments of time on matter as who, today, and returns the entry id.

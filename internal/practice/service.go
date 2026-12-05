@@ -31,6 +31,7 @@ type Service struct {
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
 	moduleOn        func(ctx context.Context, module string) (bool, error)
 	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
+	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
 	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
 }
 
