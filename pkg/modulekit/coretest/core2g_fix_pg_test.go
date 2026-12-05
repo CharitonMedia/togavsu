@@ -153,7 +153,7 @@ func TestCoreUpdate2GContactPaymentPumpWalls(t *testing.T) {
 			}
 		}
 	}
-	wallAsAttorney(t, c, c.Walled, c.Admin, c.Attorney)
+	c.Wall(c.Walled, c.Admin, c.Attorney)
 	// A service principal has no user and remains off a wall. Removing the wall
 	// through the real API makes both payment events eligible for the pump.
 	c.Wall(c.Walled)

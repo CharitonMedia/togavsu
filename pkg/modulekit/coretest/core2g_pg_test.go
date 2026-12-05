@@ -131,7 +131,7 @@ func TestCoreUpdate2GFirmOccupancy(t *testing.T) {
 	toolResult2d(t, c.ModuleClient("calendar-no-read"), "listCalendarEvent", map[string]any{"query": map[string]any{"view": "occupancy", "from_time": q.Get("from_time"), "to_time": q.Get("to_time")}}, true)
 	for _, lifted := range []bool{false, true} {
 		if lifted {
-			wallAsAttorney(t, c, c.Walled)
+			c.Wall(c.Walled)
 		}
 		for _, transport := range []string{"REST", "MCP"} {
 			var v map[string]any
