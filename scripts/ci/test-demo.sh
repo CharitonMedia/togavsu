@@ -25,7 +25,7 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a demo test was skipped" >&2
   exit 1
 fi
-for name in TestPublicDemoIdentityGates TestPublicDemoProduct TestPublicDemoSignInRefusesCrossSitePosts TestLoadSampleFirmOnSealedPostgres \
+for name in TestPublicDemoIdentityGates TestPublicDemoProduct TestPublicDemoSignInRefusesCrossSitePosts TestPublicDemoReceiptFormCapped TestLoadSampleFirmOnSealedPostgres \
   TestCoreSetupTestInstallRetiresCodeAndSyncsBackup TestPublicDemoCardFormBrowser TestPublicDemoSystemMailCatcherAndHold; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done

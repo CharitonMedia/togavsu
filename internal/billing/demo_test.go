@@ -3,7 +3,12 @@
 package billing
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -52,5 +57,38 @@ func TestPublicDemoPaymentNoGateway(t *testing.T) {
 	id, err := f.svc.RefundNoGoConsult(context.Background(), *pay)
 	if err != nil || !strings.HasPrefix(id, "demo-refund-") {
 		t.Fatal(id, err)
+	}
+}
+
+// A receipt form larger than the demo cap is refused while it is read, even when an
+// Admin has raised files.max_upload_bytes, so it never fills the demo's temp disk.
+func TestPublicDemoReceiptFormCapped(t *testing.T) {
+	f := newFx(t)
+	mem := settings.NewMemory()
+	if err := mem.Put(f.ctx, "files.max_upload_bytes", "1099511627776", f.now, f.admin.UserID); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := settings.New(mem, quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.d.Settings = reg
+	h := &Handler{Svc: f.svc}
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	fw, err := mw.CreateFormFile("receipt", "huge.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(bytes.Repeat([]byte("x"), 12<<20)); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.Close()
+	req := httptest.NewRequest(http.MethodPost, "/billing/expenses/x/receipt", &buf)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	err = h.parseForm(httptest.NewRecorder(), req)
+	var apiErr *domain.APIError
+	if !errors.As(err, &apiErr) || apiErr.Field != "receipt" {
+		t.Fatalf("oversized receipt form not refused: %v", err)
 	}
 }
