@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import re
 import sys
 import textwrap
 
@@ -164,11 +165,14 @@ assert ids == ["documents", "email", "client-portal", "quickbooks", "lawpay-docu
                "discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki"]
 for module_id in ids:
     source = (modules_dir / module_id / "package/togavsu-module.yaml").read_text()
-    version = "1.1.0" if module_id == "documents" else "1.0.0"
+    # Read the version from the manifest so MODULES_DIR can point at real module sources.
+    found = re.search(r"^version:[ \t]*[\"']?([0-9]+)\.([0-9]+)\.([0-9]+)[\"']?[ \t]*(?:#.*)?$", source, re.M)
+    assert found, module_id + ": no top-level version in togavsu-module.yaml"
+    version = ".".join(found.groups())
     expected = {"id": module_id, "version": version}
     parse(source, "v" + version, expected)
     parse(source, "v" + version + "-rc.2", expected)
-    parse(source, "v9.0.0-rc.1")
+    parse(source, "v" + str(int(found[1]) + 1) + ".0.0-rc.1")
 print("module manifest parser: all 12 module manifests and candidate tags passed")
 for source in ("id: documents\nversion: 1.1.0\n", "id: 'documents' # comment\nversion: \"1.1.0\" # comment\n",
                "id: \"documents\"\nversion: '1.1.0'\ncontainer:\n  id: ignored\n  version: ignored\n"):
