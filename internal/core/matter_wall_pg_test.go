@@ -37,7 +37,7 @@ func TestMatterWallWriters(t *testing.T) {
 		return str(t, c.must(http.StatusCreated, "POST", "/api/v1/modules/matter-clock/context-tokens", map[string]any{}).json, "token")
 	}
 	outsideToken, insideToken := contextToken(x.admin), contextToken(inside)
-	body := func(ids ...string) map[string]any { return map[string]any{"user_ids": ids} }
+	body := func(ids ...string) map[string]any { return map[string]any{"user_ids": append([]string{}, ids...)} }
 	wall := func(t *testing.T, matter string, ids ...string) {
 		t.Helper()
 		rows, err := x.app.Pool.Query(`SELECT body::jsonb->>'UserID' FROM practice_records WHERE kind = 'wall' AND body::jsonb->>'MatterID' = $1 ORDER BY body::jsonb->>'UserID'`, matter)
@@ -78,6 +78,7 @@ func TestMatterWallWriters(t *testing.T) {
 			// Any administrator can place the first wall, including one that excludes them.
 			x.admin.must(http.StatusOK, "PUT", path, body(string(insideID)))
 			wall(t, matter, string(insideID))
+			x.admin.must(http.StatusNotFound, "GET", path, nil)
 			call := func(c *client, token string, ids ...string) resp {
 				if strings.Contains(transport, "MCP") {
 					args := map[string]any{"path": map[string]string{"matter_id": matter}, "body": body(ids...)}
