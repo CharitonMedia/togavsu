@@ -16,6 +16,8 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // Kinds match storage_backends.kind.
@@ -140,6 +142,9 @@ type Options struct {
 
 // Open builds the adapter for kind. The caller wraps it with Sealed when encryption is on.
 func Open(kind string, s Settings, opts Options) (Backend, error) {
+	if demo.Enabled && kind != KindLocalDisk {
+		return nil, fmt.Errorf("%s", demo.Unavailable)
+	}
 	switch kind {
 	case KindLocalDisk, KindNetworkPath:
 		return NewDisk(s.Path)

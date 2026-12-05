@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -169,6 +170,9 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 
 // send makes one supervisor request and turns an error status into supError.
 func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader) (*http.Response, error) {
+	if demo.Enabled {
+		return nil, domain.Forbidden(demo.Unavailable)
+	}
 	if b.secret == "" {
 		return nil, errNoSupervisor
 	}

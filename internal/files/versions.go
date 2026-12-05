@@ -10,6 +10,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/storage"
@@ -249,6 +250,9 @@ func renditionView(f fileRow, r domain.FileRendition) RenditionView {
 // reprocess adds a Markdown version and keeps the old one. The newest Markdown copy is
 // what Files search matches.
 func (s *Service) AddRendition(ctx context.Context, p domain.Principal, fileID, versionID domain.ID, kind string, r io.Reader, size int64) (RenditionView, error) {
+	if demo.Enabled && size > demo.MaxUploadBytes {
+		return RenditionView{}, domain.Invalid("size_bytes", "The public demo upload limit is 10 MB")
+	}
 	switch kind {
 	case "markdown", "pdf_preview", "grouped_pdf":
 	default:

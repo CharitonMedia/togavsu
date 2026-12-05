@@ -55,6 +55,9 @@ wait_health() {
   done
 }
 wait_health
+core_release_container=$(compose ps -q core)
+core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_container")
+sh "$root/scripts/release/check-non-demo.sh" "$base" "$core_release_image"
 cd "$root"
 compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 

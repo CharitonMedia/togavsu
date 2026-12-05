@@ -88689,11 +88689,16 @@
           },
           "version": {
             "type": "string"
+          },
+          "demo": {
+            "type": "boolean",
+            "description": "True only in a public demo build; release images must report false."
           }
         },
         "required": [
           "status",
-          "version"
+          "version",
+          "demo"
         ]
       },
       "MailPassword": {

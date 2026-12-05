@@ -2,14 +2,16 @@
 # :8080; templates and the API contract are embedded. "core check" only validates
 # the four bootstrap values. The go.mod and cmd/core checks still fail the build if
 # those files are removed.
+ARG TOGAVSU_BUILD_TAGS=
 FROM golang:1.22-bookworm AS build
+ARG TOGAVSU_BUILD_TAGS=
 WORKDIR /src
 COPY . .
 # TOGAVSU_VERSION is the release version /api/v1/health reports (internal/core.Version).
 ARG TOGAVSU_VERSION=dev
 RUN test -f go.mod \
     && test -d cmd/core \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
+    && CGO_ENABLED=0 go build -tags "$TOGAVSU_BUILD_TAGS" -trimpath -ldflags="-s -w -X github.com/CharitonMedia/togavsu/internal/core.Version=$TOGAVSU_VERSION" -o /out/core ./cmd/core
 
 # LawCraft (PRD 8.20) at the pinned commit, built by web/editor/build.sh: wordcraft-cli,
 # which the core runs for editor runs, merge fields, conversions and Doc Tender's Word
@@ -34,7 +36,7 @@ RUN sh /src/web/editor/build.sh /lawcraft /out \
     && /out/wordcraft-cli --help >/dev/null \
     && test -f /out/editor/index.html
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS core-runtime
 # Tesseract is Doc Tender's second reader of scanned pages and photos, and ffmpeg reads
 # audio and video the native readers can't (PRD 8.21). The engine and its English data
 # are pinned: the data decides how a page reads (Alpine's eng.traineddata, not the
@@ -68,3 +70,12 @@ EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=4s --start-period=120s --start-interval=1s --retries=3 \
     CMD ["/usr/local/bin/core", "healthcheck"]
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/core-entrypoint"]
+
+# Docker cannot compute a LABEL using a RUN result. Select the labeled final
+# stage using the same build argument that selects the Go build. Supported image
+# variants are the release default (empty) and demo; other values fail closed.
+FROM core-runtime AS core
+LABEL togavsu.demo=false
+FROM core-runtime AS coredemo
+LABEL togavsu.demo=true
+FROM core${TOGAVSU_BUILD_TAGS} AS final

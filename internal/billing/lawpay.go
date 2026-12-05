@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
@@ -40,12 +41,19 @@ type lawPaySettings struct {
 
 func (s *Service) lawPaySettings(ctx context.Context) (lawPaySettings, error) {
 	st := lawPaySettings{base: s.setting(ctx, "lawpay.api_url"), secret: s.setting(ctx, "lawpay.secret_key"), operating: s.setting(ctx, "lawpay.operating_account"), trust: s.setting(ctx, "lawpay.trust_account"), trustID: domain.ID(s.setting(ctx, "lawpay.core_trust_account"))}
+	if demo.Enabled {
+		st.operating, st.trust = "demo-operating", "demo-trust"
+		return st, nil
+	}
 	if st.secret == "" || s.setting(ctx, "lawpay.public_key") == "" {
 		return st, domain.Conflict("LawPay is not set up. Open Administrative > Payments.")
 	}
 	return st, nil
 }
 func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
+	if demo.Enabled {
+		return adapters.Demo{}
+	}
 	if s.lawpay.Gateway != nil {
 		return s.lawpay.Gateway(st.base, st.secret)
 	}
@@ -623,6 +631,9 @@ func (s *Service) ValidatePaymentProcessor(ctx context.Context, id string) error
 
 // PaymentProcessor returns only an enabled selection, without starting a charge.
 func (s *Service) PaymentProcessor(ctx context.Context) (string, error) {
+	if demo.Enabled {
+		return BuiltinLawPay, nil
+	}
 	id := s.setting(ctx, "payments.processor")
 	return id, s.ValidatePaymentProcessor(ctx, id)
 }

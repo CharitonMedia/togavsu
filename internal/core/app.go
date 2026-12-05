@@ -484,9 +484,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// (AC-017); the memo ends with the request, so changes apply from the next one.
 	inner := ui.Handler()
 	app.handler = app.holdGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if app.localTestInstall(w, r) {
+			return
+		}
 		r = memoCaller(r)
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
+	app.handler = app.demoSurface(app.handler)
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}
