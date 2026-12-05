@@ -3054,6 +3054,22 @@ class ReviewDataTests(unittest.TestCase):
         selected=remote.checks(HEAD)["Core tests"]
         self.assertEqual(selected["id"],1)
         self.assertEqual(selected["conclusion"],"failure")
+
+    def test_release_check_requires_its_own_workflow_and_native_outcome(self):
+        remote = Remote()
+        native = check("Release checks")
+        job = {"id": 456, "run_id": 123,
+               "check_run_url": "https://api.github.com/repos/CharitonMedia/togavsu/check-runs/1",
+               "head_sha": HEAD, "name": "Release checks", "status": "completed", "conclusion": "failure"}
+        run = {"path": ".github/workflows/release-checks.yml", "head_sha": HEAD,
+               "status": "completed", "conclusion": "failure"}
+        remote.gh = lambda path: job if path == "actions/jobs/456" else run
+        self.assertEqual(remote.native_check(native)["conclusion"], "failure")
+        job["conclusion"] = run["conclusion"] = "success"
+        self.assertEqual(remote.native_check(native)["conclusion"], "success")
+        run["path"] = ".github/workflows/product-ci.yml"
+        self.assertIsNone(remote.native_check(native))
+
     def test_null_review_or_context_is_rejected(self):
         r = FakeRemote()
         for report, context in [(None,r.context),(r.report,None)]:
@@ -3457,6 +3473,8 @@ class LaneBackendTests(unittest.TestCase):
             "batch 2 acceptance index": {"docs/build/acceptance-batch2.json": "[]\n"},
             "LawPay acceptance index": {"docs/build/acceptance-lawpay.json": "[]\n"},
             "LawPay decision record": {"docs/decisions/2026-12-03-lawpay-in-core.md": "scope\n"},
+            "release acceptance index": {"docs/build/acceptance-release.json": "[]\n"},
+            "release decision record": {"docs/decisions/2026-12-04-alpha-release-pipeline.md": "scope\n"},
             "demo acceptance index": {"docs/build/acceptance-demo.json": "[]\n"},
             "demo decision record": {"docs/decisions/2026-12-04-hosted-demo.md": "scope\n"},
             "demo scope": {"docs/build/alpha-demo.md": "scope\n"},

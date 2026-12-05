@@ -1,0 +1,58 @@
+[
+  {
+    "id": "REL-01",
+    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor and exactly these 12 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows and matter-wiki. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
+  },
+  {
+    "id": "REL-02",
+    "requirement": "No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 14 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature."
+  },
+  {
+    "id": "REL-03",
+    "requirement": "One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it."
+  },
+  {
+    "id": "REL-04",
+    "requirement": "The core release carries modules.json with exactly the 12 module ids, repositories, tags, manifest versions, pinned image references and digests, package filenames, package URLs and signed-file SHA-256 hashes. Verification refuses a missing package, wrong hash, invalid Ed25519 signature or package image digest that differs from the recorded digest."
+  },
+  {
+    "id": "REL-05",
+    "requirement": "Core embeds the Chariton Media module public key and trusts it by default on fresh installs and upgrades. A correctly signed package installs without a key step from a local file and from the marketplace only over a secure or local connection: HTTPS, or plain HTTP only to a loopback host or the install's own togavsu-marketplace compose service; unsigned or tampered packages remain refused."
+  },
+  {
+    "id": "REL-06",
+    "requirement": "A firm admin can remove and restore the built-in module key through Admin > Modules and the API. Removal disables its built-in trust, persists across restarts and upgrades, and is reversed only by restore; both actions are audited and non-admin callers are refused. The built-in name and public key cannot be edited. An ordinary local row with the same public key remains visible and removable. The admin key view exposes BuiltIn and Removed flags, shows Restore only while removed, and the template uses the flags rather than a hard-coded key id."
+  },
+  {
+    "id": "REL-07",
+    "requirement": "The release-index branch holds release-index.json for public updates and candidate-index.json for rc builds, each containing the core image digest reference and version. Index publication requires a valid core image Cosign signature; an older or equal version with a different digest is refused, while an unchanged-digest rerun is allowed. Candidate builds use the candidate channel and the public channel advances forward only."
+  },
+  {
+    "id": "REL-08",
+    "requirement": "The core release compose.yaml pins core, migrate and supervisor to the release tag and recorded image digest, has no build sections or local image tags, and sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update."
+  },
+  {
+    "id": "REL-09",
+    "requirement": "Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the release tag, with the togavsu-setup/ prefix and togavsu-setup/SKILL.md inside. Publishing refuses a tag missing SKILL.md, and verification refuses a missing or invalid skill asset. Pipeline pull request 104 merges first and setup skill pull request 106 right after, both before any release tag."
+  },
+  {
+    "id": "REL-10",
+    "requirement": "The off-GitHub sign-release script downloads recorded digests, signs and attaches image signatures through the owning repository workflow, watches those runs, signs and uploads module packages, uploads modules.json and verifies the release. A rerun skips images already verifying and byte-identical package assets, and refuses conflicting existing asset bytes."
+  },
+  {
+    "id": "REL-11",
+    "requirement": "Release verification checks all 14 image signatures with the committed Cosign public key, all 12 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required."
+  },
+  {
+    "id": "REL-12",
+    "requirement": "The Release checks workflow runs on pull requests and pushes to batch2 and main, installs pinned actionlint and cosign v2.4.1 with SHA-256 checks, builds cmd/togavsu-module and runs test-release-workflows.sh, test-render-compose.sh, test-package-skill.sh, test-sign-release.sh and test-release-attach.sh. With MODULES_DIR unset, the tests use committed synthetic fixtures under scripts/ci/testdata/ for all 12 modules without skipping fixture cases; MODULES_DIR still overrides. Signature attachment runs against Docker in CI, skipping only on machines without a Docker engine. The workflow passes actionlint and adds no timeouts."
+  },
+  {
+    "id": "REL-13",
+    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 12 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
+  },
+  {
+    "id": "REL-14",
+    "requirement": "Core tags use v<semver>, with candidates such as v1.0.0-alpha.1.rc.N. Module tags use v<manifest version> or v<manifest version>-rc.N; a tag whose version prefix differs from the manifest is refused and the signed package retains the manifest version."
+  }
+]

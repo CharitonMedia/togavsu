@@ -84,10 +84,12 @@ services:
       - "80:80"
       - "443:443"
     environment:
+      TOGAVSU_TLS: ${TOGAVSU_TLS:-auto}
       CORE_UPSTREAM: core:8080
       TOGAVSU_DOMAIN: ${TOGAVSU_DOMAIN:-localhost}
     volumes:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/caddy/tls-mode.sh:/etc/caddy/tls-mode.sh:ro
       - ./deploy/caddy/entrypoint.sh:/entrypoint.sh:ro
       - caddy_data:/data
       - caddy_admin:/run/caddy-admin
