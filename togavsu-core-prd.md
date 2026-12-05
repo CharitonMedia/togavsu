@@ -286,7 +286,7 @@ Tabs:
 - **Appearance:** colors, presets, typography, text size, names and labels, and the firm's default mode (section 8.17).
 - **AI and inference:** below.
 - **Help:** the firm's help sections and items (section 8.11).
-- **Modules and marketplace:** installed modules with install, configure (each module's settings form from its manifest), permissions, enable, disable and remove; which module replaces time, trust or calendar; trusted local signing keys; marketplace address (default the Togavsu marketplace); alert check frequency (default daily); marketplace alerts.
+- **Modules and marketplace:** installed modules with install, configure (each module's settings form from its manifest), permissions, enable, disable and remove; which module replaces time, trust or calendar; the Chariton Media module key (trusted by default; the firm admin can remove it and restore it) and trusted local signing keys ([alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md)); marketplace address (default the Togavsu marketplace); alert check frequency (default daily); marketplace alerts.
 - **Updates:** update window (default 2:00 to 4:00 a.m. firm time), pause updates, update now, update history.
 - **Backups and logs:** nightly backup time (default 1:00 a.m. firm time), local retention (default 30 days), destinations each with its own retention, monthly test-restore day (default the 1st), backup now, download, restore, application and access log retention (default 400 days).
 - **Agents and API:** API tokens and scopes, webhook retries (default 8 over 24 hours), llms.txt (show or hide the firm name; the firm paragraph).
@@ -591,7 +591,7 @@ Each module ships a signed togavsu-module.yaml:
 ### 9.3 Install and permissions
 
 - Install from the marketplace or from a local file.
-- The core verifies the module's signature before anything runs. Accepted signers: keys published through the marketplace, plus any keys the firm admin adds as trusted local keys. A firm that patches a module signs its build with its own local key.
+- The core verifies the module's signature before anything runs. Accepted signers: keys published through the marketplace, the Chariton Media module key built into the core (trusted by default; the firm admin can remove it and restore it), plus any keys the firm admin adds as trusted local keys. A firm that patches a module signs its build with its own local key. See the [alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md).
 - The admin sees every requested permission and approves or declines them at install. A declined required permission cancels the install. A new version asking for new permissions waits for the admin's approval; it keeps running on the old version meanwhile.
 - The core issues the module a scoped token. Every module call is checked against its approved permissions and written to the audit log under the module's id.
 - Install, update, disable and remove happen without restarting the core.
@@ -744,6 +744,38 @@ Sub-agents run in parallel wherever their work doesn't depend on each other, so 
 The initial modules build in their own repositories beside the release, under the plan in togavsu-initial-modules-prd.md section 12 (section 9.10).
 
 **Sample module:** "Matter Clock," a small module that adds a home-screen widget, a matter-screen tab and a help guide page; the widget and tab show hours worked per matter this month. It also keeps a monthly target of hours per matter in its own schema: its migration creates matter\_targets linked to matters, its manifest declares that it extends matters and publishes a read view, and the matter screen shows the target through an include read. It exercises signing, install, permission approval, the iframe bridge, events, module data and uninstall. It's test scaffolding and doesn't ship in the release.
+
+### 11.1 Alpha release pipeline
+
+The [alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md) records the release plan Patrick approved on Dec 3, 2026 and the release details he approved on Dec 4 (REL-05 connections, REL-06, REL-07 candidate channel and ordering, REL-12 and REL-14 tag formats); it governs pull request 104 and its admin-key and Release checks follow-ups. GitHub Actions builds and pushes; the release and module private keys stay off GitHub on Render-1. Pipeline pull request 104 merges first, setup skill pull request 106 right after, both before any release tag. This replaces the initial modules PRD section 11.1 and CORE-CHANGES-2.md section 17.5 per-repository secret signing. Candidates stay draft releases with private images; publishing v1.0.0-alpha.1 waits for Patrick's yes, and on publish day the 14 images and the nine batch 2 module repositories go public. The release requirements are indexed in docs/build/acceptance-release.json:
+
+REL-01 GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor and exactly these 12 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows and matter-wiki. Each release records its image digests in digests.json and refuses to overwrite an existing digest record.
+
+REL-02 No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 14 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature.
+
+REL-03 One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it.
+
+REL-04 The core release carries modules.json with exactly the 12 module ids, repositories, tags, manifest versions, pinned image references and digests, package filenames, package URLs and signed-file SHA-256 hashes. Verification refuses a missing package, wrong hash, invalid Ed25519 signature or package image digest that differs from the recorded digest.
+
+REL-05 Core embeds the Chariton Media module public key and trusts it by default on fresh installs and upgrades. A correctly signed package installs without a key step from a local file and from the marketplace only over a secure or local connection: HTTPS, or plain HTTP only to a loopback host or the install's own togavsu-marketplace compose service; unsigned or tampered packages remain refused.
+
+REL-06 A firm admin can remove and restore the built-in module key through Admin > Modules and the API. Removal disables its built-in trust, persists across restarts and upgrades, and is reversed only by restore; both actions are audited and non-admin callers are refused. The built-in name and public key cannot be edited. An ordinary local row with the same public key remains visible and removable. The admin key view exposes BuiltIn and Removed flags, shows Restore only while removed, and the template uses the flags rather than a hard-coded key id.
+
+REL-07 The release-index branch holds release-index.json for public updates and candidate-index.json for rc builds, each containing the core image digest reference and version. Index publication requires a valid core image Cosign signature; an older or equal version with a different digest is refused, while an unchanged-digest rerun is allowed. Candidate builds use the candidate channel and the public channel advances forward only.
+
+REL-08 The core release compose.yaml pins core, migrate and supervisor to the release tag and recorded image digest, has no build sections or local image tags, and sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update.
+
+REL-09 Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the release tag, with the togavsu-setup/ prefix and togavsu-setup/SKILL.md inside. Publishing refuses a tag missing SKILL.md, and verification refuses a missing or invalid skill asset. Pipeline pull request 104 merges first and setup skill pull request 106 right after, both before any release tag.
+
+REL-10 The off-GitHub sign-release script downloads recorded digests, signs and attaches image signatures through the owning repository workflow, watches those runs, signs and uploads module packages, uploads modules.json and verifies the release. A rerun skips images already verifying and byte-identical package assets, and refuses conflicting existing asset bytes.
+
+REL-11 Release verification checks all 14 image signatures with the committed Cosign public key, all 12 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required.
+
+REL-12 The Release checks workflow runs on pull requests and pushes to batch2 and main, installs pinned actionlint and cosign v2.4.1 with SHA-256 checks, builds cmd/togavsu-module and runs test-release-workflows.sh, test-render-compose.sh, test-package-skill.sh, test-sign-release.sh and test-release-attach.sh. With MODULES_DIR unset, the tests use committed synthetic fixtures under scripts/ci/testdata/ for all 12 modules without skipping fixture cases; MODULES_DIR still overrides. Signature attachment runs against Docker in CI, skipping only on machines without a Docker engine. The workflow passes actionlint and adds no timeouts.
+
+REL-13 On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 12 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes.
+
+REL-14 Core tags use v<semver>, with candidates such as v1.0.0-alpha.1.rc.N. Module tags use v<manifest version> or v<manifest version>-rc.N; a tag whose version prefix differs from the manifest is refused and the signed package retains the manifest version.
 
 ## 12. Acceptance criteria
 
