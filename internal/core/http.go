@@ -248,6 +248,27 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
+		// Receipt forms reach the password-change gate before billing can parse them.
+		// Read only this browser route's multipart field, under the upload size cap.
+		if in.CSRF == "" && receiptFormPath(r.URL.Path) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			raw, err := a.Settings.Get(r.Context(), "files.max_upload_bytes")
+			if err != nil {
+				return identity.Caller{}, shared(err)
+			}
+			max, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || max <= int64(0) {
+				return identity.Caller{}, domain.Invalid("receipt", "the upload limit is unavailable")
+			}
+			if demo.Enabled && max > demo.MaxUploadBytes {
+				max = demo.MaxUploadBytes
+			}
+			const slack = 1 << 20
+			r.Body = http.MaxBytesReader(nil, r.Body, max+slack)
+			if err := r.ParseMultipartForm(slack); err != nil {
+				return identity.Caller{}, domain.Invalid("receipt", "the upload is unreadable or larger than the upload limit")
+			}
+			in.CSRF = r.PostForm.Get("csrf")
+		}
 		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			// ParseForm keeps its existing size limit. Save exactly the bytes it
 			// consumes so the frame proxy can forward the original encoded body.
@@ -308,6 +329,15 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		}
 	}
 	return c, nil
+}
+
+func receiptFormPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/billing/expenses/")
+	if !ok {
+		return false
+	}
+	id, suffix, ok := strings.Cut(rest, "/")
+	return ok && id != "" && suffix == "receipt"
 }
 
 // moduleRuntimeRoute reports a module token calling the runtime's module-facing routes

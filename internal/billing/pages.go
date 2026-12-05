@@ -177,17 +177,36 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	}
 	post := func(pattern string, fn func(*http.Request, domain.Principal) (string, string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			// These are browser forms; keep refusals readable while preserving their
+			// status. The shell may need the same rejected principal, so use Bare.
+			fail := func(err error) {
+				var api *domain.APIError
+				if !asAPI(err, &api) {
+					writeErr(w, err)
+					return
+				}
+				message := api.Message
+				if api.Code == "csrf_required" || api.Message == "csrf" {
+					message = "Your form could not be verified. Reload the page and try again."
+				}
+				frame.Bare(w, frame.Page{Title: "Form not submitted", Area: "billing", Status: api.HTTPStatus(), Error: message})
+			}
+			defer func() {
+				if r.MultipartForm != nil {
+					_ = r.MultipartForm.RemoveAll()
+				}
+			}()
 			p, err := h.principal(r)
 			if err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := h.parseForm(w, r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := checkCSRF(r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			back, notice, err := fn(r, p)
