@@ -1,9 +1,12 @@
 package practice
 
 import (
+	"html/template"
 	"net/http"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
 )
 
 func (h *Handler) form(w http.ResponseWriter, r *http.Request) (domain.Principal, bool) {
@@ -108,13 +111,22 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	checkID := domain.ID(r.PathValue("conflict_check_id"))
-	if _, err := h.Svc.DecideConflictOnCheck(r.Context(), p, checkID, domain.ID(r.FormValue("hit_id")), r.FormValue("decision"), r.FormValue("reason")); err != nil {
+	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, checkID, domain.ID(r.FormValue("hit_id")), r.FormValue("decision"), r.FormValue("reason"))
+	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if hit.NoGo != nil && !hit.NoGo.Success {
+		writeErr(w, domain.Conflict("No-Go sequence failed: "+strings.Join(hit.NoGo.Errors, "; ")))
 		return
 	}
 	run, err := h.Svc.GetConflictCheck(r.Context(), p, checkID)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if hit.NoGo != nil && len(hit.NoGo.Errors) > 0 {
+		frame.Write(w, r, frame.Page{Title: "Conflict No-Go recorded", Area: "practice", Notice: "No-Go succeeded. " + strings.Join(hit.NoGo.Errors, "; "), Body: template.HTML(`<p><a href="/practice/matters/` + template.HTMLEscapeString(string(run.MatterID)) + `">Return to matter</a></p>`)})
 		return
 	}
 	http.Redirect(w, r, "/practice/matters/"+string(run.MatterID), http.StatusSeeOther)

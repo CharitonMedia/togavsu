@@ -51,6 +51,16 @@ type Event struct {
 	Attendees []domain.ID
 }
 
+// OccupancyCandidate is internal persistence input to the service's occupancy
+// filter, never a response. Only OccupancyBlock may be returned to the caller.
+type OccupancyCandidate struct {
+	StartsAt          int64
+	EndsAt            int64
+	MatterID          domain.ID
+	AllDay            bool
+	HasActiveAttendee bool
+}
+
 // Start and End return the stored UTC instants.
 func (e Event) Start() time.Time { return domain.FromUnixMicro(e.StartsAt) }
 func (e Event) End() time.Time   { return domain.FromUnixMicro(e.EndsAt) }
@@ -67,6 +77,7 @@ type EventInput struct {
 	TravelMinutes int
 	Notes         string
 	Attendees     []domain.ID
+	Video         *domain.CalendarVideo
 }
 
 // EventPatch changes only the fields that are set.
@@ -81,6 +92,8 @@ type EventPatch struct {
 	TravelMinutes *int
 	Notes         *string
 	Attendees     *[]domain.ID
+	// Video nil preserves the value; a pointer to nil clears it.
+	Video **VideoPatch
 }
 
 // EventFilter selects events. From and To bound the overlap window; zero values are open.

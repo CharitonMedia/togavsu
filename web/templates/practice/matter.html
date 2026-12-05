@@ -72,6 +72,7 @@
     <ul>
     {{range .Hits}}
       <li>{{.Name}} · {{.Score}} {{if .Decision}}· {{.Decision}}{{end}}
+    {{if .NoGo}}<p>Conflict No-Go: {{if .NoGo.Success}}recorded{{else}}incomplete{{end}}{{if .NoGo.AuditRecordID}} (audit {{.NoGo.AuditRecordID}}){{end}}</p>{{range .NoGo.Errors}}<p role="status">{{.}}</p>{{end}}{{end}}
         {{if not .Decision}}
         <form method="post" action="/practice/conflict-checks/{{$check.ID}}/decisions">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -134,19 +135,20 @@
   <h2>Case timeline</h2>
   <ol>
   {{range .Timeline}}
-    <li {{if .ClientVisible}}class="client"{{end}}>{{.At.Format "2006-01-02 15:04"}} · {{if .ActorName}}{{.ActorName}}{{else}}{{.ActorKind}}{{end}} · {{.Summary}}</li>
+    <li {{if .ClientVisible}}class="client"{{end}}>{{.At.Format "2006-01-02 15:04"}} · {{if .ActorName}}{{.ActorName}}{{else}}{{.ActorKind}}{{end}}{{if .ModuleID}} via {{.ModuleID}}{{end}} · {{.Summary}}</li>
   {{else}}<li>No events yet.</li>{{end}}
   </ol>
 </section>
 
 {{range .Panels}}
+{{$mod := .Module}}
 <section class="card" id="module-{{.Module}}" data-module="{{.Module}}">
   <h2>{{.Name}}</h2>
   {{range .Tabs}}<p><a href="{{.Path}}">{{.Title}}</a></p>{{end}}
   {{range .Items}}{{if eq .Kind "panel"}}
-  <figure class="module-panel" data-item="{{.ID}}">
+  <figure class="module-panel" data-item="{{.ID}}" data-module="{{$mod}}">
     <figcaption>{{.Title}}</figcaption>
-    <iframe src="{{.Path}}" title="{{.Title}}" sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer" loading="lazy"></iframe>
+    <iframe src="{{.Path}}" title="{{.Title}}" class="module-frame" data-module="{{$mod}}" data-staff="1" data-context-token-url="{{.ContextTokenURL}}" sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>
   </figure>
   {{else}}<p class="module-action" data-item="{{.ID}}"><a class="button" href="{{.Path}}">{{.Title}}</a></p>{{end}}{{end}}
   {{range .Rows}}

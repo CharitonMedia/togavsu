@@ -13,7 +13,7 @@
 </section>
 {{end}}
 <h2>History</h2>
-<p><a href="/api/v1/reports/reconciliations?format=csv">Download CSV</a></p>
+{{template "report-filter" .}}
 <table>
 <thead><tr><th>Statement date</th><th>Account</th><th class="num">Statement</th><th class="num">Ledger total</th><th class="num">Client balances</th><th class="num">Difference</th></tr></thead>
 <tbody>

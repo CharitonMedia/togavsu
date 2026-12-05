@@ -74,7 +74,7 @@ until curl -skf "$base/api/v1/health" >/dev/null; do
 done
 core=$(compose ps -q core)
 started=$("$docker" inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$core")
-python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
+compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 python3 -m tests.e2e.module_stack "$base" "$work/state.json" "$work/matter-clock.signed.json" "$work/key.pem" &
 driver=$!
 # While the driver waits for the widget, the module's container must appear, run the

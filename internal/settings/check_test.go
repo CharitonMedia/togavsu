@@ -15,6 +15,9 @@ func TestScanSource(t *testing.T) {
 		src  string
 		bad  bool
 	}{
+		{"internal/core/setup_code.go", "package core\nfunc matchesSetupCode() int { return 1 }\n", false},
+		{"internal/core/setup_code.go", "package core\nfunc unrelatedLimit() int { return 25 }\n", true},
+		{"cmd/core/main.go", "package main\nfunc setupCode() int { return 2 }\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ os.Getenv(\"TOGAVSU_DATABASE_URL\") }\n", true},
 		{"cmd/core/alias.go", "package main\nimport env \"os\"\nfunc f(){ env.Getenv(\"X\") }\n", true},
 		{"cmd/core/syscall.go", "package main\nimport sys \"syscall\"\nfunc f(){ sys.Getenv(\"X\") }\n", true},
@@ -207,5 +210,20 @@ func TestModuleSupervisorBoundary(t *testing.T) {
 				t.Fatal("direct source scan lost environment violation")
 			}
 		})
+	}
+}
+
+func TestWebhookProtocolLiteralsStayFixedAndFunctionScoped(t *testing.T) {
+	for _, tc := range []struct {
+		function string
+		bad      bool
+	}{
+		{"VerifyWebhookHeaders", false}, {"WebhookTimestamp", false}, {"verifyWebhook", false}, {"webhookTime", false}, {"OtherWebhookConfiguration", true},
+	} {
+		src := "package modules\nimport \"time\"\nfunc " + tc.function + "() time.Duration { return 5*time.Minute }\n"
+		got := settings.ScanSource(filepath.Join("internal", "modules", "events.go"), src)
+		if (len(got) > 0) != tc.bad {
+			t.Fatalf("%s: %v", tc.function, got)
+		}
 	}
 }

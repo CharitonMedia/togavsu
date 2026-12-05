@@ -53,7 +53,7 @@ type Recorder interface {
 type WallService interface {
 	ListMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) ([]practice.MatterView, error)
 	MatterWall(ctx context.Context, p domain.Principal, id domain.ID) ([]domain.MatterWall, error)
-	SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) error
+	SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) error
 }
 
 // Profile is the part of a user's profile the users table has no column for: phone,
@@ -584,34 +584,7 @@ func (a *Accounts) SetOnWall(ctx context.Context, p domain.Principal, user, matt
 	if _, err := a.Users.Get(ctx, user); err != nil {
 		return missingUser(err)
 	}
-	ws, err := a.WallSvc.MatterWall(ctx, p, matter)
-	if err != nil {
-		return err
-	}
-	if len(ws) == 0 {
-		return domain.Invalid("matter_id", "this matter has no wall; set one on the matter first")
-	}
-	var ids []domain.ID
-	found := false
-	for _, w := range ws {
-		if w.UserID == user {
-			found = true
-			if !on {
-				continue
-			}
-		}
-		ids = append(ids, w.UserID)
-	}
-	if on == found {
-		return nil
-	}
-	if on {
-		ids = append(ids, user)
-	}
-	if len(ids) == 0 {
-		return domain.Invalid("matter_id", "this is the last person on the wall; remove the wall on the matter instead")
-	}
-	return a.WallSvc.SetWall(ctx, p, matter, ids)
+	return a.WallSvc.SetWallMember(ctx, p, matter, user, on)
 }
 
 // MyProfile is the signed-in user's profile.

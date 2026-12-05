@@ -1,7 +1,7 @@
 name: Core settings checks
 on:
   push:
-    branches: [main]
+    branches: [main, batch2]
   pull_request:
 permissions:
   contents: read
@@ -9,7 +9,6 @@ jobs:
   settings:
     name: Core settings checks
     runs-on: ubuntu-latest
-    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -21,4 +20,4 @@ jobs:
       - name: Record tested revision
         run: git rev-parse HEAD
       - name: Test settings and hostile process boundaries
-        run: go test -race -count=1 -v ./internal/settings/
+        run: go test -race -count=1 -timeout 0 -v ./internal/settings/

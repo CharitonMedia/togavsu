@@ -27,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from tests.e2e.first_run import Client, totp
+from tests.e2e.first_run import Client, totp, read_setup_code
 
 PASSPHRASE = "backup-e2e-synthetic-passphrase"
 ADMIN = {"email": "avery@firm.example", "password": "backup-e2e-admin-password", "name": "Avery Admin"}
@@ -113,10 +113,10 @@ def sign_in(base, user, secret=None):
 
 def first_run(base, admin):
     c = Client(base)
-    if c.must(200, "GET", "/api/v1/setup") != {"ready": False}:
+    if c.must(200, "GET", "/api/v1/setup") != {"ready": False, "setup_code_required": True}:
         fail("the install is not waiting for first-run setup")
     enroll = c.must(201, "POST", "/api/v1/setup", {
-        "firm_name": "Backup Synthetic Firm", "time_zone": "America/Chicago", "admin_name": admin["name"],
+        "setup_code": read_setup_code(), "firm_name": "Backup Synthetic Firm", "time_zone": "America/Chicago", "admin_name": admin["name"],
         "admin_email": admin["email"], "password": admin["password"], "backup_passphrase": PASSPHRASE})
     done = c.must(200, "POST", "/api/v1/auth/totp/confirm",
                   {"enrollment_token": enroll["enrollment_token"], "code": totp(enroll["secret"])})
@@ -343,14 +343,21 @@ def step_mcp(base, path):
     if status != 200 or not doc or "result" not in doc or doc["result"].get("isError"):
         fail("mcp listBackup: %d %s" % (status, out[:300]))
     # tools/list is the same for every caller; the call itself is refused for staff.
-    for name in ("listBackup", "createBackup"):
-        status, doc, out = jcall(c, "POST", "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                                                    "params": {"name": name, "arguments": {}}}, state["staff_token"])
-        out = out.decode("utf-8", "replace")
-        refused = status in (401, 403) or (doc or {}).get("error") or ((doc or {}).get("result") or {}).get("isError")
-        if not refused or "403" not in out and "forbidden" not in out.lower():
-            fail("mcp %s by a staff token was not refused with 403: %d %s" % (name, status, out[:300]))
-    print("PASS: /mcp offers %d backup tools; an admin token lists backups and a staff token is refused" % len(want))
+    before = must(c, 200, "GET", "/api/v1/backups", bearer=state["admin_token"])["data"]
+    for how, caller, bearer, code in (("token", c, state["staff_token"], "scope_denied"),
+                                       ("session", client(base, state, "staff"), None, "forbidden")):
+        for name in ("listBackup", "createBackup"):
+            status, doc, out = jcall(caller, "POST", "/mcp", {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                                           "params": {"name": name, "arguments": {}}}, bearer)
+            result = (doc or {}).get("result") or {}
+            problem = result.get("structuredContent") or {}
+            if (status != 200 or (doc or {}).get("error") or result.get("isError") is not True
+                    or problem.get("status") != 403 or problem.get("code") != code):
+                fail("mcp %s by a staff %s: want %s/403, got %d %s" % (name, how, code, status, out[:300]))
+    after = must(c, 200, "GET", "/api/v1/backups", bearer=state["admin_token"])["data"]
+    if after != before:
+        fail("staff MCP calls changed the backups: %s -> %s" % (before, after))
+    print("PASS: /mcp offers %d backup tools; admin lists backups; staff session and token are refused and create nothing" % len(want))
 
 
 def step_resetup(base, path):
@@ -388,14 +395,15 @@ def step_restore(base, path, archive):
         return wait_restore(base, state, rec)
     with open(archive, "rb") as f:
         body = f.read()
-    status, out = raw(c, "POST", "/api/v1/backup-uploads", body, {"Content-Type": "application/octet-stream"}, timeout=600)
+    upload_path = "/api/v1/backup-uploads?" + urllib.parse.urlencode({"backup_id": state["backup"]["id"]})
+    status, out = raw(c, "POST", upload_path, body, {"Content-Type": "application/octet-stream"}, timeout=600)
     if status != 201:
         fail("upload archive: %d %s" % (status, out[:300]))
     up = json.loads(out)
     if up["checksum"] != hashlib.sha256(body).hexdigest() or up["bytes"] != len(body):
         fail("upload receipt does not match the archive: %s" % up)
     status, doc, out = jcall(c, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": "wrong-passphrase"})
-    if status < 400 or status >= 500:
+    if status != 422 or (doc or {}).get("code") != "validation_failed":
         fail("restore with a wrong passphrase answered %d: %s" % (status, out[:200]))
     rec = must(c, 201, "POST", "/api/v1/restores", {"upload_token": up["upload_token"], "passphrase": PASSPHRASE})
     if rec.get("interrupts_users") is not True:

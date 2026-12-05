@@ -1,11 +1,11 @@
 # Parallel build workflow
 
-Implementation agents work in isolated hosted workspaces: Cursor Cloud Agents in Cursor-hosted VMs, or Claude Code lane jobs on GitHub-hosted runners when the controller plan selects the claude-actions backend (see AUTOMATION.md). GitHub holds the canonical source, small PRs, tests and recovery tags. Codex independently reviews the exact base and head revision before merging. Render-1 holds only the control checkout; do not build or test-install the product on Patrick's machines. Use synthetic data only.
+Implementation agents work in isolated hosted workspaces: Cursor Cloud Agents in Cursor-hosted VMs, or Claude Code lane jobs on GitHub-hosted runners when the controller plan selects the claude-actions backend (see AUTOMATION.md). GitHub holds the canonical source, small PRs, tests and recovery tags. Codex independently reviews the exact base and head revision before merging. The build server holds only the control checkout; do not build or test-install the product on Patrick's machines. Use synthetic data only.
 
 ## Launch and ownership
 Start with four workers: data/contracts, platform scaffolding, API contracts and QA acceptance mapping. Their assignments and owned paths are in tasks.json. Each starts from the same pushed revision in its own VM and branch. The integration lead owns merges, shared interfaces, dependency pins, migration allocation and router composition. Initially delegate the shared contract files to the data/contracts task; other workers submit proposed shared changes in their PR.
 
-Run `python3 scripts/cursor_agents.py launch bootstrap` with CURSOR_API_KEY available. Agent IDs are saved before submission so an uncertain response can be reconciled without duplicate agents. Rerunning launch reuses IDs; it does not launch replacements. Use `status` to inspect. No agent inherits Render-1 credentials, MCPs or production access. Use Cursor's configured default model unless explicitly selected.
+Run `python3 scripts/cursor_agents.py launch bootstrap` with CURSOR_API_KEY available. Agent IDs are saved before submission so an uncertain response can be reconciled without duplicate agents. Rerunning launch reuses IDs; it does not launch replacements. Use `status` to inspect. No agent inherits the build server credentials, MCPs or production access. Use Cursor's configured default model unless explicitly selected.
 
 ## Dependency waves
 1. Bootstrap contracts, Platform, API and QA work in parallel. Platform may draft against proposed contracts but cannot claim integrated phase completion until reconciled.
@@ -27,7 +27,7 @@ The required Codex checkpoint reads the trusted base instructions and candidate 
 The integration lead updates the branch against current main, resolves integration issues and merges only when all required checks pass and findings are resolved. The strict branch gate requires retesting after main changes. Never force-push, directly push main, or bypass protection.
 
 ## Phase completion
-Run combined acceptance cases on the integrated SHA at each of the original seven phase boundaries. Report PRs, SHAs, acceptance IDs, exact commands/results, UI QC, simplification net line count and debt ledger count in docs/build/reports/phase-N.md and on the tracking issue mentioning @pattalkslaw-del. Tag phase-N only after all assigned criteria pass. Routine milestones do not wait for Patrick.
+Run combined acceptance cases on the integrated SHA at each of the original seven phase boundaries. Report PRs, SHAs, acceptance IDs, exact commands/results, UI QC, simplification net line count and debt ledger count in docs/build/reports/phase-N.md and on the tracking issue notifying the integration lead. Tag phase-N only after all assigned criteria pass. Routine milestones do not wait for Patrick.
 
 Final acceptance additionally requires the full suite on a fresh Docker Desktop installation, updater load testing, backup/restore and signed-image verification. Linux Compose CI alone does not verify Windows/macOS Docker Desktop compatibility.
 

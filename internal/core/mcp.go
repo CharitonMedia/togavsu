@@ -2,25 +2,43 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 // tool is one entry of api/openapi/v1/mcp-tools.json: an API operation and its scopes.
 type tool struct {
-	Name   string   `json:"name"`
-	Method string   `json:"method"`
-	Path   string   `json:"path"`
-	Scopes []string `json:"scopes"`
-	Roles  []string `json:"roles"`
-	segs   []string
+	Transfer struct {
+		Headers   []string `json:"headers"`
+		Arguments []string `json:"arguments"`
+	} `json:"transfer"`
+	Name        string              `json:"name"`
+	Description string              `json:"description,omitempty"`
+	Method      string              `json:"method"`
+	Path        string              `json:"path"`
+	Scopes      []string            `json:"scopes"`
+	ViewScopes  map[string][]string `json:"view_scopes,omitempty"`
+	Roles       []string            `json:"roles"`
+	Delegation  string              `json:"module_delegation,omitempty"`
+	segs        []string
+}
+
+// requiredScopes uses the trusted contract's scope for a specialized list view.
+func (t tool) requiredScopes(r *http.Request) []string {
+	if scopes, ok := t.ViewScopes[r.URL.Query().Get("view")]; ok {
+		return scopes
+	}
+	return t.Scopes
 }
 
 func loadTools(raw []byte) ([]tool, error) {
@@ -180,7 +198,18 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 		if !ok || strings.TrimSpace(token) == "" {
 			return domain.Principal{}, domain.Unauthenticated("authorization must be a bearer token")
 		}
-		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: strings.TrimSpace(token)})
+		bearer := strings.TrimSpace(token)
+		if modules.LooksLikePublicStep(bearer) && a.ext != nil && a.ext.Modules != nil {
+			moduleID, _, err := a.ext.Modules.AuthenticatePublicStep(r.Context(), bearer)
+			if err != nil {
+				return domain.Principal{}, err
+			}
+			if r.Header.Get(modules.PublicStepHeader) == "" {
+				r.Header.Set(modules.PublicStepHeader, bearer)
+			}
+			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID}, nil
+		}
+		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
 		return c.Principal, err
 	}
 	return a.principal(r)
@@ -203,16 +232,31 @@ func (a *App) listTools() []map[string]any {
 		for _, p := range params {
 			pathProps[p] = map[string]any{"type": "string"}
 		}
+		properties := map[string]any{
+			"path":  map[string]any{"type": "object", "properties": pathProps, "required": params},
+			"query": map[string]any{"type": "object"}, "body": map[string]any{},
+			"context_token": map[string]any{"type": "string"},
+		}
+		if slices.Contains(t.Transfer.Arguments, "idempotency_key") {
+			properties["idempotency_key"] = map[string]any{"type": "string", "maxLength": domain.IdempotencyKeyMaxChars}
+		}
+		if len(t.Transfer.Headers) > 0 {
+			headers := map[string]any{}
+			for _, name := range t.Transfer.Headers {
+				headers[name] = map[string]any{"type": "string"}
+			}
+			properties["headers"] = map[string]any{"type": "object", "properties": headers, "additionalProperties": false}
+		}
+		description := t.Description
+		if description == "" {
+			description = t.Method + " " + t.Path
+		}
 		out = append(out, map[string]any{
 			"name":        t.Name,
-			"description": t.Method + " " + t.Path,
+			"description": description,
 			"inputSchema": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"path":  map[string]any{"type": "object", "properties": pathProps, "required": params},
-					"query": map[string]any{"type": "object"},
-					"body":  map[string]any{},
-				},
+				"type":       "object",
+				"properties": properties,
 			},
 		})
 	}
@@ -223,9 +267,12 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	var params struct {
 		Name      string `json:"name"`
 		Arguments struct {
-			Path  map[string]string `json:"path"`
-			Query map[string]any    `json:"query"`
-			Body  json.RawMessage   `json:"body"`
+			Path           map[string]string `json:"path"`
+			Query          map[string]any    `json:"query"`
+			Headers        map[string]string `json:"headers"`
+			ContextToken   string            `json:"context_token"`
+			IdempotencyKey string            `json:"idempotency_key"`
+			Body           json.RawMessage   `json:"body"`
 		} `json:"arguments"`
 	}
 	if err := json.Unmarshal(req.Params, &params); err != nil {
@@ -272,18 +319,46 @@ func (a *App) callTool(w http.ResponseWriter, r *http.Request, req rpcReq) {
 	if len(params.Arguments.Body) > 0 && string(params.Arguments.Body) != "null" {
 		body = params.Arguments.Body
 	}
-	inner, err := http.NewRequestWithContext(r.Context(), t.Method, path, bytes.NewReader(body))
+	// Fresh caller memo: the /mcp POST may already have a memo poisoned by the
+	// password-change gate's authenticate of path /mcp (not a contract route).
+	inner, err := http.NewRequestWithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{}), t.Method, path, bytes.NewReader(body))
 	if err != nil {
 		rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "invalid tool arguments"})
 		return
 	}
-	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token", "Idempotency-Key"} {
+	for _, h := range []string{"Authorization", "Cookie", "X-CSRF-Token", "Idempotency-Key", modules.TaskAuthorizationHeader, modules.ContextHeader, modules.PublicStepHeader} {
 		if v := r.Header.Get(h); v != "" {
 			inner.Header.Set(h, v)
 		}
 	}
+	if params.Arguments.IdempotencyKey != "" {
+		if !slices.Contains(t.Transfer.Arguments, "idempotency_key") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "idempotency_key is not allowed for this operation"})
+			return
+		}
+		inner.Header.Set("Idempotency-Key", params.Arguments.IdempotencyKey)
+	}
+	for key, value := range params.Arguments.Headers {
+		allowed := false
+		for _, name := range t.Transfer.Headers {
+			if strings.EqualFold(key, name) {
+				allowed = true
+			}
+		}
+		if !allowed || strings.EqualFold(key, "Authorization") || strings.EqualFold(key, "Host") {
+			rpcReply(w, req.ID, nil, &rpcErr{Code: -32602, Message: "header is not allowed for this operation"})
+			return
+		}
+		inner.Header.Set(key, value)
+	}
+	if params.Arguments.ContextToken != "" {
+		inner.Header.Set(modules.ContextHeader, params.Arguments.ContextToken)
+	}
 	if body != nil {
 		inner.Header.Set("Content-Type", "application/json")
+	}
+	if t.Name == "getInvoicePdf" {
+		inner.Header.Set("Accept", "application/pdf")
 	}
 	rec := httptest.NewRecorder()
 	a.Handler().ServeHTTP(rec, inner)

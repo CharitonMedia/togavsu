@@ -462,12 +462,18 @@ func fixedSite(path, fn string) bool {
 	}
 	slash := filepath.ToSlash(path)
 	switch {
+	case strings.HasSuffix(slash, "internal/core/demo.go"):
+		// The public demo reset promise is fixed at the next UTC hour.
+		return fn == "demoBanner"
 	case strings.HasSuffix(slash, "internal/domain/money.go"):
 		// Cent scale, two fractional digits, and the int64 cent bounds.
 		switch fn {
 		case "ParseCents", "combineCents", "String", "Sub", "addCents", "parsePositive":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/domain/client_access.go"):
+		// Calendar day offsets for the client access window; days comes from the setting.
+		return fn == "ClientAccessActive"
 	case strings.HasSuffix(slash, "internal/domain/id.go"):
 		// UUIDv7 byte indexes, variant bits, text groups, and the synthetic system-user id.
 		switch fn {
@@ -480,6 +486,10 @@ func fixedSite(path, fn string) bool {
 		case "ApplyReference", "ApplySynthetic", "insertSynthetic", "sid", "bit":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/modules/events.go"):
+		// Decimal wire encoding and the module specs' fixed five-minute verification
+		// ceiling are protocol rules, never firm tunables. Other functions stay checked.
+		return fn == "VerifyWebhookHeaders" || fn == "WebhookTimestamp" || fn == "verifyWebhook" || fn == "webhookTime"
 	case strings.HasSuffix(slash, "internal/core/mail.go"):
 		// The RFC 2045 base64 line length of a mail attachment. Not a firm limit.
 		return fn == "base64Lines"
@@ -509,13 +519,26 @@ func fixedSite(path, fn string) bool {
 		// RowsAffected of zero means the setting key is absent, so Put inserts it.
 		return fn == "Put"
 	case strings.HasSuffix(slash, "internal/bootstrap/config.go"):
-		// Process status 0 and 2, the 32-byte encryption key, and the 16-character supervisor secret.
+		// Process status 0 and 2, AES/base64/hex key widths, and the 16-character supervisor secret.
 		// Those exist before the registry can be read. A different function in this file is still reported.
-		return fn == "RunFrom" || fn == "LoadFrom"
+		return fn == "RunFrom" || fn == "runConfig" || fn == "LoadFrom" || fn == "LoadInstalledFrom"
 	case strings.HasSuffix(slash, "cmd/core/main.go"):
 		// Process status 0, 1 and 2, the argument index of "check" and "migrate", the HTTP read-header
 		// guard against slow clients and the shutdown drain. None is a firm setting.
-		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck"
+		return fn == "main" || fn == "serve" || fn == "migrate" || fn == "healthcheck" || fn == "setupCode" || fn == "setupLink"
+	case strings.HasSuffix(slash, "cmd/core/test_install.go"):
+		// Demo build only. Exit statuses and argument-count checks are command protocol.
+		return fn == "testInstallCommand"
+	case strings.HasSuffix(slash, "internal/core/sample_firm.go"):
+		// Demo build only. Fixed fictional fixture sizes, prices, dates and calendar
+		// durations; these are sample records, not configuration for a running firm.
+		return fn == "LoadSampleFirm"
+	case strings.HasSuffix(slash, "internal/core/setup_code.go"):
+		// The requested 12-character credential and five-guess retirement rule are
+		// fixed security rules, not firm tunables. Other functions remain checked.
+		// Generation uses group offsets; comparison uses subtle's equality bit;
+		// the row lock uses 0/1 for persistent completion and two required settings.
+		return fn == "newSetupCode" || fn == "matchesSetupCode" || fn == "lockSetupCode" || fn == "setupWithCode"
 	case strings.HasSuffix(slash, "internal/core/backups.go"):
 		// Private file modes for the passphrase and uploaded archives, a page size of at
 		// least one, a positive retention, the TCP port range, the length of an upload
@@ -671,9 +694,136 @@ func fixedSite(path, fn string) bool {
 		case "Search", "groupActivity", "searchInvoices", "sortMatterRows", "searchMatters", "searchPeople":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/modules/inbound.go"):
+		// Per-hook rate window and Retry-After floor; byte/rate ceilings are settings.
+		switch fn {
+		case "allow", "inboundWebhook":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/modules/public.go"):
+		// Public page rate window and Retry-After floor; rate/bytes are settings (CORE-32).
+		switch fn {
+		case "allow", "evict", "publicPage", "clientIP", "remoteHost", "proxyPeer", "submittedPublicCSRF", "publicCookieSecure",
+			"isOpaqueOrigin", "applyOpaqueOriginCORS", "answerOpaqueOriginCORS", "LooksLikePublicStep", "AuthenticatePublicStep",
+			"RequirePublicOperation", "PublicStepKey":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/modules/steptoken.go"):
+		// Step-token default TTL and CSRF width (CORE-32); not firm settings.
+		switch fn {
+		case "IssueStepToken", "VerifyStepToken", "IssuePublicCSRF", "IssueSignedPublicCSRF", "CheckPublicCSRF", "CheckSignedPublicCSRF", "CheckPublicStep",
+			"AuthenticatePublicStep", "RequirePublicOperation", "LooksLikePublicStep", "PublicStepKey":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/modules/contracts.go"):
+		// Contract proxy body floor uses modules.contract_call_max_bytes (CORE-31).
+		switch fn {
+		case "CallContract", "PushContractEvent", "LinkContract", "UnlinkContract", "linkedProvider", "ListLinkedProviders", "refuseExtraProvider", "ListContractLinks", "auditContractCall":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/modules/contracts_http.go"):
+		return fn == "callContract" || fn == "pushContractEvent"
+	case strings.HasSuffix(slash, "internal/modules/banner.go"):
+		// Banner height floor uses domain.StaffBannerDefaultHeight (CORE-34).
+		return fn == "ListStaffBanners" || fn == "BannerHTML" || fn == "PutBannerOrder"
+	case strings.HasSuffix(slash, "internal/modules/manifest.go"):
+		// Manifest path/height grammar for staff_banner (CORE-34).
+		return fn == "validateStaffBanner" || fn == "validateProvides" || fn == "validateConsumes" ||
+			fn == "validatePublicPages" || fn == "checkManifest"
+	case strings.HasSuffix(slash, "internal/modules/nav.go"):
+		// Badge cache TTL and fetch timeout; order default is domain.SidebarDefaultOrder.
+		switch fn {
+		case "NavEntries", "badgeCounter", "fetchBadge":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/modules/secrets.go"):
+		// RowsAffected zero means missing; max counts are domain.ModuleSecret*.
+		switch fn {
+		case "PutSecret", "PutSecretIfAbsent", "putSecret", "GetSecret", "DeleteSecret":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
+		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
+		return fn == "CreateNotification"
+	case strings.HasSuffix(slash, "internal/trust/module_mail.go"):
+		// Recipient and body ceilings are domain.ModuleMail*; exactly-one recipient rule.
+		return fn == "SendModuleMail"
+	case strings.HasSuffix(slash, "internal/core/directory.go"):
+		// Positive limit and non-negative cursor offset checks; ids max is domain.DirectoryIDsMax.
+		switch fn {
+		case "directoryIDs", "directoryPageArgs", "directoryRoleFilter":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/practice/mail_match.go"):
+		// Match list caps and via ranks are contract bounds (CORE-26).
+		switch fn {
+		case "mailViaRankOf", "trimMailList", "trimMailIDs", "MatchMail", "caseNumberInName", "isMailTokenChar":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/billing/processor.go"):
+		// Pending-grant day floor and hour scale; lifetime comes from settings.
+		switch fn {
+		case "processorGrant", "InitiateProcessorPayment", "CreateProcessorPayment", "UpdateProcessorPaymentStatus":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/billing/refunds.go"):
+		// Zero/positive amount checks and refund state ranks.
+		switch fn {
+		case "CreatePaymentRefund", "UpdatePaymentRefundStatus", "completeRefund", "refundedPending", "positive":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/billing/core_rows.go"):
+		// Boolean expense column stored as 0/1, and the one-time backfill marker count (CORE-36).
+		return fn == "expenseBillableFlag" || fn == "RebuildCoreRows"
+	case strings.HasSuffix(slash, "internal/core/http.go"):
+		// Per-operation service-principal window named by modules.service_call_limit.* (CORE-30).
+		switch fn {
+		case "serviceCallWindow", "serviceCallLimitOK", "enforceServiceCallLimit":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/mail_auth.go"):
+		// Match/filing token TTL and secret width (CORE-26/27).
+		switch fn {
+		case "mailAuthTTL", "sealMailAuth", "openMailAuth", "issueMatchToken", "openMatchToken",
+			"issueFilingGrant", "openFilingGrant", "sealTaskAuth", "openTaskAuth":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/core/client_access.go"):
+		return fn == "clientOnlyUser" || fn == "tempPassword" || fn == "createClientAccess" ||
+			fn == "clientAccessRoutes" || fn == "passwordChangeGate" || fn == "issueTemporaryPassword"
+	case strings.HasSuffix(slash, "internal/identity/client_access.go"):
+		return fn == "TemporaryPassword" || fn == "TempPassword" || fn == "RandomTempPassword" || fn == "GenerateTempPassword"
+	case strings.HasSuffix(slash, "internal/modules/devices.go"):
+		// Unused-day lapse and context-token TTL (CORE-28).
+		switch fn {
+		case "deviceContextTTL", "deviceUnusedCutoff", "CreateModuleDeviceGrant", "ListModuleDeviceGrants",
+			"RevokeModuleDeviceGrant", "RevokeDevicesForUser", "ExchangeModuleDeviceGrant", "deviceConnectPage", "lapseUnused":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/files/versions.go"):
+		// Archive zip path grammar (CORE-21): length, control bytes, segments.
+		switch fn {
+		case "archiveZipPath", "resolveArchive", "Archive", "createArchive", "validateArchiveEntry":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/calendar/ical.go"):
 		// RFC 5545 folds content lines at 75 octets. A protocol width, not a firm setting.
 		return fn == "foldWidth"
+	case strings.Contains(slash, "/pkg/modulekit/forms/"):
+		// CORE-33 forms kit: comparison ranks, AES key width, parse indexes; answers stay in the module.
+		switch fn {
+		case "DecodeAutosave", "AutosaveHandler", "AutosaveHandlerForm", "ParseFormAnswers", "parsePostedAnswers",
+			"parseFieldInto", "parseRepeating", "parseNumberAnswer", "parseDateAnswer", "parseAddress", "parseBool",
+			"decodeAutosaveRequest", "patchFromForm", "formFields", "formAutosaveAttrs",
+			"splitRepeatingKey", "jsonStringEscape", "renderRepeatRow", "inValue", "compareValue",
+			"compareCount", "cmp", "cmpCount", "Eval", "validateField", "Validate", "ValidateScreen",
+			"KeyBytes", "EnsureKey", "LoadKey", "EncryptMasked", "DecryptMasked", "SealAnswers",
+			"MergeFormSubmit", "maskedFieldIDs", "applyFormsOpaqueCORS", "ClearMaskedValue",
+			"CreateSecretIfAbsent", "PutSecret", "GetSecret", "PutSecretIfAbsent", "secretURL", "secretAPIError",
+			"isConflict", "authorize", "put", "client", "disabledIfUnknown", "lastValue", "keyPosted",
+			"unknownPosted", "addressPosted", "repeatingPosted", "applyUnknownClear":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/practice/service.go"):
 		// AES-256-GCM key width and the position of @ in an email address.
 		switch fn {

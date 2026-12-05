@@ -34,7 +34,9 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -93,6 +95,14 @@ type Core struct {
 	DatabaseURL string
 	Runtime     *Runtime
 	Backups     *Backups
+	// Mail is the CORE-29 SMTP stand-in the core is pointed at (client-access mail,
+	// notification email, module mail SMTP fallback).
+	Mail      *Mail
+	Converter *Converter
+	// DocTender drives the production job pipeline with deterministic outside services.
+	DocTender *DocTender
+	// SupervisorMailOutbox is the temp-dir path of the supervisor notice file DeliverMail drains.
+	SupervisorMailOutbox string
 
 	// Users holds one signed-in user of every role, by role name; the fields below are
 	// the same users.
@@ -131,12 +141,18 @@ func New(t *testing.T) *Core {
 	testkit.DropModuleRoles(t, c.DatabaseURL)
 	c.Runtime = testkit.NewRuntime(func() string { return c.URL }, c.DatabaseURL)
 	t.Cleanup(c.Runtime.Close)
-	app, err := core.Open(context.Background(), core.Config{DatabaseURL: c.DatabaseURL, Key: testKey, Domain: "firm.example",
-		MailEvery: -time.Nanosecond, DataDir: t.TempDir(), ModuleRuntime: c.Runtime, ModuleBackups: c.Backups, NoBackground: true})
+	c.Mail = startMail(t)
+	c.Converter = NewConverter()
+	c.DocTender = newDocTender(c)
+	c.SupervisorMailOutbox = filepath.Join(t.TempDir(), "mail-outbox.jsonl")
+	app, err := core.Open(context.Background(), core.Config{SetupLog: testkit.SetupLog(t), DatabaseURL: c.DatabaseURL, Key: testKey, Domain: "firm.example",
+		WordcraftCLI: filepath.Join(t.TempDir(), "wordcraft-cli-not-installed"), DocumentConverter: c.Converter.Convert, MailEvery: -time.Nanosecond, DataDir: t.TempDir(), SupervisorMailOutbox: c.SupervisorMailOutbox,
+		ModuleRuntime: c.Runtime, ModuleBackups: c.Backups, NoBackground: true, DocTenderAdapters: c.DocTender.adapters})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c.app = app
+	c.DocTender.log = app.DocTender.CallLog()
 	srv := httptest.NewServer(app.Handler())
 	c.URL = srv.URL
 	t.Cleanup(func() {
@@ -147,6 +163,17 @@ func New(t *testing.T) *Core {
 	admin := testkit.FirstRun(t, c.URL)
 	c.Admin = c.add(&User{Client: admin, Role: Admin, Name: testkit.AdminName, Email: testkit.AdminEmail})
 	c.Admin.ID = testkit.Str(t, admin.Must(http.StatusOK, "GET", "/api/v1/me", nil).JSON, "id")
+	// Point system mail at the stand-in (CORE-29); STARTTLS off so the fake relay works.
+	port, err := strconv.Atoi(c.Mail.port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]any{
+		"mail.smtp_host": "127.0.0.1", "mail.smtp_port": port, "mail.smtp_from": "system@firm.example",
+		"mail.smtp_starttls": false,
+	} {
+		c.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
 	c.Attorney = c.enroll(Attorney, "Ada Attorney", "ada@firm.example", "")
 	c.Staff = c.enroll(Staff, "Sam Staff", "sam@firm.example", "")
 	c.Accountant = c.enroll(Accountant, "Ari Accountant", "ari@firm.example", "")
@@ -199,17 +226,42 @@ func (c *Core) Matter(name, clientEmail string, extra map[string]any) (matter, c
 	return testkit.Matter(c.T, c.Admin.Client, c.PracticeArea, c.Attorney.ID, name, clientEmail, extra)
 }
 
-// Wall limits matter to the users named. The admin is not added: a walled matter answers
-// 404 to anyone outside the wall, the admin included.
+// Wall replaces matter's wall with the named users; no users lifts the wall. It edits
+// through the wall API as a harness user allowed through the current wall, temporarily
+// granting admin through the users API if needed and restoring that user's exact roles
+// afterwards. It fails the test if no user in Users can act through the current wall.
+// The admin is not added to the wall: everyone outside it still receives 404.
 func (c *Core) Wall(matter string, allowed ...*User) {
 	c.T.Helper()
 	ids := make([]domain.ID, len(allowed))
 	for i, u := range allowed {
 		ids[i] = domain.ID(u.ID)
 	}
-	if err := c.app.Practice.SetWall(context.Background(), c.principal(c.Admin), domain.ID(matter), ids); err != nil {
-		c.T.Fatal(err)
+	// Prefer the admin for an open matter or a wall that already includes them.
+	users := []*User{c.Admin}
+	for _, u := range c.Users {
+		if u != c.Admin {
+			users = append(users, u)
+		}
 	}
+	for _, u := range users {
+		wall, err := c.app.Practice.Policy.Walls.View(context.Background(), domain.Principal{UserID: domain.ID(u.ID)}, domain.ID(matter))
+		if err != nil {
+			c.T.Fatal(err)
+		}
+		if wall.Walled && !wall.Allows {
+			continue
+		}
+		p := c.principal(u)
+		if !p.HasRole(domain.RoleAdmin) {
+			path := "/api/v1/users/" + u.ID
+			c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": append([]domain.Role{domain.RoleAdmin}, p.Roles...)})
+			defer c.Admin.Must(http.StatusOK, "PATCH", path, map[string]any{"roles": p.Roles})
+		}
+		u.Must(http.StatusOK, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": ids})
+		return
+	}
+	c.T.Fatalf("coretest: cannot change wall for matter %s: no current wall member the harness can act as", matter)
 }
 
 // LogTime records increments of time on matter as who, today, and returns the entry id.
@@ -372,6 +424,17 @@ func (c *Core) DeliverEvents() int {
 		c.T.Fatal(err)
 	}
 	return sent
+}
+
+// DeliverMail drains the supervisor mail outbox and the core mail queue through the
+// system mailer (CORE-05), the way the background loop does, and returns how many went out.
+func (c *Core) DeliverMail() int {
+	c.T.Helper()
+	n, err := c.app.DeliverMail(context.Background())
+	if err != nil {
+		c.T.Fatal(err)
+	}
+	return n
 }
 
 // Count runs a counting query on the core's database as the core role.

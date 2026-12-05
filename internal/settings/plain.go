@@ -68,7 +68,8 @@ func PlainOf(def Definition) string {
 		return PlainTaskOverrides
 	case "doctender.naming_pattern":
 		return PlainNaming
-	case "files.max_upload_bytes", "files.upload_chunk_bytes", "editor.run_memory_bytes":
+	case "files.max_upload_bytes", "files.upload_chunk_bytes", "editor.run_memory_bytes",
+		"modules.inbound_webhook_max_bytes", "modules.public_page_max_bytes", "modules.contract_call_max_bytes":
 		return PlainBytes
 	}
 	switch def.Kind {

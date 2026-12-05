@@ -18,6 +18,8 @@ const (
 // The catalog defaults in the settings package are these same values.
 const (
 	ConflictScoreMinimum        = 60
+	ConflictAdditionalNamesMax  = 20
+	ConflictNameMaxChars        = 200
 	BillingTimeIncrementMinutes = 6
 	SearchMinChars              = 2
 	SearchHitsAll               = 5
@@ -32,6 +34,36 @@ const (
 const (
 	IdempotencyKeyMaxChars = 200
 	KeyHintMinChars        = 8
+)
+
+// Module API update bounds (CORE-03 to CORE-07). Contract ceilings, not firm settings.
+const (
+	NotificationTitleMaxChars = 200
+	ModuleMailSubjectMaxChars = 200
+	ModuleMailTextMaxChars    = 20000
+	ModuleMailRecipientMax    = 20
+	ModuleSecretMaxPerModule  = 512
+	ModuleSecretMaxBytes      = 16 << 10
+	DirectoryIDsMax           = 100
+	SidebarDefaultOrder       = 1000
+	InboundWebhookMaxBytes    = 1048576
+	InboundWebhookRatePerMin  = 120
+	PublicPageMaxBytes        = 10 << 20
+	PublicPageRatePerMin      = 60
+	ContractCallMaxBytes      = 25 << 20
+	// ProcessorReferenceMaxChars is the fixed processor.payment.v1 wire bound.
+	ProcessorReferenceMaxChars = 200
+	StaffBannerDefaultHeight   = 48
+	// CalendarVideoMeetingIDMaxChars is the published calendar video provider meeting ID bound.
+	CalendarVideoMeetingIDMaxChars = 200
+	// FormsMaxRepeatingIndex is the highest accepted repeating-row index (0..N) in
+	// pkg/modulekit/forms ParseFormAnswers (CORE-33); larger forged indices are ignored.
+	FormsMaxRepeatingIndex     = 99
+	ClientAccessDaysAfterClose = 14
+	MailMatchListMax           = 50
+	ArchiveZipPathMaxBytes     = 255
+	ModuleDeviceUnusedDays     = 90
+	TempPasswordBytes          = 18
 )
 
 // DocCategory is one default filing category.
@@ -101,3 +133,12 @@ func HighTierCategories() []string {
 		"police_criminal", "estate_planning", "contracts_agreements",
 	}
 }
+
+// LawPay PMS diagnostic field limits.
+const (
+	PaymentErrorCodeMaxChars    = 16
+	PaymentErrorMessageMaxChars = 2000
+	PaymentErrorContextMaxChars = 1000
+	LawPayErrorCodeChars        = 10
+	LawPayChargeStatusChars     = 8
+)

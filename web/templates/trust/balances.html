@@ -1,5 +1,5 @@
 {{template "subnav" .}}
-<p><a href="/api/v1/reports/trust-balances?format=csv">Download CSV</a></p>
+{{template "report-filter" .}}
 <table>
 <thead><tr><th>Client</th><th>Matter</th><th class="num">Balance</th></tr></thead>
 <tbody>

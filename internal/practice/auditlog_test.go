@@ -84,10 +84,13 @@ func TestAuditLogKeepsWallAndRedaction(t *testing.T) {
 	}
 
 	in := dump(svc.AuditLog(ctx, inside, ledger))
-	for _, want := range []string{"Walled Quist estate II", "Zebulon", "Walled memo", "ledger-only-walled-name", secret} {
+	for _, want := range []string{"Walled Quist estate II", "Zebulon", "Walled memo", "ledger-only-walled-name"} {
 		if !strings.Contains(in, want) {
 			t.Fatalf("admin on the wall is missing %q: %s", want, in)
 		}
+	}
+	if strings.Contains(in, secret) || !historyRedacted(svc.AuditLog(ctx, inside, ledger), "reason") {
+		t.Fatal("admin without attorney received conflict reason", in)
 	}
 	if strings.Contains(in, "orphan-note-body") {
 		t.Fatalf("an unscoped note row reached an admin: %s", in)

@@ -427,6 +427,224 @@
       }
     },
     {
+      "name": "listMeAppointments",
+      "method": "GET",
+      "path": "/api/v1/me/appointments",
+      "features": [
+        "calendar"
+      ],
+      "scopes": [
+        "calendar:read"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getMeTrust",
+      "method": "GET",
+      "path": "/api/v1/me/trust",
+      "features": [
+        "trust-replenishment"
+      ],
+      "scopes": [
+        "trust:read"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getMeTrustLedger",
+      "method": "GET",
+      "path": "/api/v1/me/trust-ledger",
+      "features": [
+        "trust-ledger"
+      ],
+      "scopes": [
+        "trust:read"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getMeContact",
+      "method": "GET",
+      "path": "/api/v1/me/contact",
+      "features": [
+        "profile"
+      ],
+      "scopes": [
+        "profile:read"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "updateMeContact",
+      "method": "PATCH",
+      "path": "/api/v1/me/contact",
+      "features": [
+        "profile"
+      ],
+      "scopes": [
+        "profile:write"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "requestEmailChange",
       "method": "POST",
       "path": "/api/v1/me/email-change",
@@ -731,6 +949,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -773,6 +992,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1094,6 +1314,512 @@
       }
     },
     {
+      "name": "getFirmProfile",
+      "method": "GET",
+      "path": "/api/v1/firm-profile",
+      "features": [
+        "firm-profile"
+      ],
+      "scopes": [
+        "firm:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getBooksProfile",
+      "method": "GET",
+      "path": "/api/v1/books/profile",
+      "features": [
+        "books"
+      ],
+      "scopes": [
+        "books:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant"
+      ],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "getBooksMatter",
+      "method": "GET",
+      "path": "/api/v1/books/matters/{matter_id}",
+      "features": [
+        "books"
+      ],
+      "scopes": [
+        "books:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant"
+      ],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "getBooksContact",
+      "method": "GET",
+      "path": "/api/v1/books/contacts/{contact_id}",
+      "features": [
+        "books"
+      ],
+      "scopes": [
+        "books:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant"
+      ],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "listContactPhoneItems",
+      "method": "GET",
+      "path": "/api/v1/modules/contact-phone-items",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "contacts:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "listUserDirectory",
+      "method": "GET",
+      "path": "/api/v1/user-directory",
+      "features": [
+        "user-directory"
+      ],
+      "scopes": [
+        "users:directory"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getClientAccess",
+      "method": "GET",
+      "path": "/api/v1/client-access",
+      "features": [
+        "client-access"
+      ],
+      "scopes": [
+        "client_access:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "grantClientAccess",
+      "method": "POST",
+      "path": "/api/v1/client-access",
+      "features": [
+        "client-access"
+      ],
+      "scopes": [
+        "client_access:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "resetClientAccessPassword",
+      "method": "POST",
+      "path": "/api/v1/client-access/{user_id}/temporary-password",
+      "features": [
+        "client-access"
+      ],
+      "scopes": [
+        "client_access:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "deactivateClientAccess",
+      "method": "POST",
+      "path": "/api/v1/client-access/{user_id}/deactivate",
+      "features": [
+        "client-access"
+      ],
+      "scopes": [
+        "client_access:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "reactivateClientAccess",
+      "method": "POST",
+      "path": "/api/v1/client-access/{user_id}/reactivate",
+      "features": [
+        "client-access"
+      ],
+      "scopes": [
+        "client_access:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
       "name": "listApiToken",
       "method": "GET",
       "path": "/api/v1/api-tokens",
@@ -1242,6 +1968,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -1257,6 +1984,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1292,6 +2026,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1301,6 +2036,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1339,6 +2081,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1348,6 +2091,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1380,6 +2130,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1427,6 +2178,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1470,6 +2222,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -1518,6 +2271,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1565,6 +2319,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -1580,6 +2335,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1612,6 +2374,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1659,6 +2422,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1668,6 +2432,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1700,6 +2471,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1748,6 +2520,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1795,6 +2568,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -1810,6 +2584,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1842,6 +2623,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1851,6 +2633,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1889,6 +2678,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1898,6 +2688,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1930,6 +2727,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -1939,6 +2737,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -1978,6 +2783,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2025,6 +2831,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -2040,6 +2847,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2072,6 +2886,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2081,6 +2896,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2119,6 +2941,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2128,6 +2951,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2160,6 +2990,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2169,6 +3000,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2208,6 +3046,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2255,6 +3094,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -2302,6 +3142,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2349,6 +3190,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2390,6 +3232,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2438,6 +3281,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2485,6 +3329,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2532,8 +3377,10 @@
       "roles": [
         "admin",
         "attorney",
-        "staff"
+        "staff",
+        "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -2549,6 +3396,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2586,6 +3440,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2595,6 +3450,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2633,8 +3495,10 @@
       "roles": [
         "admin",
         "attorney",
-        "staff"
+        "staff",
+        "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2644,6 +3508,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -2678,6 +3549,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2727,6 +3599,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2770,8 +3643,10 @@
       "roles": [
         "admin",
         "attorney",
-        "staff"
+        "staff",
+        "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -2822,6 +3697,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2869,6 +3745,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2910,6 +3787,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -2956,6 +3834,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3003,6 +3882,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3050,6 +3930,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -3097,6 +3978,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -3112,6 +3994,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -3144,6 +4033,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -3159,6 +4049,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -3191,6 +4088,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3200,6 +4098,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -3238,6 +4143,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3247,6 +4153,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -3279,6 +4192,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3327,6 +4241,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3372,6 +4287,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3417,6 +4333,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3458,6 +4375,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -3505,6 +4423,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3552,6 +4471,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3593,6 +4513,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3640,6 +4561,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3682,6 +4604,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -3855,10 +4778,24 @@
         "markers:write"
       ],
       "roles": [],
+      "module_delegation": "service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "body": {
           "encoding": "json",
           "media_type": "application/json"
@@ -3886,10 +4823,24 @@
         "markers:write"
       ],
       "roles": [],
+      "module_delegation": "service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "body": {
           "encoding": "json",
           "media_type": "application/json"
@@ -3917,10 +4868,24 @@
         "markers:write"
       ],
       "roles": [],
+      "module_delegation": "service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
@@ -3947,6 +4912,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -3994,6 +4960,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4041,6 +5008,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4082,6 +5050,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4091,6 +5060,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4130,6 +5106,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -4178,6 +5155,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4225,6 +5203,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -4240,6 +5219,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4272,6 +5258,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4281,6 +5268,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4319,6 +5313,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4328,6 +5323,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4360,6 +5362,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4407,6 +5410,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4450,6 +5454,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4497,6 +5502,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -4544,6 +5550,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4553,6 +5560,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4591,6 +5605,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4632,6 +5647,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4680,6 +5696,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4727,6 +5744,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4736,12 +5754,23 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
           "Authorization",
           "Host"
         ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
         "result": {
           "encoding": "json",
           "media_type": "application/json"
@@ -4750,7 +5779,8 @@
           "path",
           "query",
           "idempotency_key",
-          "context_token"
+          "context_token",
+          "body"
         ]
       }
     },
@@ -4769,6 +5799,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -4816,6 +5847,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4825,6 +5857,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -4853,9 +5892,9 @@
         "conflicts:decide"
       ],
       "roles": [
-        "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -4903,6 +5942,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -4971,6 +6011,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -5033,6 +6074,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -5101,17 +6143,37 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -5293,6 +6355,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -5303,13 +6366,32 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -5361,17 +6443,37 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -5813,6 +6915,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -5823,13 +6926,32 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -5881,17 +7003,37 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -5971,6 +7113,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6018,6 +7161,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6065,6 +7209,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6116,6 +7261,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6163,6 +7309,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6211,6 +7358,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6261,6 +7409,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6309,6 +7458,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6350,6 +7500,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6399,6 +7550,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6447,6 +7599,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6494,6 +7647,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6541,6 +7695,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6588,6 +7743,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6629,6 +7785,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6671,6 +7828,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6713,6 +7871,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6756,6 +7915,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6771,6 +7931,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -6806,6 +7973,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6854,6 +8022,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6863,6 +8032,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -6895,6 +8071,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -6944,6 +8121,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6992,6 +8170,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7041,6 +8220,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -7056,6 +8236,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -7093,6 +8280,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7102,6 +8290,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -7134,6 +8329,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7184,6 +8380,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -7232,6 +8429,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7280,6 +8478,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7327,6 +8526,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7373,6 +8573,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7414,6 +8615,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7463,6 +8665,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7503,6 +8706,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7550,6 +8754,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7597,6 +8802,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7645,6 +8851,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7694,6 +8901,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -7709,6 +8917,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -7745,6 +8960,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7805,6 +9021,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7814,6 +9031,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -7848,6 +9072,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7893,8 +9118,10 @@
       "roles": [
         "admin",
         "attorney",
-        "staff"
+        "staff",
+        "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -7942,6 +9169,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8018,6 +9246,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8051,6 +9280,160 @@
       }
     },
     {
+      "name": "listPaymentRefunds",
+      "method": "GET",
+      "path": "/api/v1/payments/{payment_id}/refunds",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "createPaymentRefund",
+      "method": "POST",
+      "path": "/api/v1/payments/{payment_id}/refunds",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "updatePaymentRefundStatus",
+      "method": "POST",
+      "path": "/api/v1/payments/{payment_id}/refunds/{refund_id}/status",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney"
+      ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "task_authorization": {
+            "header": "X-Togavsu-Task-Authorization",
+            "argument": "task_authorization",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "claims_from_arguments": false,
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "task_authorization",
+          "body"
+        ]
+      }
+    },
+    {
       "name": "getBillingWorklist",
       "method": "GET",
       "path": "/api/v1/billing/worklist",
@@ -8066,6 +9449,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8107,6 +9491,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8156,6 +9541,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8202,6 +9588,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8248,6 +9635,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8294,6 +9682,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8340,6 +9729,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8386,6 +9776,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8432,6 +9823,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8478,6 +9870,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8524,6 +9917,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8569,6 +9963,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8614,6 +10009,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -8629,6 +10025,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -8659,6 +10062,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8707,6 +10111,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8716,6 +10121,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -8746,6 +10158,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8795,6 +10208,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -8810,6 +10224,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -8844,6 +10265,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8893,6 +10315,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8902,6 +10325,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -8937,6 +10367,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -8983,6 +10414,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9031,6 +10463,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9046,6 +10479,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9079,6 +10519,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9127,6 +10568,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9167,6 +10609,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9213,8 +10656,10 @@
         "admin",
         "attorney",
         "staff",
-        "accountant"
+        "accountant",
+        "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9262,6 +10707,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9308,8 +10754,10 @@
         "admin",
         "attorney",
         "staff",
-        "accountant"
+        "accountant",
+        "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9352,6 +10800,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9399,6 +10848,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9441,6 +10891,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9484,6 +10935,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9531,6 +10983,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9579,6 +11032,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9621,6 +11075,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9668,6 +11123,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9683,6 +11139,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9698,7 +11161,8 @@
           "query",
           "context_token"
         ]
-      }
+      },
+      "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy requires active user_id and an ordered from_time/to_time interval within the available-dates maximum range. It returns only events where the requested active user is an attendee, across walls using only starts_at, ends_at and all_day, with normal pagination. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is service-principal only under calendar:read and returns only starts_at, ends_at and all_day for visible assigned or unassigned events. Events on walled matters are also included when they have no assigned attendee user (no active attendee users; inactive users do not count). Reactivating an attendee excludes that walled interval on the next read. all_day is the only widening of the times-only shape; no event id, title, matter, kind, attendee, video or wall metadata is disclosed. These bare intervals use the same ordering and pagination with no separate counts. Removing a wall leaves unassigned occupancy unchanged and returns assigned events on the next read. It uses the same interval bound and pagination and refuses user_id/matter_id/kind filters. Ordinary event gets/lists retain their existing walls and include optional video metadata where the event is readable."
     },
     {
       "name": "createCalendarEvent",
@@ -9715,6 +11179,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9724,6 +11189,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9745,7 +11217,8 @@
           "context_token",
           "body"
         ]
-      }
+      },
+      "description": "Creates one calendar event. A repeated Idempotency-Key with the same body returns the original result. Optional video metadata identifies video bookings: requested (boolean, required on create), provider (manifest module id, 2 to 42 lowercase slug characters, or null), host_user_id (new or changed hosts must be active core users; null clears), provider_meeting_id (opaque string up to 200 characters or null). location carries the join link. Omitted video on PATCH is preserved; null clears it; an object merges only supplied fields against the current row, including concurrent writers. Requested is optional on PATCH. A null field clears it (requested resets to false); absent video starts with requested false and null fields. An unchanged host may remain after deactivation. Invalid video fields return validation with the affected field, like other calendar fields. Updating the meeting id does not infer requested. Existing staff/service write rules and walls apply. Calendar event notifications retain record IDs; recipients fetch video with the other event fields through getCalendarEvent."
     },
     {
       "name": "getCalendarEvent",
@@ -9762,6 +11235,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9771,6 +11245,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9786,7 +11267,8 @@
           "query",
           "context_token"
         ]
-      }
+      },
+      "description": "Returns the calendar event. A matter wall or a missing record is a not_found problem, with the same response either way. Optional video metadata identifies video bookings: requested (boolean, required on create), provider (manifest module id, 2 to 42 lowercase slug characters, or null), host_user_id (new or changed hosts must be active core users; null clears), provider_meeting_id (opaque string up to 200 characters or null). location carries the join link. Omitted video on PATCH is preserved; null clears it; an object merges only supplied fields against the current row, including concurrent writers. Requested is optional on PATCH. A null field clears it (requested resets to false); absent video starts with requested false and null fields. An unchanged host may remain after deactivation. Invalid video fields return validation with the affected field, like other calendar fields. Updating the meeting id does not infer requested. Existing staff/service write rules and walls apply. Calendar event notifications retain record IDs; recipients fetch video with the other event fields through getCalendarEvent."
     },
     {
       "name": "updateCalendarEvent",
@@ -9803,6 +11285,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9812,6 +11295,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9833,7 +11323,8 @@
           "context_token",
           "body"
         ]
-      }
+      },
+      "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. Optional video metadata identifies video bookings: requested (boolean, required on create), provider (manifest module id, 2 to 42 lowercase slug characters, or null), host_user_id (new or changed hosts must be active core users; null clears), provider_meeting_id (opaque string up to 200 characters or null). location carries the join link. Omitted video on PATCH is preserved; null clears it; an object merges only supplied fields against the current row, including concurrent writers. Requested is optional on PATCH. A null field clears it (requested resets to false); absent video starts with requested false and null fields. An unchanged host may remain after deactivation. Invalid video fields return validation with the affected field, like other calendar fields. Updating the meeting id does not infer requested. Existing staff/service write rules and walls apply. Calendar event notifications retain record IDs; recipients fetch video with the other event fields through getCalendarEvent."
     },
     {
       "name": "deleteCalendarEvent",
@@ -9850,6 +11341,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9859,6 +11351,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9892,6 +11391,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9939,6 +11439,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -9954,6 +11455,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -9986,6 +11494,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -9995,6 +11504,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10033,6 +11549,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10042,6 +11559,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10074,6 +11598,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10083,6 +11608,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10122,6 +11654,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10169,6 +11702,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10178,6 +11712,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10216,6 +11757,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -10263,6 +11805,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10310,6 +11853,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10351,6 +11895,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10418,6 +11963,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -10433,6 +11979,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10470,6 +12023,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10530,6 +12084,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10582,6 +12137,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10631,6 +12187,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10691,6 +12248,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10744,6 +12302,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10792,6 +12351,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10839,6 +12399,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10886,6 +12447,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10895,6 +12457,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -10933,6 +12502,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -10975,6 +12545,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11015,6 +12586,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11063,6 +12635,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -11122,6 +12695,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11172,6 +12746,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -11222,6 +12797,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -11270,6 +12846,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11331,6 +12908,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11383,6 +12961,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11425,6 +13004,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11485,6 +13065,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -11500,6 +13081,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -11534,6 +13122,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11543,6 +13132,13 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -11576,6 +13172,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11635,6 +13232,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11688,6 +13286,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11751,6 +13350,7 @@
         "staff",
         "client"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11806,6 +13406,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11853,6 +13454,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -11900,6 +13502,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11947,6 +13550,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -11988,6 +13592,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12035,6 +13640,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12077,6 +13683,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12119,6 +13726,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12160,6 +13768,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12203,6 +13812,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12244,6 +13854,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -12291,6 +13902,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12338,6 +13950,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12385,6 +13998,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -12432,6 +14046,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12479,6 +14094,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12520,6 +14136,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12566,6 +14183,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12606,6 +14224,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -12651,6 +14270,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12696,6 +14316,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12735,6 +14356,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12780,6 +14402,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12820,6 +14443,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -12865,6 +14489,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12910,6 +14535,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12949,6 +14575,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -12991,6 +14618,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -13038,6 +14666,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13078,6 +14707,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13119,6 +14749,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -13165,6 +14796,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13205,6 +14837,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13252,6 +14885,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13293,6 +14927,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13333,6 +14968,7 @@
         "admin",
         "attorney"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13373,6 +15009,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13414,6 +15051,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -13459,6 +15097,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13506,6 +15145,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13545,6 +15185,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13592,6 +15233,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13631,6 +15273,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13678,6 +15321,48 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getClientNavContext",
+      "method": "GET",
+      "path": "/api/v1/nav/client-context",
+      "features": [
+        "nav",
+        "client-portal"
+      ],
+      "scopes": [
+        "profile:read"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13751,6 +15436,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -13798,6 +15484,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13808,15 +15495,12 @@
             "argument": "context_token",
             "roles_from_arguments": false
           },
-          "task_authorization": {
-            "header": "X-Togavsu-Task-Authorization",
-            "argument": "task_authorization",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "claims_from_arguments": false,
-            "roles_from_arguments": false
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -13836,7 +15520,6 @@
           "query",
           "idempotency_key",
           "context_token",
-          "task_authorization",
           "body"
         ]
       }
@@ -13858,6 +15541,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13899,6 +15583,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13942,6 +15627,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -13986,6 +15672,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14064,6 +15751,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14106,6 +15794,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14149,6 +15838,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14191,6 +15881,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14233,6 +15924,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14275,6 +15967,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14318,6 +16011,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14361,6 +16055,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14404,6 +16099,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14446,6 +16142,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14488,6 +16185,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -14951,6 +16649,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15032,6 +16731,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15134,6 +16834,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15215,6 +16916,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15317,6 +17019,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15366,6 +17069,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15412,6 +17116,7 @@
         "accountant",
         "client"
       ],
+      "module_delegation": "delegated_viewer",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15454,6 +17159,7 @@
         "staff",
         "accountant"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15589,6 +17295,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15636,6 +17343,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15646,15 +17354,12 @@
             "argument": "context_token",
             "roles_from_arguments": false
           },
-          "task_authorization": {
-            "header": "X-Togavsu-Task-Authorization",
-            "argument": "task_authorization",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "claims_from_arguments": false,
-            "roles_from_arguments": false
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -15674,7 +17379,6 @@
           "query",
           "idempotency_key",
           "context_token",
-          "task_authorization",
           "body"
         ]
       }
@@ -15695,6 +17399,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -15705,15 +17410,12 @@
             "argument": "context_token",
             "roles_from_arguments": false
           },
-          "task_authorization": {
-            "header": "X-Togavsu-Task-Authorization",
-            "argument": "task_authorization",
-            "schema": {
-              "type": "string",
-              "minLength": 1
-            },
-            "claims_from_arguments": false,
-            "roles_from_arguments": false
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [
@@ -15733,7 +17435,6 @@
           "query",
           "idempotency_key",
           "context_token",
-          "task_authorization",
           "body"
         ]
       }
@@ -15817,6 +17518,7 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -15827,13 +17529,32 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -15850,17 +17571,37 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -16097,6 +17838,7 @@
         "attorney",
         "staff"
       ],
+      "module_delegation": "delegated_viewer_or_noninteractive",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
@@ -16222,6 +17964,159 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "sendModuleMail",
+      "method": "POST",
+      "path": "/api/v1/mail/messages",
+      "features": [
+        "mail"
+      ],
+      "scopes": [
+        "mail:send"
+      ],
+      "roles": [],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "matchMail",
+      "method": "POST",
+      "path": "/api/v1/mail/matches",
+      "features": [
+        "mail"
+      ],
+      "scopes": [
+        "matters:read",
+        "contacts:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "issueMailFilingGrant",
+      "method": "POST",
+      "path": "/api/v1/mail/filing-grants",
+      "features": [
+        "mail"
+      ],
+      "scopes": [
+        "notes:write",
+        "files:write"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "body": {
           "encoding": "json",
           "media_type": "application/json"
@@ -17159,17 +19054,37 @@
       "roles": [
         "admin"
       ],
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -17207,6 +19122,323 @@
       }
     },
     {
+      "name": "putOwnModuleSettings",
+      "method": "PUT",
+      "path": "/api/v1/modules/{module_id}/own-settings",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "module_settings:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "createModuleDeviceGrant",
+      "method": "POST",
+      "path": "/api/v1/me/module-devices",
+      "features": [
+        "modules",
+        "profile"
+      ],
+      "scopes": [],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "listModuleDeviceGrants",
+      "method": "GET",
+      "path": "/api/v1/me/module-devices",
+      "features": [
+        "modules",
+        "profile"
+      ],
+      "scopes": [
+        "profile:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "revokeModuleDeviceGrant",
+      "method": "DELETE",
+      "path": "/api/v1/me/module-devices/{device_id}",
+      "features": [
+        "modules",
+        "profile"
+      ],
+      "scopes": [
+        "profile:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "exchangeModuleDeviceGrant",
+      "method": "POST",
+      "path": "/api/v1/modules/{module_id}/device-context-tokens",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:read"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "putModuleSecret",
+      "method": "PUT",
+      "path": "/api/v1/modules/{module_id}/secrets/{name}",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "module_secrets:write"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "headers": [
+          "If-None-Match"
+        ],
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "headers",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "getModuleSecret",
+      "method": "GET",
+      "path": "/api/v1/modules/{module_id}/secrets/{name}",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "module_secrets:write"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "deleteModuleSecret",
+      "method": "DELETE",
+      "path": "/api/v1/modules/{module_id}/secrets/{name}",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "module_secrets:write"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
       "name": "createModuleContextToken",
       "method": "POST",
       "path": "/api/v1/modules/{module_id}/context-tokens",
@@ -17234,6 +19466,302 @@
         "result": {
           "encoding": "json",
           "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "listModuleContractLinks",
+      "method": "GET",
+      "path": "/api/v1/modules/contract-links",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:read"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "createModuleContractLink",
+      "method": "POST",
+      "path": "/api/v1/modules/contract-links",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "deleteModuleContractLink",
+      "method": "DELETE",
+      "path": "/api/v1/modules/contract-links/{link_id}",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
+      "name": "listModuleContractProviders",
+      "method": "GET",
+      "path": "/api/v1/modules/contracts/{contract}/providers",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "contracts:call"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "callModuleContract",
+      "method": "POST",
+      "path": "/api/v1/modules/contracts/{contract}/{operation}",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "contracts:call"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "headers": [
+          "X-Togavsu-Contract-Provider"
+        ],
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "headers",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "pushModuleContractEvent",
+      "method": "POST",
+      "path": "/api/v1/modules/contracts/{contract}/events",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "contracts:provide"
+      ],
+      "roles": [],
+      "module_delegation": "service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "listModuleBanners",
+      "method": "GET",
+      "path": "/api/v1/modules/banners",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:read"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "putModuleBannerOrder",
+      "method": "PUT",
+      "path": "/api/v1/modules/banner-order",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "empty"
         },
         "arguments": [
           "path",
@@ -17394,7 +19922,8 @@
           "path",
           "query"
         ]
-      }
+      },
+      "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "createTrustedKey",
@@ -17427,7 +19956,8 @@
           "idempotency_key",
           "body"
         ]
-      }
+      },
+      "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "getTrustedKey",
@@ -17454,7 +19984,8 @@
           "path",
           "query"
         ]
-      }
+      },
+      "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "updateTrustedKey",
@@ -17487,7 +20018,8 @@
           "idempotency_key",
           "body"
         ]
-      }
+      },
+      "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "deleteTrustedKey",
@@ -17514,7 +20046,37 @@
           "query",
           "idempotency_key"
         ]
-      }
+      },
+      "description": "Deletes the trusted signing key. Core client files and append-only ledgers do not use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+    },
+    {
+      "name": "restoreTrustedKey",
+      "method": "POST",
+      "path": "/api/v1/trusted-signing-keys/{key_id}/restore",
+      "features": [
+        "modules"
+      ],
+      "scopes": [
+        "modules:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      },
+      "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. All key reads and writes require a firm admin. An ordinary local row with the same public key stays visible, editable and removable independently. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; repeated removal or restoration does not add another audit row. Events: signing_key.added, signing_key.removed and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
     },
     {
       "name": "listDomainHandlers",
@@ -17562,6 +20124,547 @@
       "roles": [
         "admin"
       ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "postInboundWebhook",
+      "method": "POST",
+      "path": "/hooks/{module_id}/{hook_id}",
+      "features": [
+        "modules",
+        "inbound-webhooks"
+      ],
+      "scopes": [],
+      "roles": [],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "body": {
+          "encoding": "base64",
+          "media_type": "*/*"
+        },
+        "result": {
+          "encoding": "base64",
+          "media_type": "*/*"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "body_base64"
+        ]
+      }
+    },
+    {
+      "name": "initPortalPay",
+      "method": "POST",
+      "path": "/api/v1/portal/pay/init",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write",
+        "trust:write"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "chargePortalPay",
+      "method": "POST",
+      "path": "/api/v1/portal/pay",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write",
+        "trust:write"
+      ],
+      "roles": [
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "logPaymentClientError",
+      "method": "POST",
+      "path": "/api/v1/portal/pay/client-error",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "chargeOperatingFee",
+      "method": "POST",
+      "path": "/api/v1/operating/pay",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "getPaymentHostedFields",
+      "method": "GET",
+      "path": "/api/v1/payments/hosted-fields",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getInvoicePayability",
+      "method": "GET",
+      "path": "/api/v1/invoices/{invoice_id}/payability",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "invoices:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getMatterPayability",
+      "method": "GET",
+      "path": "/api/v1/matters/{matter_id}/payability",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "matters:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "client"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "listConflictAuditRecords",
+      "method": "GET",
+      "path": "/api/v1/matters/{matter_id}/conflict-audit-records",
+      "features": [
+        "conflicts"
+      ],
+      "scopes": [
+        "conflicts:read",
+        "matters:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getOperatingIntakePayment",
+      "method": "GET",
+      "path": "/api/v1/operating/payments/{payment_id}",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "reportOperatingIntakeWriteFailure",
+      "method": "POST",
+      "path": "/api/v1/operating/payments/{payment_id}/write-failure",
+      "features": [
+        "payments"
+      ],
+      "scopes": [
+        "payments:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "receiveLawPayWebhook",
+      "method": "POST",
+      "path": "/hooks/lawpay",
+      "features": [
+        "payments"
+      ],
+      "scopes": [],
+      "roles": [],
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",

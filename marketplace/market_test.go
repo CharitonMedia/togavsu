@@ -47,6 +47,9 @@ func (e *env) open() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	if err := m.ApplyConfig(cfg); err != nil {
+		e.t.Fatal(err)
+	}
 	s, err := NewServer(m, cfg, opToken, e.clock)
 	if err != nil {
 		e.t.Fatal(err)
@@ -74,12 +77,28 @@ func (r resp) json(t *testing.T, dst any) {
 
 func (e *env) do(method, path, token string, body any) resp {
 	e.t.Helper()
+	r, err := e.tryURL(method, e.srv.URL+path, token, body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+// tryURL is the HTTP test helper. It refuses any non-local URL before dialing (MKT-07).
+func (e *env) tryURL(method, rawURL, token string, body any) (resp, error) {
+	e.t.Helper()
+	if err := RequireLocalBaseURL(rawURL); err != nil {
+		return resp{}, err
+	}
 	var rd io.Reader
 	if body != nil {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, _ := http.NewRequest(method, e.srv.URL+path, rd)
+	req, err := http.NewRequest(method, rawURL, rd)
+	if err != nil {
+		return resp{}, err
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -88,11 +107,11 @@ func (e *env) do(method, path, token string, body any) resp {
 	}
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		e.t.Fatal(err)
+		return resp{}, err
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(res.Body)
-	return resp{code: res.StatusCode, body: b, hdr: res.Header}
+	return resp{code: res.StatusCode, body: b, hdr: res.Header}, nil
 }
 
 type author struct {
@@ -158,8 +177,12 @@ func (e *env) publish(a author, p []byte, price *string) resp {
 
 // signedFile is the kit's signed package file for p (SignFile's fields).
 func (e *env) signedFile(a author, p []byte) map[string]any {
+	man, err := shared.ReadManifest(p)
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	return map[string]any{
-		"listing_id": "ignored-by-upload", "version": "ignored", "immutable": false, "manifest": nil,
+		"listing_id": man.ID, "version": man.Version, "immutable": false, "manifest": nil,
 		"digest": shared.Digest(p), "package_base64": base64.StdEncoding.EncodeToString(p),
 		"signature": shared.Sign(a.priv, p), "key_id": a.keyID,
 	}
@@ -249,16 +272,16 @@ func TestUploadAndListing(t *testing.T) {
 	}
 	var l shared.Listing
 	e.do("GET", "/v1/listings/matter-clock", "", nil).json(t, &l)
-	// 0.2.0 had no price_note and no manifest price, so the listing price is cleared.
-	if l.Author != "Synthetic Author" || l.SigningKey != a.keyID || l.SigningKeyPEM == "" || l.Version != "0.2.0" || l.PriceNote != "" || l.Notice != shared.Notice {
-		t.Fatalf("listing %+v", l)
+	wantNote := WirePriceNote(price, "Synthetic Author")
+	if l.Author != "Synthetic Author" || l.SigningKey != a.keyID || l.SigningKeyPEM == "" || l.Version != "0.2.0" || l.PriceNote != wantNote || l.Notice != shared.Notice {
+		t.Fatalf("listing %+v want price_note %q", l, wantNote)
 	}
 	// Re-upload 0.1.0's price via a new version that carries the manifest price.
 	if r := e.publish(a, pkgPrice(t, "matter-clock", "0.2.1", price, "matters:read"), nil); r.code != http.StatusCreated {
 		t.Fatalf("publish 0.2.1 %d %s", r.code, r.body)
 	}
 	e.do("GET", "/v1/listings/matter-clock", "", nil).json(t, &l)
-	if l.PriceNote != price || l.Version != "0.2.1" {
+	if l.PriceNote != wantNote || l.Version != "0.2.1" {
 		t.Fatalf("manifest price: %+v", l)
 	}
 	if strings.Join(l.Permissions, ",") != "matters:read" || len(l.VersionHistory) != 3 || l.VersionHistory[0].Version != "0.1.0" {
@@ -325,6 +348,27 @@ func TestUploadAndListing(t *testing.T) {
 	}
 }
 
+func TestPublishRefusesReservedModuleID(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Synthetic Author", "author@example.test")
+	p := pkg(t, "core", "1.0.0", "contracts:provide", "contracts:call")
+	// Both bare uploads and signed-file uploads must explain the reservation.
+	for _, withMetadata := range []bool{false, true} {
+		body := map[string]any{"package_base64": base64.StdEncoding.EncodeToString(p), "signature": shared.Sign(a.priv, p), "key_id": a.keyID}
+		if withMetadata {
+			body["listing_id"] = "core"
+			body["version"] = "1.0.0"
+		}
+		r := e.do("POST", "/v1/authors/me/packages", a.token, body)
+		if r.code != http.StatusBadRequest || !strings.Contains(string(r.body), "reserved") {
+			t.Fatalf("reserved upload (metadata %v): %d %s", withMetadata, r.code, r.body)
+		}
+	}
+	if r := e.do("GET", "/v1/listings/core", "", nil); r.code != http.StatusNotFound {
+		t.Fatalf("reserved module was listed: %d %s", r.code, r.body)
+	}
+}
+
 func htmlEscape(s string) string {
 	return strings.NewReplacer("'", "&#39;", "&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&#34;").Replace(s)
 }
@@ -340,7 +384,7 @@ func TestUploadAcceptsKitSignedPackageFile(t *testing.T) {
 	}
 	var l shared.Listing
 	e.do("GET", "/v1/listings/kit-mod", "", nil).json(t, &l)
-	if l.PriceNote != "Free" || l.Version != "1.0.0" {
+	if l.PriceNote != WirePriceNote("Free", "Kit Author") || l.Version != "1.0.0" {
 		t.Fatalf("listing from kit file %+v", l)
 	}
 	// A wrong digest is refused.
@@ -362,7 +406,7 @@ func TestUploadAcceptsKitSignedPackageFile(t *testing.T) {
 	if r := e.do("POST", "/v1/authors/me/packages", a.token, three); r.code != http.StatusCreated {
 		t.Fatalf("three-field body: %d %s", r.code, r.body)
 	}
-	// price_note overrides the manifest price.
+	// The manifest price remains authoritative over the legacy price_note fallback.
 	p2 := pkgPrice(t, "priced", "1.0.0", "From manifest", "matters:read")
 	note := "$9 override"
 	body = e.signedFile(a, p2)
@@ -371,8 +415,8 @@ func TestUploadAcceptsKitSignedPackageFile(t *testing.T) {
 		t.Fatalf("price override %d %s", r.code, r.body)
 	}
 	e.do("GET", "/v1/listings/priced", "", nil).json(t, &l)
-	if l.PriceNote != note {
-		t.Fatalf("override %+v", l)
+	if l.PriceNote != WirePriceNote("From manifest", "Kit Author") {
+		t.Fatalf("manifest price overridden: %+v", l)
 	}
 }
 
@@ -520,7 +564,11 @@ func TestOperatorPages(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	c := &http.Client{Jar: jar}
 	post := func(path string, form url.Values) *http.Response {
-		res, err := c.PostForm(e.srv.URL+path, form)
+		raw := e.srv.URL + path
+		if err := RequireLocalBaseURL(raw); err != nil {
+			t.Fatal(err)
+		}
+		res, err := c.PostForm(raw, form)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -565,7 +613,11 @@ func TestOperatorPages(t *testing.T) {
 		t.Fatal("pull form")
 	}
 	post("/operator/logout", url.Values{"csrf": {m[1]}})
-	res, _ = c.Get(e.srv.URL + "/operator")
+	opURL := e.srv.URL + "/operator"
+	if err := RequireLocalBaseURL(opURL); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = c.Get(opURL)
 	body, _ = io.ReadAll(res.Body)
 	if !strings.Contains(string(body), "Operator sign in") {
 		t.Fatal("still signed in after logout")

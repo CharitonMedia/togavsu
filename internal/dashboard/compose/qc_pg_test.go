@@ -232,9 +232,14 @@ func seedMarketplaceListings(t *testing.T, e *env) {
 	_ = json.Unmarshal(call("POST", "/v1/authors/me/keys", tok.Token, map[string]any{"public_key_pem": marketplace.PublicKeyPEM(pub)}), &k)
 	call("POST", "/v1/authors/me/keys/"+k.KeyID+"/verify", tok.Token, map[string]any{"signature": marketplace.Sign(priv, marketplace.KeyProofMessage(k.KeyID, k.Challenge))})
 	for i, id := range []string{"qc-mod-one", "qc-mod-two", "qc-mod-three"} {
+		price := "Free"
+		if i == 0 {
+			price = "$1 for QC"
+		}
 		man, _ := json.Marshal(map[string]any{
 			"id": id, "name": "QC Module " + id, "version": "1.0.0",
 			"permissions": []string{"matters:read", "notes:write"},
+			"price":       price,
 		})
 		pkg, err := marketplace.BuildPackage(man, nil)
 		if err != nil {
@@ -244,9 +249,6 @@ func seedMarketplaceListings(t *testing.T, e *env) {
 			"package_base64": base64.StdEncoding.EncodeToString(pkg),
 			"signature":      marketplace.Sign(priv, pkg),
 			"key_id":         k.KeyID,
-		}
-		if i == 0 {
-			body["price_note"] = "$1 for QC"
 		}
 		call("POST", "/v1/authors/me/packages", tok.Token, body)
 	}

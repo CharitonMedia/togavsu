@@ -1,17 +1,24 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -21,6 +28,9 @@ var sessionCookie = identity.SessionCookie("").Name
 
 func (a *App) routes() {
 	m := http.NewServeMux()
+	if demo.Enabled {
+		m.HandleFunc("POST /demo/sign-in/{role}", a.demoSignIn)
+	}
 	m.HandleFunc("GET /healthz", a.health)
 	m.HandleFunc("GET /api/v1/health", a.health)
 	m.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +55,17 @@ func (a *App) routes() {
 	m.HandleFunc("POST /api/v1/api-tokens", a.issueTokenJSON)
 	m.HandleFunc("DELETE /api/v1/api-tokens/{token_id}", a.revokeTokenJSON)
 	a.identityRoutes(m)
+	a.meContactRoutes(m)
+	a.meAppointmentsRoutes(m)
+	a.meTrustRoutes(m)
+	a.directoryRoutes(m)
+	m.HandleFunc("GET /api/v1/modules/contact-phone-items", a.contactPhoneItemsJSON)
+	a.booksRoutes(m)
+	a.clientAccessRoutes(m)
+	a.portalRoutes(m)
+	a.lawPayRoutes(m)
 	a.systemRoutes(m)
+	a.moduleMailRoutes(m)
 	a.eventRoutes(m)
 	a.aiProviderRoutes(m)
 	a.emailChangeRoutes(m)
@@ -120,7 +140,7 @@ func (a *App) screens(next http.Handler) http.Handler {
 // stays open so an admin whose first code was wrong can sign in again and re-enroll.
 func openBeforeSetup(path string) bool {
 	switch path {
-	case "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
+	case "/hooks/lawpay", "/healthz", "/api/v1/health", "/api/v1/openapi.json", "/api/v1/setup", "/setup", "/setup/confirm",
 		"/api/v1/auth/login", "/api/v1/auth/totp/enroll", "/api/v1/auth/totp/confirm", "/login", "/favicon.ico",
 		fileBytesPath:
 		return true
@@ -159,10 +179,10 @@ func (a *App) setupGate(next http.Handler) http.Handler {
 
 func (a *App) health(w http.ResponseWriter, r *http.Request) {
 	if err := a.Pool.PingContext(r.Context()); err != nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable", "version": Version})
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "unavailable", "version": Version, "demo": demo.Enabled})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": Version})
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "version": Version, "demo": demo.Enabled})
 }
 
 func safeMethod(m string) bool {
@@ -180,9 +200,21 @@ type callerMemo struct {
 
 type callerKey struct{}
 
-// memoCaller gives r a fresh callerMemo. A request is served on one goroutine.
+// memoCaller gives r one callerMemo for the whole request. Nested gates (password
+// change, screens, the outer hold gate) may call it again; a second call keeps the
+// existing memo so api_rate_per_minute counts once. A presented task authorization
+// is stashed for mail_filing / mail_matching checks.
 func memoCaller(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), callerKey{}, &callerMemo{}))
+	ctx := r.Context()
+	if _, ok := ctx.Value(callerKey{}).(*callerMemo); !ok {
+		ctx = context.WithValue(ctx, callerKey{}, &callerMemo{})
+	}
+	if g := r.Header.Get(modules.TaskAuthorizationHeader); g != "" {
+		if modules.TaskAuth(ctx) == "" {
+			ctx = modules.WithTaskAuth(ctx, g)
+		}
+	}
+	return r.WithContext(ctx)
 }
 
 // caller authenticates a cookie session or a bearer token, once per memoized request.
@@ -203,6 +235,9 @@ func (a *App) caller(r *http.Request) (identity.Caller, error) {
 
 func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 	in := identity.Presented{Write: !safeMethod(r.Method)}
+	if strings.HasPrefix(r.URL.Path, "/m/") {
+		in.FrameModule, _, _ = strings.Cut(strings.TrimPrefix(r.URL.Path, "/m/"), "/")
+	}
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		in.SessionToken = c.Value
 	}
@@ -215,9 +250,50 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
-		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
-			in.CSRF = r.FormValue("csrf")
+		// Receipt forms reach the password-change gate before billing can parse them.
+		// Probe only a small prefix; billing parses the complete body after auth.
+		if in.CSRF == "" && receiptFormPath(r.URL.Path) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			in.CSRF = receiptFormCSRF(r)
 		}
+		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+			// ParseForm keeps its existing size limit. Save exactly the bytes it
+			// consumes so the frame proxy can forward the original encoded body.
+			var body bytes.Buffer
+			original := r.Body
+			if original != nil {
+				r.Body = io.NopCloser(io.TeeReader(original, &body))
+			}
+			err := r.ParseForm()
+			if original != nil {
+				r.Body = struct {
+					io.Reader
+					io.Closer
+				}{bytes.NewReader(body.Bytes()), original}
+			}
+			if err != nil {
+				return identity.Caller{}, domain.Invalid("body", "invalid or oversized form body")
+			}
+			in.CSRF = r.Form.Get("csrf")
+		}
+	}
+	// CORE-32: core-signed public-page credential as Authorization bearer. Limited to
+	// public_operations first (refusePublicStepOutsideOps in principal), then the
+	// route's contract scopes against the module's approved install scopes
+	// (requirePublicStepRouteScopes). Modules receive the credential on each /p/
+	// proxy as X-Togavsu-Public-Step. Scope checks run after the public_operations
+	// gate so a missing contracts:call (etc.) does not mask a public_operations denial.
+	if in.Bearer != "" && in.SessionToken == "" && modules.LooksLikePublicStep(in.Bearer) && a.ext != nil && a.ext.Modules != nil {
+		moduleID, scopes, err := a.ext.Modules.AuthenticatePublicStep(r.Context(), in.Bearer)
+		if err != nil {
+			return identity.Caller{}, shared(err)
+		}
+		if r.Header.Get(modules.PublicStepHeader) == "" {
+			r.Header.Set(modules.PublicStepHeader, in.Bearer)
+		}
+		return identity.Caller{
+			Principal: domain.Principal{Source: domain.SourceModule, ModuleID: moduleID},
+			Scopes:    scopes,
+		}, nil
 	}
 	c, err := a.Identity.Authenticate(r.Context(), in)
 	if err != nil {
@@ -234,21 +310,64 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		if entryTypeScoped[t.Name] {
 			return c, nil
 		}
-		if err := c.RequireScopes(t.Scopes...); err != nil {
+		if err := c.RequireScopes(t.requiredScopes(r)...); err != nil {
 			return identity.Caller{}, shared(err)
 		}
 	}
 	return c, nil
 }
 
-// moduleRuntimeRoute reports a module token calling the runtime's module-facing routes,
-// which the contract does not list as operations: verifying its frame's context token,
-// reading its own settings, and reading a published view. The module handler enforces
-// their rules itself (its own id only; a view only after the admin approved its scope),
-// so the contract scope gate does not apply.
-// ponytail: ceiling: three routes held outside the published contract. Upgrade path: the
-// API owner adds them to api/openapi/v1 with module-only access. Trigger: the next
-// contract revision.
+// receiptCSRFBytes bounds all pre-authentication reads, including multipart headers
+// and buffered read-ahead. 64 KiB comfortably fits the browser's first hidden csrf
+// field and framing, without depending on the much larger configurable upload cap.
+const receiptCSRFBytes = 64 << 10
+
+func receiptFormCSRF(r *http.Request) string {
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" || r.Body == nil {
+		return ""
+	}
+	var body bytes.Buffer
+	original := r.Body
+	defer func() {
+		// Replay even the parser's read-ahead, preserving every byte and Close.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body.Bytes()), original), original}
+	}()
+	reader := multipart.NewReader(io.TeeReader(io.LimitReader(original, receiptCSRFBytes), &body), params["boundary"])
+	for {
+		part, err := reader.NextPart()
+		if err != nil || part.FileName() != "" {
+			return ""
+		}
+		if part.FormName() == "csrf" {
+			token, err := io.ReadAll(part)
+			if err != nil {
+				return ""
+			}
+			return string(token)
+		}
+	}
+}
+
+func receiptFormPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/billing/expenses/")
+	if !ok {
+		return false
+	}
+	id, suffix, ok := strings.Cut(rest, "/")
+	return ok && id != "" && suffix == "receipt"
+}
+
+// moduleRuntimeRoute reports a module token calling the runtime's module-facing routes
+// that either sit outside the published contract (verify, own settings, published view)
+// or need a trailing path wildcard the contract's single-segment {name} cannot express
+// (module secrets with / in the name, CORE-06). The module handler still enforces own-id
+// and scope rules.
+// ponytail: ceiling: verify/settings/views plus secrets wildcard. Upgrade path: contract
+// path params that span segments. Trigger: OpenAPI gains a multi-segment secret name form.
 func moduleRuntimeRoute(r *http.Request, p domain.Principal) bool {
 	if p.ModuleID == "" || p.Source != domain.SourceModule {
 		return false
@@ -259,6 +378,10 @@ func moduleRuntimeRoute(r *http.Request, p domain.Principal) bool {
 		return moduleIDOf(r.URL.Path) == p.ModuleID
 	case "GET /api/v1/modules/{module_id}/views/{view}":
 		return true
+	case "PUT /api/v1/modules/{module_id}/secrets/{name...}",
+		"GET /api/v1/modules/{module_id}/secrets/{name...}",
+		"DELETE /api/v1/modules/{module_id}/secrets/{name...}":
+		return moduleIDOf(r.URL.Path) == p.ModuleID
 	}
 	return false
 }
@@ -266,8 +389,14 @@ func moduleRuntimeRoute(r *http.Request, p domain.Principal) bool {
 // moduleRuntimeRoutes matches moduleRuntimeRoute's patterns.
 var moduleRuntimeRoutes = func() *http.ServeMux {
 	m := http.NewServeMux()
-	for _, p := range []string{"POST /api/v1/modules/{module_id}/context-tokens/verify", "GET /api/v1/modules/{module_id}/settings",
-		"GET /api/v1/modules/{module_id}/views/{view}"} {
+	for _, p := range []string{
+		"POST /api/v1/modules/{module_id}/context-tokens/verify",
+		"GET /api/v1/modules/{module_id}/settings",
+		"GET /api/v1/modules/{module_id}/views/{view}",
+		"PUT /api/v1/modules/{module_id}/secrets/{name...}",
+		"GET /api/v1/modules/{module_id}/secrets/{name...}",
+		"DELETE /api/v1/modules/{module_id}/secrets/{name...}",
+	} {
 		m.Handle(p, http.NotFoundHandler())
 	}
 	return m
@@ -288,8 +417,11 @@ func shared(err error) error {
 		return err
 	}
 	switch api.Code {
-	case "csrf_required", "scope_denied":
-		return domain.Forbidden(api.Message)
+	case "csrf_required":
+		return err
+	// CORE-36: keep scope_denied in the JSON body (status stays 403 via APIError.HTTPStatus).
+	case "scope_denied":
+		return err
 	case "ambiguous_auth":
 		return domain.Invalid("authorization", api.Message)
 	case "locked_out":
@@ -300,14 +432,242 @@ func shared(err error) error {
 
 // principal is the hook practice and every core route use. Services check roles,
 // walls and attorney-only redaction against it.
-// A module's call carrying a context token runs as the viewer (delegate).
+// A module's call carrying a context token runs as the viewer (delegate). A module
+// token with no context token is the service principal (CORE-01), audited as source
+// service, and only reaches operations marked for it.
 func (a *App) principal(r *http.Request) (domain.Principal, error) {
 	c, err := a.caller(r)
 	if err != nil {
 		return c.Principal, err
 	}
-	return a.delegate(r, c.Principal)
+	p, err := a.delegate(r, c.Principal)
+	p.Scopes = c.Scopes
+	if err != nil {
+		return p, err
+	}
+	// CORE-32: a public-page step credential is limited to public_operations on every
+	// route, including after viewer delegation and before service-call elevation.
+	// Approved install scopes are still required for the route (CU2-01).
+	if err := a.refusePublicStepOutsideOps(r, p); err != nil {
+		return p, err
+	}
+	if err := a.requirePublicStepRouteScopes(r, c); err != nil {
+		return p, err
+	}
+	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/calendar-events" && r.URL.Query().Get("view") == "occupancy" {
+		if err := c.RequireScopes("calendar:read"); err != nil {
+			return p, shared(err)
+		}
+		if a.ext == nil || a.ext.Modules == nil {
+			return p, domain.Forbidden("occupancy module unavailable")
+		}
+		installed, err := a.ext.Modules.Installed(r.Context(), p.ModuleID)
+		if err != nil || !installed.Enabled || !installed.Approved["calendar:read"] {
+			return p, domain.Forbidden("calendar:read approval required")
+		}
+	}
+	if moduleOwn(p) {
+		runtime := moduleRuntimeRoute(r, p)
+		if err := a.allowServiceCall(r, p); err != nil {
+			return p, err
+		}
+		p.Source = domain.SourceService
+		if err := a.elevateBooksReader(r, &p, c); err != nil {
+			return p, err
+		}
+		// CORE-30: non-books service calls need a staff role so Decide allows them; UserID
+		// stays zero so the principal is on no wall (walled matters stay omitted / not_found).
+		a.elevateServiceStaff(&p, r)
+		// CORE-01: every service call writes an audit row (module, operation, source service),
+		// including reads that would otherwise leave no write-side audit.
+		if !runtime {
+			if err := a.auditServiceCall(r, p); err != nil {
+				return p, err
+			}
+		}
+	}
+	if p.ModuleID != "" && !p.UserID.IsZero() {
+		if err := a.auditServiceCall(r, p); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
 }
+
+// elevateServiceStaff gives a CORE-30 service principal the staff role when books
+// elevation did not already assign roles.
+func (a *App) elevateServiceStaff(p *domain.Principal, r *http.Request) {
+	if len(p.Roles) > 0 || p.ModuleID == "" || p.Source != domain.SourceService {
+		return
+	}
+	t, ok := a.toolFor(r.Method, r.URL.Path)
+	if !ok || !serviceDelegation[t.Delegation] {
+		return
+	}
+	p.Roles = []domain.Role{domain.RoleStaff}
+}
+
+// auditServiceCall appends one CORE-01 audit row for a module service principal call.
+func (a *App) auditServiceCall(r *http.Request, p domain.Principal) error {
+	if a.Audit == nil {
+		return nil
+	}
+	t, ok := a.toolFor(r.Method, r.URL.Path)
+	if !ok {
+		return nil
+	}
+	id, err := domain.NewID()
+	if err != nil {
+		return err
+	}
+	_, err = a.Audit.Record(r.Context(), p, audit.Change{
+		Entity: "service_call", EntityID: id, Field: "operation", New: t.Name, Reason: "service.call record=" + r.URL.Path,
+	})
+	return err
+}
+
+// serviceDelegation marks an operation a module's own token may call without a viewer.
+// service_principal and delegated_viewer_or_service_principal are CORE-01 service calls.
+// delegated_viewer_or_noninteractive is the grant path (publication, payment, refund,
+// mail filing): the handler checks the grant or task-authorization header.
+var serviceDelegation = map[string]bool{
+	"service_principal":                     true,
+	"delegated_viewer_or_service_principal": true,
+	"delegated_viewer_or_noninteractive":    true,
+}
+
+// allowServiceCall refuses a module's own token on every operation that is not marked
+// for a service principal or a noninteractive grant workflow (CORE-01). A task-authorization
+// header only skips this gate for delegated_viewer_or_noninteractive (the grant path);
+// a junk header on an unmarked write still answers scope_denied.
+// Public-step limits are enforced in refusePublicStepOutsideOps (also for runtime routes).
+func (a *App) allowServiceCall(r *http.Request, p domain.Principal) error {
+	if moduleRuntimeRoute(r, p) {
+		return nil
+	}
+	t, ok := a.toolFor(r.Method, r.URL.Path)
+	if !ok {
+		return domain.Forbidden("this route is not available to tokens")
+	}
+	if r.Header.Get(modules.TaskAuthorizationHeader) != "" && t.Delegation == "delegated_viewer_or_noninteractive" {
+		return nil
+	}
+	if !serviceDelegation[t.Delegation] {
+		return &domain.APIError{Code: "scope_denied", Message: "operation does not allow a module service call"}
+	}
+	return a.enforceServiceCallLimit(r.Context(), p, t.Name)
+}
+
+// refusePublicStepOutsideOps refuses a public-page step credential on any operation
+// not listed under public_operations (CORE-32), including module runtime routes
+// (secrets/settings), module-handler routes, and viewer-delegated calls.
+func (a *App) refusePublicStepOutsideOps(r *http.Request, p domain.Principal) error {
+	step := r.Header.Get(modules.PublicStepHeader)
+	if step == "" || a.ext == nil || a.ext.Modules == nil {
+		return nil
+	}
+	moduleID := p.ModuleID
+	op := ""
+	if t, ok := a.toolFor(r.Method, r.URL.Path); ok {
+		op = t.Name
+	}
+	// Runtime secrets/settings/views have no public_operations name → always refuse.
+	if moduleID != "" && moduleRuntimeRoute(r, domain.Principal{Source: domain.SourceModule, ModuleID: moduleID}) {
+		op = ""
+	}
+	if op == "" || moduleID == "" {
+		return &domain.APIError{Code: "scope_denied", Message: "operation is not in public_operations"}
+	}
+	return a.ext.Modules.CheckPublicStep(r.Context(), moduleID, step, op)
+}
+
+// requirePublicStepRouteScopes requires the route's contract scopes against the
+// module's approved install scopes when a public-page step credential is present
+// (CORE-32 / CU2-01). Runs after refusePublicStepOutsideOps so public_operations
+// denials stay distinct from missing approved scopes.
+func (a *App) requirePublicStepRouteScopes(r *http.Request, c identity.Caller) error {
+	if r.Header.Get(modules.PublicStepHeader) == "" {
+		return nil
+	}
+	if moduleRuntimeRoute(r, c.Principal) {
+		return nil
+	}
+	t, ok := a.toolFor(r.Method, r.URL.Path)
+	if !ok || entryTypeScoped[t.Name] {
+		return nil
+	}
+	if err := c.RequireScopes(t.requiredScopes(r)...); err != nil {
+		return shared(err)
+	}
+	return nil
+}
+
+// enforcePublicStep restricts a public-page step token to manifest public_operations (CORE-32).
+func (a *App) enforcePublicStep(r *http.Request, p domain.Principal, op string) error {
+	step := r.Header.Get(modules.PublicStepHeader)
+	if step == "" || a.ext == nil || a.ext.Modules == nil {
+		return nil
+	}
+	if op == "" {
+		return &domain.APIError{Code: "scope_denied", Message: "operation is not in public_operations"}
+	}
+	return a.ext.Modules.CheckPublicStep(r.Context(), p.ModuleID, step, op)
+}
+
+// enforceServiceCallLimit applies modules.service_call_limit.<operation> when that
+// setting exists (CORE-30). Operations without a dedicated setting are unlimited
+// here; the firm-wide security.api_rate_per_minute still applies. A defined limit
+// that cannot be read or parsed refuses the call (fail closed).
+//
+// ponytail: ceiling: counters live in this process and stale module/op keys are not
+// pruned from the map after the window. Upgrade path: store hits in Postgres (or
+// prune empty keys after each check) so a second core process shares the budget.
+// trigger: more than one core process serves module API traffic, or the map grows
+// past a few thousand keys under churn.
+func (a *App) enforceServiceCallLimit(ctx context.Context, p domain.Principal, op string) error {
+	if a.Settings == nil {
+		return nil
+	}
+	key := "modules.service_call_limit." + op
+	raw, err := a.Settings.Get(ctx, key)
+	if err != nil {
+		if errors.Is(err, settings.ErrUnknown) {
+			// Not a CORE-30 limited operation.
+			return nil
+		}
+		return &domain.APIError{Code: "scope_denied", Message: "service call limit unavailable for " + op}
+	}
+	limit, err := strconv.Atoi(raw)
+	if err != nil || !serviceCallLimitOK(limit) {
+		return &domain.APIError{Code: "scope_denied", Message: "service call limit unavailable for " + op}
+	}
+	id := p.ModuleID + "\x00" + op
+	now := time.Now().UTC()
+	window := serviceCallWindow()
+	a.svcHitMu.Lock()
+	defer a.svcHitMu.Unlock()
+	if a.svcHits == nil {
+		a.svcHits = map[string][]time.Time{}
+	}
+	var kept []time.Time
+	for _, at := range a.svcHits[id] {
+		if now.Sub(at) < window {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) >= limit {
+		a.svcHits[id] = kept
+		return domain.RateLimited()
+	}
+	a.svcHits[id] = append(kept, now)
+	return nil
+}
+
+// serviceCallWindow is the minute named by modules.service_call_limit.* (CORE-30).
+func serviceCallWindow() time.Duration { return time.Minute }
+
+// serviceCallLimitOK rejects non-positive limits from a corrupt setting value.
+func serviceCallLimitOK(n int) bool { return n >= 1 }
 
 // status is the HTTP status for err: identity's own codes go through shared, and the
 // two setup codes are conflicts.
@@ -315,6 +675,9 @@ func status(err error) int {
 	var api *domain.APIError
 	if !errors.As(shared(err), &api) {
 		return http.StatusInternalServerError
+	}
+	if api.Code == "setup_code_invalid" {
+		return http.StatusForbidden
 	}
 	if api.Code == "already_set_up" || api.Code == "setup_required" {
 		return http.StatusConflict
@@ -325,15 +688,24 @@ func status(err error) int {
 func writeErr(w http.ResponseWriter, err error) {
 	var api *domain.APIError
 	if errors.As(err, &api) {
-		w.Header().Set("Content-Type", "application/problem+json")
-		w.WriteHeader(status(err))
-		_ = json.NewEncoder(w).Encode(api)
+		writeProblem(w, status(err), api)
 		return
 	}
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeProblem(w, http.StatusInternalServerError, &domain.APIError{Code: "internal", Message: "internal error"})
+}
+
+// writeProblem keeps the HTTP status in the problem body too: MCP forwards this
+// body inside an HTTP 200 tool result, where the route's status is otherwise lost.
+func writeProblem(w http.ResponseWriter, code int, api *domain.APIError) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(struct {
+		*domain.APIError
+		Status int `json:"status"`
+	}{api, code})
 }
 
 func writeJSON(w http.ResponseWriter, code int, body any) {
@@ -405,10 +777,15 @@ func (a *App) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ready": ok})
+	out := map[string]bool{"ready": ok}
+	if !ok {
+		out["setup_code_required"] = true
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type setupBody struct {
+	SetupCode        string `json:"setup_code"`
 	FirmName         string `json:"firm_name"`
 	TimeZone         string `json:"time_zone"`
 	AdminName        string `json:"admin_name"`
@@ -432,7 +809,7 @@ func (a *App) setupJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	e, err := a.Identity.Setup(r.Context(), body.input())
+	e, err := a.setupWithCode(r, body)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -530,17 +907,32 @@ func (a *App) logoutJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) meJSON(w http.ResponseWriter, r *http.Request) {
-	c, err := a.caller(r)
+	// CORE-36: a module bearer with X-Togavsu-Context-Token answers as the viewer.
+	p, err := a.principal(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	u, err := a.Users.Get(r.Context(), c.Principal.UserID)
+	u, err := a.Users.Get(r.Context(), p.UserID)
 	if err != nil {
 		writeErr(w, domain.Unauthenticated("sign in is required"))
 		return
 	}
-	writeJSON(w, http.StatusOK, userJSON(u))
+	out := userJSON(u)
+	if !u.ContactID.IsZero() {
+		out["linked_contact_id"] = u.ContactID
+	} else {
+		out["linked_contact_id"] = nil
+	}
+	if practice.ClientOnly(p) && a.Practice != nil {
+		n, err := a.Practice.CountAccessEndedMatters(r.Context(), p)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		out["access_ended_matters"] = n
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // admin authorizes settings and the audit log in the service layer of this package:
@@ -587,8 +979,22 @@ func (a *App) entry(ctx context.Context, key string) (settings.Entry, error) {
 }
 
 func (a *App) settingsJSON(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.admin(r); err != nil {
+	p, err := a.principal(r)
+	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if p.ModuleID != "" {
+		e, err := a.moduleContractSetting(r, p, "modules.contract_call_max_bytes")
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"data": []map[string]any{settingJSON(e)}, "page": map[string]any{"next_cursor": nil}})
+		return
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		writeErr(w, domain.Forbidden("admin role is required"))
 		return
 	}
 	list, err := a.Settings.List(r.Context())
@@ -607,8 +1013,22 @@ func (a *App) settingsJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) settingJSON(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.admin(r); err != nil {
+	p, err := a.principal(r)
+	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if p.ModuleID != "" {
+		e, err := a.moduleContractSetting(r, p, r.PathValue("setting_key"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, settingJSON(e))
+		return
+	}
+	if !p.HasRole(domain.RoleAdmin) {
+		writeErr(w, domain.Forbidden("admin role is required"))
 		return
 	}
 	e, err := a.entry(r.Context(), r.PathValue("setting_key"))

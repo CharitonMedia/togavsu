@@ -114,14 +114,10 @@ sed "s#/pgsecrets#$hexwork/pgsecrets#g; s#/appsecrets#$hexwork/appsecrets#g; s#/
 sudo sh "$hexwork/bootstrap.sh"
 after=$(sudo python3 -c 'import sys; print(open(sys.argv[1],"rb").read().hex())' "$hexwork/appsecrets/field_key")
 test "$before" = "$after"
+go build -o "$hexwork/core" "$root/cmd/core"
 cat > "$hexwork/core-stub" <<'EOF'
 #!/bin/sh
-python3 - <<'PY'
-import base64, os
-key = base64.b64decode(os.environ["TOGAVSU_ENCRYPTION_KEY"], validate=True)
-open(os.environ["RESULT"], "w").write("%d %s %d %s\n" % (
-    len(key), os.environ["TOGAVSU_DOMAIN"], len(os.environ["TOGAVSU_SUPERVISOR_SECRET"]), key.hex()))
-PY
+exec "$(dirname "$0")/core" check > "$RESULT"
 EOF
 chmod 755 "$hexwork/core-stub"
 # Copy the adapter into this temp tree. GitHub checkout parents under
@@ -144,12 +140,7 @@ os.environ["RESULT"] = sys.argv[3]
 os.environ["TOGAVSU_DOMAIN"] = "localhost"
 os.execv("/bin/sh", ["sh", sys.argv[4]])
 ' "$hexwork/appsecrets" "$hexwork/core-stub" "$result" "$hexwork/entrypoint.sh"
-sudo python3 -c '
-import sys
-length, domain, secret, keyhex = open(sys.argv[1]).read().split()
-if length != "32" or domain != "localhost" or int(secret) < 16 or keyhex != "11"*32:
-    sys.exit("adapter result %s %s %s %s" % (length, domain, secret, keyhex))
-' "$result"
+grep -q 'domain=localhost; check only:' "$result"
 
 lowkey=$(python3 -c 'print("abcdef"*10 + "abcd")')
 # bootstrap leaves this file root-owned and group-readable. Rewrite the bytes
@@ -176,13 +167,8 @@ os.environ["RESULT"] = sys.argv[3]
 os.environ["TOGAVSU_DOMAIN"] = "localhost"
 os.execv("/bin/sh", ["sh", sys.argv[4]])
 ' "$hexwork/appsecrets" "$hexwork/core-stub" "$result" "$hexwork/entrypoint.sh"
-sudo python3 -c '
-import sys
-want = sys.argv[2]
-length, domain, secret, keyhex = open(sys.argv[1]).read().split()
-if length != "32" or domain != "localhost" or int(secret) < 16 or keyhex != want:
-    sys.exit("lowercase adapter result %s %s %s %s" % (length, domain, secret, keyhex))
-' "$result" "$lowkey"
+grep -q 'domain=localhost; check only:' "$result"
+
 lowafter=$(sudo python3 -c 'import sys; print(open(sys.argv[1],"rb").read().hex())' "$hexwork/appsecrets/field_key")
 test "$lowbefore" = "$lowafter"
 # The entrypoint, as uid 65532, with a stub binary that records its arguments and

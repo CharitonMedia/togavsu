@@ -43,21 +43,22 @@ type Deps struct {
 
 // Service is the identity service layer.
 type Service struct {
-	users     repository.Users
-	sessions  repository.Sessions
-	passwords repository.PasswordCredentials
-	totp      repository.TOTPSecrets
-	recovery  repository.RecoveryCodes
-	tokens    repository.APITokens
-	audit     *audit.Service
-	settings  *settings.Registry
-	key       []byte
-	now       func() time.Time
-	mail      ResetMailer
-	hits      map[string][]time.Time
-	hitMu     sync.Mutex
-	stripes   [32]sync.Mutex
-	setupMu   sync.Mutex
+	inactiveLogin func(context.Context, domain.User, time.Time) error
+	users         repository.Users
+	sessions      repository.Sessions
+	passwords     repository.PasswordCredentials
+	totp          repository.TOTPSecrets
+	recovery      repository.RecoveryCodes
+	tokens        repository.APITokens
+	audit         *audit.Service
+	settings      *settings.Registry
+	key           []byte
+	now           func() time.Time
+	mail          ResetMailer
+	hits          map[string][]time.Time
+	hitMu         sync.Mutex
+	stripes       [32]sync.Mutex
+	setupMu       sync.Mutex
 }
 
 // New returns a service. A short key is rejected.
@@ -517,4 +518,10 @@ func (s *Service) openSession(ctx context.Context, user domain.User, roles []dom
 		return nil
 	})
 	return result, err
+}
+
+// SetInactiveLoginRecorder connects the core's append-only No-Go audit. It is
+// configured at startup; inactive accounts keep the usual anonymous response.
+func (s *Service) SetInactiveLoginRecorder(record func(context.Context, domain.User, time.Time) error) {
+	s.inactiveLogin = record
 }

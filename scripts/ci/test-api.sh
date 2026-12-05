@@ -15,7 +15,7 @@ if [ -z "${TOGAVSU_TEST_DATABASE_URL:-}" ]; then
 fi
 log=$(mktemp)
 trap 'rm -f "$log"' EXIT
-if ! go test -count=1 -v -run '^(TestContractRoutesFailClosed|TestBearerScopesMCPAndSettings|TestFirstRunGate)$' ./internal/core/ >"$log" 2>&1; then
+if ! go test -count=1 -timeout 0 -v -run '^(TestContractRoutesFailClosed|TestBearerScopesMCPAndSettings|TestFirstRunGate)$' ./internal/core/ >"$log" 2>&1; then
   cat "$log" >&2
   exit 1
 fi

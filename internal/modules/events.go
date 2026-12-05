@@ -11,16 +11,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// SignatureHeader carries the webhook signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of
-// "<t>.<body>" under the module's webhook secret>.
+// SignatureHeader carries t=<unix>,v1=<hex>: HMAC-SHA256 of timestamp + "." + raw body,
+// keyed with the nonempty module webhook secret.
 const SignatureHeader = "X-Togavsu-Signature"
 
 // EventPayload is what a module receives for one event. It names the record; the module
@@ -215,6 +217,45 @@ func (s *Service) enqueue(ctx context.Context, mods []*Installed, ev domain.Even
 		case !m.Approved["events:read"] || !Subscribed(m.Manifest.Events, ev.Action):
 			continue
 		}
+		// Payments and their related money events follow the contact's current walls too.
+		if recipient == "" && ev.PaymentEvent() {
+			if s.d.PaymentReadable == nil {
+				continue
+			}
+			visible, err := s.d.PaymentReadable(ctx, m.ID, ev)
+			if err != nil {
+				log.Printf("modules: drop event %s for %s: payment visibility: %v", ev.ID, m.ID, err)
+				continue
+			}
+			if !visible {
+				continue
+			}
+		}
+		// Ordinary file events expose file identifiers. Check the same live service
+		// principal read policy before queueing them. Targeted grants stay separate.
+		if recipient == "" && ev.RecordType == "file" && strings.HasPrefix(ev.Action, "file.") {
+			if !m.Approved["files:read"] || s.d.FileReadable == nil {
+				continue
+			}
+			ok, err := s.d.FileReadable(ctx, m.ID, ev.RecordID)
+			if err != nil {
+				log.Printf("modules: drop event %s for %s: file visibility: %v", ev.ID, m.ID, err)
+				continue
+			}
+			if !ok {
+				continue
+			}
+		}
+		if m.Approved["books:read"] {
+			drop, err := s.dropBooksEvent(ctx, m.ID, ev)
+			if err != nil {
+				log.Printf("modules: drop event %s for %s: books visibility: %v", ev.ID, m.ID, err)
+				continue
+			}
+			if drop {
+				continue
+			}
+		}
 		body, err := json.Marshal(EventPayload{ID: string(ev.ID), Action: ev.Action, RecordType: ev.RecordType, RecordID: string(ev.RecordID),
 			MatterID: string(ev.MatterID), OccurredAt: at.UTC().Format(time.RFC3339Nano), Module: m.ID, BackgroundFileAuthorization: grant})
 		if err != nil {
@@ -234,6 +275,45 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 		}
 	}
 	return queued, nil
+}
+
+// dropBooksEvent reports whether a books:read module must not receive ev (CORE-02):
+// money events on a walled matter, and contact.updated for a contact getBooksContact
+// would not return. moduleID authenticates the books-reader principal used for contact
+// payment/trust lookups so an Unauthenticated error cannot stall the pump cursor.
+func (s *Service) dropBooksEvent(ctx context.Context, moduleID string, ev domain.Event) (bool, error) {
+	if booksMoneyEvent(ev.Action) && !ev.MatterID.IsZero() {
+		if s.d.Walls == nil {
+			return true, nil
+		}
+		view, err := s.d.Walls.View(ctx, domain.Principal{
+			Source: domain.SourceService, ModuleID: moduleID, Roles: []domain.Role{domain.RoleAccountant},
+		}, ev.MatterID)
+		if err != nil {
+			return false, err
+		}
+		return view.Walled && !view.Allows, nil
+	}
+	if ev.Action == "contact.updated" {
+		if s.d.BooksContactOK == nil {
+			return true, nil
+		}
+		ok, err := s.d.BooksContactOK(ctx, moduleID, ev.RecordID)
+		if err != nil {
+			return false, err
+		}
+		return !ok, nil
+	}
+	return false, nil
+}
+
+func booksMoneyEvent(action string) bool {
+	for _, prefix := range []string{"invoice.", "payment.", "expense.", "trust."} {
+		if strings.HasPrefix(action, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // Publish queues deliveries for events a domain keeps outside core.events (billing and
@@ -276,45 +356,122 @@ func (s *Service) intSetting(ctx context.Context, key string) (int, error) {
 	return strconv.Atoi(v)
 }
 
-// Sign returns the signature header value for body.
+// TimestampHeader carries the decimal Unix delivery time (batch 1 wire format).
+const TimestampHeader = "X-Togavsu-Timestamp"
+
+// SignWebhook preserves the batch 2 raw-body signature API. For timestamped
+// core deliveries use SignTimestampedWebhook or SignWebhookHeaders.
 func SignWebhook(secret string, at time.Time, body []byte) string {
-	t := strconv.Itoa(int(at.Unix()))
+	if secret == "" {
+		return ""
+	}
 	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(t + "."))
 	mac.Write(body)
-	return "t=" + t + ",v1=" + hex.EncodeToString(mac.Sum(nil))
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
-// VerifyWebhook checks a signature header; modules use it (examples/matter-clock).
-func VerifyWebhook(secret, header string, body []byte, now time.Time, tolerance time.Duration) error {
-	var t, v1 string
-	for _, part := range strings.Split(header, ",") {
-		k, v, _ := strings.Cut(strings.TrimSpace(part), "=")
-		switch k {
-		case "t":
-			t = v
-		case "v1":
-			v1 = v
-		}
+// SignTimestampedWebhook signs the v1.0.0 wire format. The timestamp is inside
+// the HMAC, so changing it cannot extend the receiver's five-minute window.
+func SignTimestampedWebhook(secret string, at time.Time, body []byte) string {
+	if secret == "" {
+		return ""
 	}
-	sec, err := strconv.ParseInt(t, 10, 64)
-	if err != nil || v1 == "" {
+	stamp := WebhookTimestamp(at)
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(stamp + "."))
+	mac.Write(body)
+	return "t=" + stamp + ",v1=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyWebhook accepts the timestamped v1.0.0 signature and batch 2's raw-body
+// sha256 signature. Use VerifyWebhookHeaders to check a separate timestamp too.
+func VerifyWebhook(secret, header string, body []byte, now time.Time, tolerance time.Duration) error {
+	return verifyWebhook(secret, header, "", body, now, tolerance)
+}
+
+func verifyWebhook(secret, header, stamp string, body []byte, now time.Time, tolerance time.Duration) error {
+	if secret == "" {
+		return errors.New("modules: empty webhook secret")
+	}
+	if tolerance == 0 {
+		tolerance = 5 * time.Minute
+	}
+	if tolerance < 0 || tolerance > 5*time.Minute {
+		return errors.New("modules: invalid webhook tolerance")
+	}
+	var digest, expected string
+	if strings.HasPrefix(header, "t=") {
+		signedStamp, sig, ok := strings.Cut(strings.TrimPrefix(header, "t="), ",v1=")
+		if !ok || (stamp != "" && stamp != signedStamp) {
+			return errors.New("modules: malformed or mismatched webhook timestamp")
+		}
+		stamp, digest = signedStamp, sig
+		at, err := webhookTime(stamp)
+		if err != nil {
+			return err
+		}
+		_, expected, _ = strings.Cut(SignTimestampedWebhook(secret, at, body), ",v1=")
+	} else if strings.HasPrefix(header, "sha256=") {
+		digest = strings.TrimPrefix(header, "sha256=")
+		expected = strings.TrimPrefix(SignWebhook(secret, now, body), "sha256=")
+	} else {
 		return errors.New("modules: malformed webhook signature")
 	}
-	if d := now.Sub(time.Unix(sec, 0)); d > tolerance || d < -tolerance {
-		return errors.New("modules: webhook signature is outside the allowed clock skew")
+	if stamp != "" {
+		at, err := webhookTime(stamp)
+		if err != nil {
+			return err
+		}
+		delta := now.Sub(at)
+		if delta > tolerance || delta < -tolerance {
+			return errors.New("modules: webhook timestamp outside window")
+		}
 	}
-	want := SignWebhook(secret, time.Unix(sec, 0), body)
-	if !hmac.Equal([]byte(want), []byte("t="+t+",v1="+v1)) {
+	provided, err := hex.DecodeString(digest)
+	if err != nil || len(provided) != sha256.Size {
+		return errors.New("modules: malformed webhook signature")
+	}
+	want, _ := hex.DecodeString(expected)
+	if !hmac.Equal(want, provided) {
 		return errors.New("modules: webhook signature doesn't match")
 	}
 	return nil
+}
+
+func webhookTime(stamp string) (time.Time, error) {
+	at, err := strconv.ParseInt(stamp, 10, 64)
+	if err != nil || strconv.FormatInt(at, 10) != stamp {
+		return time.Time{}, errors.New("modules: missing or malformed webhook timestamp")
+	}
+	return time.Unix(at, 0), nil
+}
+
+// SignWebhookHeaders returns the core's timestamp-authenticated signature and the
+// matching timestamp header. An empty secret returns nil; senders refuse delivery.
+func SignWebhookHeaders(secret string, at time.Time, body []byte) http.Header {
+	if secret == "" {
+		return nil
+	}
+	return http.Header{SignatureHeader: {SignTimestampedWebhook(secret, at, body)}, TimestampHeader: {WebhookTimestamp(at)}}
+}
+
+// VerifyWebhookHeaders accepts both signature forms, checking the separate timestamp
+// when present. For t=,v1= it must match the authenticated timestamp. Legacy sha256=
+// timestamps are unsigned; durable event-id deduplication remains required.
+func VerifyWebhookHeaders(secret string, headers http.Header, body []byte, now time.Time, tolerance time.Duration) error {
+	if stamps, present := headers[http.CanonicalHeaderKey(TimestampHeader)]; present && (len(stamps) != 1 || stamps[0] == "") {
+		return errors.New("modules: malformed webhook timestamp")
+	}
+	return verifyWebhook(secret, headers.Get(SignatureHeader), headers.Get(TimestampHeader), body, now, tolerance)
 }
 
 // Deliver sends every due delivery once, by signed webhook. A failure is retried on the
 // schedule from api.webhook_attempts and api.webhook_window_hours; the last failure
 // marks the delivery failed.
 func (s *Service) Deliver(ctx context.Context) (sent int, err error) {
+	if demo.Enabled {
+		return 0, domain.Forbidden(demo.Unavailable)
+	}
 	attempts, err := s.intSetting(ctx, "api.webhook_attempts")
 	if err != nil {
 		return 0, err
@@ -328,20 +485,20 @@ func (s *Service) Deliver(ctx context.Context) (sent int, err error) {
 		return 0, err
 	}
 	now := s.now()
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT d.id, d.module_id, d.payload, d.attempts, m.webhook_secret, d.task_authorization FROM core.module_deliveries d
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT d.id, d.module_id, d.payload, d.attempts, m.webhook_secret, d.task_authorization, d.created_by FROM core.module_deliveries d
 JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_attempt_at <= $1 AND m.enabled = 1 ORDER BY d.next_attempt_at, d.id LIMIT $2`,
 		now.UnixMicro(), limits().PumpBatch)
 	if err != nil {
 		return 0, err
 	}
 	type due struct {
-		id, module, payload, secret, grant string
-		attempts                           int
+		id, module, payload, secret, grant, sender string
+		attempts                                   int
 	}
 	var list []due
 	for rows.Next() {
 		var d due
-		if err := rows.Scan(&d.id, &d.module, &d.payload, &d.attempts, &d.secret, &d.grant); err != nil {
+		if err := rows.Scan(&d.id, &d.module, &d.payload, &d.attempts, &d.secret, &d.grant, &d.sender); err != nil {
 			rows.Close()
 			return 0, err
 		}
@@ -357,7 +514,7 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 		if err != nil {
 			return sent, err
 		}
-		derr := s.post(ctx, d.module, secret, grant, []byte(d.payload))
+		derr := s.post(ctx, d.module, secret, grant, d.sender, []byte(d.payload))
 		n := d.attempts + 1
 		at := s.now()
 		switch {
@@ -377,7 +534,10 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 	return sent, nil
 }
 
-func (s *Service) post(ctx context.Context, module, secret, grant string, body []byte) error {
+func (s *Service) post(ctx context.Context, module, secret, grant, sender string, body []byte) error {
+	if secret == "" {
+		return errors.New("modules: empty webhook secret")
+	}
 	in, err := s.Installed(ctx, module)
 	if err != nil {
 		return err
@@ -394,7 +554,19 @@ func (s *Service) post(ctx context.Context, module, secret, grant string, body [
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(SignatureHeader, SignWebhook(secret, s.now(), body))
+	at := s.now()
+	headers := SignWebhookSenderHeaders(secret, at, sender, body)
+	// Only empty created_by identifies a core emission. A module-originated row
+	// claiming a reserved identity must fail, including on retries of old rows.
+	if sender == "" {
+		headers = SignCoreWebhookHeaders(secret, at, body)
+	}
+	if headers == nil {
+		return errors.New("modules: invalid or reserved webhook sender")
+	}
+	for key, values := range headers {
+		req.Header[key] = values
+	}
 	if grant != "" {
 		req.Header.Set(TaskAuthorizationHeader, grant)
 	}
@@ -464,3 +636,6 @@ func (s *Service) Run(ctx context.Context, every time.Duration, logf func(string
 		}
 	}
 }
+
+// WebhookTimestamp is the canonical decimal value for the separate timestamp header.
+func WebhookTimestamp(at time.Time) string { return strconv.FormatInt(at.Unix(), 10) }

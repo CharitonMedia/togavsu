@@ -1,21 +1,25 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # scripts/release/attach-signature.sh, the attach-signature job of the proposed release
 # workflow, against a local registry:2 with throwaway cosign keys made here (never the
 # release key, which is kept off GitHub). It must refuse a digest the tag did not record,
 # a payload naming another digest, and a signature the release key did not make, attach
 # nothing when it refuses, and attach a good signature that cosign verify --key then
 # accepts. Synthetic images only; everything is removed on exit.
-set -eu
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 docker=${DOCKER:-docker}
 fail() {
   echo "FAIL release attach: $*" >&2
   exit 1
 }
-for tool in "$docker" jq curl sha256sum python3; do
+if ! command -v "$docker" >/dev/null 2>&1 || ! "$docker" info >/dev/null 2>&1; then
+  echo "SKIP release attach: Docker engine unavailable (requires a local registry:2 container)"
+  exit 0
+fi
+for tool in jq curl sha256sum python3; do
   command -v "$tool" >/dev/null 2>&1 || fail "prerequisite missing: $tool"
 done
-"$docker" info >/dev/null 2>&1 || fail "prerequisite missing: a reachable Docker engine"
 work=$(mktemp -d)
 regname=togavsu-attach-registry-$$
 images=
@@ -63,11 +67,19 @@ push() { # image name, content -> prints the pushed digest
 core=$(push togavsu-core "synthetic core $$")
 sup=$(push togavsu-supervisor "synthetic supervisor $$")
 stray=$(push togavsu-core-stray "not a recorded image $$")
-for d in "$core" "$sup" "$stray"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
+module=$(push togavsu-documents "synthetic module $$")
+# push runs in command substitutions, so collect cleanup names in this shell too.
+images="$reg/togavsu-core:$tag $reg/togavsu-supervisor:$tag $reg/togavsu-core-stray:$tag $reg/togavsu-documents:$tag"
+for d in "$core" "$sup" "$stray" "$module"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
 jq -n --arg tag "$tag" --arg reg "$reg" --arg core "$core" --arg sup "$sup" \
   '{tag: $tag, signed: false, transparency_log: false,
     images: [{name: "togavsu-core", ref: ($reg + "/togavsu-core@" + $core), digest: $core},
              {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup}]}' > "$work/digests.json"
+jq -n --arg tag "$tag" --arg reg "$reg" --arg digest "$module" \
+  '{tag: $tag, module: "documents", version: "0.0.1", signed: false, transparency_log: false,
+    images: [{name: "togavsu-documents", ref: ($reg + "/togavsu-documents@" + $digest), digest: $digest}]}' > "$work/module.json"
+jq -n --arg tag "$tag" --arg reg "$reg" --arg digest "$stray" \
+  '{tag: $tag, images: [{name: "togavsu-core-stray", ref: ($reg + "/togavsu-core-stray@" + $digest), digest: $digest}]}' > "$work/refused-name.json"
 
 # Throwaway keys: "release" stands in for the release key, "other" is any other key.
 pass=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n')
@@ -79,16 +91,20 @@ sign_blob() { # key, payload file -> base64 signature, made the way the release 
 }
 payload_for "$reg/togavsu-core@$core" > "$work/core.payload"
 payload_for "$reg/togavsu-core@$stray" > "$work/stray.payload"
+payload_for "$reg/togavsu-documents@$module" > "$work/module.payload"
+payload_for "$reg/togavsu-core-stray@$stray" > "$work/refused-name.payload"
 good_sig=$(sign_blob "$work/release.key" "$work/core.payload")
 other_sig=$(sign_blob "$work/other.key" "$work/core.payload")
 stray_sig=$(sign_blob "$work/release.key" "$work/stray.payload")
+module_sig=$(sign_blob "$work/release.key" "$work/module.payload")
+refused_name_sig=$(sign_blob "$work/release.key" "$work/refused-name.payload")
 [ -n "$good_sig" ] && [ -n "$other_sig" ] || fail "sign-blob printed no signature"
 
 attach() { # digest, base64 signature, payload file -> exit code
   set +e
-  TAG=$tag DIGEST=$1 SIGNATURE=$2 PAYLOAD=$(base64 -w 0 < "$3") DIGESTS_FILE=$work/digests.json REGISTRY=$reg \
+  TAG=$tag DIGEST=$1 SIGNATURE=$2 PAYLOAD=$(base64 -w 0 < "$3") DIGESTS_FILE=${TEST_DIGESTS_FILE:-$work/digests.json} REGISTRY=$reg \
     COSIGN_BIN=$cosign RELEASE_KEY=$work/release.pub COSIGN_REGISTRY_FLAGS=--allow-http-registry=true \
-    sh "$root/scripts/release/attach-signature.sh" > "$work/attach.log" 2>&1
+    bash "$root/scripts/release/attach-signature.sh" > "$work/attach.log" 2>&1
   code=$?
   set -e
   echo "$code"
@@ -106,6 +122,19 @@ if verified "$reg/togavsu-core@$core" "$work/release.pub" || verified "$reg/toga
   fail "a refused attach left a signature behind"
 fi
 echo "refused: an unrecorded digest, a foreign payload, a wrong-key signature, a non-base64 signature"
+
+[ "$(TEST_DIGESTS_FILE=$work/refused-name.json ALLOWED_IMAGES=togavsu-documents attach "$stray" "$refused_name_sig" "$work/refused-name.payload")" != 0 ] \
+  || fail "attached to a recorded but disallowed image name"
+grep -q "not a release image" "$work/attach.log" || fail "refused name: $(cat "$work/attach.log")"
+[ "$(TEST_DIGESTS_FILE=$work/module.json attach "$module" "$module_sig" "$work/module.payload")" != 0 ] \
+  || fail "default allowed images included a module"
+if verified "$reg/togavsu-core-stray@$stray" "$work/release.pub" || verified "$reg/togavsu-documents@$module" "$work/release.pub"; then
+  fail "a refused image name left a signature behind"
+fi
+[ "$(TEST_DIGESTS_FILE=$work/module.json ALLOWED_IMAGES=togavsu-documents attach "$module" "$module_sig" "$work/module.payload")" = 0 ] \
+  || fail "allowed module signature refused: $(cat "$work/attach.log")"
+verified "$reg/togavsu-documents@$module" "$work/release.pub" || fail "module signature did not verify"
+echo "module allowed explicitly; recorded disallowed image names refused"
 
 [ "$(attach "$core" "$good_sig" "$work/core.payload")" = 0 ] || fail "good signature refused: $(cat "$work/attach.log")"
 verified "$reg/togavsu-core@$core" "$work/release.pub" || fail "cosign verify --key rejects the attached signature"

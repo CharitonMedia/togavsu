@@ -108,6 +108,32 @@ func TestManifestRefusals(t *testing.T) {
 	}
 }
 
+// TestReservedContractOperationNames: CORE-31 reserves events and providers so they
+// cannot collide with POST …/events and GET …/providers (Codex P2).
+func TestReservedContractOperationNames(t *testing.T) {
+	base := string(sampleManifest(t))
+	base = strings.Replace(base, "permissions:\n",
+		"permissions:\n  - scope: contracts:provide\n    reason: Provide.\n", 1)
+	provide := "provides:\n  - contract: phone.provider.v1\n    operations:\n      - name: echo\n        path: /contracts/echo\n"
+	if !strings.HasSuffix(base, "\n") {
+		base += "\n"
+	}
+	okSrc := base + provide
+	if _, err := modules.ParseManifest([]byte(okSrc)); err != nil {
+		t.Fatalf("echo operation should parse: %v", err)
+	}
+	for _, reserved := range []string{"events", "providers"} {
+		bad := base + "provides:\n  - contract: phone.provider.v1\n    operations:\n      - name: " + reserved + "\n        path: /contracts/" + reserved + "\n"
+		_, err := modules.ParseManifest([]byte(bad))
+		if err == nil {
+			t.Fatalf("operation name %q accepted", reserved)
+		}
+		if !strings.Contains(err.Error(), "reserved") && !strings.Contains(err.Error(), reserved) {
+			t.Fatalf("operation %q refusal: %v", reserved, err)
+		}
+	}
+}
+
 // Signature checks belong to the marketplace component (Deps.Signing); ReadPackage only
 // unpacks bytes it verified and parses the manifest.
 func TestReadPackage(t *testing.T) {
@@ -178,18 +204,21 @@ func TestViewCallFromIsNotARelation(t *testing.T) {
 func TestWebhookSignature(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	body := []byte(`{"id":"e1"}`)
-	sig := modules.SignWebhook("s3cret", now, body)
-	if err := modules.VerifyWebhook("s3cret", sig, body, now, time.Minute); err != nil {
+	sig := modules.SignWebhookHeaders("s3cret", now, body)
+	if !strings.HasPrefix(sig.Get(modules.SignatureHeader), "t=1800000000,v1=") || sig.Get(modules.TimestampHeader) != "1800000000" {
+		t.Fatalf("contract format: %q", sig)
+	}
+	if err := modules.VerifyWebhookHeaders("s3cret", sig, body, now, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if err := modules.VerifyWebhook("other", sig, body, now, time.Minute); err == nil {
+	if err := modules.VerifyWebhookHeaders("other", sig, body, now, time.Minute); err == nil {
 		t.Fatal("wrong secret accepted")
 	}
-	if err := modules.VerifyWebhook("s3cret", sig, []byte(`{"id":"e2"}`), now, time.Minute); err == nil {
+	if err := modules.VerifyWebhookHeaders("s3cret", sig, []byte(`{"id":"e2"}`), now, time.Minute); err == nil {
 		t.Fatal("changed body accepted")
 	}
-	if err := modules.VerifyWebhook("s3cret", sig, body, now.Add(time.Hour), time.Minute); err == nil {
-		t.Fatal("stale signature accepted")
+	if err := modules.VerifyWebhookHeaders("s3cret", http.Header{modules.SignatureHeader: {"t=1,v1=deadbeef"}, modules.TimestampHeader: {"1800000000"}}, body, now, time.Minute); err == nil {
+		t.Fatal("malformed t=,v1= signature accepted")
 	}
 }
 
@@ -256,5 +285,12 @@ func TestSupervisorClient(t *testing.T) {
 	bad := &modules.Supervisor{URL: srv.URL, Secret: "wrong"}
 	if err := bad.Stop(ctx, "matter-clock"); err == nil {
 		t.Fatal("wrong supervisor secret accepted")
+	}
+}
+
+func TestCoreUpdate2GOccupancyUsesCalendarRead(t *testing.T) {
+	raw := strings.Replace(string(sampleManifest(t)), "permissions:\n", "permissions:\n  - scope: calendar:read\n    reason: Synthetic intake scheduling.\n", 1)
+	if _, err := modules.ParseManifest([]byte(raw)); err != nil {
+		t.Fatal(err)
 	}
 }

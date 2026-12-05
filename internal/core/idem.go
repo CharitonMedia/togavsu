@@ -40,7 +40,7 @@ func (a *App) idempotentTx(ctx context.Context, p domain.Principal, op, key stri
 		tx := audit.Tx(ctx, a.Pool)
 		sum := sha256.Sum256(body)
 		hash := hex.EncodeToString(sum[:])
-		actor := string(p.UserID) + "|" + p.ModuleID + "|" + string(p.TokenID)
+		actor := idempotencyActor(p)
 		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`,
 			"togavsu.core_idempotency/"+actor+"/"+op+"/"+key); err != nil {
 			return err
@@ -95,4 +95,8 @@ func (a *App) intSetting(ctx context.Context, key string) (int, error) {
 		return 0, err
 	}
 	return strconv.Atoi(raw)
+}
+
+func idempotencyActor(p domain.Principal) string {
+	return string(p.UserID) + "|" + p.ModuleID + "|" + string(p.TokenID)
 }

@@ -2,6 +2,8 @@ package practice
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -566,7 +568,21 @@ func (h *Handler) runCheckJSON(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	row, err := h.Svc.RunConflictCheck(r.Context(), p, domain.ID(r.PathValue("matter_id")))
+	var body struct {
+		Names []string `json:"names"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, domain.Invalid("body", "body is invalid"))
+		return
+	}
+	var extra any
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		writeErr(w, domain.Invalid("body", "body must contain one object"))
+		return
+	}
+	row, err := h.Svc.RunConflictCheck(r.Context(), p, domain.ID(r.PathValue("matter_id")), body.Names...)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -605,7 +621,8 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("body", "body is invalid"))
 		return
 	}
-	if _, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason); err != nil {
+	hit, err := h.Svc.DecideConflictOnCheck(r.Context(), p, domain.ID(r.PathValue("conflict_check_id")), body.HitID, body.Decision, body.Reason)
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -614,7 +631,11 @@ func (h *Handler) decideJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, checkDoc(run))
+	out := checkDoc(run)
+	if hit.NoGo != nil {
+		out["no_go"] = hit.NoGo
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *Handler) createMarkerJSON(w http.ResponseWriter, r *http.Request) {

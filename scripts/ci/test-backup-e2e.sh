@@ -106,7 +106,14 @@ wait_health() {
 wait_health
 echo "PASS: stack is up ($project, $base)"
 
-py() { python3 -m tests.e2e.backup_e2e "$@"; }
+py() {
+  case "$1" in
+    setup|resetup)
+      compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.backup_e2e "$@"
+      ;;
+    *) python3 -m tests.e2e.backup_e2e "$@" ;;
+  esac
+}
 sql() { compose exec -T postgres psql -v ON_ERROR_STOP=1 -U togavsu -d "${2:-togavsu}" -Atc "$1"; }
 counts() {
   sql "SELECT t.table_name || ' ' || (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM core.%I', t.table_name), false, true, '')))[1]::text
