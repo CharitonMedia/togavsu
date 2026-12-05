@@ -2342,6 +2342,9 @@
         "api/tests/",
         "docs/api/"
       ],
+      "excluded_paths": [
+        "docs/release/INSTALL.md"
+      ],
       "prd_sections": [
         "3",
         "6",
