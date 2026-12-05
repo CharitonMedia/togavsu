@@ -170,25 +170,37 @@ const RepeatingJS = `(function(){
     var nameRe = new RegExp("^" + escapeRegExp(prefix) + "\\[\\d+\\]");
     var idStem = "f-" + prefix.replace(/\./g, "-").replace(/\[/g, "-").replace(/\]/g, "");
     var idRe = new RegExp("^" + escapeRegExp(idStem) + "-\\d+");
+    function rebase(root, next, nextId){
+      var nodes = root.querySelectorAll("[name], [id], [for], [data-field-file], .tv-repeating, .tv-repeat-add, .tv-repeat-remove");
+      for (var j=0;j<nodes.length;j++){
+        var el = nodes[j];
+        var n = el.getAttribute("name");
+        if (n === "__present") {
+          var v = el.value || "";
+          if (nameRe.test(v)) el.value = v.replace(nameRe, next);
+        } else if (n && nameRe.test(n)) {
+          // Keep the __row value; rewrite only this group's [N] in the name.
+          el.setAttribute("name", n.replace(nameRe, next));
+        }
+        if (el.id && idRe.test(el.id)) el.id = el.id.replace(idRe, nextId);
+        // Labels point at controls by id; keep them attached to the renamed control.
+        var forId = el.getAttribute("for");
+        if (forId && idRe.test(forId)) el.setAttribute("for", forId.replace(idRe, nextId));
+        ["data-name", "data-field", "data-field-file"].forEach(function(attr){
+          var path = el.getAttribute(attr);
+          if (path && nameRe.test(path)) el.setAttribute(attr, path.replace(nameRe, next));
+        });
+      }
+      // Template descendants live in separate fragments, including deeper templates.
+      var templates = root.querySelectorAll("template.tv-repeat-template");
+      for (var k=0;k<templates.length;k++) rebase(templates[k].content, next, nextId);
+    }
     var rows = container.querySelectorAll(":scope > fieldset.tv-repeat-row");
     for (var i=0;i<rows.length;i++){
       rows[i].setAttribute("data-index", String(i));
       var next = prefix + "[" + i + "]";
       var nextId = idStem + "-" + i;
-      var inputs = rows[i].querySelectorAll("[name]");
-      for (var j=0;j<inputs.length;j++){
-        var el = inputs[j];
-        var n = el.getAttribute("name");
-        if (n === "__present") {
-          var v = el.value || "";
-          if (nameRe.test(v)) el.value = v.replace(nameRe, next);
-          continue;
-        }
-        if (!n) continue;
-        // Keep the __row value; rewrite only this group's [N] in the name.
-        if (nameRe.test(n)) el.setAttribute("name", n.replace(nameRe, next));
-        if (el.id && idRe.test(el.id)) el.id = el.id.replace(idRe, nextId);
-      }
+      rebase(rows[i], next, nextId);
     }
   }
   function assignRowId(root){
@@ -204,7 +216,7 @@ const RepeatingJS = `(function(){
       var field = t.getAttribute("data-field");
       var wrap = t.closest(".tv-repeating") || document.querySelector('.tv-repeating[data-field="'+field+'"]');
       if (!wrap) return;
-      var tpl = wrap.querySelector("template.tv-repeat-template");
+      var tpl = wrap.querySelector(":scope > template.tv-repeat-template");
       if (!tpl) return;
       var node = tpl.content.cloneNode(true);
       assignRowId(node);
