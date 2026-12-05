@@ -574,7 +574,7 @@ func TestCoreUpdate2DServiceWallsEveryRecord(t *testing.T) {
 	if omittedMCP.Code != http.StatusOK || strings.Contains(omittedMCP.Body, matter) || !strings.Contains(omittedMCP.Body, `"data":[]`) || strings.Contains(omittedMCP.Body, `"isError":true`) {
 		t.Fatalf("MCP contact wall omission: %d %s", omittedMCP.Code, omittedMCP.Body)
 	}
-	c.Wall(matter)
+	wallAsAttorney(t, c, matter)
 	lifted := bot.Do("GET", contactMatters, nil)
 	if lifted.Code != http.StatusOK || !strings.Contains(lifted.Body, matter) {
 		t.Fatalf("contact matters next read after lifting wall: %d %s", lifted.Code, lifted.Body)

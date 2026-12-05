@@ -143,7 +143,7 @@ func TestCoreUpdate2HUnassignedOccupancy(t *testing.T) {
 			if rows := listed["data"].([]any); len(rows) != 2 || rows[0].(map[string]any)["id"] != open {
 				t.Fatalf("ordinary list wall regression: %v", listed)
 			}
-			c.Wall(matter)
+			wallAsAttorney(t, c, matter)
 			if !reflect.DeepEqual(read(q, 200), withHidden) || !reflect.DeepEqual(pages(), beforePages) || !reflect.DeepEqual(read(bad, 400), beforeError) {
 				t.Fatal("wall removal changed occupancy, metadata, paging or error")
 			}
@@ -208,7 +208,7 @@ func TestCoreUpdate2HOccupancyHeaders(t *testing.T) {
 	}
 	c.Attorney.Must(201, "POST", "/api/v1/calendar-events", map[string]any{"title": "PRIVATE", "kind": "block", "matter_id": c.Walled, "starts_at": "2026-11-21T10:00:00Z", "ends_at": "2026-11-21T11:00:00Z"})
 	headers, body := read()
-	c.Wall(c.Walled)
+	wallAsAttorney(t, c, c.Walled)
 	openHeaders, openBody := read()
 	if !reflect.DeepEqual(headers, openHeaders) || body != openBody {
 		t.Fatalf("wall-dependent headers or body: %v %v", headers, openHeaders)
