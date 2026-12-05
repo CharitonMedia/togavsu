@@ -9,7 +9,7 @@ Status: the tagged, signed release is not published yet. Until it is, build the 
 - A computer that stays on overnight (updates run in the update window, default 2:00 to 4:00 a.m.; backups run at 1:00 a.m. by default).
 - Docker Desktop on Windows or macOS, or Docker Engine with the Compose plugin on Linux. Give Docker at least 4 CPUs, 8 GB of memory and 40 GB of disk; Doc Tender's readers and the editor build use most of that.
 - Ports 80 and 443 free on the computer. Togavsu answers on one domain through its own reverse proxy (caddy).
-- A domain name or IP address for the firm's install, or `localhost` for a single computer. Public hostnames get an automatic public certificate; localhost, IP addresses and private names use a local certificate that browsers ask you to trust.
+- A domain name or IPv4 address for the firm's install, or `localhost` for a single computer. Public hostnames get an automatic public certificate; localhost, IP addresses and private names use a local certificate that browsers ask you to trust. IPv6 addresses are not accepted as the install address; use a hostname instead.
 
 For a public certificate, point the domain's DNS at this computer and make ports 80 and 443 reach the install from the internet.
 

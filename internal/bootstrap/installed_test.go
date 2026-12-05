@@ -65,10 +65,15 @@ func TestInstalledSecretsRejectInvalidValues(t *testing.T) {
 			t.Fatal("accepted invalid", file)
 		}
 	}
-	for _, host := range []string{"192.168.1.10", "::1", "2001:db8::1"} {
+	env["TOGAVSU_DOMAIN"] = "192.168.1.10"
+	if _, err := LoadFrom(func(name string) string { return env[name] }); err != nil {
+		t.Fatal("IPv4 domain", err)
+	}
+	// IPv6 literals are refused: absolute links built from the domain would need brackets.
+	for _, host := range []string{"::1", "2001:db8::1"} {
 		env["TOGAVSU_DOMAIN"] = host
-		if _, err := LoadFrom(func(name string) string { return env[name] }); err != nil {
-			t.Fatal(host, err)
+		if _, err := LoadFrom(func(name string) string { return env[name] }); err == nil {
+			t.Fatal("accepted IPv6 domain", host)
 		}
 	}
 }

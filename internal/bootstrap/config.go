@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -59,8 +58,8 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("bootstrap: encryption key must be standard base64 of 32 bytes")
 	}
 	cfg.EncryptionKey = key
-	if !domainName.MatchString(cfg.Domain) && net.ParseIP(cfg.Domain) == nil {
-		return Config{}, fmt.Errorf("bootstrap: domain must be a hostname")
+	if !domainName.MatchString(cfg.Domain) {
+		return Config{}, fmt.Errorf("bootstrap: domain must be a hostname or IPv4 address")
 	}
 	if len(cfg.SupervisorSecret) < 16 {
 		return Config{}, fmt.Errorf("bootstrap: supervisor secret must be at least 16 characters")
