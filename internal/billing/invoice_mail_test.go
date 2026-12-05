@@ -5,8 +5,6 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // A routing mailer may discover unset SMTP only after its module declines mail.
@@ -25,7 +23,7 @@ func TestInvoiceEmailConfigurationErrorAfterRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/billing/invoices/" + string(id)
-	f.mail.fail = domain.MailNotConfigured()
+	f.mail.fail = ErrMailNotConfigured
 	code, loc := a.form(f.attorney, path+"/send", url.Values{"deliver": {"email"}}, true)
 	if code != http.StatusSeeOther || !strings.HasPrefix(loc, path+"?") {
 		t.Fatalf("routed missing mail: %d %s", code, loc)

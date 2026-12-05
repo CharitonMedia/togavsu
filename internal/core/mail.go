@@ -55,16 +55,10 @@ func (m *systemMailer) Send(ctx context.Context, msg billing.Message) error {
 	if err != nil {
 		return err
 	}
-	err = m.deliver(ctx, systemMail{
+	return m.deliver(ctx, systemMail{
 		ID: string(id), Kind: "billing", To: msg.To, Subject: msg.Subject,
 		Text: msg.Text, Attachments: msg.Attachments,
 	})
-	// A module can decline system mail after the preflight; SMTP fallback then
-	// reports the same actionable configuration error to billing.
-	if errors.Is(err, errMailNotConfigured) {
-		return domain.MailNotConfigured()
-	}
-	return err
 }
 
 // AsSender is trust.Sender / dashboard.Mailer over the router.
@@ -312,7 +306,7 @@ type smtpMailer struct {
 }
 
 // errMailNotConfigured is returned while mail.smtp_host or mail.smtp_from is empty.
-var errMailNotConfigured = errors.New("system mail is not configured (mail.smtp_host, mail.smtp_port and mail.smtp_from)")
+var errMailNotConfigured = billing.ErrMailNotConfigured
 
 func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	if demo.Enabled {

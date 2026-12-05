@@ -937,6 +937,11 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	}
 	if msg != nil {
 		if mailErr := s.d.Mail.Send(ctx, *msg); mailErr != nil {
+			// A mail module can decline delivery after the preflight, leaving an
+			// unset SMTP fallback. Keep this translation specific to invoice sends.
+			if errors.Is(mailErr, ErrMailNotConfigured) {
+				mailErr = domain.MailNotConfigured()
+			}
 			mailErr = fmt.Errorf("billing: system mail: %w", mailErr)
 			if err := s.undoSend(ctx, p, before, out, mailErr); err != nil {
 				return Invoice{}, errors.Join(mailErr, err)
