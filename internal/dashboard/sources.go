@@ -443,8 +443,8 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 	return out, nil
 }
 
-// fileSearch keeps files.Service's wall, role and attorney-only checks. The Files
-// scope's staff role gate also ensures the viewer can open the staff editor page.
+// fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
+// the matter's Files page or the current version inline, without taking an edit lock.
 func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
 	rows, err := c.Files.Search(ctx, p, q, limit)
 	if err != nil {
@@ -452,7 +452,24 @@ func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q stri
 	}
 	hits := make([]practice.SearchHit, 0, len(rows))
 	for _, f := range rows {
-		hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: "/files/" + string(f.ID) + "/edit"})
+		var target string
+		if f.MatterID != nil {
+			target = Target{Path: "/practice/matters/" + string(*f.MatterID) + "/files", Query: map[string]string{"q": f.Name}}.URL()
+		} else {
+			if f.CurrentVersionID == nil {
+				continue
+			}
+			v, err := c.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
+			if err != nil {
+				return nil, err
+			}
+			// Search cannot confirm a quarantined download on the viewer's behalf.
+			if v.Quarantined {
+				continue
+			}
+			target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
+		}
+		hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
 	}
 	return hits, nil
 }

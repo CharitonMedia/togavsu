@@ -20,5 +20,13 @@ class StaffSearchMailContract(unittest.TestCase):
 
     def test_search_targets_and_access_are_documented(self):
         desc = self.spec['paths']['/api/v1/search']['get']['description']
-        for text in ('/billing/invoices/{invoice_id}', '/files/{file_id}/edit', 'files service', 'staff roles', 'Matter walls', 'attorney-only'):
+        for text in (
+            '/billing/invoices/{invoice_id}',
+            '/practice/matters/{matter_id}/files?q=',
+            'URL query-escaped file name',
+            '/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline',
+            'quarantined', 'omitted', 'edit lock',
+            'files service', 'staff roles', 'Matter walls', 'attorney-only',
+        ):
             self.assertIn(text, desc)
+        self.assertNotIn('/files/{file_id}/edit', desc)
