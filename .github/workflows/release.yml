@@ -156,8 +156,10 @@ jobs:
             echo "Sign each digest off GitHub with the release key, without the transparency log, then run this workflow with operation=attach-signature."
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            { cat docs/release/alpha-notice.md; echo; echo "Images are unsigned until the integration lead attaches the release signatures. digests.json records each image digest."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
-              --notes "Images are unsigned until the integration lead attaches the release signatures. digests.json records each image digest."
+              --notes-file "$notes"
           fi
           gh release upload "$TAG" "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-setup-skill.zip" --repo "$GITHUB_REPOSITORY"
 
