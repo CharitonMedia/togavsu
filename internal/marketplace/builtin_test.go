@@ -118,7 +118,10 @@ func TestBuiltInPackageWithoutDatabaseRows(t *testing.T) {
 // This driver stores only the admin's removal choice. Local trust tables are empty;
 // unexpected queries and transactions fail so tests catch accidental dependencies.
 type emptyKeysDriver struct{}
-type emptyKeysConn struct{ removed bool }
+type emptyKeysConn struct {
+	removed bool
+	events  []string // actions of the core events written, in order
+}
 type emptyKeysRows struct {
 	columns []string
 	values  []driver.Value
@@ -146,6 +149,10 @@ func (c *emptyKeysConn) QueryContext(_ context.Context, q string, _ []driver.Nam
 	return nil, errors.New("unexpected SQL query: " + q)
 }
 func (c *emptyKeysConn) ExecContext(_ context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	if strings.HasPrefix(q, "INSERT INTO events ") {
+		c.events = append(c.events, args[6].Value.(string))
+		return driver.RowsAffected(1), nil
+	}
 	if q != "UPDATE marketplace_checks SET builtin_key_removed = $1 WHERE id = 1 AND builtin_key_removed <> $1" {
 		return nil, errors.New("unexpected SQL mutation: " + q)
 	}

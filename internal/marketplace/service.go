@@ -102,7 +102,12 @@ func (s *Service) Address(ctx context.Context) string {
 	return s.setting(ctx, "modules.marketplace_address")
 }
 
-func (s *Service) now() time.Time { return s.d.Now().UTC() }
+func (s *Service) now() time.Time {
+	if s.d.Now == nil { // a Service built without New, as some tests do
+		return time.Now().UTC()
+	}
+	return s.d.Now().UTC()
+}
 
 func micro(t time.Time) int64 { return domain.UnixMicroUTC(t) }
 
@@ -505,6 +510,27 @@ func (s *Service) record(ctx context.Context, p domain.Principal, entity string,
 	return err
 }
 
+// keyEvent writes the core event a signing-key change declares (signing_key.added,
+// .updated, .removed or .restored) in the same transaction as its audit rows.
+func (s *Service) keyEvent(ctx context.Context, p domain.Principal, action string, id domain.ID, summary string) error {
+	evID, err := domain.NewID()
+	if err != nil {
+		return err
+	}
+	at, by := micro(s.now()), string(actor(p))
+	kind := p.EventActorKind()
+	switch kind {
+	case "staff", "client", "agent", "module", "system":
+	default:
+		kind = "staff"
+	}
+	// The core events columns every package's migrations provide (module_id comes
+	// later with the composed core and defaults to empty), as modules does.
+	_, err = audit.Conn(ctx, s.d.DB).ExecContext(ctx, `INSERT INTO events (id, created_at, updated_at, created_by, actor_kind, actor_id, action, record_type, record_id, matter_id, summary, client_visible)
+VALUES ($1,$2,$3,$4,$5,$6,$7,'trusted_signing_key',$8,NULL,$9,0)`, string(evID), at, at, by, kind, by, action, string(id), summary)
+	return err
+}
+
 // CreateKey adds a trusted local key.
 func (s *Service) CreateKey(ctx context.Context, p domain.Principal, in KeyInput) (LocalKey, error) {
 	if err := admin(p); err != nil {
@@ -536,7 +562,10 @@ func (s *Service) CreateKey(ctx context.Context, p domain.Principal, in KeyInput
 		if err := s.record(ctx, p, keyEntity, id, "name", "", name); err != nil {
 			return err
 		}
-		return s.record(ctx, p, keyEntity, id, "key_id", "", keyID)
+		if err := s.record(ctx, p, keyEntity, id, "key_id", "", keyID); err != nil {
+			return err
+		}
+		return s.keyEvent(ctx, p, "signing_key.added", id, "Trusted signing key added: "+name)
 	})
 	return k, err
 }
@@ -646,9 +675,14 @@ func (s *Service) UpdateKey(ctx context.Context, p domain.Principal, id domain.I
 			}
 		}
 		if out.KeyID != old.KeyID {
-			return s.record(ctx, p, keyEntity, id, "key_id", old.KeyID, out.KeyID)
+			if err := s.record(ctx, p, keyEntity, id, "key_id", old.KeyID, out.KeyID); err != nil {
+				return err
+			}
 		}
-		return nil
+		if out.Name == old.Name && out.KeyID == old.KeyID {
+			return nil
+		}
+		return s.keyEvent(ctx, p, "signing_key.updated", id, "Trusted signing key updated: "+out.Name)
 	})
 	return out, err
 }
@@ -674,6 +708,9 @@ func (s *Service) DeleteKey(ctx context.Context, p domain.Principal, id domain.I
 		if _, err := audit.Conn(ctx, s.d.DB).ExecContext(ctx, `DELETE FROM trusted_signing_keys WHERE id = $1`, string(id)); err != nil {
 			return err
 		}
-		return s.record(ctx, p, keyEntity, id, "key_id", ks[0].KeyID, "")
+		if err := s.record(ctx, p, keyEntity, id, "key_id", ks[0].KeyID, ""); err != nil {
+			return err
+		}
+		return s.keyEvent(ctx, p, "signing_key.removed", id, "Trusted signing key removed: "+ks[0].Name)
 	})
 }

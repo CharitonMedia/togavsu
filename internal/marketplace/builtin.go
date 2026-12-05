@@ -65,10 +65,15 @@ func (s *Service) setBuiltInRemoved(ctx context.Context, p domain.Principal, rem
 			return nil
 		}
 		old, next := "", k.KeyID
+		action, summary := "signing_key.restored", "Built-in signing key restored: "+k.Name
 		if removed {
 			old, next = next, old
+			action, summary = "signing_key.removed", "Built-in signing key removed: "+k.Name
 		}
-		return s.record(ctx, p, keyEntity, k.ID, "key_id", old, next)
+		if err := s.record(ctx, p, keyEntity, k.ID, "key_id", old, next); err != nil {
+			return err
+		}
+		return s.keyEvent(ctx, p, action, k.ID, summary)
 	})
 	return k, err
 }

@@ -66,7 +66,9 @@ Patrick decided on 2026-11-12:
 
 ## Cutting the alpha release
 
-Use the accepted core revision on the signing machine. Prerequisites: Bash, Python 3,
+Use the accepted core revision on the signing machine, Render-1. Both private keys
+(the Cosign release key and the one Chariton Media module key) live there, and the
+module key's only other copy is its encrypted backup on the NLF925. Prerequisites: Bash, Python 3,
 `jq`, `tar`, `gh`, cosign v2.4.1, Docker and `togavsu-module` on PATH (build with
 `go build -o /path/on/PATH/togavsu-module ./cmd/togavsu-module`). Private keys stay off GitHub.
 
@@ -110,6 +112,15 @@ Use the accepted core revision on the signing machine. Prerequisites: Bash, Pyth
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` (checked with Python's
    `zipfile`, without `unzip`). Rerun full acceptance on the
    tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
+6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
+   as a prerelease and give it release notes, keeping every asset above: signatures,
+   digests, the 12 `<id>.signed.json` packages, `modules.json`, the pinned
+   `compose.yaml` and `togavsu-setup-skill.zip`:
+
+   ```bash
+   gh release edit v1.0.0-alpha.1 --repo CharitonMedia/togavsu \
+     --prerelease --notes-file /path/to/release-notes.md --draft=false
+   ```
 
 Defaults: `RELEASE_KEY=~/.local/share/togavsu-release/cosign.key`,
 `MODULE_KEY=~/.local/share/togavsu-release/module.seed`, `TOGAVSU_MODULE_BIN=togavsu-module`,
@@ -149,8 +160,12 @@ trusted and removable, as do keys the admin adds.
 
 API clients can list/get `/api/v1/trusted-signing-keys` to find the built-in row
 (`built_in: true`, `removed` reflects its state), DELETE its id to remove trust, and
-POST the fixed `name` and `public_key_pem` to the collection to restore it. PATCH of
-the built-in row is forbidden. Marketplace-published keys and local keys remain
+restore it with `POST /api/v1/trusted-signing-keys/{key_id}/restore`
+(`restoreTrustedKey`, 200 with the restored row). POSTing the fixed `name` and
+`public_key_pem` to the collection also restores it. Remove writes the
+`signing_key.removed` core event and restore writes `signing_key.restored`; adding,
+editing and removing local keys write `signing_key.added`, `.updated` and `.removed`.
+PATCH of the built-in row is forbidden. Marketplace-published keys and local keys remain
 independent sources of trust.
 
 ## Proposed CI change

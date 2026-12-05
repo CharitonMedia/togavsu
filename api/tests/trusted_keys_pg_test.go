@@ -154,4 +154,25 @@ func TestTrustedKeyAPIContract(t *testing.T) {
 	if len(list) != 1 {
 		t.Fatalf("restore created a local duplicate: %+v", list)
 	}
+	// Each effective change writes its declared core event; no-op repeats write none.
+	for _, want := range []struct {
+		record domain.ID
+		action string
+		n      int
+	}{
+		{domain.ID(id), "signing_key.removed", 6},
+		{domain.ID(id), "signing_key.restored", 6},
+		{localID, "signing_key.updated", 1},
+		{localID, "signing_key.removed", 1},
+	} {
+		var n int
+		var actor string
+		if err := app.Pool.QueryRowContext(ctx, `SELECT count(*), coalesce(max(actor_id),'') FROM core.events
+			WHERE record_type = 'trusted_signing_key' AND record_id = $1 AND action = $2`, string(want.record), want.action).Scan(&n, &actor); err != nil {
+			t.Fatal(err)
+		}
+		if n != want.n || actor != string(adminID) {
+			t.Fatalf("%s events for %s: got %d by %q, want %d by admin", want.action, want.record, n, actor, want.n)
+		}
+	}
 }
