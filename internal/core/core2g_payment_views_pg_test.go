@@ -49,11 +49,12 @@ func TestCoreUpdate2GContactPaymentExtensionWalls(t *testing.T) {
 	}
 	matter, _ := x.matter("Synthetic later placement", "", nil)
 	x.admin.must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": matter, "contact_id": contactID, "role": "client"})
-	x.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{x.attyID}})
+	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
+	x.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{x.attyID, string(wallAdminID)}})
 	scope := []string{modules.ViewScope("matter-clock", "monthly_targets")}
 	for _, lifted := range []bool{false, true} {
 		if lifted {
-			x.admin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{}})
+			wallAdmin.must(200, "PUT", "/api/v1/matters/"+matter+"/wall", map[string]any{"user_ids": []string{}})
 		}
 		for _, who := range []*client{x.staff, x.atty} {
 			want := lifted || who == x.atty

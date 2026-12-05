@@ -35,7 +35,8 @@ func TestCORE02BooksReads(t *testing.T) {
 
 	open, openClient := x.matter("Open Books Estate", "open.books@client.example", nil)
 	walled, walledClient := x.matter("Walled Books Estate", "walled.books@client.example", nil)
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+	wallAdmin, wallAdminID := enrollUser(t, x.app, x.srv.URL, x.admin, "Wall Custodian", "custodian@firm.example", domain.RoleAdmin)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID), wallAdminID}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,9 +134,7 @@ func TestCORE02BooksReads(t *testing.T) {
 	}
 
 	// Lifting the wall returns the walled records on the next read (CU-02).
-	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), nil); err != nil {
-		t.Fatal(err)
-	}
+	wallAdmin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{}})
 	listedAfter := bot.must(http.StatusOK, "GET", "/api/v1/invoices", nil)
 	if !strings.Contains(listedAfter.body, walledInv) {
 		t.Fatalf("invoice list after wall lift: %s", listedAfter.body)
