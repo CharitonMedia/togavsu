@@ -3475,6 +3475,9 @@ class LaneBackendTests(unittest.TestCase):
             "LawPay decision record": {"docs/decisions/2026-12-03-lawpay-in-core.md": "scope\n"},
             "release acceptance index": {"docs/build/acceptance-release.json": "[]\n"},
             "release decision record": {"docs/decisions/2026-12-04-alpha-release-pipeline.md": "scope\n"},
+            "demo acceptance index": {"docs/build/acceptance-demo.json": "[]\n"},
+            "demo decision record": {"docs/decisions/2026-12-04-hosted-demo.md": "scope\n"},
+            "demo scope": {"docs/build/alpha-demo.md": "scope\n"},
             "module spec": {"docs/modules/email/SPEC.md": "scope\n"},
         }
         for label, files in cases.items():
