@@ -306,7 +306,7 @@ type smtpMailer struct {
 }
 
 // errMailNotConfigured is returned while mail.smtp_host or mail.smtp_from is empty.
-var errMailNotConfigured = errors.New("system mail is not configured (mail.smtp_host, mail.smtp_port and mail.smtp_from)")
+var errMailNotConfigured = billing.ErrMailNotConfigured
 
 func (m smtpMailer) Send(ctx context.Context, msg billing.Message) error {
 	if demo.Enabled {

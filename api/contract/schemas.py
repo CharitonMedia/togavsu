@@ -17,6 +17,7 @@ PROBLEM_CODES = [
     "forbidden",
     "not_found",
     "conflict",
+    "mail_not_configured",
     "idempotency_conflict",
     "append_only",
     "layout_limit",

@@ -133,6 +133,10 @@ type Message struct {
 	Attachments []Attachment
 }
 
+// ErrMailNotConfigured is returned by a mailer when it has no outgoing route.
+// Invoice sending turns it into setup guidance; other callers retain its detail.
+var ErrMailNotConfigured = errors.New("system mail is not configured (mail.smtp_host, mail.smtp_port and mail.smtp_from)")
+
 // Mailer sends system mail (PRD 8.8).
 type Mailer interface {
 	Send(ctx context.Context, m Message) error
