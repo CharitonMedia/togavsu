@@ -3944,7 +3944,7 @@ def _shell(api: Contract) -> None:
             "Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service, offered only to staff roles. "
             "Matter file hits target /practice/matters/{matter_id}/files?q= followed by the URL query-escaped file name. "
             "Files without a matter target the current version's /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline. "
-            "For files without a matter, a missing or quarantined current version causes the hit to be omitted. Following a file hit takes no edit lock."
+            "For files without a matter, a missing or quarantined current version causes the hit to be omitted. Search continues through accessible matches until the scope hit limit is filled or matches run out. Following a file hit takes no edit lock."
         ),
         tag="Shell",
         features=["search"],

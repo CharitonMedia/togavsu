@@ -446,30 +446,38 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 // fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
 // the matter's Files page or the current version inline, without taking an edit lock.
 func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
-	rows, err := c.Files.Search(ctx, p, q, limit)
-	if err != nil {
-		return nil, err
-	}
-	hits := make([]practice.SearchHit, 0, len(rows))
-	for _, f := range rows {
-		var target string
-		if f.MatterID != nil {
-			target = Target{Path: "/practice/matters/" + string(*f.MatterID) + "/files", Query: map[string]string{"q": f.Name}}.URL()
-		} else {
-			if f.CurrentVersionID == nil {
-				continue
-			}
-			v, err := c.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
-			if err != nil {
-				return nil, err
-			}
-			// Search cannot confirm a quarantined download on the viewer's behalf.
-			if v.Quarantined {
-				continue
-			}
-			target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
+	hits := make([]practice.SearchHit, 0, limit)
+	query := files.ListQuery{Text: q}
+	for {
+		query.Limit = limit - len(hits)
+		rows, next, err := c.Files.List(ctx, p, query)
+		if err != nil {
+			return nil, err
 		}
-		hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
+		for _, f := range rows {
+			var target string
+			if f.MatterID != nil {
+				target = Target{Path: "/practice/matters/" + string(*f.MatterID) + "/files", Query: map[string]string{"q": f.Name}}.URL()
+			} else {
+				if f.CurrentVersionID == nil {
+					continue
+				}
+				v, err := c.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
+				if err != nil {
+					return nil, err
+				}
+				// Search cannot confirm a quarantined download on the viewer's behalf.
+				if v.Quarantined {
+					continue
+				}
+				target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
+			}
+			hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
+		}
+		if len(hits) == limit || next == "" {
+			return hits, nil
+		}
+		// Unusable download targets do not consume the scope's hit allowance.
+		query.Cursor = next
 	}
-	return hits, nil
 }

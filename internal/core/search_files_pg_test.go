@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"html"
 	"net/http"
 	"net/url"
@@ -180,6 +181,76 @@ func TestFilesSearchOmitsUnreadableNoMatterTargets(t *testing.T) {
 					page := d.staff.must(http.StatusOK, "GET", route+"?q=unopenable&scope="+scope, nil)
 					if strings.Contains(page.body, name) || strings.Contains(page.body, fileID) {
 						t.Errorf("%s %s offered a %s download target", route, scope, state)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestFilesSearchFillsLimitAfterUnreadableNoMatterTargets(t *testing.T) {
+	d := newDocs(t)
+	const query = "paged-files"
+	var unreadable []string
+	// Files are listed in ID order. Create enough unusable matches first to
+	// exhaust more than one page in both Files and All.
+	for i := 0; i < 2*domain.SearchHitsScope+1; i++ {
+		file := d.upload(d.staff, "", fmt.Sprintf("%s-unreadable-%02d.txt", query, i), "text/plain", []byte("Synthetic document"), map[string]any{"library": i%2 == 0})
+		fileID := str(t, file, "id")
+		unreadable = append(unreadable, fileID)
+		if i%2 == 0 {
+			d.admin.must(http.StatusOK, "POST", "/api/v1/files/"+fileID+"/versions/"+str(t, file, "current_version_id")+"/quarantine", map[string]any{"quarantined": true})
+		} else if _, err := d.app.Pool.Exec(`UPDATE files SET current_version_id = '' WHERE id = $1`, fileID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var openable []map[string]any
+	for i := 0; i < domain.SearchHitsScope+1; i++ {
+		openable = append(openable, d.upload(d.staff, "", fmt.Sprintf("%s-openable-%02d.txt", query, i), "text/plain", []byte("Openable document"), map[string]any{"library": i%2 == 0}))
+	}
+	for _, tc := range []struct {
+		scope string
+		limit int
+	}{{"files", domain.SearchHitsScope}, {"all", domain.SearchHitsAll}} {
+		t.Run(tc.scope, func(t *testing.T) {
+			path := "?q=" + query + "&scope=" + tc.scope
+			r := d.staff.must(http.StatusOK, "GET", "/api/v1/search"+path, nil)
+			var result practice.SearchResult
+			if err := json.Unmarshal([]byte(r.body), &result); err != nil {
+				t.Fatal(err)
+			}
+			var hits []practice.SearchHit
+			for _, group := range result.Groups {
+				if group.Scope == "files" {
+					hits = group.Hits
+				}
+			}
+			if len(hits) != tc.limit {
+				t.Errorf("got %d usable hits, want %d", len(hits), tc.limit)
+			}
+			for i, hit := range hits {
+				if i >= tc.limit {
+					break
+				}
+				file := openable[i]
+				want := "/api/v1/files/" + str(t, file, "id") + "/versions/" + str(t, file, "current_version_id") + "/download?disposition=inline"
+				if hit.RecordID != domain.ID(str(t, file, "id")) || hit.TargetPath != want {
+					t.Errorf("hit %d = %+v, want %s", i, hit, want)
+				}
+				if page := d.staff.must(http.StatusOK, "GET", hit.TargetPath, nil); page.body != "Openable document" {
+					t.Error("search target did not return the file's bytes")
+				}
+			}
+			for _, route := range []string{"/ui/search", "/search", "/api/v1/search"} {
+				page := d.staff.must(http.StatusOK, "GET", route+path, nil)
+				for i, file := range openable {
+					if got := strings.Contains(page.body, str(t, file, "name")); got != (i < tc.limit) {
+						t.Errorf("%s hit %d present = %t", route, i, got)
+					}
+				}
+				for _, id := range unreadable {
+					if strings.Contains(page.body, id) || strings.Contains(page.body, query+"-unreadable-") {
+						t.Errorf("%s offered an unreadable file", route)
 					}
 				}
 			}
