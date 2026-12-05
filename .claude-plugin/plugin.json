@@ -1,0 +1,13 @@
+{
+  "name": "togavsu-setup",
+  "description": "Install and set up Togavsu for a firm: Docker, the signed release, first-run setup, modules, mail, the AI provider and a checked backup.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Chariton Media",
+    "url": "https://github.com/CharitonMedia"
+  },
+  "homepage": "https://github.com/CharitonMedia/togavsu",
+  "repository": "https://github.com/CharitonMedia/togavsu",
+  "license": "SEE LICENSE IN LICENSE",
+  "skills": ["./skills/togavsu-setup"]
+}

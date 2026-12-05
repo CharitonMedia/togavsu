@@ -3,7 +3,7 @@
 usage: python3 -m tests.e2e.first_run setup BASE_URL STATE_FILE
        python3 -m tests.e2e.first_run verify BASE_URL STATE_FILE
 
-setup  checks that a fresh install serves only setup, completes setup with two-factor,
+setup reads the core log or setup-code output from standard input, then checks that a fresh install serves only setup, completes setup with two-factor,
        creates a practice area and a matter, and saves the session to STATE_FILE.
 verify reuses that session after a core restart and checks the matter survived.
 Synthetic data only. The local Caddy CA is not trusted, so TLS is not verified.
@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import http.cookiejar
 import json
+import re
 import ssl
 import struct
 import sys
@@ -76,9 +77,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def read_setup_code():
+    """Read the core log or setup-code command output piped by the install script."""
+    matches = re.findall(r"^TOGAVSU SETUP CODE: ([2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4}-[2-9A-HJKMNP-Z]{4})$", sys.stdin.read(), re.M)
+    if not matches:
+        raise SystemExit("No setup code in the supplied core log or setup-code output")
+    return matches[-1]
+
+
 def setup(base, state_file):
     c = Client(base)
-    if c.must(200, "GET", "/api/v1/setup") != {"ready": False}:
+    if c.must(200, "GET", "/api/v1/setup") != {"ready": False, "setup_code_required": True}:
         raise SystemExit("fresh install is not waiting for setup")
     status, _, _, loc = c.call("GET", "/")
     if status != 303 or not loc.endswith("/setup"):
@@ -90,7 +99,7 @@ def setup(base, state_file):
     if status != 409:
         raise SystemExit("API before setup answered %d, want 409" % status)
     enroll = c.must(201, "POST", "/api/v1/setup", {
-        "firm_name": "Compose Synthetic Firm", "time_zone": "America/Chicago", "admin_name": "Casey Compose",
+        "setup_code": read_setup_code(), "firm_name": "Compose Synthetic Firm", "time_zone": "America/Chicago", "admin_name": "Casey Compose",
         "admin_email": "casey@firm.example", "password": "compose-synthetic-password",
         "backup_passphrase": "compose-synthetic-backup"})
     # Two-factor is optional: setup is complete before the enrollment is confirmed.

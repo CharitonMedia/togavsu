@@ -9,13 +9,14 @@ import sys
 
 plan = sys.argv[sys.argv.index("--plan") + 1] if "--plan" in sys.argv[:-1] else None
 backend = json.loads(Path(plan).read_text()).get("worker_backend", "cursor") if plan else "cursor"
-env_file = Path("/home/patrick/.env")
-if "CURSOR_API_KEY" not in os.environ and env_file.exists():
+env_file = Path(os.environ.get("TOGAVSU_CONTROLLER_ENV", Path.home() / ".env"))
+if env_file.exists():
     for line in env_file.read_text().splitlines():
-        if line.startswith("CURSOR_API_KEY="):
-            os.environ["CURSOR_API_KEY"] = line.split("=", 1)[1].strip().strip("\"'")
-            break
-# Alert mail uses the SMTP settings Render-1's Doc Tender report already sends with, in its file order.
+        key, sep, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        if sep and key in {"CURSOR_API_KEY", "TOGAVSU_ALERT_EMAIL"} and key not in os.environ:
+            os.environ[key] = value.strip().strip("\"'")
+# Alert mail uses the SMTP settings the build server's Doc Tender report already sends with, in its file order.
 # Only SMTP_* keys are read; the process environment wins.
 for smtp_file in (Path("/mnt/claude-workspace/.env"), Path("/mnt/claude-workspace/nolan-pms/nolan-pms-unified-prod/.env.local")):
     if smtp_file.exists():

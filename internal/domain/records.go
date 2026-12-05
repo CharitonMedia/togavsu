@@ -65,6 +65,19 @@ type ContactEmail struct {
 
 func (ContactEmail) TableName() string { return "contact_emails" }
 
+// EffectiveOn reports whether a dated contact row (email, phone, address) is current on today.
+// An empty effective_to is open-ended; effective_to <= today excludes (end-exclusive), matching
+// the contact readers and mail matchers.
+func EffectiveOn(from, to, today string) bool {
+	if to != "" && to <= today {
+		return false
+	}
+	if from != "" && from > today {
+		return false
+	}
+	return true
+}
+
 // ContactPhone is one historical E.164 phone.
 type ContactPhone struct {
 	Meta
@@ -90,25 +103,30 @@ func (ContactTag) TableName() string { return "contact_tags" }
 // Matter is a firm matter.
 type Matter struct {
 	Meta
-	Number                string `db:"number"`
-	Name                  string `db:"name"`
-	PracticeAreaID        ID     `db:"practice_area_id"`
-	Status                string `db:"status"`
-	Stage                 string `db:"stage"`
-	CaseNumber            string `db:"case_number"`
-	Court                 string `db:"court"`
-	CountyID              ID     `db:"county_id"`
-	ClientPosition        string `db:"client_position"`
-	OpenedOn              string `db:"opened_on"`
-	ClosedOn              string `db:"closed_on"`
-	CloseReason           string `db:"close_reason"`
-	StatuteOfLimitations  string `db:"statute_of_limitations"`
-	BillingType           string `db:"billing_type"`
-	FlatFeeCents          Cents  `db:"flat_fee_cents"`
-	MatterRateCents       Cents  `db:"matter_rate_cents"`
-	ResponsibleAttorneyID ID     `db:"responsible_attorney_id"`
-	AssignedStaffID       ID     `db:"assigned_staff_id"`
-	ReferralSourceID      ID     `db:"referral_source_id"`
+	Number                string   `db:"number"`
+	Name                  string   `db:"name"`
+	PracticeAreaID        ID       `db:"practice_area_id"`
+	Status                string   `db:"status"`
+	Stage                 string   `db:"stage"`
+	IntakeDOB             *string  `db:"intake_dob"`
+	OpposingParty         *string  `db:"opposing_party"`
+	SituationBrief        *string  `db:"situation_brief"`
+	IntakeFlags           []string `db:"intake_flags"`
+	IntakeConflictsResult string   `db:"intake_conflicts_result"`
+	CaseNumber            string   `db:"case_number"`
+	Court                 string   `db:"court"`
+	CountyID              ID       `db:"county_id"`
+	ClientPosition        string   `db:"client_position"`
+	OpenedOn              string   `db:"opened_on"`
+	ClosedOn              string   `db:"closed_on"`
+	CloseReason           string   `db:"close_reason"`
+	StatuteOfLimitations  string   `db:"statute_of_limitations"`
+	BillingType           string   `db:"billing_type"`
+	FlatFeeCents          Cents    `db:"flat_fee_cents"`
+	MatterRateCents       Cents    `db:"matter_rate_cents"`
+	ResponsibleAttorneyID ID       `db:"responsible_attorney_id"`
+	AssignedStaffID       ID       `db:"assigned_staff_id"`
+	ReferralSourceID      ID       `db:"referral_source_id"`
 	// Archived is set by archiveMatter (core migration 1244, internal/core/migrations). It is not closed: an archived
 	// matter stays readable and drops out of default lists.
 	Archived bool `db:"-"`
@@ -173,10 +191,12 @@ func (ReferralSource) TableName() string { return "referral_sources" }
 // User is a person who can sign in.
 type User struct {
 	Meta
-	Name                   string `db:"name"`
-	Email                  string `db:"email"`
-	Roles                  string `db:"roles"`
-	Active                 bool   `db:"active"`
+	Name   string `db:"name"`
+	Email  string `db:"email"`
+	Roles  string `db:"roles"`
+	Active bool   `db:"active"`
+	// MustChangePassword is set by CORE-14 (core migration 1303). Not in db Embedded schema.
+	MustChangePassword     bool   `db:"-"`
 	DefaultHourlyRateCents Cents  `db:"default_hourly_rate_cents"`
 	ContactID              ID     `db:"contact_id"`
 	BarNumber              string `db:"bar_number"`
@@ -259,6 +279,8 @@ type FeeAgreement struct {
 	SignedOn    string `db:"signed_on"`
 	VoidReason  string `db:"void_reason"`
 	FileID      ID     `db:"file_id"`
+	// SignatureModuleID is set by CORE-28 (core migration 1305). Not in db Embedded schema.
+	SignatureModuleID string `db:"-"`
 }
 
 func (FeeAgreement) TableName() string { return "fee_agreements" }
@@ -349,6 +371,7 @@ type InvoiceLine struct {
 func (InvoiceLine) TableName() string { return "invoice_lines" }
 
 // Payment is money received. Destination is operating or trust.
+// RefundedCents and RefundState are read-only aggregates (CORE-24); status stays completed.
 type Payment struct {
 	Meta
 	ContactID       ID     `db:"contact_id"`
@@ -361,6 +384,9 @@ type Payment struct {
 	InvoiceID       ID     `db:"invoice_id"`
 	TrustEntryID    ID     `db:"trust_entry_id"`
 	Source          string `db:"source"`
+	// RefundedCents and RefundState are CORE-24 aggregates (core migration 1300). Not in db Embedded schema.
+	RefundedCents Cents  `db:"-" json:"refunded_cents"`
+	RefundState   string `db:"-" json:"refund_state"`
 }
 
 func (Payment) TableName() string { return "payments" }
@@ -499,6 +525,35 @@ type ConflictReview struct {
 
 func (ConflictReview) TableName() string { return "conflict_reviews" }
 
+// CalendarVideo identifies a video booking. Location carries its join link.
+type CalendarVideo struct {
+	Requested         bool    `json:"requested"`
+	Provider          *string `json:"provider"`
+	HostUserID        *ID     `json:"host_user_id"`
+	ProviderMeetingID *string `json:"provider_meeting_id"`
+}
+
+// Clone returns an independent copy, including nullable fields.
+func (v *CalendarVideo) Clone() *CalendarVideo {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	if v.Provider != nil {
+		value := *v.Provider
+		cp.Provider = &value
+	}
+	if v.HostUserID != nil {
+		value := *v.HostUserID
+		cp.HostUserID = &value
+	}
+	if v.ProviderMeetingID != nil {
+		value := *v.ProviderMeetingID
+		cp.ProviderMeetingID = &value
+	}
+	return &cp
+}
+
 // CalendarEvent is a firm calendar item.
 type CalendarEvent struct {
 	Meta
@@ -511,6 +566,8 @@ type CalendarEvent struct {
 	Location      string `db:"location"`
 	TravelMinutes int    `db:"travel_minutes"`
 	Notes         string `db:"notes"`
+	// Video is stored by composed-core migration 1700, outside db.Embedded.
+	Video *CalendarVideo `db:"-"`
 }
 
 func (CalendarEvent) TableName() string { return "calendar_events" }
@@ -558,6 +615,7 @@ func (AuditEntry) TableName() string { return "audit_log" }
 // Event is one append-only timeline and activity-feed row.
 type Event struct {
 	Meta
+	ModuleID      string `db:"module_id"`
 	ActorKind     string `db:"actor_kind"`
 	ActorID       ID     `db:"actor_id"`
 	Action        string `db:"action"`
@@ -569,6 +627,12 @@ type Event struct {
 }
 
 func (Event) TableName() string { return "events" }
+
+// PaymentEvent identifies money events whose current parent payment policy applies.
+func (e Event) PaymentEvent() bool {
+	return e.RecordType == "payment" || e.RecordType == "payment_refund" ||
+		e.RecordType == "processor_initialization"
+}
 
 // StorageBackend is one place file bytes can live.
 type StorageBackend struct {
@@ -613,6 +677,8 @@ type File struct {
 	Origin           string `db:"origin"`
 	AttorneyOnly     bool   `db:"attorney_only"`
 	SharedWithClient bool   `db:"shared_with_client"`
+	// Library is set by CORE-17 (core migration 1302). Not in db Embedded schema.
+	Library          bool   `db:"-"`
 	Source           string `db:"source"`
 	ArrivedName      string `db:"arrived_name"`
 	LockedFields     string `db:"locked_fields"`

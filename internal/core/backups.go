@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -169,6 +170,9 @@ func (b *backups) call(ctx context.Context, method, path, ctype string, body io.
 
 // send makes one supervisor request and turns an error status into supError.
 func (b *backups) send(ctx context.Context, method, path, ctype string, body io.Reader) (*http.Response, error) {
+	if demo.Enabled {
+		return nil, domain.Forbidden(demo.Unavailable)
+	}
 	if b.secret == "" {
 		return nil, errNoSupervisor
 	}
@@ -231,9 +235,7 @@ func fail(w http.ResponseWriter, err error) {
 }
 
 func problem(w http.ResponseWriter, status int, code, msg string) {
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(domain.APIError{Code: code, Message: msg})
+	writeProblem(w, status, &domain.APIError{Code: code, Message: msg})
 }
 
 // admin is the caller for every route here: an admin session, or a token with

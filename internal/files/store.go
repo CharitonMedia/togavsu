@@ -89,7 +89,7 @@ type fileRow struct {
 
 const fileCols = `id, created_at, updated_at, created_by, name, extension, matter_id, contact_id, folder, category,
 status, origin, attorney_only, shared_with_client, source, arrived_name, locked_fields, current_version_id,
-trashed_at, trashed_by, financial_class, purged_at, purged_by`
+trashed_at, trashed_by, financial_class, purged_at, purged_by, library`
 
 func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var f fileRow
@@ -97,7 +97,7 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var ao, shared int
 	err := sc.Scan(&f.ID, ts(&f.CreatedAt), ts(&f.UpdatedAt), &f.CreatedBy, &f.Name, &f.Extension, &matter, &contact,
 		&f.Folder, &category, &f.Status, &f.Origin, &ao, &shared, &f.Source, &f.ArrivedName, &f.LockedFields,
-		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy)
+		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library)
 	if err != nil {
 		return fileRow{}, notFound(err)
 	}
@@ -108,11 +108,11 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 }
 
 func (s *store) insertFile(ctx context.Context, f fileRow) error {
-	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		f.ID, us(f.CreatedAt), us(f.UpdatedAt), f.CreatedBy, f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID),
 		f.Folder, nullCategory(f.Category), f.Status, f.Origin, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.Source,
 		f.ArrivedName, f.LockedFields, f.CurrentVersionID, f.TrashedAt, nullID(f.TrashedBy), f.FinancialClass,
-		f.PurgedAt, nullID(f.PurgedBy))
+		f.PurgedAt, nullID(f.PurgedBy), f.Library)
 }
 
 func nullCategory(c string) any {
@@ -136,6 +136,16 @@ func (s *store) getFile(ctx context.Context, id domain.ID) (fileRow, error) {
 	return scanFile(s.row(ctx, `SELECT `+fileCols+` FROM files WHERE id = ?`, id))
 }
 
+// moduleOwnsFile uses the explicit upload owner, never the display source. Only
+// the upload that created version 1 confers ownership; adding a later version does
+// not. Published upload rows are retained for replay and commit with the file.
+func (s *store) moduleOwnsFile(ctx context.Context, module string, file domain.ID) (bool, error) {
+	var n int
+	err := s.row(ctx, `SELECT COUNT(*) FROM file_uploads u JOIN file_versions v ON v.id = u.version_id
+WHERE u.file_id = ? AND v.file_id = u.file_id AND v.number = 1 AND u.status = 'published' AND u.owner_module_id = ?`, file, module).Scan(&n)
+	return n != int(zero), err
+}
+
 // lockFile reads a file FOR UPDATE inside a transaction, so two saves to one file
 // number their versions one after the other.
 func (s *store) lockFile(ctx context.Context, id domain.ID) (fileRow, error) {
@@ -152,6 +162,7 @@ type fileQuery struct {
 	ContactID domain.ID
 	Folder    *string
 	Trashed   bool
+	Library   *bool
 	Text      string
 	IDs       []domain.ID
 	After     domain.ID
@@ -176,6 +187,9 @@ func (s *store) listFiles(ctx context.Context, fq fileQuery) ([]fileRow, error) 
 	}
 	if fq.ContactID != "" {
 		where, args = append(where, "contact_id = ?"), append(args, fq.ContactID)
+	}
+	if fq.Library != nil {
+		where, args = append(where, "library = ?"), append(args, *fq.Library)
 	}
 	if fq.Folder != nil {
 		where, args = append(where, "folder = ?"), append(args, *fq.Folder)
@@ -651,16 +665,17 @@ type uploadRow struct {
 	VersionID      domain.ID
 	// GrantID is the background publication grant the upload was created under.
 	GrantID domain.ID
+	Library bool
 }
 
 const uploadCols = `id, created_at, updated_at, created_by, owner_user_id, owner_module_id, file_name, matter_id, contact_id,
-media_type, size_bytes, declared_sha256, chunk_bytes, received_bytes, sha256, status, expires_at, file_id, version_id, grant_id`
+media_type, size_bytes, declared_sha256, chunk_bytes, received_bytes, sha256, status, expires_at, file_id, version_id, grant_id, library`
 
 func (s *store) insertUpload(ctx context.Context, u uploadRow) error {
-	return s.exec(ctx, `INSERT INTO file_uploads (`+uploadCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO file_uploads (`+uploadCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		u.ID, us(u.CreatedAt), us(u.UpdatedAt), u.CreatedBy, u.OwnerUserID, u.OwnerModuleID, u.FileName, nullID(u.MatterID),
 		nullID(u.ContactID), u.MediaType, u.SizeBytes, u.DeclaredSHA256, u.ChunkBytes, u.ReceivedBytes, u.SHA256,
-		u.Status, u.ExpiresAt, nullID(u.FileID), nullID(u.VersionID), nullID(u.GrantID))
+		u.Status, u.ExpiresAt, nullID(u.FileID), nullID(u.VersionID), nullID(u.GrantID), u.Library)
 }
 
 func (s *store) updateUpload(ctx context.Context, u uploadRow) error {
@@ -692,7 +707,7 @@ func (s *store) getUpload(ctx context.Context, id domain.ID, lock bool) (uploadR
 	var matter, contact, file, version, grant nullString
 	err := s.row(ctx, query, id).Scan(&u.ID, ts(&u.CreatedAt), ts(&u.UpdatedAt), &u.CreatedBy, &u.OwnerUserID, &u.OwnerModuleID,
 		&u.FileName, &matter, &contact, &u.MediaType, &u.SizeBytes, &u.DeclaredSHA256, &u.ChunkBytes, &u.ReceivedBytes,
-		&u.SHA256, &u.Status, &u.ExpiresAt, &file, &version, &grant)
+		&u.SHA256, &u.Status, &u.ExpiresAt, &file, &version, &grant, &u.Library)
 	u.MatterID, u.ContactID, u.FileID, u.VersionID, u.GrantID = matter.id(), contact.id(), file.id(), version.id(), grant.id()
 	return u, notFound(err)
 }
@@ -845,9 +860,9 @@ func (s *store) alerts(ctx context.Context) ([]Alert, error) {
 }
 
 func (s *store) appendEvent(ctx context.Context, e domain.Event) error {
-	return s.exec(ctx, `INSERT INTO events (id, created_at, updated_at, created_by, actor_kind, actor_id, action, record_type, record_id, matter_id, summary, client_visible) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO events (id, created_at, updated_at, created_by, actor_kind, actor_id, action, record_type, record_id, matter_id, summary, client_visible, module_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		e.ID, us(e.CreatedAt), us(e.UpdatedAt), e.CreatedBy, e.ActorKind, e.ActorID, e.Action, e.RecordType, e.RecordID,
-		nullID(e.MatterID), e.Summary, flag(e.ClientVisible))
+		nullID(e.MatterID), e.Summary, flag(e.ClientVisible), e.ModuleID)
 }
 
 func (s *store) categoryExists(ctx context.Context, name string) (bool, error) {

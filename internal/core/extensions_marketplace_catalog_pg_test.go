@@ -15,6 +15,8 @@ import (
 	"testing"
 
 	matterclock "github.com/CharitonMedia/togavsu/examples/matter-clock"
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	service "github.com/CharitonMedia/togavsu/marketplace"
 )
@@ -71,7 +73,7 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 	// Compose http note.
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": "http://togavsu-marketplace:8090"})
 	compose := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(compose.body, "only your trusted local keys can approve an install") || !strings.Contains(compose.body, `href="#trusted-keys"`) {
+	if !strings.Contains(compose.body, "only the built-in Chariton Media key (while trusted) and your trusted local keys can approve an install") || !strings.Contains(compose.body, `href="#trusted-keys"`) {
 		t.Fatalf("compose http note: %s", compose.body)
 	}
 	keysHint := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
@@ -208,12 +210,16 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 		t.Fatalf("verify key: %d %s", code, b)
 	}
 	price := "$5 per month"
-	pkg, err := matterclock.Archive(nil)
+	pkg, err := matterclock.Archive(func(f map[string][]byte) {
+		// Prices belong to the provider's signed manifest. The legacy price_note
+		// upload field cannot override a manifest price.
+		f["togavsu-module.yaml"] = []byte(strings.Replace(string(f["togavsu-module.yaml"]), "price: Free sample", "price: "+price, 1))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{
-		"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID, "price_note": price,
+		"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID,
 	}); code != http.StatusCreated {
 		t.Fatalf("publish matter-clock: %d %s", code, b)
 	}
@@ -225,7 +231,7 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 
 func publishCatalogVersion(t *testing.T, call func(method, path, token string, body any) (int, []byte), priv ed25519.PrivateKey, keyID, id, version string, token *string) {
 	t.Helper()
-	man, _ := json.Marshal(map[string]any{"id": id, "name": "Module " + id, "version": version, "permissions": []string{"matters:read"}})
+	man, _ := json.Marshal(map[string]any{"id": id, "name": "Module " + id, "version": version, "permissions": []string{"matters:read"}, "price": "Free"})
 	pkg, err := marketplace.BuildPackage(man, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -266,4 +272,74 @@ func authorToken(t *testing.T, call func(method, path, token string, body any) (
 	var tok struct{ Token string }
 	_ = json.Unmarshal(b, &tok)
 	return tok.Token
+}
+
+// The real Modules tab renders flags from the view, submits CSRF-protected forms,
+// and keeps a same-key local row visible with its own Remove action.
+func TestExtensionsBuiltInKeyAdministration(t *testing.T) {
+	x := newExt(t)
+	ctx, admin := context.Background(), x.adminP()
+	keys, err := x.app.Market.Keys(ctx, admin)
+	if err != nil || len(keys) != 1 || !keys[0].BuiltIn || keys[0].Removed {
+		t.Fatalf("default trust: %+v %v", keys, err)
+	}
+	key := keys[0]
+	row := func(id domain.ID) string {
+		t.Helper()
+		body := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil).body
+		start := strings.Index(body, `id="key-`+string(id)+`"`)
+		if start < 0 {
+			t.Fatalf("key row missing: %s", id)
+		}
+		end := strings.Index(body[start:], "</tr>")
+		if end < 0 {
+			t.Fatal("unclosed key row")
+		}
+		return body[start : start+end]
+	}
+	if body := row(key.ID); !strings.Contains(body, "Built in") || !strings.Contains(body, "key-delete") || strings.Contains(body, ">Restore<") {
+		t.Fatalf("default row: %s", body)
+	}
+	act := func(action string, id domain.ID) {
+		t.Helper()
+		if _, problem := x.tabForm(x.admin, action, url.Values{"key_id": {string(id)}}, nil); problem != "" {
+			t.Fatalf("%s: %s", action, problem)
+		}
+	}
+	act("key-delete", key.ID)
+	if body := row(key.ID); !strings.Contains(body, "removed") || !strings.Contains(body, ">Restore<") || strings.Contains(body, "key-delete") {
+		t.Fatalf("removed row: %s", body)
+	}
+	act("key-restore", key.ID)
+	if body := row(key.ID); strings.Contains(body, ">Restore<") || !strings.Contains(body, "key-delete") {
+		t.Fatalf("restored row: %s", body)
+	}
+	rows, err := x.app.Audit.Rows(ctx, audit.RowQuery{Entity: "trusted_signing_keys", EntityID: key.ID})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("UI lifecycle audit: %+v %v", rows, err)
+	}
+	for _, r := range rows {
+		if r.ActorID != admin.UserID || r.Source != string(domain.SourceUI) {
+			t.Fatalf("UI audit provenance: %+v", r)
+		}
+	}
+	id, _ := domain.NewID()
+	if _, err := x.app.Pool.ExecContext(ctx, `INSERT INTO core.trusted_signing_keys (id,created_at,updated_at,created_by,name,key_id,public_key_pem) VALUES ($1,1,1,$2,'Existing local key',$3,$4)`, string(id), string(admin.UserID), key.KeyID, key.PublicKeyPEM); err != nil {
+		t.Fatal(err)
+	}
+	if body := row(id); !strings.Contains(body, "Existing local key") || !strings.Contains(body, "key-delete") || strings.Contains(body, "Built in") {
+		t.Fatalf("local row: %s", body)
+	}
+	act("key-delete", id)
+	keys, err = x.app.Market.Keys(ctx, admin)
+	if err != nil || len(keys) != 1 {
+		t.Fatalf("delete duplicate local row: %+v %v", keys, err)
+	}
+	// The API uses the same lifecycle after the UI, with flags on its key view.
+	x.admin.must(http.StatusNoContent, "DELETE", "/api/v1/trusted-signing-keys/"+string(key.ID), nil)
+	x.admin.must(http.StatusForbidden, "PATCH", "/api/v1/trusted-signing-keys/"+string(key.ID), map[string]any{"name": "Changed"})
+	x.admin.must(http.StatusCreated, "POST", "/api/v1/trusted-signing-keys", map[string]any{"name": key.Name, "public_key_pem": key.PublicKeyPEM})
+	if body := row(key.ID); strings.Contains(body, ">Restore<") {
+		t.Fatalf("API restore not reflected: %s", body)
+	}
 }

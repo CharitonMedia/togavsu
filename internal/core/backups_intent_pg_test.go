@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // Codex PR #41 finding 4: a manual backup's request is audited before the supervisor is
@@ -36,7 +37,7 @@ func TestBackupCreateAuditsIntentBeforeTheSupervisor(t *testing.T) {
 	if err := os.WriteFile(passFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, BackupPassphraseFile: passFile, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +152,7 @@ func TestBackupWritesAuditIntentBeforeTheSupervisor(t *testing.T) {
 	if err := os.WriteFile(passFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, BackupPassphraseFile: passFile, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)

@@ -9,8 +9,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/qrcode"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -31,8 +33,17 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 {{define "bottom"}}</main></body></html>{{end}}
 
 {{define "setup"}}{{template "top" .}}
+<script>
+const setupAddress = new URL(window.location.href);
+if (setupAddress.searchParams.has('code')) {
+  setupAddress.searchParams.delete('code');
+  history.replaceState(null, '', setupAddress.pathname + setupAddress.search + setupAddress.hash);
+}
+</script>
 <p>Name the firm and create the first administrator. Two-factor sign-in is offered next; you can skip it.</p>
 <form class="card" method="post" action="/setup">
+<p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
+<p id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</p>
 <p><label>Firm name<br><input name="firm_name" required value="{{.Form.firm_name}}"></label></p>
 <p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
 <p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
@@ -58,7 +69,8 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 <p><a href="/practice/matters">Continue to matters</a></p>
 {{template "bottom" .}}{{end}}
 
-{{define "login"}}{{template "top" .}}
+{{define "login"}}{{template "top" .}}{{if .Demo}}
+<div class="card" aria-label="Demo roles">{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
 <form class="card" method="post" action="/login">
 <p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
@@ -72,6 +84,34 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 <p><button type="submit">Verify</button></p></form>
 {{template "bottom" .}}{{end}}
 
+{{define "portal_security"}}{{template "top" .}}
+<p>Change the password you use to sign in to the client portal. Two-factor is optional.</p>
+<form class="card" method="post" action="/portal/security"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label>Current password<br><input name="current_password" type="password" required autocomplete="current-password"></label></p>
+<p><label>New password<br><input name="new_password" type="password" required autocomplete="new-password"></label></p>
+<p><label>Confirm new password<br><input name="confirm_password" type="password" required autocomplete="new-password"></label></p>
+<p><button type="submit">Change password</button> <a href="/portal">Back to portal</a></p></form>
+{{if .Codes}}<section class="card" id="recovery-codes"><h2>Your new recovery codes</h2>
+<p>Save these somewhere safe; they are shown only once.</p>
+<ul>{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul></section>{{end}}
+{{if .Enroll.EnrollmentToken}}<section class="card" id="totp-reset"><h2>Finish setting up two-factor</h2>
+<p>Scan this code with your authenticator app, then enter the 6-digit code it shows.</p>
+<div class="qr">{{qr .Enroll.OTPAuthURI}}</div>
+<p>Can't scan it? Enter this key instead: <code>{{.Enroll.Secret}}</code></p>
+<form method="post" action="/portal/security/totp/confirm"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<input type="hidden" name="enrollment_token" value="{{.Enroll.EnrollmentToken}}">
+<input type="hidden" name="otpauth_uri" value="{{.Enroll.OTPAuthURI}}">
+<input type="hidden" name="secret" value="{{.Enroll.Secret}}">
+<p><label>Code from the authenticator<br><input name="code" inputmode="numeric" autocomplete="one-time-code" required maxlength="6"></label></p>
+<p><button type="submit">Confirm</button></p></form></section>
+{{else}}<section class="card" id="two-factor"><h2>Two-factor</h2>
+{{if eq .Form.totp_on "1"}}<p>Two-factor is on. Set it up again to move it to a new authenticator.</p>{{else}}<p>Two-factor is optional. Turn it on to require an authenticator code at sign-in.</p>{{end}}
+<form method="post" action="/portal/security/totp"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><label>Password<br><input name="password" type="password" required autocomplete="current-password"></label></p>
+<p><button type="submit">{{if eq .Form.totp_on "1"}}Replace authenticator{{else}}Set up two-factor{{end}}</button></p></form></section>{{end}}
+<form class="card" method="post" action="/portal/sign-out"><input type="hidden" name="csrf" value="{{.CSRF}}">
+<p><button type="submit">Sign out</button></p></form>
+{{template "bottom" .}}{{end}}
 {{define "logout"}}{{template "top" .}}
 <form class="card" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <p>Sign out of Togavsu on this browser?</p><p><button type="submit">Sign out</button> <a href="/practice/matters">Cancel</a></p></form>
@@ -80,10 +120,10 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 {{define "settings"}}{{template "top" .}}
 <nav class="tabs" aria-label="Settings tabs">{{range .Tabs}}<a href="/admin/settings?tab={{.}}" {{if eq . $.Tab}}aria-current="page"{{end}}>{{label .}}</a>{{end}}</nav>
 <table><thead><tr><th>Name</th><th>Value</th><th>Default</th><th></th></tr></thead><tbody>
-{{range .Settings}}<tr><td>{{.Label}}<br><span class="muted">{{.Help}}</span><br><small class="muted">{{.Key}}</small></td>
+{{range .Settings}}<tr><td>{{.Label}}<br><span class="muted">{{.Help}}</span><details><summary>Advanced</summary><small class="muted">{{.Key}}</small></details></td>
 <td>{{if .Secret}}<span class="muted">{{if .SecretSet}}configured{{else}}not set{{end}}</span>{{else}}{{.ValuePlain}}{{end}}{{if and (not .Secret) (ne .Value .Default)}} <span class="badge">changed</span>{{end}}</td>
 <td>{{if not .Secret}}{{.DefaultPlain}}{{end}}</td>
-<td>{{if .Locked}}<span class="muted">locked</span>{{else}}
+<td>{{if .Locked}}<span class="muted">{{if $.Demo}}Locked in the public demo{{else}}locked{{end}}</span>{{else}}
 <form method="post" action="/admin/settings/{{.Key}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}">
 <input name="value" aria-label="New value for {{.Label}}" {{if not .Secret}}value="{{.Value}}"{{end}} {{if .Secret}}type="password"{{end}}> <button type="submit">Save</button></form>
 {{if and (not .Secret) (ne .Value .Default)}}<form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}"><button type="submit">Reset to default</button></form>{{end}}{{end}}</td></tr>
@@ -118,10 +158,13 @@ type view struct {
 	Tabs             []string
 	Tab              string
 	Settings         []coreSettingRow
+	Demo             bool
+	DemoRoles        []string
 	PasswordOptional bool
 }
 
 func render(w http.ResponseWriter, code int, name string, v view) {
+	v.Demo = demo.Enabled
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
@@ -144,28 +187,46 @@ func csrfOf(r *http.Request) string {
 	return ""
 }
 
+// afterSignInPath is where a signed-in user lands: /portal for client-only users (CORE-10),
+// or /portal/security when a temporary password must be changed (CORE-14).
+func afterSignInPath(p domain.Principal) string {
+	if modules.ClientOnly(p) {
+		if p.MustChangePassword {
+			return "/portal/security"
+		}
+		return "/portal"
+	}
+	return "/practice/matters"
+}
+
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.principal(r); err != nil {
+	p, err := a.principal(r)
+	if err != nil {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/practice/matters", http.StatusSeeOther)
+	http.Redirect(w, r, afterSignInPath(p), http.StatusSeeOther)
 }
 
 func (a *App) setupPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if ok, _ := a.Ready(r.Context()); ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "setup", view{Title: "Set up Togavsu", Form: map[string]string{}})
+	render(w, http.StatusOK, "setup", view{Title: "Set up Togavsu", Form: map[string]string{"setup_code": r.URL.Query().Get("code")}})
 }
 
 func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
-	in := setupBody{FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
+	in := setupBody{SetupCode: r.PostFormValue("setup_code"), FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
 		AdminEmail: r.FormValue("admin_email"), Password: r.FormValue("password"), BackupPassphrase: r.FormValue("backup_passphrase")}
-	e, err := a.Identity.Setup(r.Context(), in.input())
+	e, err := a.setupWithCode(r, in)
 	if err != nil {
 		form := map[string]string{"firm_name": in.FirmName, "time_zone": in.TimeZone, "admin_name": in.AdminName, "admin_email": in.AdminEmail}
+		if api, ok := err.(*domain.APIError); ok && api.Code == domain.CodeValidation {
+			form["setup_code"] = in.SetupCode
+		}
 		render(w, status(err), "setup", view{Title: "Set up Togavsu", Error: message(err), Form: form})
 		return
 	}
@@ -192,7 +253,7 @@ func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errT
 	if form == nil {
 		form = map[string]string{}
 	}
-	v := view{Title: "Sign in", Error: errText, Form: form}
+	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}}
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}
@@ -217,7 +278,11 @@ func (a *App) loginStep(w http.ResponseWriter, r *http.Request, res identity.Log
 	switch {
 	case res.SessionToken != "":
 		signIn(w, r, res)
-		http.Redirect(w, r, "/practice/matters", http.StatusSeeOther)
+		roles, _ := domain.ParseRoles(res.User.Roles)
+		http.Redirect(w, r, afterSignInPath(domain.Principal{
+			UserID: res.User.ID, Roles: roles, Source: domain.SourceUI,
+			MustChangePassword: res.User.MustChangePassword,
+		}), http.StatusSeeOther)
 	case res.TOTPToken != "":
 		render(w, http.StatusOK, "totp", view{Title: "Two-factor code", Token: res.TOTPToken})
 	case res.EnrollmentToken != "":

@@ -116,7 +116,8 @@ func (s *Service) moduleEnabled(ctx context.Context, module string) (bool, error
 // grant for the same module and target replaces the one before it, which is revoked.
 // The same Idempotency-Key and body replay the grant; another body is a conflict.
 func (s *Service) IssueGrant(ctx context.Context, p domain.Principal, in GrantRequest, idemKey string) (GrantView, error) {
-	if p.Source != domain.SourceModule || p.ModuleID == "" {
+	// Module bearer (own or with a viewer that only narrows). principal() may set SourceService.
+	if p.ModuleID == "" || (p.Source != domain.SourceModule && p.Source != domain.SourceService) {
 		return GrantView{}, domain.Forbidden("a background publication grant is issued to an installed module's token")
 	}
 	on, err := s.moduleEnabled(ctx, p.ModuleID)
@@ -235,7 +236,7 @@ func (s *Service) IssueGrant(ctx context.Context, p domain.Principal, in GrantRe
 			return err
 		}
 		return s.st.appendEvent(ctx, domain.Event{
-			Meta: m, ActorKind: actorKind(p), ActorID: actor(p, domain.SystemUserID), Action: "file.background_authorized",
+			Meta: m, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: "file.background_authorized",
 			RecordType: "file_publication_grant", RecordID: g.ID, MatterID: g.MatterID,
 			Summary: "Authorized " + g.ModuleID + " to publish " + g.Source + " files",
 		})
@@ -294,7 +295,7 @@ func grantPlacement(g grantRow, in *Publish) error {
 // its own upload with no matter. Another module's upload, a human caller, or a file
 // that has since been given a matter is not found. It assigns nothing.
 func (s *Service) ReviewUnassigned(ctx context.Context, p domain.Principal, upload domain.ID) (FileView, error) {
-	if p.Source != domain.SourceModule || p.ModuleID == "" {
+	if p.ModuleID == "" || (p.Source != domain.SourceModule && p.Source != domain.SourceService) {
 		return FileView{}, domain.Forbidden("unassigned review belongs to the module that published the file")
 	}
 	u, err := s.ownUpload(ctx, servicePrincipal(p), upload, false)
@@ -320,20 +321,28 @@ func (s *Service) ReviewUnassigned(ctx context.Context, p domain.Principal, uplo
 // ownUnassigned reports a module's own token reading a file it published with no
 // matter (reviewUnassignedFile and the replay of its publish).
 func (s *Service) ownUnassigned(ctx context.Context, p domain.Principal, f fileRow, action domain.Action) (bool, error) {
-	if !moduleOnly(p) || action != domain.ActionRead || f.ID == "" || f.MatterID != "" || f.Source != p.ModuleID || f.AttorneyOnly {
+	if !moduleOnly(p) || action != domain.ActionRead || f.ID == "" || f.MatterID != "" || f.AttorneyOnly {
 		return false, nil
+	}
+	if own, err := s.st.moduleOwnsFile(ctx, p.ModuleID, f.ID); err != nil || !own {
+		return false, err
 	}
 	return s.moduleEnabled(ctx, p.ModuleID)
 }
 
 // BulkItem is FileBulkItem.
 type BulkItem struct {
+	Status           string     `json:"status,omitempty"`
+	OnBehalfOfUserID domain.ID  `json:"on_behalf_of_user_id,omitempty"`
 	UploadID         domain.ID  `json:"upload_id"`
 	MatterID         *domain.ID `json:"matter_id"`
 	ContactID        *domain.ID `json:"contact_id"`
 	Name             string     `json:"name"`
 	AttorneyOnly     bool       `json:"attorney_only"`
 	SharedWithClient bool       `json:"shared_with_client"`
+	Library          bool       `json:"library"`
+	// Origin is firm or received. Only a module token may set it (CORE-16).
+	Origin string `json:"origin,omitempty"`
 }
 
 // batch defers what a single publish does after its own commit until the bulk
@@ -385,7 +394,7 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 		}
 		for i, it := range items {
 			v, err := s.PublishUpload(ctx, p, Publish{UploadID: it.UploadID, MatterID: it.MatterID, ContactID: it.ContactID,
-				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient})
+				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient, Library: it.Library, Origin: it.Origin, Status: it.Status, OnBehalfOfUserID: it.OnBehalfOfUserID})
 			if err != nil {
 				return itemError(i, err)
 			}
@@ -512,15 +521,11 @@ func (s *store) grantUploads(ctx context.Context, grant domain.ID) ([]domain.ID,
 // only through a matter p could file to, the check a matter grant gets. Walled and
 // missing contacts answer alike, so the grant is no contact-ID oracle.
 func (s *Service) contactReachable(ctx context.Context, p domain.Principal, contact domain.ID) error {
-	ok, err := s.st.contactExists(ctx, contact)
+	matters, err := s.contactMatters(ctx, contact)
 	if err != nil {
-		return err
-	}
-	if !ok {
-		return domain.NotFound("contact")
-	}
-	matters, err := s.st.contactMatters(ctx, contact)
-	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return domain.NotFound("contact")
+		}
 		return err
 	}
 	if len(matters) == int(zero) {
@@ -536,6 +541,23 @@ func (s *Service) contactReachable(ctx context.Context, p domain.Principal, cont
 		}
 	}
 	return domain.NotFound("contact")
+}
+
+func (s *Service) contactMatters(ctx context.Context, contact domain.ID) ([]domain.ID, error) {
+	if directory, ok := s.dir.(interface {
+		ContactMatters(context.Context, domain.ID) ([]domain.ID, error)
+	}); ok {
+		return directory.ContactMatters(ctx, contact)
+	}
+	// Standalone relational directories use the section 5 tables directly.
+	ok, err := s.st.contactExists(ctx, contact)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	return s.st.contactMatters(ctx, contact)
 }
 
 func (s *store) contactExists(ctx context.Context, id domain.ID) (bool, error) {

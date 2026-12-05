@@ -98,7 +98,7 @@ func newFixture(t *testing.T) *fixture {
 	pm := practice.NewMemory()
 	ps := practice.New(pm, reg)
 	am := audit.NewMemory()
-	f := &fixture{t: t, ctx: ctx, pm: pm, practice: ps, reg: reg, audit: am, store: NewMemory(),
+	f := &fixture{t: t, ctx: ctx, pm: pm, practice: ps, reg: reg, audit: am, store: NewMemory(UsersFunc(pm.User)),
 		clock: &clock{t: time.Date(2026, 11, 10, 15, 0, 0, 0, time.UTC)}, mail: &mail{}}
 	aud, err := audit.New(am, f.clock.Now)
 	if err != nil {

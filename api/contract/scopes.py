@@ -5,6 +5,8 @@ Dynamic view scopes use the pattern views:{module_id}.{view}:read and are grante
 """
 
 SCOPES = {
+ "webhooks:authorization": "Receive provider Authorization on only inbound hooks explicitly opting in; never core authentication.",
+ "module_settings:write": "Save only the calling module settings, with an admin setup viewer.",
     "profile:read": "Read the caller's profile and shell preferences.",
     "profile:write": "Update the caller's profile, password, and personal settings.",
     "sessions:read": "List sessions.",
@@ -65,6 +67,31 @@ SCOPES = {
     "updates:admin": "Read update history and start an update.",
     "modules:read": "Read modules, marketplace listings, and domain handlers.",
     "modules:write": "Install, configure, and remove modules.",
+    "module_secrets:write": "Store and read the calling module's own sealed secrets.",
+    "mail:send": "Send mail from the firm to Togavsu users and to parties on a matter, through system mail.",
+    "mail:system": "Receive the core's system mail and deliver it through the firm's mail.",
+    "users:directory": "Read the firm user directory (id, name, roles, active). No email or auth fields.",
+    "firm:read": "Read the firm profile: name, contact details, time zone, and client portal appearance.",
+    "client_access:read": "Read whether a client contact has portal access and its status.",
+    "client_access:write": "Grant, reset, deactivate or reactivate client portal access for a client contact.",
+    "books:read": (
+        "Read the firm's invoices, payments, expenses, trust accounts and trust ledger, "
+        "and the billing details of billed contacts, firm-wide except walled matters and without a viewer, "
+        "for a module's background money work."
+    ),
+    "contracts:call": (
+        "Call a core-brokered module service contract as a consumer "
+        "(POST /api/v1/modules/contracts/{contract}/{operation}). Module tokens only."
+    ),
+    "contracts:provide": (
+        "Provide a module service contract and push contract events to linked consumers. Module tokens only."
+    ),
+    "public_pages:serve": (
+        "Serve unsigned-in public module pages at /p/{module_id}/.... Module tokens only."
+    ),
+    "banner:show": (
+        "Show a staff banner slot above firm pages. Module tokens only."
+    ),
 }
 
 SCOPE_PATTERNS = [

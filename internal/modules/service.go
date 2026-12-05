@@ -22,6 +22,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -62,8 +63,23 @@ type Deps struct {
 	// no contact-keyed module row is readable, so a composition that leaves it out fails
 	// closed.
 	Contacts ContactReader
-	HTTP     *http.Client
-	Now      func() time.Time
+	Phone    func(context.Context, domain.Principal, domain.ID) (domain.ContactPhone, error)
+	// BooksContactOK reports whether a books:read module may receive contact.updated for
+	// the contact (CORE-02). moduleID is the installed module so the books-reader principal
+	// is authenticated. Nil drops every contact.updated for books:read modules.
+	BooksContactOK func(ctx context.Context, moduleID string, contactID domain.ID) (bool, error)
+	// FileReadable applies the retained file row's current placement policy to events,
+	// including events queued after purge; ordinary file reads still refuse purge.
+	// Nil fails closed for file.* events that identify a file.
+	FileReadable func(ctx context.Context, moduleID string, fileID domain.ID) (bool, error)
+	// PaymentRecordReadable applies billing's live read policy to contact-only payment
+	// extensions and views. Nil refuses those rows.
+	PaymentRecordReadable func(context.Context, domain.Principal, domain.ID) (bool, error)
+	// PaymentReadable checks money events against their current parent payment policy.
+	PaymentReadable        func(context.Context, string, domain.Event) (bool, error)
+	RecordProcessorPayment func(context.Context, domain.Principal, ProcessorPaymentRecord, string, ProcessorPaymentResult, json.RawMessage) (json.RawMessage, error)
+	HTTP                   *http.Client
+	Now                    func() time.Time
 }
 
 // Service is the module runtime (PRD 9).
@@ -77,7 +93,24 @@ type Service struct {
 	aiErr   error
 	// AIBaseURLs overrides provider endpoints, as doctender.Router.BaseURLs does.
 	AIBaseURLs map[string]string
+
+	inboundOnce sync.Once
+	inbound     *inboundRate
+
+	publicOnce sync.Once
+	public     *publicRate
+
+	// mailMatchingCheck verifies a match_token on createAiCall (CORE-27).
+	mailMatchingCheck func(ctx context.Context, p domain.Principal, credential string) error
 }
+
+// SetMailMatchingCheck wires CORE-27 mail_matching grant verification for AI calls.
+func (s *Service) SetMailMatchingCheck(fn func(ctx context.Context, p domain.Principal, credential string) error) {
+	s.mailMatchingCheck = fn
+}
+
+// MailAuthKey is the HMAC key for mail match tokens and filing grants (CORE-26, CORE-27).
+func (s *Service) MailAuthKey() []byte { return s.subkey("mail-task-auth") }
 
 // Installed is an installed module as the runtime serves it.
 type Installed struct {
@@ -196,9 +229,11 @@ type modRow struct {
 	// DataQuietSince is when the schema last stopped changing; 0 while the module can
 	// write to it (see migration 1001).
 	DataQuietSince int64
+	// Price columns store the manifest price (CORE-35); the core never charges them.
+	Price ManifestPrice
 }
 
-const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since`
+const modCols = `id, name, version, status, enabled, source, package_id, pending_package_id, token_id, token_secret, webhook_secret, db_role, db_password, schema_state, last_error, created_by, created_at, data_quiet_since, price_amount_cents, price_currency, price_interval, price_note`
 
 func (s *Service) q(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.d.DB) }
 
@@ -206,7 +241,8 @@ func scanMod(sc interface{ Scan(...any) error }) (modRow, error) {
 	var r modRow
 	var enabled int
 	err := sc.Scan(&r.ID, &r.Name, &r.Version, &r.Status, &enabled, &r.Source, &r.PackageID, &r.PendingPackageID, &r.TokenID,
-		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince)
+		&r.TokenSecret, &r.WebhookSecret, &r.DBRole, &r.DBPassword, &r.SchemaState, &r.LastError, &r.CreatedBy, &r.CreatedAt, &r.DataQuietSince,
+		&r.Price.AmountCents, &r.Price.Currency, &r.Price.Interval, &r.Price.Note)
 	r.Enabled = enabled == one
 	return r, err
 }
@@ -228,13 +264,17 @@ func b2i(b bool) int {
 
 func (s *Service) saveRow(ctx context.Context, r modRow) error {
 	at := s.now().UnixMicro()
-	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+	price := r.Price.normalize()
+	_, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.modules (`+modCols+`, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, version = EXCLUDED.version, status = EXCLUDED.status, enabled = EXCLUDED.enabled,
 source = EXCLUDED.source, package_id = EXCLUDED.package_id, pending_package_id = EXCLUDED.pending_package_id, token_id = EXCLUDED.token_id,
 token_secret = EXCLUDED.token_secret, webhook_secret = EXCLUDED.webhook_secret, db_role = EXCLUDED.db_role, db_password = EXCLUDED.db_password,
-schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since, updated_at = EXCLUDED.updated_at`,
+schema_state = EXCLUDED.schema_state, last_error = EXCLUDED.last_error, data_quiet_since = EXCLUDED.data_quiet_since,
+price_amount_cents = EXCLUDED.price_amount_cents, price_currency = EXCLUDED.price_currency, price_interval = EXCLUDED.price_interval,
+price_note = EXCLUDED.price_note, updated_at = EXCLUDED.updated_at`,
 		r.ID, r.Name, r.Version, r.Status, b2i(r.Enabled), r.Source, r.PackageID, r.PendingPackageID, r.TokenID, r.TokenSecret,
-		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince, at)
+		r.WebhookSecret, r.DBRole, r.DBPassword, r.SchemaState, r.LastError, r.CreatedBy, r.CreatedAt, r.DataQuietSince,
+		price.AmountCents, price.Currency, price.Interval, price.Note, at)
 	return err
 }
 
@@ -281,6 +321,7 @@ func (s *Service) loadPackage(ctx context.Context, id string) (pkgRow, error) {
 // Permission is one requested scope with the admin's decision.
 type PermissionView struct {
 	Scope    string `json:"scope"`
+	Reason   string `json:"reason"`
 	Required bool   `json:"required"`
 	Approved bool   `json:"approved"`
 	Decision string `json:"-"`
@@ -386,6 +427,14 @@ type View struct {
 	Permissions []PermissionView `json:"permissions"`
 	Replaces    *string          `json:"replaces"`
 	Status      string           `json:"status"`
+	// Price is the manifest price shown on the install screen (CORE-35). Never charged.
+	Price ManifestPrice `json:"price,omitempty"`
+	// PriceDisplay is the human text of Price for the admin install screen.
+	PriceDisplay string `json:"price_display,omitempty"`
+	// PublicPages are manifest public_pages paths (CORE-32), shown at install.
+	PublicPages []string `json:"public_pages,omitempty"`
+	// PublicOperations are manifest public_operations (CORE-32), shown at install.
+	PublicOperations []string `json:"public_operations,omitempty"`
 	// LastError is the last failed bring-up (help, widgets, sidebar or container), for
 	// the admin tab; the contract's Module has no field for it.
 	LastError string `json:"-"`
@@ -396,15 +445,49 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	v := View{ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError}
+	v := View{ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
+		Price: r.Price, PriceDisplay: r.Price.Display()}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
 		if err != nil {
 			return View{}, err
 		}
+		for _, declared := range pkg.Manifest.Permissions {
+			for i := range v.Permissions {
+				if v.Permissions[i].Scope == declared.Scope {
+					v.Permissions[i].Reason = declared.Reason
+				}
+			}
+		}
 		if pkg.Manifest.Replaces != "" {
 			rep := pkg.Manifest.Replaces
 			v.Replaces = &rep
+		}
+		if !pkg.Manifest.Price.empty() {
+			v.Price = pkg.Manifest.Price
+			v.PriceDisplay = pkg.Manifest.Price.Display()
+		}
+		for _, pg := range pkg.Manifest.PublicPages {
+			path := strings.TrimSpace(pg.Path)
+			if path == "" {
+				continue
+			}
+			v.PublicPages = append(v.PublicPages, path)
+		}
+		v.PublicOperations = append([]string{}, pkg.Manifest.PublicOperations...)
+	}
+	// Pending updates ask for decisions about the candidate signed manifest.
+	if r.PendingPackageID != "" {
+		candidate, err := s.loadPackage(ctx, r.PendingPackageID)
+		if err != nil {
+			return View{}, err
+		}
+		for _, declared := range candidate.Manifest.Permissions {
+			for i := range v.Permissions {
+				if v.Permissions[i].Scope == declared.Scope {
+					v.Permissions[i].Reason = declared.Reason
+				}
+			}
 		}
 	}
 	return v, nil
@@ -530,6 +613,9 @@ func CheckPackage(raw []byte) (*Package, []db.Migration, error) {
 // permission decisions (PRD 9.3). Nothing runs and no schema is created until they are
 // approved.
 func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -543,6 +629,9 @@ func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) 
 // InstallFromMarketplace downloads a listing's version and installs it. A pulled module
 // can't be downloaded; the firm can still install it from a local file (PRD 10.4).
 func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal, listing, version string) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -566,6 +655,12 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 		return View{}, err
 	}
 	m := pkg.Manifest
+	if err := s.assertClientHomeFree(ctx, m.ID, m.ClientHome); err != nil {
+		return View{}, err
+	}
+	if err := s.checkSystemMailUnique(ctx, m); err != nil {
+		return View{}, err
+	}
 	existing, err := s.row(ctx, m.ID)
 	switch {
 	case err == nil && existing.Status != StatusRemoved && existing.Status != StatusCancelled:
@@ -593,7 +688,7 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 			}
 		}
 		r := modRow{ID: m.ID, Name: m.Name, Version: m.Version, Status: StatusAwaiting, Source: source, PackageID: pid,
-			SchemaState: "none", CreatedBy: string(p.UserID), CreatedAt: s.now().UnixMicro()}
+			SchemaState: "none", CreatedBy: string(p.UserID), CreatedAt: s.now().UnixMicro(), Price: m.Price}
 		if existing.ID != "" {
 			r.SchemaState, r.DBRole, r.DataQuietSince = existing.SchemaState, existing.DBRole, existing.DataQuietSince
 		}
@@ -628,6 +723,9 @@ type Decision struct {
 // old version keeps running. When every required scope is approved the module installs
 // (or updates) without a core restart.
 func (s *Service) DecidePermissions(ctx context.Context, p domain.Principal, id string, decisions []Decision) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -876,6 +974,9 @@ func (s *Service) activate(ctx context.Context, p domain.Principal, r modRow) er
 func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m Manifest) error {
 	s.forget(r.ID)
 	var errs []string
+	if err := s.SyncPublicPages(ctx, r.ID, m.PublicPages); err != nil {
+		errs = append(errs, "public_pages: "+err.Error())
+	}
 	if s.d.Help != nil {
 		pages := make([]help.PageInput, 0, len(m.Help.Pages))
 		for _, pg := range m.Help.Pages {
@@ -899,7 +1000,7 @@ func (s *Service) bringUp(ctx context.Context, p domain.Principal, r modRow, m M
 	}
 	if s.d.Nav != nil {
 		s.d.Nav.RemoveModuleNav(r.ID)
-		if err := s.d.Nav.AddModuleNav(r.ID, NavEntries(m), nil); err != nil {
+		if err := s.d.Nav.AddModuleNav(r.ID, NavEntries(m), s.badgeCounter(r.ID, m)); err != nil {
 			errs = append(errs, "sidebar: "+err.Error())
 		}
 	}
@@ -941,6 +1042,16 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 func (s *Service) bringDown(ctx context.Context, module string, remove bool) []string {
 	s.forget(module)
 	var errs []string
+	if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_public_pages WHERE module_id = $1`, module); err != nil {
+		errs = append(errs, "public_pages: "+err.Error())
+	}
+	// Keep admin-approved contract links while disabled so re-enable restores them.
+	// CallContract already refuses a disabled provider. Remove links only on uninstall.
+	if remove {
+		if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_contract_links WHERE consumer_id = $1 OR provider_id = $1`, module); err != nil {
+			errs = append(errs, "contracts: "+err.Error())
+		}
+	}
 	if s.d.Widgets != nil {
 		s.d.Widgets.RemoveModule(module)
 	}
@@ -973,6 +1084,9 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 
 // Enable turns an installed, disabled module back on with a fresh token.
 func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -987,6 +1101,9 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 	}
 	pkg, err := s.loadPackage(ctx, r.PackageID)
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.assertClientHomeFree(ctx, id, pkg.Manifest.ClientHome); err != nil {
 		return View{}, err
 	}
 	if !r.Enabled {
@@ -1091,6 +1208,9 @@ type UpdateResult struct {
 // already ran and changed refuses the update; a failing migration rolls back and the old
 // version keeps running (PRD 9.3, 9.9).
 func (s *Service) Update(ctx context.Context, p domain.Principal, id string, file []byte) (UpdateResult, error) {
+	if demo.Enabled {
+		return UpdateResult{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return UpdateResult{}, err
 	}
@@ -1103,6 +1223,9 @@ func (s *Service) Update(ctx context.Context, p domain.Principal, id string, fil
 
 // UpdateFromMarketplace downloads a listing's version and updates to it, as Update does.
 func (s *Service) UpdateFromMarketplace(ctx context.Context, p domain.Principal, id, version string) (UpdateResult, error) {
+	if demo.Enabled {
+		return UpdateResult{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return UpdateResult{}, err
 	}
@@ -1134,6 +1257,9 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 	}
 	if m.Version == r.Version {
 		return UpdateResult{}, domain.Conflict("version " + m.Version + " is already installed")
+	}
+	if err := s.checkSystemMailUnique(ctx, m); err != nil {
+		return UpdateResult{}, err
 	}
 	if err := s.schemas.CheckHistory(ctx, id, ms); err != nil {
 		return UpdateResult{}, refuse(CodeMigration, err.Error())
@@ -1270,7 +1396,7 @@ func (s *Service) applyUpdate(ctx context.Context, p domain.Principal, r modRow,
 			}
 		}()
 	}
-	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", ""
+	r.Version, r.Name, r.PackageID, r.PendingPackageID, r.LastError, r.Price = pkg.Manifest.Version, pkg.Manifest.Name, pid, "", "", pkg.Manifest.Price
 	if err := s.commit(ctx, func(ctx context.Context) error {
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
@@ -1533,6 +1659,12 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 		reason = "uninstalled; data deleted after backup " + backup
 	}
 	if err := s.commit(ctx, func(ctx context.Context) error {
+		// CORE-06: delete removes sealed secrets; keep leaves them for a later reinstall.
+		if in.Data == "delete" {
+			if err := s.deleteModuleSecrets(ctx, id); err != nil {
+				return err
+			}
+		}
 		if err := s.saveRow(ctx, r); err != nil {
 			return err
 		}
@@ -1627,13 +1759,16 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
 func (s *Service) Start(ctx context.Context) error {
+	if demo.Enabled {
+		return nil
+	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err
 	}
 	for _, in := range mods {
 		if s.d.Nav != nil {
-			if err := s.d.Nav.AddModuleNav(in.ID, NavEntries(in.Manifest), nil); err != nil {
+			if err := s.d.Nav.AddModuleNav(in.ID, NavEntries(in.Manifest), s.badgeCounter(in.ID, in.Manifest)); err != nil {
 				return err
 			}
 		}

@@ -1331,9 +1331,7 @@
       "id": "module-core",
       "wave": "module-api",
       "phase": 8,
-      "depends_on": [
-        "release-final"
-      ],
+      "depends_on": [],
       "owned_paths": [
         "cmd/core/",
         "cmd/togavsu-module/",
@@ -1375,15 +1373,21 @@
         "Backup integration",
         "Supervisor image"
       ],
-      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. togavsu-initial-modules-prd.md is the approved scope for this build; it outranks docs/modules/CORE-CHANGES.md, which outranks each docs/modules/*/SPEC.md. Build the module API update in togavsu-initial-modules-prd.md section 4: implement CORE-01 to CORE-29 in docs/modules/CORE-CHANGES.md in the order of section 4.4, exactly as named there (endpoints, operation ids, scopes, events, manifest fields, settings, delegation values, migrations, mail routing, frame bridge, public webhook routes, client portal routes), each with OpenAPI contract and API/MCP parity updates, role and wall checks, audit entries and Go tests against real Postgres beside the code it changes, failure cases included. You start from the released core (the release-final assignment is merged). Done when CU-01 to CU-05 in section 4.4 pass in automated tests, including matter-clock installing, running and uninstalling unchanged and the update applying through the supervisor with no failed requests under the update load test. The five modules are built in their own repositories against these specs, so keep every name exactly as the specs give it. CORE-29 extends pkg/modulekit/coretest, the composed test core in the public module kit (togavsu-initial-modules-prd.md section 5); keep pkg/modulekit and cmd/togavsu-module working for the module repositories. Never edit docs/modules/, the PRDs, .github/ other than product-ci.yml, controller files or review gates, and never write to a module repository. Never edit go.mod or go.sum; the mail libraries are already pinned, and any other dependency is proposed in your PR for the integration lead. If the same problem survives three fix passes, stop and report it plainly instead of trying again.",
-      "stage_report": true
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. togavsu-initial-modules-prd.md is the approved scope for this build; it outranks docs/modules/CORE-CHANGES.md, which outranks each docs/modules/*/SPEC.md. Build the module API update in togavsu-initial-modules-prd.md section 4: implement CORE-01 to CORE-29 in docs/modules/CORE-CHANGES.md in the order of section 4.4, exactly as named there (endpoints, operation ids, scopes, events, manifest fields, settings, delegation values, migrations, mail routing, frame bridge, public webhook routes, client portal routes), each with OpenAPI contract and API/MCP parity updates, role and wall checks, audit entries and Go tests against real Postgres beside the code it changes, failure cases included. You start from the batch2 branch, main after release-perf merged, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Schema migrations: use versions 1300-1399 only, the module-core block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Done when CU-01 to CU-05 in section 4.4 pass in automated tests, including matter-clock installing, running and uninstalling unchanged and the update applying through the supervisor with no failed requests under the update load test. The five modules are built in their own repositories against these specs, so keep every name exactly as the specs give it. CORE-29 extends pkg/modulekit/coretest, the composed test core in the public module kit (togavsu-initial-modules-prd.md section 5); keep pkg/modulekit and cmd/togavsu-module working for the module repositories. Never edit docs/modules/, the PRDs, internal/db/ranges.go, .github/ other than product-ci.yml, controller files or review gates, and never write to a module repository. Never edit go.mod or go.sum; the mail libraries are already pinned, and any other dependency is proposed in your PR for the integration lead. If the same problem survives three fix passes, stop and report it plainly instead of trying again.",
+      "stage_report": true,
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ]
     },
     {
       "id": "release-module-api",
       "wave": "module-api-release",
       "phase": 8,
       "depends_on": [
-        "module-core"
+        "core-update-2c"
       ],
       "owned_paths": [
         "docs/release/",
@@ -1411,14 +1415,600 @@
         "Supervisor image"
       ],
       "report_path": "docs/build/reports/release-module-api.json",
-      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count, and the released core version. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. togavsu-initial-modules-prd.md is the approved scope for this build; it outranks docs/modules/CORE-CHANGES.md, which outranks each docs/modules/*/SPEC.md. Release the module API update (merged by module-core) as a signed core update, per togavsu-initial-modules-prd.md 12.1 step 2 and section 4: give the core the next version, build its image and sign it through the release path the core release landed (scripts/release/ and docs/release/), and prove that the supervisor verifies that signature and that the overnight updater swaps the released core to this version with no failed requests under the update load test, refuses a candidate with a bad signature and restores the pre-update backup when the health check fails. Record the new core version in docs/release/ as the core version the five module listings need. Tests use generated test keys and synthetic data only; never create a key or secret. This assignment is full acceptance: status pass only after the signed core image of this version is published and tagged through the core's release workflow, so the module repositories run their acceptance against a released core. If that workflow needs a change, write it under docs/release/proposed-ci/ and in your PR body under \"Proposed CI change\"; the integration lead lands it through a control PR and runs it. Until then, or while the release key secret is missing, keep the tests passing, report AC-016 pending with the blocker named, and do not claim a release. Lanes cannot change .github/; propose any CI change in your PR body under \"Proposed CI change\". Never edit internal/, pkg/, cmd/, web/, api/, go.mod, go.sum, controller files, review gates, the PRDs, the specs or the task plan. If the same problem survives three fix passes, stop and report it plainly instead of trying again. Add docs/build/reports/release-module-api.json with task_id release-module-api, status pass once the signed update proof above passes, tests (actual command and exit_code), tested_revision, and passed_acceptance_ids and pending_acceptance_ids that exhaustively and disjointly partition the assigned acceptance_ids. Include phase_cases: one entry for every key in this assignment phase_acceptance map, with id, exactly mapped acceptance_ids, status pass, actual command and integer exit_code 0. Set tested_revision to the full 40-character commit SHA actually tested; then commit ONLY docs/build/reports files after it.",
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count, and the released core version. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. togavsu-initial-modules-prd.md is the approved scope for this build; it outranks docs/modules/CORE-CHANGES.md, which outranks each docs/modules/*/SPEC.md. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it outranks docs/modules/CORE-CHANGES.md for CORE-30 onward, and its fixed decisions \"Order\" and \"Release stays private\" bind this release. You start from the batch2 branch and your PR targets batch2, not main. This assignment is held until the release-final assignment (PR 60) has merged to main and main has been merged into batch2, because the release path it uses lands with release-final. Release the combined module API update as one signed core update: batch 1's update (CORE-01 to CORE-29, merged by module-core) together with module API update 2 and the opening invoice import (merged by core-update-2a, core-update-2b and core-update-2c), per togavsu-initial-modules-prd.md 12.1 step 2 and section 4 and docs/modules/CORE-CHANGES-2.md sections 4 and 6: give the core the next version, build its image and sign it through the release path the core release landed (scripts/release/ and docs/release/), and prove that the supervisor verifies that signature and that the overnight updater swaps the released core to this version with no failed requests under the update load test, refuses a candidate with a bad signature and restores the pre-update backup when the health check fails. Record the new core version in docs/release/ as the core version the five batch 1 module listings and the nine batch 2 modules need. Images, packages and the release stay private and a draft: never make an image, package, listing or release public, because that waits for Patrick's word. Tests use generated test keys and synthetic data only; never create a key or secret. This assignment is full acceptance: status pass only after the signed core image of this version is published and tagged through the core's release workflow, so the module repositories run their acceptance against a released core. If that workflow needs a change, write it under docs/release/proposed-ci/ and in your PR body under \"Proposed CI change\"; the integration lead lands it through a control PR and runs it. Until then, or while the release key secret is missing, keep the tests passing, report AC-016 pending with the blocker named, and do not claim a release. Lanes cannot change .github/; propose any CI change in your PR body under \"Proposed CI change\". Never edit internal/, pkg/, cmd/, web/, api/, go.mod, go.sum, controller files, review gates, the PRDs, the specs or the task plan. If the same problem survives three fix passes, stop and report it plainly instead of trying again. Add docs/build/reports/release-module-api.json with task_id release-module-api, status pass once the signed update proof above passes, tests (actual command and exit_code), tested_revision, and passed_acceptance_ids and pending_acceptance_ids that exhaustively and disjointly partition the assigned acceptance_ids. Include phase_cases: one entry for every key in this assignment phase_acceptance map, with id, exactly mapped acceptance_ids, status pass, actual command and integer exit_code 0. Set tested_revision to the full 40-character commit SHA actually tested; then commit ONLY docs/build/reports files after it.",
       "phase_acceptance": {
         "signed-core-update": [
           "AC-016"
         ]
       },
       "stage_report": true,
-      "full_acceptance": true
+      "full_acceptance": true,
+      "batch2_sections": [
+        "4",
+        "6"
+      ]
+    },
+    {
+      "id": "core-update-2a",
+      "wave": "module-api-2a",
+      "phase": 9,
+      "depends_on": [
+        "module-core"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-05",
+        "CU2-06"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 2 modules task. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Build the first part of module API update 2 in CORE-CHANGES-2.md section 4, in the order of section 4.4: CORE-36 (every contributor gap fix it names, each closing its row in docs/modules/CONTRIBUTOR-GAPS.md with a test that failed before the fix, including moving invoices, payments and expenses from JSON into rows in core.invoices, core.payments and core.expenses with a backfill that reconciles every cent) and then CORE-30 (wider service calls, each with its own per-minute limit setting, default 120). Done when the CU2-01, CU2-02, CU2-05 and CU2-06 cases for CORE-30 and CORE-36 pass in automated tests and matter-clock still installs, runs and uninstalls unchanged. Schema migrations: use versions 1400-1449 only, the core-update-2a block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/: the marketplace-paid lane owns it. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2b",
+      "wave": "module-api-2b",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2a"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-03",
+        "CU2-04"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 2 modules task. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Build the second part of module API update 2 in CORE-CHANGES-2.md section 4: CORE-31 (module service contracts: provides and consumes manifest fields, admin-approved links on the Modules tab, the core-proxied and HMAC-signed contract call at POST /api/v1/modules/contracts/{contract}/{operation}, provider-pushed contract events, one provider per contract per firm unless the contract says many, and no module ever learning another module's address), CORE-32 (public module pages under /p/{id}/ with the rate, body size, CSRF and step-token helpers and public_operations), CORE-33 (the public forms kit, pkg/modulekit/forms, with all 16 field types, the conditions, validation, the HTMX renderer, autosave with offline queue, \"I don't know\" answers and masked-field encryption through the module secret store) and CORE-34 (the staff banner slot), with the settings, scopes and events section 4.3 names. Done when the CU2-01, CU2-03 and CU2-04 cases for these items pass in automated tests. Schema migrations: use versions 1450-1499 only, the core-update-2b block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/: the marketplace-paid lane owns it. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2c",
+      "wave": "module-api-2c",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2b",
+        "marketplace-paid"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/build/reports/core-update-2c.json"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5",
+        "6",
+        "15",
+        "17"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-03",
+        "CU2-04",
+        "CU2-05",
+        "CU2-06",
+        "CU2-07",
+        "CU2-08",
+        "IMP-01",
+        "IMP-02",
+        "IMP-03",
+        "IMP-04",
+        "IMP-05",
+        "IMP-06",
+        "IMP-07",
+        "IMP-08"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/core-update-2c.json",
+      "phase_acceptance": {
+        "api-mcp-scopes": [
+          "CU2-01"
+        ],
+        "service-call-walls": [
+          "CU2-02"
+        ],
+        "contracts": [
+          "CU2-03"
+        ],
+        "public-pages": [
+          "CU2-04"
+        ],
+        "gap-rows-closed": [
+          "CU2-05"
+        ],
+        "billing-rows": [
+          "CU2-06"
+        ],
+        "batch1-unchanged": [
+          "CU2-07"
+        ],
+        "update-and-fresh-install": [
+          "CU2-08"
+        ],
+        "invoice-import": [
+          "IMP-01",
+          "IMP-02",
+          "IMP-03",
+          "IMP-04",
+          "IMP-05",
+          "IMP-06",
+          "IMP-07",
+          "IMP-08"
+        ]
+      },
+      "full_acceptance": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 2 modules task. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Finish module API update 2 in CORE-CHANGES-2.md: CORE-35 (the manifest's structured price, shown and stored by the core, never charged, checked or enforced) and CORE-37, the opening invoice import of section 6 (core PRD section 8.22): the admin page's Migration import tab with the single form and the CSV upload with its full preview and one-transaction write, the three new InvoiceImport fields on the existing bulkInvoice endpoint, the Imported marker and document of record on the matter billing tab, the portal and statements showing the document of record, and the invoice.imported event. Then close the docs rows section 17 names: remove the jq step from docs/modules/MODULE-KIT.md now that upload takes the signed file, and close in docs/modules/CONTRIBUTOR-GAPS.md the rows the marketplace-paid PR listed for the integration lead. Done when IMP-01 to IMP-08 pass in automated tests and every CU2 case in section 4.4 passes for the whole update, CU2-07 (matter-clock and the five batch 1 module packages install, run and uninstall unchanged; build them from their public repositories at their main branch in the test, read-only) and CU2-08 (the update applies through the supervisor with no failed requests under the update load test, and a fresh install reaches first-run setup with no module installed) included. Before you finish, commit docs/build/reports/core-update-2c.json, written from the tests you actually ran: task_id \"core-update-2c\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"api-mcp-scopes\" covering CU2-01; \"service-call-walls\" covering CU2-02; \"contracts\" covering CU2-03; \"public-pages\" covering CU2-04; \"gap-rows-closed\" covering CU2-05; \"billing-rows\" covering CU2-06; \"batch1-unchanged\" covering CU2-07; \"update-and-fresh-install\" covering CU2-08; \"invoice-import\" covering IMP-01, IMP-02, IMP-03, IMP-04, IMP-05, IMP-06, IMP-07, IMP-08. Never record a failed or unrun test as passed. Schema migrations: use versions 1500-1549 only, the core-update-2c block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/: the marketplace-paid lane owns it. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2d",
+      "wave": "module-api-2d",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2c"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/build/reports/core-update-2d.json"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5",
+        "6"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-03",
+        "CU2-05",
+        "CU2-07"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/core-update-2d.json",
+      "phase_acceptance": {
+        "api-mcp-scopes": [
+          "CU2-01"
+        ],
+        "service-call-walls": [
+          "CU2-02"
+        ],
+        "contracts": [
+          "CU2-03"
+        ],
+        "gap-rows-closed": [
+          "CU2-05"
+        ],
+        "batch1-unchanged": [
+          "CU2-07"
+        ]
+      },
+      "full_acceptance": false,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. This is a batch 2 modules task. No controller drives it, so it is held in controller-plan.json and is not in batch2-plan.json. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Close the open CONTRIBUTOR-GAPS.md rows the batch 2 modules hit (CORE-30, CORE-31, CORE-36): module service-principal reads under approved scopes, delegated viewer and context-token delegation for contracts, module settings reads and saves under settings scopes, documented webhook signatures with the X-Togavsu-Timestamp header, soft purge that respects module RESTRICT links, module events on the timeline and Activities Feed, and the kit additions modules need. A service call runs as the module's service principal, which sits outside every wall (CORE-CHANGES-2.md line 12 and CU2-02): a walled matter's records are left out of its lists and answer not_found on its gets, lifting the wall returns them on the next read, and no wall membership is disclosed. Done when CU2-01, CU2-02, CU2-03, CU2-05 and CU2-07 pass in automated tests, CU2-07 included (matter-clock and the five batch 1 module packages install, run and uninstall unchanged; build them from their public repositories at their main branch in the test, read-only). Before you finish, commit docs/build/reports/core-update-2d.json, written from the tests you actually ran: task_id \"core-update-2d\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"api-mcp-scopes\" covering CU2-01; \"service-call-walls\" covering CU2-02, including that lifting the wall returns the records on the next read; \"contracts\" covering CU2-03; \"gap-rows-closed\" covering CU2-05; \"batch1-unchanged\" covering CU2-07. Never record a failed or unrun test as passed. Schema migrations: use versions 1550-1599 only, the core-update-2d block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2g",
+      "wave": "module-api-2g",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2d"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/contracts/",
+        "docs/build/reports/core-update-2g.json"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5",
+        "6"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-03",
+        "CU2-05",
+        "CU2-07"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/core-update-2g.json",
+      "phase_acceptance": {
+        "api-mcp-scopes": [
+          "CU2-01"
+        ],
+        "service-call-walls": [
+          "CU2-02"
+        ],
+        "contracts": [
+          "CU2-03"
+        ],
+        "gap-rows-closed": [
+          "CU2-05"
+        ],
+        "batch1-unchanged": [
+          "CU2-07"
+        ]
+      },
+      "full_acceptance": false,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. This is a batch 2 modules task. No controller drives it, so it is held in controller-plan.json and is not in batch2-plan.json. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Close the remaining CONTRIBUTOR-GAPS.md rows that hold the documents and intake modules (CORE-23, CORE-29, CORE-30, CORE-31 and CORE-36), building on core updates 2c to 2f already in batch2: contract events in the approved binding envelope (contract, event, event_id, occurred_at, data) delivered unchanged to every linked, approved consumer, with core event names refused and contract events deduplicated apart from core events; a frame-scoped session CSRF token for module frame forms that only that module's /m/{id}/ cookie writes accept; a firm-wide occupancy read of busy intervals under calendar:read that, like every service call, leaves walled matters' events out; and public processor payment recording that binds a stored approved receipt once to the matter or contact it created and records one payment from the stored receipt, with contact-only payments following that contact's walls everywhere they are read or emitted. A service call runs as the module's service principal, which sits outside every wall (CORE-CHANGES-2.md line 12 and CU2-02): a walled matter's records are left out of its lists and answer not_found on its gets, lifting the wall returns them on the next read, and no wall membership is disclosed. Done when CU2-01, CU2-02, CU2-03, CU2-05 and CU2-07 pass in automated tests, CU2-07 included (matter-clock and the five batch 1 module packages install, run and uninstall unchanged; build them from their public repositories at their main branch in the test, read-only). Before you finish, commit docs/build/reports/core-update-2g.json, written from the tests you actually ran: task_id \"core-update-2g\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"api-mcp-scopes\" covering CU2-01; \"service-call-walls\" covering CU2-02, including that lifting the wall returns the records on the next read; \"contracts\" covering CU2-03; \"gap-rows-closed\" covering CU2-05; \"batch1-unchanged\" covering CU2-07. Never record a failed or unrun test as passed. Schema migrations: use versions 1600-1649 only, the core-update-2g block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md, docs/contracts/README.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2h",
+      "wave": "module-api-2h",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2g"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/contracts/",
+        "docs/build/reports/core-update-2h.json"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5",
+        "6"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-05",
+        "CU2-07"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/core-update-2h.json",
+      "phase_acceptance": {
+        "api-mcp-scopes": [
+          "CU2-01"
+        ],
+        "service-call-walls": [
+          "CU2-02"
+        ],
+        "gap-rows-closed": [
+          "CU2-05"
+        ],
+        "batch1-unchanged": [
+          "CU2-07"
+        ]
+      },
+      "full_acceptance": false,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. This is a batch 2 modules task. No controller drives it, so it is held in controller-plan.json and is not in batch2-plan.json. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Close the CORE-30 row still open for the intake module, building on core updates 2c to 2g already in batch2. On 2026-11-21 Patrick approved one exception to the walls rule below, for occupancy only: the service-principal firm-wide occupancy read (calendar-events?view=occupancy under approved calendar:read, REST and /mcp, added by core update 2g) also returns, as bare busy intervals, the events of walled matters that have no assigned attendee user, so a booking module cannot double-book those times. This ruling is recorded in docs/modules/CORE-CHANGES-2.md (fixed decisions and CU2-02) and in CU2-02 of docs/build/acceptance-batch2.json. Such an interval carries start and end only, exactly like every other occupancy interval: no event id, title, matter, contact, attendee, kind, walled flag or any other field. The accepted disclosure is only that a busy time exists which the caller cannot otherwise see (a caller comparing occupancy with its own event lists can tell that); beyond that the response must not differ in ordering, merging, counts, paging, caching or errors from one where the same interval came from an unwalled event, and must reveal nothing about the event, its matter or the wall. Walled events that have an assigned attendee stay out of occupancy (the per-user view=busy read already covers them), and the occupancy window, range and paging limits stay as they are. Nothing else changes: every other service read keeps the walls rule. Update only the core 2g occupancy tests whose expectation this exception changes, and say so in the PR body. A service call runs as the module's service principal, which sits outside every wall (CORE-CHANGES-2.md line 12 and CU2-02): a walled matter's records are left out of its lists and answer not_found on its gets, lifting the wall returns them on the next read, and no wall membership is disclosed; the occupancy exception above is the only change to this rule. Done when CU2-01, CU2-02, CU2-05 and CU2-07 pass in automated tests, CU2-07 included (matter-clock and the five batch 1 module packages install, run and uninstall unchanged; build them from their public repositories at their main branch in the test, read-only). Before you finish, commit docs/build/reports/core-update-2h.json, written from the tests you actually ran: task_id \"core-update-2h\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"api-mcp-scopes\" covering CU2-01; \"service-call-walls\" covering CU2-02, including that lifting the wall returns the records on the next read; \"gap-rows-closed\" covering CU2-05; \"batch1-unchanged\" covering CU2-07. Never record a failed or unrun test as passed. Schema migrations: use versions 1650-1699 only, the core-update-2h block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition is part of the public module API: document it in docs/api/modules.md, docs/contracts/README.md and the OpenAPI spec, mount it on /mcp, refuse it without its scope, and test it against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, controller files or review gates, and never write to a module repository. Never edit marketplace/. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "core-update-2i",
+      "wave": "module-api-2i",
+      "phase": 9,
+      "depends_on": [
+        "core-update-2h"
+      ],
+      "owned_paths": [
+        "cmd/core/",
+        "cmd/togavsu-module/",
+        "internal/",
+        "pkg/",
+        "web/",
+        "api/",
+        "tests/",
+        "compose.yaml",
+        "deploy/",
+        "scripts/ci/",
+        ".github/workflows/product-ci.yml",
+        "docs/api/",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/contracts/",
+        "docs/build/reports/core-update-2i.json"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go",
+        "internal/frame/frame_test.go",
+        "tests/test_full_acceptance.py",
+        "tests/test_release_ci.py"
+      ],
+      "prd_sections": [
+        "8",
+        "9"
+      ],
+      "batch2_sections": [
+        "4",
+        "5",
+        "6"
+      ],
+      "acceptance_ids": [
+        "CU2-01",
+        "CU2-02",
+        "CU2-07",
+        "CU2-09",
+        "CU2-10"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/core-update-2i.json",
+      "phase_acceptance": {
+        "api-mcp-scopes": [
+          "CU2-01"
+        ],
+        "service-call-walls": [
+          "CU2-02"
+        ],
+        "calendar-video": [
+          "CU2-09"
+        ],
+        "linked-navigation": [
+          "CU2-10"
+        ],
+        "batch1-unchanged": [
+          "CU2-07"
+        ]
+      },
+      "full_acceptance": false,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. This is a batch 2 modules task. No controller drives it, so it is held in controller-plan.json and is not in batch2-plan.json. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged, with his later rulings; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Build core update 2i, measured by CU2-02 and the CU2-09 and CU2-10 criteria in CORE-CHANGES-2.md section 4.5, the batch 2 calendar gap fixes Patrick approved on 2026-11-24 and confirmed on 2026-12-02, building on core updates 2c to 2h already in batch2. It has four parts and nothing else. (1) All-day occupancy: every service occupancy interval, walled or not, carries all_day beside starts_at and ends_at, and the per-user view=busy read returns the same three fields; all_day is the only field added to the times-only shape. (2) Active-attendee assignment: on the service occupancy read an event counts as assigned only while at least one of its attendee users is active, so a walled event whose attendee users are all deactivated is treated as unassigned and appears as an occupancy interval; reactivating any attendee hides it again on the next read. The per-user view=busy read keeps its requested-user attendee filter and never includes unassigned walled events. (3) Calendar video metadata: an optional video object on calendar events, {requested, provider, host_user_id, provider_meeting_id}, accepted and returned by createCalendarEvent, updateCalendarEvent, getCalendarEvent and listCalendarEvents on REST and /mcp under the existing calendar scopes and CORE-30 write and delegation rules. requested is required on create when video is an object; on update an omitted video is kept, null clears the object, and an object merges only the fields it supplies, against the current row under the event's lock. provider is null or a module id in the manifest id syntax; host_user_id is null or a core user, and a new or changed host must be active; provider_meeting_id is null or an opaque string of at most 200 characters. The join link stays in location. Invalid video fields answer the existing validation problem code with the field named, like every other calendar field. Video is readable wherever the event is readable; occupancy and busy disclose none of it; event notifications keep their envelope and consumers fetch video with getCalendarEvent. (4) Linked navigation: a staff module frame may navigate to a declared staff tab (home or matter placement) of another enabled module when an admin-approved contract link currently connects the two modules in either direction. Both frame bridges resolve it through the authenticated staff route GET /modules/{module_id}/navigate?page=...&params=..., which returns the tab URL; the source module must be enabled and the viewer staff, attorney or admin. Unlinked, disabled or missing modules, client tabs, another module's widgets or panels, and malformed or external paths are refused, and unlinking or disabling takes effect on the next navigation. Only params the target tab declares in tabs[].params are passed; for a matter placement tab matter_id is also passed, only after checking the viewer may read that matter. A service call runs as the module's service principal, which sits outside every wall (CORE-CHANGES-2.md line 12 and CU2-02): a walled matter's records are left out of its lists and answer not_found on its gets, lifting the wall returns them on the next read, and no wall membership is disclosed; the occupancy exception and its 2i refinement are the only changes to this rule. Update only the earlier occupancy and busy tests whose expectation these parts change, and say so in the PR body. Done when CU2-01, CU2-02, CU2-07, CU2-09 and CU2-10 pass in automated tests, CU2-07 included (matter-clock and the five batch 1 module packages install, run and uninstall unchanged; build them from their public repositories at their main branch in the test, read-only). Before you finish, commit docs/build/reports/core-update-2i.json, written from the tests you actually ran: task_id \"core-update-2i\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"api-mcp-scopes\" covering CU2-01; \"calendar-video\" covering CU2-09, including the video fields on create, update, get and list on REST and /mcp, refusal without the calendar scopes, kept, cleared and merged updates, each invalid field answering validation, and occupancy and busy reads disclosing none of it; \"service-call-walls\" covering CU2-02, including all-day and active-attendee occupancy and that lifting the wall returns the records on the next read; \"linked-navigation\" covering CU2-10, exercising GET /modules/{module_id}/navigate from both frame bridges: a linked target tab opens with only its declared params, matter_id passes only for a matter the viewer may read, and an unlinked, disabled or missing module, a client tab, another module's widget or panel, a malformed or external path, an unreadable matter and a non-staff viewer are each refused, with unlinking or disabling taking effect on the next navigation; \"batch1-unchanged\" covering CU2-07. Never record a failed or unrun test as passed. Schema migrations: use versions 1700-1749 only, the core-update-2i block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every addition to the module API is public: document it in docs/api/modules.md, docs/contracts/README.md and the OpenAPI spec, mount module operations on /mcp, refuse them without their scope, and test against real Postgres beside the code it changes, failure cases included. Nothing in the core checks a module's id or author. Keep pkg/modulekit, pkg/modulekit/coretest and cmd/togavsu-module working for the module repositories, and keep every name exactly as CORE-CHANGES-2.md gives it: nine module repositories are written against it. Never edit docs/modules/ other than CONTRIBUTOR-GAPS.md and MODULE-KIT.md, the PRDs, .github/ other than product-ci.yml, internal/db/ranges.go, another task's report, controller files or review gates, and never write to a module repository. Never edit marketplace/. Never edit go.mod or go.sum; propose any dependency in your PR for the integration lead. Outside services are fakes and local test servers only; never create a key or secret. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "marketplace-paid",
+      "wave": "marketplace-2",
+      "phase": 9,
+      "depends_on": [
+        "module-core"
+      ],
+      "owned_paths": [
+        "marketplace/",
+        "docs/build/reports/marketplace-paid.json"
+      ],
+      "prd_sections": [
+        "10"
+      ],
+      "batch2_sections": [
+        "15",
+        "17"
+      ],
+      "acceptance_ids": [
+        "MKT-01",
+        "MKT-02",
+        "MKT-03",
+        "MKT-04",
+        "MKT-05",
+        "MKT-06",
+        "MKT-07"
+      ],
+      "required_checks": [
+        "Core tests",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/marketplace-paid.json",
+      "phase_acceptance": {
+        "structured-price": [
+          "MKT-01"
+        ],
+        "signed-upload": [
+          "MKT-02"
+        ],
+        "price-edit": [
+          "MKT-03"
+        ],
+        "keyless-install": [
+          "MKT-04"
+        ],
+        "no-billing": [
+          "MKT-05"
+        ],
+        "no-payment-or-key-data": [
+          "MKT-06"
+        ],
+        "no-outside-host": [
+          "MKT-07"
+        ]
+      },
+      "full_acceptance": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 2 modules task. docs/modules/CORE-CHANGES-2.md holds the core parts of the batch 2 modules PRD Patrick approved on 2026-11-16, copied unchanged; it is the approved scope for this assignment and outranks docs/modules/CORE-CHANGES.md for CORE-30 onward. Also read docs/modules/CORE-CHANGES.md, docs/modules/MODULE-KIT.md and docs/modules/CONTRIBUTOR-GAPS.md. You start from the batch2 branch, the integration branch for batch 2, and your PR targets batch2, not main. The release-final assignment (PR 60) is still open on main and touches only release reports, docs/release/, scripts/release/, tests/test_full_acceptance.py and tests/test_release_ci.py; never edit those. Build the marketplace listings in CORE-CHANGES-2.md section 17, in marketplace/ only. Patrick ruled on 2026-11-17 that selling, billing, licensing and price changes belong to each module's provider, never to Togavsu: the marketplace lists, installs and checks package signatures, and never sells, charges, subscribes, renews, refunds or issues a license. Build the listing price taken from the manifest's structured price {amount_cents, currency, interval, note} (CORE-35's format; read it from the uploaded manifest in the marketplace, because the core lanes own the core's manifest code) with the old string still accepted, shown as the provider's information beside the line \"Sold and licensed by {author}. Togavsu doesn't sell or bill this module.\"; the author changing the listed price and a link to their own sales page without a new package, shown at once and touching no install; and POST /v1/authors/me/packages taking the kit's signed package file unchanged and refusing a tampered one. A priced module installs from the local marketplace with no key and no payment step. The marketplace has no checkout, subscription, renewal, refund, payment-service connection, platform fee, price-change notice or license key: no route, setting, state record, email or dependency for any of them. This assignment's pull request already holds an earlier build of Stripe Connect, Stripe Checkout subscriptions, license keys and their offline check, renewal, cancel, the platform fee and price-change notices: remove all of it, with its settings, state, fakes, docs and tests, and keep the working listing, price and signed-upload code. The marketplace keeps its records in its own state store (marketplace/store.go); add no core migration. Test helpers refuse any outside host. Every listing stays private and no public marketplace is deployed. List in your PR body, for the integration lead, the CONTRIBUTOR-GAPS rows and the MODULE-KIT.md jq step that section 17 closes, because docs/modules/ is not yours. Done when MKT-01 to MKT-07 pass in automated tests. Before you finish, commit docs/build/reports/marketplace-paid.json, written from the tests you actually ran: task_id \"marketplace-paid\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"structured-price\" covering MKT-01; \"signed-upload\" covering MKT-02; \"price-edit\" covering MKT-03; \"keyless-install\" covering MKT-04; \"no-billing\" covering MKT-05; \"no-payment-or-key-data\" covering MKT-06; \"no-outside-host\" covering MKT-07. Never record a failed or unrun test as passed. Never edit anything outside marketplace/ and that report: not internal/, go.mod, go.sum, controller files, review gates, the PRDs or docs/modules/. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
     },
     {
       "id": "frame-tests",
@@ -1599,6 +2189,191 @@
         "Backup integration"
       ],
       "prompt": "A fix from Patrick's testing of Togavsu 1.0 on his own install: once modules are installed, core migrate fails with 'seal ledgers: dependent privileges exist (SQLSTATE 2BP01)', so no core update can be applied. Read docs/build/desk-fixes/ledger-seal-module-grants.md and build it exactly as it says: in internal/ledgerseal Script, revoke only UPDATE, DELETE, TRUNCATE, TRIGGER and MAINTAIN and the grant option on SELECT and INSERT from the application role (and ALL from PUBLIC) instead of REVOKE ALL from the application role, never CASCADE, keeping the existing grants, writer-role lines and VerifySealed unchanged; and add the Postgres tests the spec lists (re-seal after the application role has passed REFERENCES (id) on core.trust_ledger to another role, ApplySealed of a migration naming trust_ledger after that, and installing a ledger-extending module then running the core migrate path twice). Change nothing else; do not touch internal/supervisor/ beyond what its existing tests need (they should need nothing). Run go vet ./... and go test ./internal/... and record the results and the tested SHA in docs/build/reports/desk-fix-ledger-seal-module-grants.json."
+    },
+    {
+      "id": "alpha-lawpay-core",
+      "wave": "alpha",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/lawpay/",
+        "internal/billing/",
+        "internal/core/",
+        "internal/practice/",
+        "internal/settings/",
+        "internal/help/",
+        "internal/db/",
+        "internal/domain/",
+        "internal/dashboard/",
+        "web/templates/",
+        "docs/payments/",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/modules/core_tables.txt",
+        "internal/trust/",
+        "internal/identity/",
+        "internal/modules/processor_contract.go",
+        "internal/modules/processor_contract_test.go"
+      ],
+      "excluded_paths": [
+        "internal/core/extensions_marketplace_catalog_pg_test.go",
+        "internal/core/modules_admin.go",
+        "internal/core/modules_admin_pg_test.go",
+        "internal/db/migrations/",
+        "web/templates/admin/",
+        "internal/db/ranges.go"
+      ],
+      "prd_sections": [
+        "5",
+        "8.4",
+        "8.7",
+        "8.23",
+        "9.8",
+        "9.10"
+      ],
+      "acceptance_ids": [
+        "LAW-01",
+        "LAW-02",
+        "LAW-03",
+        "LAW-04",
+        "LAW-05",
+        "LAW-06",
+        "LAW-07",
+        "LAW-08",
+        "LAW-09",
+        "LAW-10",
+        "LAW-11",
+        "LAW-12",
+        "LAW-13",
+        "LAW-14",
+        "LAW-15",
+        "LAW-16",
+        "LAW-17",
+        "LAW-18",
+        "LAW-19"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "Supervisor tests"
+      ],
+      "prompt": "Patrick's Dec 3, 2026 decision: LawPay card payments move into core as the default processor (togavsu-core-prd.md section 8.23). Build LawPay exactly as the firm's current PMS (Nolan PMS Unified) does it, with the webhook URL token and missed-charge email Patrick approved on Dec 3, 2026 at 7:29 PM CT: LawPay's Hosted Fields iframe tokenizes the card (never pre-filled); the client portal trust deposit and replenishment flow only (direct invoice payment returns 422, deposits leave invoices unchanged until staff apply trust), with a signed pay session, min/max deposit, and the charge then ledger deposit, payment and replenishment satisfaction in one transaction; operating charges for the intake consult fee and staff phone intake; the webhook that gets its sealed URL token from Admin > Payments (entered by the admin, never generated, with the full URL, token included, shown only on the admin-only Payments tab to paste into LawPay), refuses every request while unset, returns 401 and stores or changes nothing on a missing or wrong token, and with the right token logs every payload and only moves known pending LawPay payments to completed or failed without writing the ledger or changing completed, failed or reversed payments; refuse bodies over 1 MiB and make no live transaction read; the No-Go sequence in section 8.23 when an attorney records a No-Go decision on a conflict hit for a matter: inspect its most recent completed payment, refund a LawPay operating card consultation fee (standard or emergency) in full outside the core transaction and immediately record reversed with reason \"Conflict No-Go refund\" and the refund id, skip non-card, pro bono or missing payments with a recorded refund error, then email the client. Section 5 defines four core intake fields on every matter (intake_dob, opposing_party, situation_brief and intake_flags), written by intake modules through core and separate from admin custom fields. In one core transaction clear the first three to null and intake_flags to an empty list, keep name, email, phone, conflict flag and audit timestamps, deactivate the core Client user or record \"not locked\" when none exists, set the matter lifecycle status to the fixed system-defined Conflict No-Go (conflict_no_go), which the admin stage list does not control, and set intake_conflicts_result to no_go. Write core's own conflict audit record (separate from trust ledger sealing) with the matter, client name and email, conflict type client_level or matter_level, reason, conflict flag, decided by, all eight section 8.23 timestamps, refund id/amount in cents/error, deleted and retained field lists, account lock outcome, email delivery confirmation and login attempts. Validate the required timestamps and lists and refund outcome (issued or recorded error), accepting \"not locked\" with no lock timestamp for a client without a core user, then set sealed_at; sealed records only permit appended login attempts and no audit record may be deleted. Leave contacts and matter parties unchanged. Advisory refund/no-user problems are recorded in the audit and shown to staff and permit commitment when email, transaction and seal succeed. If email fails to send or the core transaction fails, roll back that whole transaction (fields, lock, lifecycle status, intake conflicts result, audit and seal); the issued LawPay refund and already reversed payment with reason and refund id stand, as does any email already sent, and staff see the error on the decision with the refund outcome. No retry or queue; all Payments-tab settings and defaults from section 8.7, including the emergency fee, deposit limits and pay session length, with the secret key, account ids and webhook token sealed and redacted on every settings, audit and API read, except the admin-only Payments tab's full webhook URL, and the non-secret public key returned only by GET /api/v1/payments/hosted-fields to callers with payments:read for the card iframe; the missed-charge email through system mail to admins, the responsible attorney and extra Payments-tab recipients with client, matter, amount, trust or operating account, LawPay transaction id and time when an approved charge cannot be recorded, alongside the log and client contact-the-firm message; Admin > Payments processor choice with module override; API endpoints for each route. Source lawpay is reserved to the built-in charge path. Refunds otherwise happen in the LawPay console: no refund UI, no hand status edits of LawPay payments, no retry, recovery or exceptions queue. Describe the built flow in docs/payments/lawpay.md. Run gofmt, go vet, sh api/check.sh, scripts/check_setup.py, the core settings checks and go test -race for every internal package. If staff record the No-Go again after such a rollback, core reuses the matter's existing reversed payment with reason \"Conflict No-Go refund\": its LawPay refund id, amount and time go into the conflict audit as the refund outcome, and no new refund is started. Use the exact routes, scopes and callers in section 8.23's Routes and authorization bullet. Only an attorney may record the No-Go decision (section 4: conflict decisions are attorney-only); the conflict reason in the conflict audit record is attorney-only and redacted for every other role on every read, including the timeline, API and MCP; staff see the refund outcome and errors but not the reason. When the admin picks an enabled payment processor module, POST /api/v1/portal/pay/init and POST /api/v1/operating/pay name that processor and the existing processor.payment.v1 contract (POST /api/v1/payments/processor-initializations) carries the charge; built-in LawPay charges only while the processor setting is LawPay. Before any refund, core checks that the client has an email address and system mail is set up; if either is missing the No-Go does not start, nothing is refunded or changed, and staff see why (as the PMS refuses a No-Go with no client email). Core also commits a refund-started mark on the selected payment before it calls LawPay. If LawPay refunds but the reversal write fails, core logs the refund id, shows it to staff and sends the missed-charge email (naming it a No-Go refund) to the same recipients. A later No-Go that finds a refund-started mark on the matter's consultation payment without a reversal starts no new refund; it records \"refund outcome unknown: check the LawPay console\" as the refund error. payments:write and trust:write held by a Client session or a module carrying a client context token allow only these pay routes; the generic payment and trust write endpoints refuse Client sessions and client context tokens."
+    },
+    {
+      "id": "alpha-first-run",
+      "wave": "alpha-first-run",
+      "phase": 9,
+      "depends_on": [
+        "alpha-lawpay-core"
+      ],
+      "owned_paths": [
+        ".github/workflows/setup-checks.yml",
+        "PONYTAIL-DEBT.md",
+        "cmd/core/main.go",
+        "cmd/core/setup_code_pg_test.go",
+        "compose.yaml",
+        "deploy/caddy/Caddyfile",
+        "deploy/caddy/entrypoint.sh",
+        "deploy/caddy/tls-mode.sh",
+        "deploy/core/entrypoint.sh",
+        "docs/platform/interfaces.md",
+        "docs/release/INSTALL.md",
+        "internal/bootstrap/config.go",
+        "internal/bootstrap/installed_test.go",
+        "internal/core/app.go",
+        "internal/core/migrations/1802_setup_link.sql",
+        "internal/core/pages.go",
+        "internal/core/setup_code.go",
+        "internal/core/setup_code_pg_test.go",
+        "internal/core/setup_link_pg_test.go",
+        "internal/core/setup_link_test.go",
+        "internal/settings/check.go",
+        "internal/supervisor/caddy.go",
+        "internal/supervisor/caddy_preserve_test.go",
+        "internal/supervisor/caddy_test.go",
+        "scripts/check_caddy.py",
+        "scripts/ci/test-bootstrap.sh",
+        "scripts/ci/test-compose-first-run.sh"
+      ],
+      "prd_sections": [
+        "6",
+        "11",
+        "12"
+      ],
+      "acceptance_ids": [
+        "AC-001"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "Setup checks",
+        "Supervisor tests"
+      ],
+      "prompt": "Read docs/build/alpha-first-run.md and build exactly what it requires, including its required checks (core PRD sections 6 and 12, AC-001). Keep docs/release/INSTALL.md in step with that behavior. Do not edit docs/build/alpha-first-run.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
+    },
+    {
+      "id": "alpha-release-pipeline",
+      "wave": "alpha",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/marketplace/",
+        "internal/modules/pkg.go",
+        "internal/core/extensions_marketplace_catalog_pg_test.go",
+        "internal/core/modules_admin.go",
+        "internal/core/modules_admin_pg_test.go",
+        "internal/db/migrations/",
+        "internal/db/ranges.go",
+        "web/templates/admin/",
+        ".github/workflows/release.yml",
+        ".github/workflows/module-release.yml",
+        ".github/workflows/release-checks.yml",
+        "deploy/release/",
+        "docs/release/",
+        "scripts/release/",
+        "scripts/ci/test-release-*.sh",
+        "scripts/ci/test-render-compose.sh",
+        "scripts/ci/test-sign-release.sh",
+        "scripts/ci/test-package-skill.sh",
+        "scripts/ci/testdata/",
+        "api/contract/",
+        "api/openapi/v1/",
+        "api/tests/",
+        "docs/api/"
+      ],
+      "excluded_paths": [
+        "docs/release/INSTALL.md"
+      ],
+      "prd_sections": [
+        "3",
+        "6",
+        "8.7",
+        "9.3",
+        "11.1"
+      ],
+      "acceptance_ids": [
+        "REL-01",
+        "REL-02",
+        "REL-03",
+        "REL-04",
+        "REL-05",
+        "REL-06",
+        "REL-07",
+        "REL-08",
+        "REL-09",
+        "REL-10",
+        "REL-11",
+        "REL-12",
+        "REL-13",
+        "REL-14"
+      ],
+      "required_checks": [
+        "Setup checks",
+        "Core tests",
+        "Release checks"
+      ],
+      "prompt": "Patrick's Dec 3, 2026 alpha release decision, confirmed Dec 4 (docs/decisions/2026-12-04-alpha-release-pipeline.md; core PRD 11.1 and 9.3): GitHub Actions builds and pushes all 14 alpha images (core, supervisor and the 12 modules in deploy/release/modules.txt) and never signs. Keep the Cosign release key and the one Chariton Media Ed25519 module key for all 12 modules off GitHub on Render-1, with the module key's encrypted backup on the NLF925; no GitHub secret holds either private key. Return image signatures through the verifying attach-signature job. Pin the image digest before signing each <id>.signed.json on the core release and on its module repository release, and list all 12 in modules.json on the core release with URLs and hashes. Core embeds the module public key, trusted by default without a key step; the firm admin can remove and restore it in Admin > Modules and the API, with persistent removal across restarts/upgrades and audited actions. Keep its name/public key fixed and ordinary duplicate local-key rows visible and removable; the template uses BuiltIn and Removed flags. Publish release-index.json and candidate-index.json on the release-index branch, verify the core signature before publishing either, keep the public channel forward-only with unchanged-digest reruns, and use the candidate channel for rc builds. Generate release compose.yaml with tag-and-digest pins and the matching index URL; preserve the supervisor's signature check on every update. Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the tag; refuse missing SKILL.md and verify the zip. Pipeline PR 104 merges first, setup skill PR 106 right after, both before any release tag. Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, the 12 signed module packages and modules.json, the skill zip and release notes. This supersedes per-module-repo GitHub Actions secret signing in initial modules PRD 11.1 and CORE-CHANGES-2.md 17.5. Add Release checks on pull requests and pushes to batch2 and main: pinned, checksum-verified actionlint and cosign v2.4.1; build cmd/togavsu-module; run the five release test scripts using committed scripts/ci/testdata/ fixtures by default, with MODULES_DIR override and no fixture skips. Run Docker signature-attachment tests in CI; skip only when Docker is unavailable locally. Carry REL-06 through the API contract: add built_in and removed to the trusted signing key read, the restore operation and its audit event in api/contract/, regenerate api/openapi/v1/ and docs/api/, and extend api/tests/. Add no timeouts. Schema migrations: use versions 1850-1899 only, the alpha-release block this task adds to internal/db/ranges.go after alpha-lawpay's 1800-1849; change no other range and renumber nothing else. Satisfy REL-01 through REL-14 in docs/build/acceptance-release.json with positive and refusal-path tests; run Setup checks, Core tests and Release checks."
     }
   ],
   "max_repairs": 3

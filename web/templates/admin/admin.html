@@ -1,4 +1,4 @@
-{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}
+{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}{{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
 <nav class="tabs" aria-label="Admin tabs">{{$tab := .Tab}}{{range .Tabs}}<a href="/admin?tab={{.ID}}"{{if eq .ID $tab}} aria-current="page" class="active"{{end}}>{{.Label}}</a>{{end}}</nav>
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
@@ -123,7 +123,7 @@
 {{if eq .Tab "modules"}}{{with .Modules}}
 <section class="card" id="marketplace"><h2>Marketplace</h2>
 <p class="muted">Address: <code class="clip">{{.Address}}</code></p>
-{{if .ComposeHTTP}}<p class="hint">This marketplace is reached without https, so only your trusted local keys can approve an install. <a href="#trusted-keys">Trusted local signing keys</a></p>{{end}}
+{{if .ComposeHTTP}}<p class="hint">This marketplace is reached without https, so only the built-in Chariton Media key (while trusted) and your trusted local keys can approve an install. <a href="#trusted-keys">Trusted signing keys</a></p>{{end}}
 <form method="get" action="/admin" class="inline market-search"><input type="hidden" name="tab" value="modules"><label for="mq">Search the marketplace</label> <input id="mq" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
 {{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
 {{if .Unreachable}}<p class="error" role="alert">The marketplace isn't reachable at {{.Address}}.</p>
@@ -154,12 +154,14 @@
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
 <h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
 {{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+{{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Public pages: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Public operations (required core-signed public credential as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>; limited to these operations): {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
+{{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (provider information only; Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
 {{if .Undecided}}<form method="post" action="/admin/modules/permissions" class="form-grid permissions"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <p>This module asks for these permissions. Declining a required one cancels the install.</p>
-{{range .Permissions}}{{if eq .Decision "pending"}}<fieldset><legend><code>{{.Scope}}</code>{{if .Required}} (required){{end}}</legend>
-<label class="check"><input type="radio" name="scope:{{.Scope}}" value="approve" required> Approve</label> <label class="check"><input type="radio" name="scope:{{.Scope}}" value="decline"> Decline</label></fieldset>{{end}}{{end}}
+{{range .Permissions}}{{if eq .Decision "pending"}}<fieldset><legend><code>{{.Scope}}</code>{{if .Required}} (required){{end}}</legend><p>{{.Reason}}</p>
+<label class="check"><input type="radio" name="scope:{{.Scope}}" value="approve" required> Approve</label> <label class="check"><input type="radio" name="scope:{{.Scope}}" value="decline"> Decline</label></fieldset>{{else}}<p><code>{{.Scope}}</code> ({{.Decision}}): {{.Reason}}</p>{{end}}{{end}}
 <div><button type="submit">Save decisions</button></div></form>
-{{else}}<p class="muted">Permissions: {{range $i, $p := .Permissions}}{{if $i}}, {{end}}<code>{{$p.Scope}}</code>{{if not $p.Approved}} (declined){{end}}{{end}}</p>{{end}}
+{{else}}<p class="muted">Permissions: {{range $i, $p := .Permissions}}{{if $i}}, {{end}}<code>{{$p.Scope}}</code> ({{if $p.Approved}}approved{{else}}declined{{end}}): {{$p.Reason}}{{end}}</p>{{end}}
 {{if or (eq .Status "installed") (eq .Status "disabled")}}
 <div class="actions">
 {{if .Enabled}}<form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
@@ -185,7 +187,7 @@
 <form method="post" action="/admin/modules/install" enctype="multipart/form-data" class="card form-grid" id="install-module"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <h2>Install from a file</h2>
 <label for="pkg">Signed package file</label><input id="pkg" type="file" name="package" required>
-<div><button type="submit">Install</button> <span class="muted">The signature is checked against the marketplace keys and your trusted local keys before anything runs.</span></div>
+<div><button type="submit">Install</button> <span class="muted">The signature is checked against the keys your firm trusts before anything runs.</span></div>
 </form>
 
 <section class="card" id="replacements"><h2>Replaced domains</h2>
@@ -197,10 +199,34 @@
 </tbody></table>
 </section>
 
-<section class="card" id="trusted-keys"><h2>Trusted local signing keys</h2>
-{{if .Keys}}<table><thead><tr><th>Name</th><th>Key id</th><th></th></tr></thead><tbody>{{range .Keys}}<tr id="key-{{.ID}}"><td>{{.Name}}</td><td><code>{{.KeyID}}</code></td>
-<td><form method="post" action="/admin/modules/key-delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit" class="danger">Remove</button></form></td></tr>{{end}}</tbody></table>
-{{else}}<p class="hint">No trusted local keys. Over https or loopback, keys published through the marketplace are trusted without being listed here.</p>{{end}}
+<section class="card" id="contract-links"><h2>Module service contracts</h2>
+<p class="muted">Approve a link between a consumer and a provider. Modules never learn each other's address; the core proxies every call.</p>
+{{if .Contracts}}<table><thead><tr><th>Contract</th><th>Consumer</th><th>Provider</th><th></th></tr></thead><tbody>
+{{range .Contracts}}<tr id="contract-{{.ID}}"><td><code>{{.Contract}}</code></td><td>{{.ConsumerID}}</td><td>{{.ProviderID}}</td>
+<td><form method="post" action="/admin/modules/contract-unlink" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="link_id" value="{{.ID}}"><button type="submit" class="danger">Unlink</button></form></td></tr>{{end}}
+</tbody></table>{{else}}<p class="hint">No contract links yet.</p>{{end}}
+<form method="post" action="/admin/modules/contract-link" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="cl-contract">Contract</label><input id="cl-contract" name="contract" required placeholder="phone.provider.v1">
+<label for="cl-consumer">Consumer module id</label><input id="cl-consumer" name="consumer_id" required>
+<label for="cl-provider">Provider module id</label><input id="cl-provider" name="provider_id" required>
+<div><button type="submit">Link</button></div></form>
+</section>
+
+<section class="card" id="banner-order"><h2>Staff banner order</h2>
+<p class="muted">Order modules with a staff banner. Empty keeps install order.</p>
+{{if .Banners}}<ul>{{range .Banners}}<li><code>{{.ModuleID}}</code></li>{{end}}</ul>
+<form method="post" action="/admin/modules/banner-order" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="banner-order-input">Order (module ids, comma or space separated)</label>
+<input id="banner-order-input" name="order" value="{{range $i, $id := .BannerOrder}}{{if $i}} {{end}}{{$id}}{{end}}" placeholder="google-notebooklm other-mod">
+<div><button type="submit">Save banner order</button></div></form>
+{{else}}<p class="hint">No installed modules declare a staff banner.</p>{{end}}
+</section>
+
+<section class="card" id="trusted-keys"><h2>Trusted signing keys</h2>
+<p class="hint">Chariton Media (built in) is trusted by default. You can remove it and restore it here; its name and public key cannot be edited.</p>
+{{if .Keys}}<table><thead><tr><th>Name</th><th>Key id</th><th></th></tr></thead><tbody>{{range .Keys}}<tr id="key-{{.ID}}"><td>{{.Name}}{{if .BuiltIn}} <span class="muted">Built in{{if .Removed}}; removed{{end}}</span>{{end}}</td><td><code class="clip">{{.KeyID}}</code></td>
+<td>{{if and .BuiltIn .Removed}}<form method="post" action="/admin/modules/key-restore" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit">Restore</button></form>{{else}}<form method="post" action="/admin/modules/key-delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit" class="danger">Remove</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+{{end}}<p class="hint">Over https or loopback, keys published through the marketplace are trusted without being listed here.</p>
 <form method="post" action="/admin/modules/key-add" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="key-name">Name</label><input id="key-name" name="name" required maxlength="200" placeholder="Our patched builds">
 <label for="key-pem">Ed25519 public key (PEM)</label><textarea id="key-pem" name="public_key_pem" rows="4" required></textarea>
@@ -208,8 +234,42 @@
 </section>
 {{end}}{{end}}
 
+{{if eq .Tab "migration"}}
+<section class="card" id="opening-invoices"><h2>Opening invoices</h2>
+<p class="muted">Bring each client's open balance in as a sent invoice with one Balance forward line. Historical numbers stay out of the normal sequence. Set <code>billing.invoice_number_start</code> on Time and billing so numbers at or above that floor are refused.</p>
+<form method="post" action="/admin/migration/opening-invoice" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="oi-matter">Matter id</label><input id="oi-matter" name="matter_id" required placeholder="uuid">
+<label for="oi-number">Historical invoice number</label><input id="oi-number" name="number" required>
+<label for="oi-issued">Invoice date</label><input id="oi-issued" name="issued_on" type="date" required>
+<label for="oi-due">Due date (optional)</label><input id="oi-due" name="due_on" type="date">
+<label for="oi-amount">Amount due</label><input id="oi-amount" name="amount_due" inputmode="decimal" required placeholder="0.00">
+<label for="oi-paid">Amount paid to date (optional)</label><input id="oi-paid" name="amount_paid" inputmode="decimal" placeholder="0.00">
+<label for="oi-msg">Message (optional)</label><input id="oi-msg" name="message" size="40">
+<label for="oi-dor">Document of record file id (optional)</label><input id="oi-dor" name="document_of_record_file_id" placeholder="uuid">
+<label for="oi-dor-name">Document of record file name (optional)</label><input id="oi-dor-name" name="document_file_name" placeholder="opening-4521.pdf">
+<label for="oi-contact">Contact email (optional)</label><input id="oi-contact" name="contact_email" type="email">
+<label for="oi-ref">External ref (optional)</label><input id="oi-ref" name="external_ref">
+<div><button type="submit">Import opening invoice</button></div>
+</form>
+</section>
+<section class="card" id="opening-csv"><h2>CSV upload</h2>
+<p class="muted">Columns: matter_id, number, issued_on, amount_due, due_on, message, contact_email, document_file_name, amount_paid, external_ref. Preview every row before anything is written; the whole file commits in one transaction or not at all. File names resolve to matter uploads; contact email must match a client on the matter.</p>
+<form method="post" action="/admin/migration/opening-csv" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="oi-csv">CSV file</label><input id="oi-csv" type="file" name="csv" accept=".csv,text/csv" required>
+<label class="check"><input type="checkbox" name="commit" value="1"> Commit after preview (must preview this exact file first; leave unchecked to preview only)</label>
+<div><button type="submit">Upload CSV</button></div>
+</form>
+{{if .MigrationPreview}}<div class="scroll" id="csv-preview"><h3>Preview</h3>
+<table><thead><tr><th>Row</th><th>Result</th></tr></thead><tbody>
+{{range .MigrationPreview}}<tr{{if not .OK}} class="warn"{{end}}><td>{{.Index}}</td><td>{{if .Skipped}}Already imported ({{.ExternalRef}}){{else if .OK}}OK{{else}}{{.Error}}{{end}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
+{{if .MigrationNotice}}<p class="notice" role="status">{{.MigrationNotice}}</p>{{end}}
+</section>
+{{end}}
+
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
+{{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token to enable deliveries and show the URL to paste into LawPay.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
 {{if .Settings}}{{template "settings-table" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
 <details class="settings-advanced"{{if .AdvancedOpen}} open{{end}}>
@@ -219,7 +279,7 @@
 </details>
 {{end}}
 </section>
-{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules"))}}<p class="hint">This tab has no settings in this core yet.</p>
+{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings in this core yet.</p>
 {{end}}
 
 {{if eq .Tab "ai"}}{{with .AICalls}}
@@ -242,9 +302,9 @@
 <table class="settings-table"><thead><tr><th>Name</th><th>Current value</th><th>Default</th><th></th></tr></thead><tbody>
 {{range .Rows}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}
 <tr id="s-{{$id}}"{{if .Changed}} class="changed"{{end}}>
-  <td>{{.Label}}<p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}<p class="setting-key">{{.Key}}</p></td>
+  <td>{{.Label}}<p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}{{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}</td>
   <td>
-  {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">read only</span>
+  {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
     <form method="post" action="/admin/settings/{{.Key}}" class="setting-form"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">
@@ -290,6 +350,7 @@
       <input id="v-{{$id}}" name="value" value="{{.Value}}">
       <p class="hint">Sample: {{.NamingSample}}</p>
     {{else if eq .Kind "bool"}}<select id="v-{{$id}}" name="value"><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+    {{else if .ProcessorChoices}}{{$v := .Value}}<select id="v-{{$id}}" name="value">{{range .ProcessorChoices}}<option value="{{.ID}}"{{if eq .ID $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
     {{else if .Allowed}}<select id="v-{{$id}}" name="value">{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
     {{else if .Secret}}<input id="v-{{$id}}" name="value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}set; type to replace{{else}}not set{{end}}">
     {{else}}<input id="v-{{$id}}" name="value" value="{{.Value}}">{{end}}

@@ -75,6 +75,8 @@ func PublicCode(err error) (code string, status int) {
 		return "backup_exists", 409
 	case errors.Is(err, ErrTooLarge):
 		return "too_large", 413
+	case errors.Is(err, ErrPublicDemo):
+		return "demo_unavailable", 403
 	case errors.Is(err, ErrBadRequest):
 		return "bad_request", 400
 	case errors.Is(err, ErrDecrypt):

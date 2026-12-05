@@ -1,0 +1,54 @@
+name: Release checks
+on:
+  pull_request:
+    branches: [batch2, main]
+  push:
+    branches: [batch2, main]
+permissions:
+  contents: read
+jobs:
+  release-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: "1.22.12"
+      - name: Install pinned release test tools
+        env:
+          ACTIONLINT_VERSION: 1.7.7
+          ACTIONLINT_SHA256: 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757
+          COSIGN_VERSION: v2.4.1
+          COSIGN_SHA256: 8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-bin"
+          curl -fsSL -o "$RUNNER_TEMP/actionlint.tar.gz" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/actionlint.tar.gz" -C "$RUNNER_TEMP/release-bin" actionlint
+          curl -fsSL -o "$RUNNER_TEMP/release-bin/cosign" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-amd64"
+          echo "$COSIGN_SHA256  $RUNNER_TEMP/release-bin/cosign" | sha256sum -c -
+          chmod 755 "$RUNNER_TEMP/release-bin/cosign"
+          echo "$RUNNER_TEMP/release-bin" >> "$GITHUB_PATH"
+      - name: Build module CLI
+        run: go build -o "$RUNNER_TEMP/release-bin/togavsu-module" ./cmd/togavsu-module
+      - name: Validate every workflow
+        run: actionlint .github/workflows/*.yml
+      - name: Test release workflows
+        run: sh scripts/ci/test-release-workflows.sh
+      - name: Test release compose
+        run: sh scripts/ci/test-render-compose.sh
+      - name: Test setup skill packaging
+        run: sh scripts/ci/test-package-skill.sh
+      - name: Test release signing
+        run: sh scripts/ci/test-sign-release.sh
+      - name: Test signature attachment with Docker
+        run: |
+          set -euo pipefail
+          docker info >/dev/null
+          sh scripts/ci/test-release-attach.sh

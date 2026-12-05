@@ -2,14 +2,18 @@ package bootstrap
 
 import (
 	"encoding/base64"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
 
-// EnvNames is the only environment the core reads. Anything adjustable after
+// EnvNames is the normal core's pre-database environment. DemoSMTP is the
+// hosting-only exception in a compiled public demo. Anything adjustable after
 // the database is open belongs in the settings registry.
 var EnvNames = []string{
 	"TOGAVSU_DATABASE_URL",
@@ -28,9 +32,9 @@ type Config struct {
 
 var domainName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$`)
 
-// Load reads EnvNames from the process environment.
+// Load reads EnvNames, falling back to the installed secret files.
 func Load() (Config, error) {
-	return LoadFrom(os.Getenv)
+	return LoadInstalledFrom(os.Getenv, secretsDir())
 }
 
 // LoadFrom reads EnvNames through getenv. Tests pass a stub.
@@ -56,7 +60,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 	}
 	cfg.EncryptionKey = key
 	if !domainName.MatchString(cfg.Domain) {
-		return Config{}, fmt.Errorf("bootstrap: domain must be a hostname")
+		return Config{}, fmt.Errorf("bootstrap: domain must be a hostname or IPv4 address")
 	}
 	if len(cfg.SupervisorSecret) < 16 {
 		return Config{}, fmt.Errorf("bootstrap: supervisor secret must be at least 16 characters")
@@ -93,16 +97,94 @@ func InCI() bool {
 // Run is "core check": it loads configuration and reports that the HTTP service is not started.
 // It returns 0 when the four bootstrap values are valid and 2 when they are not.
 func Run(args []string, stdout, stderr io.Writer) int {
-	return RunFrom(args, os.Getenv, stdout, stderr)
+	return runConfig(Load, stdout, stderr)
 }
 
 // RunFrom is Run with an injectable environment reader.
 func RunFrom(_ []string, getenv func(string) string, stdout, stderr io.Writer) int {
-	cfg, err := LoadFrom(getenv)
+	return runConfig(func() (Config, error) { return LoadFrom(getenv) }, stdout, stderr)
+}
+
+func runConfig(load func() (Config, error), stdout, stderr io.Writer) int {
+	cfg, err := load()
 	if err != nil {
 		fmt.Fprintln(stderr, err.Error())
 		return 2
 	}
 	fmt.Fprintf(stdout, "togavsu core: bootstrap configuration accepted; domain=%s; check only: HTTP service and migrations are not started\n", cfg.Domain)
 	return 0
+}
+
+// SetupDatabaseURL reads the installed database address for maintenance callers
+// that do not need the other bootstrap values. No installer file is changed.
+func SetupDatabaseURL() (string, error) {
+	if raw := strings.TrimSpace(os.Getenv("TOGAVSU_DATABASE_URL")); raw != "" {
+		return raw, nil
+	}
+	return installedValue(os.Getenv, secretsDir(), "TOGAVSU_DATABASE_URL", "database_url")
+}
+
+func secretsDir() string {
+	if dir := os.Getenv("TOGAVSU_SECRETS_DIR"); dir != "" {
+		return dir
+	}
+	return "/appsecrets"
+}
+
+// installedValue follows the installer's whitespace trimming without rewriting files.
+func installedValue(getenv func(string) string, dir, name, file string) (string, error) {
+	if value := strings.TrimSpace(getenv(name)); value != "" {
+		return value, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		return "", fmt.Errorf("bootstrap: cannot read installed %s: %w", file, err)
+	}
+	value := trimInstalled(raw)
+	if value == "" {
+		return "", fmt.Errorf("bootstrap: installed %s is empty", file)
+	}
+	return value, nil
+}
+
+func trimInstalled(raw []byte) string {
+	return strings.Map(func(r rune) rune {
+		if strings.ContainsRune(" \t\n\r", r) {
+			return -1
+		}
+		return r
+	}, string(raw))
+}
+
+// LoadInstalledFrom is shared by serving core, entrypoint and compose exec commands.
+// Explicit environment values win; an installed domain must still agree with them.
+func LoadInstalledFrom(getenv func(string) string, dir string) (Config, error) {
+	values := make(map[string]string)
+	for name, file := range map[string]string{
+		"TOGAVSU_DATABASE_URL": "database_url", "TOGAVSU_ENCRYPTION_KEY": "field_key",
+		"TOGAVSU_SUPERVISOR_SECRET": "supervisor_token", "TOGAVSU_DOMAIN": "domain",
+	} {
+		value, err := installedValue(getenv, dir, name, file)
+		if err != nil {
+			return Config{}, err
+		}
+		values[name] = value
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "domain")); err == nil {
+		if domain := trimInstalled(raw); domain != "" && values["TOGAVSU_DOMAIN"] != domain {
+			return Config{}, errors.New("bootstrap: TOGAVSU_DOMAIN does not match the installed domain")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Config{}, fmt.Errorf("bootstrap: cannot read installed domain: %w", err)
+	}
+
+	// ponytail: hex field keys remain accepted, ceiling: two on-disk encodings,
+	// upgrade: reject hex, trigger: bootstrap no longer finds a hex field_key.
+	// Earlier installers wrote hex; environment keys keep their base64-only contract.
+	if strings.TrimSpace(getenv("TOGAVSU_ENCRYPTION_KEY")) == "" && len(values["TOGAVSU_ENCRYPTION_KEY"]) == 64 {
+		if key, err := hex.DecodeString(values["TOGAVSU_ENCRYPTION_KEY"]); err == nil {
+			values["TOGAVSU_ENCRYPTION_KEY"] = base64.StdEncoding.EncodeToString(key)
+		}
+	}
+	return LoadFrom(func(name string) string { return values[name] })
 }

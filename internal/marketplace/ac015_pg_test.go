@@ -658,7 +658,7 @@ func TestPGHTTPRoutes(t *testing.T) {
 	if res.StatusCode != http.StatusBadRequest {
 		t.Fatalf("bad key %d", res.StatusCode)
 	}
-	if code, out := get("/api/v1/trusted-signing-keys"); code != http.StatusOK || len(out["data"].([]any)) != 1 {
+	if code, out := get("/api/v1/trusted-signing-keys"); code != http.StatusOK || len(out["data"].([]any)) != 2 || out["data"].([]any)[0].(map[string]any)["name"] != "Chariton Media (built in)" || out["data"].([]any)[1].(map[string]any)["key_id"] != marketplace.KeyID(pub) {
 		t.Fatalf("keys %d %v", code, out)
 	}
 	// Every route is admin-only, in the service.
@@ -709,6 +709,7 @@ func (noPractice) Contact(context.Context, domain.ID) (domain.Contact, error) {
 	return domain.Contact{}, domain.NotFound("contact")
 }
 func (noPractice) Parties(domain.ID, domain.ID) []domain.MatterParty { return nil }
+func (noPractice) Emails(domain.ID) []domain.ContactEmail            { return nil }
 
 type noWalls struct{}
 

@@ -68,6 +68,7 @@ type VersionCreated struct {
 	Number    int
 	How       string
 	Source    string
+	Library   bool
 }
 
 // Config wires the service.
@@ -94,22 +95,29 @@ type Config struct {
 // Service is the one file store. Every method checks the caller in this layer, so the
 // API, MCP, UI, search, widgets and modules get the same answer.
 type Service struct {
-	st        *store
-	audit     *audit.Service
-	settings  Settings
-	dir       Directory
-	policy    domain.Policy
-	mail      Mailer
-	blobKey   []byte
-	configKey []byte
-	staging   string
-	http      *http.Client
-	now       func() time.Time
-	newID     func() (domain.ID, error)
-	onVersion func(ctx context.Context, ev VersionCreated)
+	// PurgeHolders names modules whose RESTRICT links retain a file. Called under its row lock.
+	PurgeHolders func(context.Context, domain.ID) ([]string, error)
+	st           *store
+	audit        *audit.Service
+	settings     Settings
+	dir          Directory
+	policy       domain.Policy
+	mail         Mailer
+	blobKey      []byte
+	configKey    []byte
+	staging      string
+	http         *http.Client
+	now          func() time.Time
+	newID        func() (domain.ID, error)
+	onVersion    func(ctx context.Context, ev VersionCreated)
 	// moduleOn reports whether a module is installed and enabled; nil refuses every
 	// module principal (SetModuleCheck).
 	moduleOn func(ctx context.Context, module string) (bool, error)
+	// mailFiling checks a mail_filing task authorization on module writes (CORE-27).
+	mailFiling func(ctx context.Context, p domain.Principal, matter domain.ID) error
+	// feeSignedFile reports whether fileID is the signed copy for module's fee agreement
+	// (CORE-25 markFileStatus service call). Nil refuses every signature service mark.
+	feeSignedFile func(ctx context.Context, module string, fileID domain.ID) (bool, error)
 
 	mu       sync.Mutex
 	adapters map[domain.ID]cached
@@ -182,20 +190,7 @@ func actor(p domain.Principal, fallback domain.ID) domain.ID {
 	return fallback
 }
 
-func actorKind(p domain.Principal) string {
-	switch {
-	case p.Source == domain.SourceSystem:
-		return "system"
-	case p.Source == domain.SourceModule:
-		return "module"
-	case p.Source == domain.SourceAPIToken:
-		return "agent"
-	case clientOnly(p):
-		return "client"
-	default:
-		return "staff"
-	}
-}
+func actorKind(p domain.Principal) string { return p.EventActorKind() }
 
 func clientOnly(p domain.Principal) bool {
 	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff)
@@ -231,7 +226,7 @@ func (s *Service) event(ctx context.Context, p domain.Principal, f fileRow, acti
 		return err
 	}
 	return s.st.appendEvent(ctx, domain.Event{
-		Meta: m, ActorKind: actorKind(p), ActorID: actor(p, domain.SystemUserID), Action: action,
+		Meta: m, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: action,
 		RecordType: "file", RecordID: f.ID, MatterID: f.MatterID, Summary: summary,
 		ClientVisible: clientSees(p, f),
 	})
@@ -252,16 +247,26 @@ func (s *Service) SetModuleCheck(fn func(ctx context.Context, module string) (bo
 	s.moduleOn = fn
 }
 
+// SetMailFilingCheck wires CORE-27 mail_filing grant verification for module writes.
+func (s *Service) SetMailFilingCheck(fn func(ctx context.Context, p domain.Principal, matter domain.ID) error) {
+	s.mailFiling = fn
+}
+
+// SetFeeSignatureFile gives the service billing's signed-copy check for CORE-25.
+func (s *Service) SetFeeSignatureFile(fn func(ctx context.Context, module string, fileID domain.ID) (bool, error)) {
+	s.feeSignedFile = fn
+}
+
 // moduleOnly is a module's own token with no viewer (PRD 9.3): no user and no roles, only
 // the approved scopes the core checked on the route.
 func moduleOnly(p domain.Principal) bool {
-	return p.Source == domain.SourceModule && p.ModuleID != "" && p.UserID.IsZero()
+	return (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && p.UserID.IsZero()
 }
 
 // clientViaModule is a client user acting through a module's frame (a context token):
 // the client portal module (PRD 8.19).
 func clientViaModule(p domain.Principal) bool {
-	return p.Source == domain.SourceModule && p.ModuleID != "" && !p.UserID.IsZero() && clientOnly(p)
+	return (p.Source == domain.SourceModule || p.Source == domain.SourceService) && p.ModuleID != "" && !p.UserID.IsZero() && clientOnly(p)
 }
 
 // moduleDecision applies the file rule for a module's own token and for a client's
@@ -372,6 +377,11 @@ func (s *Service) writable(ctx context.Context, p domain.Principal, f fileRow) e
 
 // canWriteTo checks a new file's placement before any byte is accepted.
 func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, contact domain.ID, attorneyOnly bool) error {
+	if contact != "" {
+		if err := s.contactReachable(ctx, p, contact); err != nil {
+			return err
+		}
+	}
 	probe := fileRow{File: domain.File{MatterID: matter, ContactID: contact, AttorneyOnly: attorneyOnly}}
 	if matter != "" {
 		if _, err := s.dir.Matter(ctx, matter); err != nil {
@@ -390,6 +400,11 @@ func (s *Service) canWriteTo(ctx context.Context, p domain.Principal, matter, co
 			return domain.NotFound("matter")
 		}
 		return domain.Forbidden("this role cannot add files here")
+	}
+	if moduleOnly(p) && s.mailFiling != nil && matter != "" {
+		if err := s.mailFiling(ctx, p, matter); err != nil {
+			return err
+		}
 	}
 	return nil
 }

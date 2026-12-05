@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // Codex PR #41 (restore file bytes): a core started while a restore's file bytes
@@ -38,7 +40,7 @@ func TestRestoreHoldKeepsUsersOutUntilTheFilesAreBack(t *testing.T) {
 	}))
 	defer supSrv.Close()
 	dsn := testDSN(t)
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: time.Hour})
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +158,7 @@ func TestRestoreHoldOpensAtOnceWhenNothingHolds(t *testing.T) {
 	}))
 	defer supSrv.Close()
 	dsn := testDSN(t)
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)

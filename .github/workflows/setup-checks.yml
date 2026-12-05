@@ -10,5 +10,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Get the shipped Caddy binary for configuration checks
+        run: |
+          docker run --rm --entrypoint cat caddy:2-alpine /usr/bin/caddy > "$RUNNER_TEMP/caddy"
+          chmod +x "$RUNNER_TEMP/caddy"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - run: python3 scripts/check_caddy.py
       - run: python3 scripts/check_setup.py
       - run: python3 -m unittest discover -s scripts -p 'test_*.py'

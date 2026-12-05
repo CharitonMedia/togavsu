@@ -21,19 +21,19 @@
       {
         "helper": "_schema_validator",
         "name": "rewrite",
-        "line": 10091,
+        "line": 10231,
         "structural": true
       },
       {
         "helper": "_component_validator",
         "name": "rewrite",
-        "line": 10114,
+        "line": 10254,
         "structural": true
       },
       {
         "helper": "_response_record_schemas",
         "name": "walk",
-        "line": 10313,
+        "line": 10453,
         "structural": true
       }
     ],
@@ -41,7 +41,7 @@
     "markdown_html": [
       {
         "name": "_MarkdownHTML",
-        "line": 3617,
+        "line": 3705,
         "methods": [
           "__init__",
           "handle_starttag",
@@ -74,15 +74,15 @@
     "simulator_helpers": 9,
     "nested_helpers": 76,
     "blocking_gaps": 64,
-    "explicit_cases_in_behavioral_methods": 369,
-    "assertion_calls_in_behavioral_methods": 2184,
+    "explicit_cases_in_behavioral_methods": 370,
+    "assertion_calls_in_behavioral_methods": 2209,
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "77473c0abd37358d5f945bb374b9fcbf3245956630cc27b4c0e1202688790302",
+    "api/openapi/v1/openapi.json": "fa53f14fde500b8ab95613e3dd216148b105b6963ad0531b8bb12eade92246c3",
     "api/openapi/marketplace/openapi.json": "d5a6b6855048a88944827473bf431ec22c5ff98275d446a6af715f72e581eefb",
-    "api/openapi/v1/mcp-tools.json": "1f9bb12f7881a9fde925166a6a380a1a519148b718dba32c614aeca766e9ed34",
-    "docs/api/coverage.md": "dd8b086c8a2c0b8a09ecaa74a24ef4c91b8d0c1c11639bb76fe2bb2c4525c8f9"
+    "api/openapi/v1/mcp-tools.json": "f15afdc5879021013ef20c54678652ee49de20531287d284bb0c80f2c907884d",
+    "docs/api/coverage.md": "48af198cdfa3298756fc6e8eca4bc377cc75aba33d3141f6d439dd161db10b6f"
   },
   "intentional_generated_deltas": [
     {
@@ -189,6 +189,32 @@
       "change": "listAiCalls (GET /api/v1/ai/calls) gains the task, provider and module_id query filters the AI tab's call log uses, and its description says the log is newest first and omits calls on matters behind a wall the admin is not on. The MCP catalog still describes query as one object, and coverage does not list parameters, so their bytes stay the same."
     },
     {
+      "id": "core-update-2a-service-principal",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "CORE-30 widens delegated_viewer_or_service_principal on list/get matter, conflict check, create note/event and related ops, and publishes modules.service_call_limit.* settings (default 120). CORE-36 documents getConflictCheck, scope_denied naming, and Accepts().core_items on the module API surface."
+    },
+    {
+      "id": "module-secret-create-if-absent",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json"
+      ],
+      "change": "putModuleSecret accepts If-None-Match: * for create-if-absent (409 conflict when the name exists) so forms EnsureKey / HTTPSecretStore cannot race-overwrite a sealed AES key (CORE-33)."
+    },
+    {
+      "id": "core-update-2c-price-invoice-import",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "CORE-35 adds Module.price / price_display. CORE-37 extends bulkInvoice with preview (200), invoice.imported, Invoice/InvoiceClient imported fields, InvoiceWrite source/external_ref/document_of_record_file_id/due_on, and Payment.imported."
+    },
+    {
       "id": "settings-plain-labels",
       "files": [
         "api/openapi/v1/openapi.json"
@@ -200,14 +226,14 @@
       "files": [
         "api/openapi/v1/openapi.json"
       ],
-      "change": "SettingKey and x-togavsu-settings add practice.case_number_examples (Case Number Formats, practice tab, JSON list default [\"23AR-CV00825\"]). The MCP catalog and coverage do not inline the settings catalog, so their bytes stay the same."
+      "change": "The settings catalog publishes practice.case_number_examples for plain case-number formats while preserving the raw practice.case_number_patterns setting."
     },
     {
       "id": "settings-password-optional",
       "files": [
         "api/openapi/v1/openapi.json"
       ],
-      "change": "SettingKey and x-togavsu-settings add security.password_optional (Sign In Without a Password, security tab, boolean default false). The MCP catalog and coverage do not inline the settings catalog, so their bytes stay the same."
+      "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password."
     }
   ],
   "intentional_corrections": [
@@ -425,7 +451,7 @@
       "id": "ContractTest.test_public_and_authenticated_security",
       "source": "api/tests/test_contract.py",
       "line": 407,
-      "end_line": 434,
+      "end_line": 437,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -449,8 +475,8 @@
     {
       "id": "ContractTest.test_mcp_public_bootstrap_tools_need_no_credential",
       "source": "api/tests/test_contract.py",
-      "line": 436,
-      "end_line": 579,
+      "line": 439,
+      "end_line": 582,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -474,8 +500,8 @@
     {
       "id": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "source": "api/tests/test_contract.py",
-      "line": 581,
-      "end_line": 947,
+      "line": 584,
+      "end_line": 950,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -503,8 +529,8 @@
     {
       "id": "ContractTest.test_writes_accept_idempotency_keys",
       "source": "api/tests/test_contract.py",
-      "line": 949,
-      "end_line": 956,
+      "line": 952,
+      "end_line": 959,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -528,8 +554,8 @@
     {
       "id": "ContractTest.test_list_operations_use_cursor_pages",
       "source": "api/tests/test_contract.py",
-      "line": 958,
-      "end_line": 1021,
+      "line": 961,
+      "end_line": 1024,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -553,8 +579,8 @@
     {
       "id": "ContractTest.test_trust_ledger_is_append_only",
       "source": "api/tests/test_contract.py",
-      "line": 1023,
-      "end_line": 1028,
+      "line": 1026,
+      "end_line": 1031,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -578,8 +604,8 @@
     {
       "id": "ContractTest.test_below_zero_posts_and_flags",
       "source": "api/tests/test_contract.py",
-      "line": 1030,
-      "end_line": 1043,
+      "line": 1033,
+      "end_line": 1046,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -603,8 +629,8 @@
     {
       "id": "ContractTest.test_accountant_cannot_write_billing_or_trust",
       "source": "api/tests/test_contract.py",
-      "line": 1045,
-      "end_line": 1051,
+      "line": 1048,
+      "end_line": 1054,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -629,8 +655,8 @@
     {
       "id": "ContractTest.test_conflict_decisions_are_attorney_only",
       "source": "api/tests/test_contract.py",
-      "line": 1053,
-      "end_line": 1056,
+      "line": 1056,
+      "end_line": 1059,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -652,8 +678,8 @@
     {
       "id": "ContractTest.test_search_is_staff_only_and_walled",
       "source": "api/tests/test_contract.py",
-      "line": 1058,
-      "end_line": 1063,
+      "line": 1061,
+      "end_line": 1066,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -677,8 +703,8 @@
     {
       "id": "ContractTest.test_matter_reads_are_walled",
       "source": "api/tests/test_contract.py",
-      "line": 1065,
-      "end_line": 1069,
+      "line": 1068,
+      "end_line": 1072,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -702,8 +728,8 @@
     {
       "id": "ContractTest.test_layout_cap",
       "source": "api/tests/test_contract.py",
-      "line": 1071,
-      "end_line": 1074,
+      "line": 1074,
+      "end_line": 1077,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "ui",
@@ -727,8 +753,8 @@
     {
       "id": "ContractTest.test_audit_log_has_no_write",
       "source": "api/tests/test_contract.py",
-      "line": 1076,
-      "end_line": 1077,
+      "line": 1079,
+      "end_line": 1080,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -752,8 +778,8 @@
     {
       "id": "ContractTest.test_file_versions_have_no_mutation",
       "source": "api/tests/test_contract.py",
-      "line": 1079,
-      "end_line": 1083,
+      "line": 1082,
+      "end_line": 1086,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -777,8 +803,8 @@
     {
       "id": "ContractTest.test_available_dates_do_not_write_events",
       "source": "api/tests/test_contract.py",
-      "line": 1085,
-      "end_line": 1088,
+      "line": 1088,
+      "end_line": 1091,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "calendar",
@@ -802,8 +828,8 @@
     {
       "id": "ContractTest.test_guide_hides_from_clients",
       "source": "api/tests/test_contract.py",
-      "line": 1090,
-      "end_line": 1098,
+      "line": 1093,
+      "end_line": 1101,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "ui",
@@ -827,8 +853,8 @@
     {
       "id": "ContractTest.test_editor_pin",
       "source": "api/tests/test_contract.py",
-      "line": 1100,
-      "end_line": 1105,
+      "line": 1103,
+      "end_line": 1108,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "editor",
@@ -852,8 +878,8 @@
     {
       "id": "ContractTest.test_naming_refuses_a_status_token",
       "source": "api/tests/test_contract.py",
-      "line": 1107,
-      "end_line": 1109,
+      "line": 1110,
+      "end_line": 1112,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "doc-tender",
@@ -877,8 +903,8 @@
     {
       "id": "ContractTest.test_settings_defaults_and_locked_admin_totp",
       "source": "api/tests/test_contract.py",
-      "line": 1111,
-      "end_line": 1118,
+      "line": 1114,
+      "end_line": 1121,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "ui",
@@ -902,8 +928,8 @@
     {
       "id": "ContractTest.test_doc_category_seed",
       "source": "api/tests/test_contract.py",
-      "line": 1120,
-      "end_line": 1123,
+      "line": 1123,
+      "end_line": 1126,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "contracts",
@@ -927,8 +953,8 @@
     {
       "id": "ContractTest.test_widget_manifest_requires_a_target",
       "source": "api/tests/test_contract.py",
-      "line": 1125,
-      "end_line": 1127,
+      "line": 1128,
+      "end_line": 1130,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "ui",
@@ -952,8 +978,8 @@
     {
       "id": "ContractTest.test_close_warns_without_a_block",
       "source": "api/tests/test_contract.py",
-      "line": 1129,
-      "end_line": 1133,
+      "line": 1132,
+      "end_line": 1136,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -977,8 +1003,8 @@
     {
       "id": "ContractTest.test_disk_matches_the_builder",
       "source": "api/tests/test_contract.py",
-      "line": 1135,
-      "end_line": 1139,
+      "line": 1138,
+      "end_line": 1142,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -1002,8 +1028,8 @@
     {
       "id": "ContractTest.test_trust_entry_scopes_deny_a_deposit_only_token",
       "source": "api/tests/test_contract.py",
-      "line": 1141,
-      "end_line": 1159,
+      "line": 1144,
+      "end_line": 1162,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -1028,8 +1054,8 @@
     {
       "id": "ContractTest.test_matter_wall_is_inherited_on_named_flows",
       "source": "api/tests/test_contract.py",
-      "line": 1161,
-      "end_line": 1275,
+      "line": 1164,
+      "end_line": 1278,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -1053,8 +1079,8 @@
     {
       "id": "ContractTest.test_first_admin_enrolls_totp_before_a_session",
       "source": "api/tests/test_contract.py",
-      "line": 1277,
-      "end_line": 1325,
+      "line": 1280,
+      "end_line": 1328,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -1078,8 +1104,8 @@
     {
       "id": "ContractTest.test_mcp_binary_upload_and_download",
       "source": "api/tests/test_contract.py",
-      "line": 1327,
-      "end_line": 1342,
+      "line": 1330,
+      "end_line": 1345,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1103,8 +1129,8 @@
     {
       "id": "ContractTest.test_local_module_install_is_multipart",
       "source": "api/tests/test_contract.py",
-      "line": 1344,
-      "end_line": 1355,
+      "line": 1347,
+      "end_line": 1358,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1128,8 +1154,8 @@
     {
       "id": "ContractTest.test_restore_accepts_a_downloaded_archive_and_passphrase",
       "source": "api/tests/test_contract.py",
-      "line": 1357,
-      "end_line": 1370,
+      "line": 1360,
+      "end_line": 1373,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "platform",
@@ -1153,8 +1179,8 @@
     {
       "id": "ContractTest.test_upload_staging_is_separate_from_publication",
       "source": "api/tests/test_contract.py",
-      "line": 1372,
-      "end_line": 1386,
+      "line": 1375,
+      "end_line": 1389,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1178,8 +1204,8 @@
     {
       "id": "ContractTest.test_draft_invoice_lines_are_editable",
       "source": "api/tests/test_contract.py",
-      "line": 1388,
-      "end_line": 1400,
+      "line": 1391,
+      "end_line": 1403,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -1203,8 +1229,8 @@
     {
       "id": "ContractTest.test_file_metadata_edit_respects_locks",
       "source": "api/tests/test_contract.py",
-      "line": 1402,
-      "end_line": 1417,
+      "line": 1405,
+      "end_line": 1420,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1228,8 +1254,8 @@
     {
       "id": "ContractTest.test_complete_module_manifest_validates",
       "source": "api/tests/test_contract.py",
-      "line": 1419,
-      "end_line": 1992,
+      "line": 1422,
+      "end_line": 1996,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1254,8 +1280,8 @@
     {
       "id": "ContractTest.test_doc_tender_result_is_readable",
       "source": "api/tests/test_contract.py",
-      "line": 1994,
-      "end_line": 2019,
+      "line": 1998,
+      "end_line": 2023,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "doc-tender",
@@ -1279,8 +1305,8 @@
     {
       "id": "ContractTest.test_profile_edit_rejects_admin_fields",
       "source": "api/tests/test_contract.py",
-      "line": 2021,
-      "end_line": 2040,
+      "line": 2025,
+      "end_line": 2044,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -1302,8 +1328,8 @@
     {
       "id": "ContractTest.test_file_writes_use_the_file_wall",
       "source": "api/tests/test_contract.py",
-      "line": 2042,
-      "end_line": 2063,
+      "line": 2046,
+      "end_line": 2067,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1327,8 +1353,8 @@
     {
       "id": "ContractTest.test_batches_and_context_tokens_reject_walled_matters",
       "source": "api/tests/test_contract.py",
-      "line": 2065,
-      "end_line": 2075,
+      "line": 2069,
+      "end_line": 2079,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -1354,8 +1380,8 @@
     {
       "id": "ContractTest.test_module_help_token_is_not_an_admin",
       "source": "api/tests/test_contract.py",
-      "line": 2077,
-      "end_line": 2108,
+      "line": 2081,
+      "end_line": 2112,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1379,8 +1405,8 @@
     {
       "id": "ContractTest.test_module_update_keeps_the_old_version_on_failure",
       "source": "api/tests/test_contract.py",
-      "line": 2110,
-      "end_line": 2120,
+      "line": 2114,
+      "end_line": 2124,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1404,8 +1430,8 @@
     {
       "id": "ContractTest.test_matter_archive_is_an_mcp_tool",
       "source": "api/tests/test_contract.py",
-      "line": 2122,
-      "end_line": 2127,
+      "line": 2126,
+      "end_line": 2131,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -1427,8 +1453,8 @@
     {
       "id": "ContractTest.test_paused_timer_resumes_without_resetting_elapsed_time",
       "source": "api/tests/test_contract.py",
-      "line": 2129,
-      "end_line": 2136,
+      "line": 2133,
+      "end_line": 2140,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -1450,8 +1476,8 @@
     {
       "id": "ContractTest.test_file_links_and_conversion_result",
       "source": "api/tests/test_contract.py",
-      "line": 2138,
-      "end_line": 2146,
+      "line": 2142,
+      "end_line": 2150,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -1477,8 +1503,8 @@
     {
       "id": "ContractTest.test_file_history_is_not_admin_only",
       "source": "api/tests/test_contract.py",
-      "line": 2148,
-      "end_line": 2156,
+      "line": 2152,
+      "end_line": 2160,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1502,8 +1528,8 @@
     {
       "id": "ContractTest.test_bulk_endpoints_cover_record_types",
       "source": "api/tests/test_contract.py",
-      "line": 2158,
-      "end_line": 2186,
+      "line": 2162,
+      "end_line": 2190,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -1527,8 +1553,8 @@
     {
       "id": "ContractTest.test_bulk_invoice_reconciles_or_writes_nothing",
       "source": "api/tests/test_contract.py",
-      "line": 2188,
-      "end_line": 2293,
+      "line": 2192,
+      "end_line": 2297,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -1552,8 +1578,8 @@
     {
       "id": "ContractTest.test_expense_and_payment_includes",
       "source": "api/tests/test_contract.py",
-      "line": 2295,
-      "end_line": 2310,
+      "line": 2299,
+      "end_line": 2314,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1577,8 +1603,8 @@
     {
       "id": "ContractTest.test_trust_balance_rows_name_their_owners",
       "source": "api/tests/test_contract.py",
-      "line": 2312,
-      "end_line": 2334,
+      "line": 2316,
+      "end_line": 2338,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -1602,8 +1628,8 @@
     {
       "id": "ContractTest.test_mcp_arguments_use_path_and_query_objects",
       "source": "api/tests/test_contract.py",
-      "line": 2336,
-      "end_line": 2360,
+      "line": 2340,
+      "end_line": 2365,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -1615,7 +1641,7 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 15,
+      "assertion_count": 16,
       "loop_count": 0,
       "explicit_case_count": 0,
       "runtime_status": "contract_check",
@@ -1627,8 +1653,8 @@
     {
       "id": "ContractTest.test_marketplace_flag_requires_a_note",
       "source": "api/tests/test_contract.py",
-      "line": 2362,
-      "end_line": 2369,
+      "line": 2367,
+      "end_line": 2374,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "marketplace",
@@ -1652,8 +1678,8 @@
     {
       "id": "ContractTest.test_ical_feeds_are_owner_bound_and_wall_filtered",
       "source": "api/tests/test_contract.py",
-      "line": 2371,
-      "end_line": 2383,
+      "line": 2376,
+      "end_line": 2388,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "calendar",
@@ -1678,8 +1704,8 @@
     {
       "id": "ContractTest.test_client_invoice_hides_internal_notes_and_history",
       "source": "api/tests/test_contract.py",
-      "line": 2385,
-      "end_line": 2497,
+      "line": 2390,
+      "end_line": 2502,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -1703,8 +1729,8 @@
     {
       "id": "ContractTest.test_complete_marketplace_listing_validates",
       "source": "api/tests/test_contract.py",
-      "line": 2499,
-      "end_line": 2537,
+      "line": 2504,
+      "end_line": 2542,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "marketplace",
@@ -1728,8 +1754,8 @@
     {
       "id": "ContractTest.test_archive_quarantine_requires_confirmation",
       "source": "api/tests/test_contract.py",
-      "line": 2539,
-      "end_line": 2545,
+      "line": 2544,
+      "end_line": 2553,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1741,7 +1767,7 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 4,
+      "assertion_count": 6,
       "loop_count": 0,
       "explicit_case_count": 0,
       "runtime_status": "contract_check",
@@ -1753,8 +1779,8 @@
     {
       "id": "ContractTest.test_citation_requires_a_location",
       "source": "api/tests/test_contract.py",
-      "line": 2547,
-      "end_line": 2557,
+      "line": 2555,
+      "end_line": 2565,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "doc-tender",
@@ -1778,8 +1804,8 @@
     {
       "id": "ContractTest.test_ai_call_log_includes_cost",
       "source": "api/tests/test_contract.py",
-      "line": 2559,
-      "end_line": 2645,
+      "line": 2567,
+      "end_line": 2653,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1803,8 +1829,8 @@
     {
       "id": "ContractTest.test_module_delegation_does_not_escalate_the_viewer",
       "source": "api/tests/test_contract.py",
-      "line": 2647,
-      "end_line": 2687,
+      "line": 2655,
+      "end_line": 2702,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -1817,8 +1843,8 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 13,
-      "loop_count": 5,
+      "assertion_count": 14,
+      "loop_count": 6,
       "explicit_case_count": 0,
       "runtime_status": "runtime_pending",
       "blocking_removal": true,
@@ -1829,8 +1855,8 @@
     {
       "id": "ContractTest.test_malware_scan_uses_the_event_grant_for_the_whole_sequence",
       "source": "api/tests/test_contract.py",
-      "line": 2689,
-      "end_line": 2764,
+      "line": 2704,
+      "end_line": 2779,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1854,8 +1880,8 @@
     {
       "id": "ContractTest.test_file_byte_downloads_are_audited_and_highlighted",
       "source": "api/tests/test_contract.py",
-      "line": 2766,
-      "end_line": 2794,
+      "line": 2781,
+      "end_line": 2809,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -1879,8 +1905,8 @@
     {
       "id": "ContractTest.test_accountant_reads_only_stored_receipts_and_invoice_pdfs",
       "source": "api/tests/test_contract.py",
-      "line": 2796,
-      "end_line": 2954,
+      "line": 2811,
+      "end_line": 2970,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -1904,8 +1930,8 @@
     {
       "id": "ContractTest.test_client_context_token_is_own_matter_only",
       "source": "api/tests/test_contract.py",
-      "line": 2956,
-      "end_line": 3056,
+      "line": 2972,
+      "end_line": 3072,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -1931,8 +1957,8 @@
     {
       "id": "ContractTest.test_invoicing_is_time_domain_and_trust_posts_once",
       "source": "api/tests/test_contract.py",
-      "line": 3058,
-      "end_line": 3114,
+      "line": 3074,
+      "end_line": 3130,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -1958,8 +1984,8 @@
     {
       "id": "ContractTest.test_api_token_reads_are_self_or_admin",
       "source": "api/tests/test_contract.py",
-      "line": 3116,
-      "end_line": 3221,
+      "line": 3132,
+      "end_line": 3237,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -1981,8 +2007,8 @@
     {
       "id": "ContractTest.test_trust_adjustment_credit_and_debit",
       "source": "api/tests/test_contract.py",
-      "line": 3223,
-      "end_line": 3247,
+      "line": 3239,
+      "end_line": 3263,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -2006,8 +2032,8 @@
     {
       "id": "ContractTest.test_attachment_link_authorizes_both_files",
       "source": "api/tests/test_contract.py",
-      "line": 3249,
-      "end_line": 3262,
+      "line": 3265,
+      "end_line": 3278,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -2031,8 +2057,8 @@
     {
       "id": "ContractTest.test_verified_email_change_keeps_privileged_fields_rejected",
       "source": "api/tests/test_contract.py",
-      "line": 3264,
-      "end_line": 3274,
+      "line": 3280,
+      "end_line": 3290,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -2054,8 +2080,8 @@
     {
       "id": "ContractTest.test_trust_moving_payments_are_scoped_before_mutation",
       "source": "api/tests/test_contract.py",
-      "line": 3276,
-      "end_line": 3441,
+      "line": 3292,
+      "end_line": 3457,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -2080,8 +2106,8 @@
     {
       "id": "ContractTest.test_processor_callback_records_and_finishes_without_a_viewer",
       "source": "api/tests/test_contract.py",
-      "line": 3443,
-      "end_line": 3755,
+      "line": 3459,
+      "end_line": 3771,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -2106,8 +2132,8 @@
     {
       "id": "ContractTest.test_processor_initialization_binds_one_payment",
       "source": "api/tests/test_contract.py",
-      "line": 3757,
-      "end_line": 3925,
+      "line": 3773,
+      "end_line": 3941,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -2132,8 +2158,8 @@
     {
       "id": "ContractTest.test_custom_fields_are_written_with_the_record",
       "source": "api/tests/test_contract.py",
-      "line": 3927,
-      "end_line": 4005,
+      "line": 3943,
+      "end_line": 4021,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2157,8 +2183,8 @@
     {
       "id": "ContractTest.test_mcp_forwards_context_and_task_grants",
       "source": "api/tests/test_contract.py",
-      "line": 4007,
-      "end_line": 4102,
+      "line": 4023,
+      "end_line": 4118,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2184,8 +2210,8 @@
     {
       "id": "ContractTest.test_invoice_pdf_confirmation_is_a_real_input",
       "source": "api/tests/test_contract.py",
-      "line": 4104,
-      "end_line": 4152,
+      "line": 4120,
+      "end_line": 4168,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -2209,8 +2235,8 @@
     {
       "id": "ContractTest.test_client_context_reads_follow_published_access",
       "source": "api/tests/test_contract.py",
-      "line": 4154,
-      "end_line": 4184,
+      "line": 4170,
+      "end_line": 4200,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2235,8 +2261,8 @@
     {
       "id": "ContractTest.test_published_versions_emit_after_commit",
       "source": "api/tests/test_contract.py",
-      "line": 4186,
-      "end_line": 4223,
+      "line": 4202,
+      "end_line": 4239,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -2260,8 +2286,8 @@
     {
       "id": "ContractTest.test_malware_grant_responses_match_projection_schemas",
       "source": "api/tests/test_contract.py",
-      "line": 4225,
-      "end_line": 4283,
+      "line": 4241,
+      "end_line": 4299,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -2285,8 +2311,8 @@
     {
       "id": "ContractTest.test_webhook_delivery_is_authorized_before_serialization",
       "source": "api/tests/test_contract.py",
-      "line": 4285,
-      "end_line": 4356,
+      "line": 4301,
+      "end_line": 4372,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2310,8 +2336,8 @@
     {
       "id": "ContractTest.test_every_emitted_event_uses_its_resource_read_scope",
       "source": "api/tests/test_contract.py",
-      "line": 4358,
-      "end_line": 4473,
+      "line": 4374,
+      "end_line": 4501,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -2323,7 +2349,7 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 40,
+      "assertion_count": 51,
       "loop_count": 2,
       "explicit_case_count": 6,
       "runtime_status": "runtime_pending",
@@ -2335,8 +2361,8 @@
     {
       "id": "ContractTest.test_include_views_cover_extensible_core_records",
       "source": "api/tests/test_contract.py",
-      "line": 4475,
-      "end_line": 4683,
+      "line": 4503,
+      "end_line": 4712,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2350,7 +2376,7 @@
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
       "assertion_count": 49,
       "loop_count": 2,
-      "explicit_case_count": 39,
+      "explicit_case_count": 40,
       "runtime_status": "runtime_pending",
       "blocking_removal": true,
       "gap": "Pending. This method is not converted. The source index does not make it complete.",
@@ -2360,8 +2386,8 @@
     {
       "id": "ContractTest.test_extension_catalog_classifies_every_record_read",
       "source": "api/tests/test_contract.py",
-      "line": 4685,
-      "end_line": 4768,
+      "line": 4714,
+      "end_line": 4797,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2386,8 +2412,8 @@
     {
       "id": "ContractTest.test_new_extension_targets_include_through_the_full_path",
       "source": "api/tests/test_contract.py",
-      "line": 4770,
-      "end_line": 4899,
+      "line": 4799,
+      "end_line": 4933,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2400,7 +2426,7 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 11,
+      "assertion_count": 12,
       "loop_count": 3,
       "explicit_case_count": 3,
       "runtime_status": "runtime_pending",
@@ -2412,8 +2438,8 @@
     {
       "id": "ContractTest.test_doc_tender_job_and_exception_take_the_file_row",
       "source": "api/tests/test_contract.py",
-      "line": 4901,
-      "end_line": 4978,
+      "line": 4935,
+      "end_line": 5012,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2439,8 +2465,8 @@
     {
       "id": "ContractTest.test_notifications_are_limited_to_the_recipient",
       "source": "api/tests/test_contract.py",
-      "line": 4980,
-      "end_line": 5050,
+      "line": 5014,
+      "end_line": 5084,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "ui",
@@ -2464,8 +2490,8 @@
     {
       "id": "ContractTest.test_dispatch_checks_notification_scopes_include_strings_and_marker_updates",
       "source": "api/tests/test_contract.py",
-      "line": 5052,
-      "end_line": 5254,
+      "line": 5086,
+      "end_line": 5288,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2490,8 +2516,8 @@
     {
       "id": "ContractTest.test_mcp_dispatcher_covers_special_authorization_families",
       "source": "api/tests/test_contract.py",
-      "line": 5256,
-      "end_line": 5493,
+      "line": 5290,
+      "end_line": 5535,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2519,8 +2545,8 @@
     {
       "id": "ContractTest.test_owner_bound_events_follow_the_read_policy",
       "source": "api/tests/test_contract.py",
-      "line": 5495,
-      "end_line": 5609,
+      "line": 5537,
+      "end_line": 5651,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -2544,8 +2570,8 @@
     {
       "id": "ContractTest.test_invoice_drafts_accept_a_date_range",
       "source": "api/tests/test_contract.py",
-      "line": 5611,
-      "end_line": 5688,
+      "line": 5653,
+      "end_line": 5730,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -2569,8 +2595,8 @@
     {
       "id": "ContractTest.test_attorney_only_files_are_omitted_from_aggregates",
       "source": "api/tests/test_contract.py",
-      "line": 5690,
-      "end_line": 5739,
+      "line": 5732,
+      "end_line": 5781,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -2594,8 +2620,8 @@
     {
       "id": "ContractTest.test_bulk_custom_fields_follow_the_time_domain",
       "source": "api/tests/test_contract.py",
-      "line": 5741,
-      "end_line": 5786,
+      "line": 5783,
+      "end_line": 5828,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2619,8 +2645,8 @@
     {
       "id": "ContractTest.test_module_owned_upload_events_use_the_tagged_owner",
       "source": "api/tests/test_contract.py",
-      "line": 5788,
-      "end_line": 5855,
+      "line": 5830,
+      "end_line": 5897,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2646,8 +2672,8 @@
     {
       "id": "ContractTest.test_account_trust_flags_match_the_emitted_scope",
       "source": "api/tests/test_contract.py",
-      "line": 5857,
-      "end_line": 5964,
+      "line": 5899,
+      "end_line": 6006,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -2671,8 +2697,8 @@
     {
       "id": "ContractTest.test_history_inherits_the_underlying_record",
       "source": "api/tests/test_contract.py",
-      "line": 5966,
-      "end_line": 6117,
+      "line": 6008,
+      "end_line": 6159,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2696,8 +2722,8 @@
     {
       "id": "ContractTest.test_background_file_publication_grant",
       "source": "api/tests/test_contract.py",
-      "line": 6119,
-      "end_line": 6284,
+      "line": 6161,
+      "end_line": 6326,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -2721,8 +2747,8 @@
     {
       "id": "ContractTest.test_trust_application_selects_the_account_and_client",
       "source": "api/tests/test_contract.py",
-      "line": 6286,
-      "end_line": 6332,
+      "line": 6328,
+      "end_line": 6374,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -2747,8 +2773,8 @@
     {
       "id": "ContractTest.test_module_marker_registration_owns_its_namespace",
       "source": "api/tests/test_contract.py",
-      "line": 6334,
-      "end_line": 6495,
+      "line": 6376,
+      "end_line": 6537,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "modules",
@@ -2772,8 +2798,8 @@
     {
       "id": "ContractTest.test_trust_flag_follows_the_committed_balance",
       "source": "api/tests/test_contract.py",
-      "line": 6497,
-      "end_line": 7005,
+      "line": 6539,
+      "end_line": 7047,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "trust",
@@ -2797,8 +2823,8 @@
     {
       "id": "ContractTest.test_record_mutations_emit_events_only_after_commit",
       "source": "api/tests/test_contract.py",
-      "line": 7007,
-      "end_line": 7099,
+      "line": 7049,
+      "end_line": 7153,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2822,8 +2848,8 @@
     {
       "id": "ContractTest.test_marketplace_flag_and_pull",
       "source": "api/tests/test_contract.py",
-      "line": 7101,
-      "end_line": 7160,
+      "line": 7155,
+      "end_line": 7214,
       "kind": "simulator_behavior",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "marketplace",
@@ -2847,8 +2873,8 @@
     {
       "id": "ContractTest.test_custom_acceptance_cannot_skip_operation_scopes",
       "source": "api/tests/test_contract.py",
-      "line": 7162,
-      "end_line": 7206,
+      "line": 7216,
+      "end_line": 7260,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "api",
@@ -2873,8 +2899,8 @@
     {
       "id": "ContractTest.test_dispatcher_parity_matrix",
       "source": "api/tests/test_contract.py",
-      "line": 7208,
-      "end_line": 7551,
+      "line": 7262,
+      "end_line": 7620,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -2903,8 +2929,8 @@
     {
       "id": "ContractTest.test_merge_matter_authorizes_both_records",
       "source": "api/tests/test_contract.py",
-      "line": 7553,
-      "end_line": 7616,
+      "line": 7622,
+      "end_line": 7685,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2928,8 +2954,8 @@
     {
       "id": "ContractTest.test_matter_patch_cannot_reopen",
       "source": "api/tests/test_contract.py",
-      "line": 7618,
-      "end_line": 7696,
+      "line": 7687,
+      "end_line": 7765,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -2953,8 +2979,8 @@
     {
       "id": "ContractTest.test_stopped_timer_response_is_terminal",
       "source": "api/tests/test_contract.py",
-      "line": 7698,
-      "end_line": 7758,
+      "line": 7767,
+      "end_line": 7827,
       "kind": "contract_validation",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "billing",
@@ -2976,8 +3002,8 @@
     {
       "id": "ContractTest.test_merge_wall_values_must_be_resolved_booleans",
       "source": "api/tests/test_contract.py",
-      "line": 7760,
-      "end_line": 7805,
+      "line": 7829,
+      "end_line": 7874,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "practice",
@@ -3001,8 +3027,8 @@
     {
       "id": "ContractTest.test_file_reparent_authorizes_source_and_destination",
       "source": "api/tests/test_contract.py",
-      "line": 7807,
-      "end_line": 7967,
+      "line": 7876,
+      "end_line": 8036,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -3026,8 +3052,8 @@
     {
       "id": "ContractTest.test_association_walls_fail_closed",
       "source": "api/tests/test_contract.py",
-      "line": 7969,
-      "end_line": 8158,
+      "line": 8038,
+      "end_line": 8227,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3054,8 +3080,8 @@
     {
       "id": "ContractTest.test_trusted_wall_grant_and_csrf",
       "source": "api/tests/test_contract.py",
-      "line": 8160,
-      "end_line": 8398,
+      "line": 8229,
+      "end_line": 8467,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3082,8 +3108,8 @@
     {
       "id": "ContractTest.test_factor_reset_requires_reauthentication",
       "source": "api/tests/test_contract.py",
-      "line": 8400,
-      "end_line": 8492,
+      "line": 8469,
+      "end_line": 8561,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "identity",
@@ -3105,8 +3131,8 @@
     {
       "id": "ContractTest.test_transport_link_and_matter_grant",
       "source": "api/tests/test_contract.py",
-      "line": 8494,
-      "end_line": 8706,
+      "line": 8563,
+      "end_line": 8775,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3134,8 +3160,8 @@
     {
       "id": "ContractTest.test_concrete_matter_and_selected_files",
       "source": "api/tests/test_contract.py",
-      "line": 8708,
-      "end_line": 8871,
+      "line": 8777,
+      "end_line": 9011,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3149,7 +3175,7 @@
       ],
       "source_line_basis": "current_worktree",
       "source_line_note": "line and end_line are the current file. They are not positions in baseline b4350f8.",
-      "assertion_count": 45,
+      "assertion_count": 57,
       "loop_count": 2,
       "explicit_case_count": 11,
       "runtime_status": "runtime_pending",
@@ -3161,8 +3187,8 @@
     {
       "id": "ContractTest.test_record_owner_and_client_file_access",
       "source": "api/tests/test_contract.py",
-      "line": 8873,
-      "end_line": 9052,
+      "line": 9013,
+      "end_line": 9192,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3189,8 +3215,8 @@
     {
       "id": "ContractTest.test_parent_schema_and_client_file_reads",
       "source": "api/tests/test_contract.py",
-      "line": 9054,
-      "end_line": 9178,
+      "line": 9194,
+      "end_line": 9318,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3217,8 +3243,8 @@
     {
       "id": "ContractTest.test_trusted_resource_facts_match_the_route",
       "source": "api/tests/test_contract.py",
-      "line": 9180,
-      "end_line": 9482,
+      "line": 9320,
+      "end_line": 9622,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3251,8 +3277,8 @@
     {
       "id": "ContractTest.test_canonical_file_flag_source_and_context_matter",
       "source": "api/tests/test_contract.py",
-      "line": 9484,
-      "end_line": 9815,
+      "line": 9624,
+      "end_line": 9955,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "multiple",
@@ -3281,8 +3307,8 @@
     {
       "id": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "source": "api/tests/test_contract.py",
-      "line": 9817,
-      "end_line": 9955,
+      "line": 9957,
+      "end_line": 10095,
       "kind": "both",
       "baseline_sha": "b4350f8af3803b8dc8439b2b2e7a431f198583d9",
       "go_owner": "files",
@@ -3312,137 +3338,137 @@
     },
     {
       "name": "_operation",
-      "line": 9958,
+      "line": 10098,
       "kind": "contract_helper"
     },
     {
       "name": "_schema_name",
-      "line": 9965,
+      "line": 10105,
       "kind": "contract_helper"
     },
     {
       "name": "_schema_name_from_page",
-      "line": 9971,
+      "line": 10111,
       "kind": "contract_helper"
     },
     {
       "name": "_as_trusted_grant_fixture",
-      "line": 9975,
+      "line": 10115,
       "kind": "contract_helper"
     },
     {
       "name": "_session_csrf",
-      "line": 9985,
+      "line": 10125,
       "kind": "contract_helper"
     },
     {
       "name": "_issue_malware_grant",
-      "line": 9994,
+      "line": 10134,
       "kind": "contract_helper"
     },
     {
       "name": "_malware_call",
-      "line": 10015,
+      "line": 10155,
       "kind": "simulator_helper"
     },
     {
       "name": "_case_matches",
-      "line": 10019,
+      "line": 10159,
       "kind": "contract_helper"
     },
     {
       "name": "operation_denies_other_client",
-      "line": 10028,
+      "line": 10168,
       "kind": "contract_helper"
     },
     {
       "name": "_upload_step_result",
-      "line": 10036,
+      "line": 10176,
       "kind": "simulator_helper"
     },
     {
       "name": "_file_byte_downloads",
-      "line": 10055,
+      "line": 10195,
       "kind": "contract_helper"
     },
     {
       "name": "_client_portal_result",
-      "line": 10061,
+      "line": 10201,
       "kind": "simulator_helper"
     },
     {
       "name": "_schema_validator",
-      "line": 10083,
+      "line": 10223,
       "kind": "contract_helper"
     },
     {
       "name": "_component_validator",
-      "line": 10107,
+      "line": 10247,
       "kind": "contract_helper"
     },
     {
       "name": "_download_outcome",
-      "line": 10129,
+      "line": 10269,
       "kind": "simulator_helper"
     },
     {
       "name": "_background_result",
-      "line": 10150,
+      "line": 10290,
       "kind": "simulator_helper"
     },
     {
       "name": "_client_context_result",
-      "line": 10167,
+      "line": 10307,
       "kind": "simulator_helper"
     },
     {
       "name": "_trust_poster",
-      "line": 10175,
+      "line": 10315,
       "kind": "simulator_helper"
     },
     {
       "name": "_delegation_result",
-      "line": 10184,
+      "line": 10324,
       "kind": "simulator_helper"
     },
     {
       "name": "_adjustment_body",
-      "line": 10198,
+      "line": 10338,
       "kind": "contract_helper"
     },
     {
       "name": "_adjustment_row",
-      "line": 10211,
+      "line": 10351,
       "kind": "contract_helper"
     },
     {
       "name": "_scope_decision",
-      "line": 10220,
+      "line": 10360,
       "kind": "simulator_helper"
     },
     {
       "name": "_with_canonical_file",
-      "line": 10227,
+      "line": 10367,
       "kind": "contract_helper"
     },
     {
       "name": "_with_served_version",
-      "line": 10265,
+      "line": 10405,
       "kind": "contract_helper"
     },
     {
       "name": "_schema_accepts_included",
-      "line": 10299,
+      "line": 10439,
       "kind": "contract_helper"
     },
     {
       "name": "_response_record_schemas",
-      "line": 10310,
+      "line": 10450,
       "kind": "contract_helper"
     },
     {
       "name": "_param_name",
-      "line": 10329,
+      "line": 10469,
       "kind": "contract_helper"
     }
   ],
@@ -3450,382 +3476,382 @@
     {
       "test": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "name": "bearer",
-      "line": 584
+      "line": 587
     },
     {
       "test": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "name": "scan",
-      "line": 688
+      "line": 691
     },
     {
       "test": "ContractTest.test_mcp_dispatch_reuses_the_operation_policy",
       "name": "callback",
-      "line": 779
+      "line": 782
     },
     {
       "test": "ContractTest.test_complete_module_manifest_validates",
       "name": "rewrite",
-      "line": 1426
+      "line": 1429
     },
     {
       "test": "ContractTest.test_complete_marketplace_listing_validates",
       "name": "rewrite",
-      "line": 2519
+      "line": 2524
     },
     {
       "test": "ContractTest.test_accountant_reads_only_stored_receipts_and_invoice_pdfs",
       "name": "stored",
-      "line": 2804
+      "line": 2819
     },
     {
       "test": "ContractTest.test_accountant_reads_only_stored_receipts_and_invoice_pdfs",
       "name": "http",
-      "line": 2836
+      "line": 2852
     },
     {
       "test": "ContractTest.test_accountant_reads_only_stored_receipts_and_invoice_pdfs",
       "name": "opened",
-      "line": 2916
+      "line": 2932
     },
     {
       "test": "ContractTest.test_processor_callback_records_and_finishes_without_a_viewer",
       "name": "callback",
-      "line": 3546
+      "line": 3562
     },
     {
       "test": "ContractTest.test_mcp_forwards_context_and_task_grants",
       "name": "mcp_get",
-      "line": 4039
+      "line": 4055
     },
     {
       "test": "ContractTest.test_extension_catalog_classifies_every_record_read",
       "name": "record_names",
-      "line": 4707
+      "line": 4736
     },
     {
       "test": "ContractTest.test_extension_catalog_classifies_every_record_read",
       "name": "has_id",
-      "line": 4724
+      "line": 4753
     },
     {
       "test": "ContractTest.test_new_extension_targets_include_through_the_full_path",
       "name": "trusted",
-      "line": 4786
-    },
-    {
-      "test": "ContractTest.test_new_extension_targets_include_through_the_full_path",
-      "name": "call",
       "line": 4815
     },
     {
       "test": "ContractTest.test_new_extension_targets_include_through_the_full_path",
+      "name": "call",
+      "line": 4844
+    },
+    {
+      "test": "ContractTest.test_new_extension_targets_include_through_the_full_path",
       "name": "denied",
-      "line": 4838
+      "line": 4867
     },
     {
       "test": "ContractTest.test_doc_tender_job_and_exception_take_the_file_row",
       "name": "row",
-      "line": 4909
+      "line": 4943
     },
     {
       "test": "ContractTest.test_doc_tender_job_and_exception_take_the_file_row",
       "name": "call",
-      "line": 4914
+      "line": 4948
     },
     {
       "test": "ContractTest.test_doc_tender_job_and_exception_take_the_file_row",
       "name": "quiet",
-      "line": 4929
+      "line": 4963
     },
     {
       "test": "ContractTest.test_dispatch_checks_notification_scopes_include_strings_and_marker_updates",
       "name": "bearer",
-      "line": 5053
+      "line": 5087
     },
     {
       "test": "ContractTest.test_mcp_dispatcher_covers_special_authorization_families",
       "name": "bearer",
-      "line": 5287
+      "line": 5325
     },
     {
       "test": "ContractTest.test_mcp_dispatcher_covers_special_authorization_families",
       "name": "item",
-      "line": 5297
+      "line": 5335
     },
     {
       "test": "ContractTest.test_owner_bound_events_follow_the_read_policy",
       "name": "subscriber",
-      "line": 5523
+      "line": 5565
     },
     {
       "test": "ContractTest.test_owner_bound_events_follow_the_read_policy",
       "name": "event_for",
-      "line": 5536
+      "line": 5578
     },
     {
       "test": "ContractTest.test_trust_flag_follows_the_committed_balance",
       "name": "row",
-      "line": 6535
+      "line": 6577
     },
     {
       "test": "ContractTest.test_trust_flag_follows_the_committed_balance",
       "name": "write_body",
-      "line": 6554
+      "line": 6596
     },
     {
       "test": "ContractTest.test_dispatcher_parity_matrix",
       "name": "cookie",
-      "line": 7231
+      "line": 7285
     },
     {
       "test": "ContractTest.test_dispatcher_parity_matrix",
       "name": "bearer",
-      "line": 7234
+      "line": 7288
     },
     {
       "test": "ContractTest.test_dispatcher_parity_matrix",
       "name": "validate",
-      "line": 7237
+      "line": 7291
     },
     {
       "test": "ContractTest.test_merge_matter_authorizes_both_records",
       "name": "decide",
-      "line": 7559
+      "line": 7628
     },
     {
       "test": "ContractTest.test_matter_patch_cannot_reopen",
       "name": "call",
-      "line": 7628
+      "line": 7697
     },
     {
       "test": "ContractTest.test_merge_wall_values_must_be_resolved_booleans",
       "name": "decide",
-      "line": 7765
+      "line": 7834
     },
     {
       "test": "ContractTest.test_file_reparent_authorizes_source_and_destination",
       "name": "decide",
-      "line": 7813
+      "line": 7882
     },
     {
       "test": "ContractTest.test_file_reparent_authorizes_source_and_destination",
       "name": "one",
-      "line": 7901
+      "line": 7970
     },
     {
       "test": "ContractTest.test_association_walls_fail_closed",
       "name": "both",
-      "line": 7984
+      "line": 8053
     },
     {
       "test": "ContractTest.test_association_walls_fail_closed",
       "name": "file_call",
-      "line": 7994
+      "line": 8063
     },
     {
       "test": "ContractTest.test_association_walls_fail_closed",
       "name": "replaced",
-      "line": 8058
+      "line": 8127
     },
     {
       "test": "ContractTest.test_association_walls_fail_closed",
       "name": "batch",
-      "line": 8120
+      "line": 8189
     },
     {
       "test": "ContractTest.test_trusted_wall_grant_and_csrf",
       "name": "quiet",
-      "line": 8203
+      "line": 8272
     },
     {
       "test": "ContractTest.test_trusted_wall_grant_and_csrf",
       "name": "file_call",
-      "line": 8210
+      "line": 8279
     },
     {
       "test": "ContractTest.test_trusted_wall_grant_and_csrf",
       "name": "scan",
-      "line": 8265
+      "line": 8334
     },
     {
       "test": "ContractTest.test_trusted_wall_grant_and_csrf",
       "name": "cookie_call",
-      "line": 8312
+      "line": 8381
     },
     {
       "test": "ContractTest.test_factor_reset_requires_reauthentication",
       "name": "decide",
-      "line": 8411
+      "line": 8480
     },
     {
       "test": "ContractTest.test_transport_link_and_matter_grant",
       "name": "quiet",
-      "line": 8510
-    },
-    {
-      "test": "ContractTest.test_transport_link_and_matter_grant",
-      "name": "cookie_write",
-      "line": 8516
-    },
-    {
-      "test": "ContractTest.test_transport_link_and_matter_grant",
-      "name": "calendar",
-      "line": 8542
-    },
-    {
-      "test": "ContractTest.test_transport_link_and_matter_grant",
-      "name": "file_row",
       "line": 8579
     },
     {
       "test": "ContractTest.test_transport_link_and_matter_grant",
+      "name": "cookie_write",
+      "line": 8585
+    },
+    {
+      "test": "ContractTest.test_transport_link_and_matter_grant",
+      "name": "calendar",
+      "line": 8611
+    },
+    {
+      "test": "ContractTest.test_transport_link_and_matter_grant",
+      "name": "file_row",
+      "line": 8648
+    },
+    {
+      "test": "ContractTest.test_transport_link_and_matter_grant",
       "name": "link",
-      "line": 8582
+      "line": 8651
     },
     {
       "test": "ContractTest.test_transport_link_and_matter_grant",
       "name": "issued",
-      "line": 8623
+      "line": 8692
     },
     {
       "test": "ContractTest.test_transport_link_and_matter_grant",
       "name": "grant_call",
-      "line": 8645
+      "line": 8714
     },
     {
       "test": "ContractTest.test_concrete_matter_and_selected_files",
       "name": "quiet",
-      "line": 8722
+      "line": 8803
     },
     {
       "test": "ContractTest.test_concrete_matter_and_selected_files",
       "name": "matter_call",
-      "line": 8728
+      "line": 8809
     },
     {
       "test": "ContractTest.test_concrete_matter_and_selected_files",
       "name": "link",
-      "line": 8774
+      "line": 8855
     },
     {
       "test": "ContractTest.test_concrete_matter_and_selected_files",
       "name": "row",
-      "line": 8790
+      "line": 8871
     },
     {
       "test": "ContractTest.test_concrete_matter_and_selected_files",
       "name": "archive",
-      "line": 8808
+      "line": 8889
     },
     {
       "test": "ContractTest.test_record_owner_and_client_file_access",
       "name": "quiet",
-      "line": 8887
+      "line": 9027
     },
     {
       "test": "ContractTest.test_record_owner_and_client_file_access",
       "name": "call",
-      "line": 8893
+      "line": 9033
     },
     {
       "test": "ContractTest.test_record_owner_and_client_file_access",
       "name": "file_row",
-      "line": 8991
+      "line": 9131
     },
     {
       "test": "ContractTest.test_record_owner_and_client_file_access",
       "name": "client_archive",
-      "line": 9003
+      "line": 9143
     },
     {
       "test": "ContractTest.test_parent_schema_and_client_file_reads",
       "name": "quiet",
-      "line": 9061
+      "line": 9201
     },
     {
       "test": "ContractTest.test_parent_schema_and_client_file_reads",
       "name": "staff",
-      "line": 9067
+      "line": 9207
     },
     {
       "test": "ContractTest.test_parent_schema_and_client_file_reads",
       "name": "file_row",
-      "line": 9118
+      "line": 9258
     },
     {
       "test": "ContractTest.test_parent_schema_and_client_file_reads",
       "name": "client_read",
-      "line": 9131
+      "line": 9271
     },
     {
       "test": "ContractTest.test_trusted_resource_facts_match_the_route",
       "name": "quiet",
-      "line": 9202
+      "line": 9342
     },
     {
       "test": "ContractTest.test_trusted_resource_facts_match_the_route",
       "name": "call",
-      "line": 9208
+      "line": 9348
     },
     {
       "test": "ContractTest.test_trusted_resource_facts_match_the_route",
       "name": "file_row",
-      "line": 9223
+      "line": 9363
     },
     {
       "test": "ContractTest.test_trusted_resource_facts_match_the_route",
       "name": "invoice",
-      "line": 9320
+      "line": 9460
     },
     {
       "test": "ContractTest.test_trusted_resource_facts_match_the_route",
       "name": "flag",
-      "line": 9358
+      "line": 9498
     },
     {
       "test": "ContractTest.test_canonical_file_flag_source_and_context_matter",
       "name": "quiet",
-      "line": 9497
+      "line": 9637
     },
     {
       "test": "ContractTest.test_canonical_file_flag_source_and_context_matter",
       "name": "call",
-      "line": 9503
+      "line": 9643
     },
     {
       "test": "ContractTest.test_canonical_file_flag_source_and_context_matter",
       "name": "file_row",
-      "line": 9518
+      "line": 9658
     },
     {
       "test": "ContractTest.test_canonical_file_flag_source_and_context_matter",
       "name": "flag",
-      "line": 9632
+      "line": 9772
     },
     {
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "file_row",
-      "line": 9832
+      "line": 9972
     },
     {
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "version",
-      "line": 9846
+      "line": 9986
     },
     {
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "call",
-      "line": 9853
+      "line": 9993
     },
     {
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "held",
-      "line": 9878
+      "line": 10018
     },
     {
       "test": "ContractTest.test_single_download_quarantine_comes_from_the_served_version",
       "name": "hidden",
-      "line": 9884
+      "line": 10024
     }
   ],
   "behavioral_helpers": [

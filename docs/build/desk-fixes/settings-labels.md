@@ -152,3 +152,90 @@ Use these labels exactly, in Title Case as written.
 | api.webhook_window_hours | Webhook Retry Window |
 | llms.show_firm_name | Show Firm Name on llms.txt |
 | llms.firm_paragraph | llms.txt Firm Paragraph |
+
+## Batch 2 settings
+
+These names extend the same catalog requirement without changing keys or defaults.
+
+| Key | Label |
+| --- | --- |
+| `client_access.days_after_close` | Client Access After a Matter Closes |
+| `practice.conflict_additional_names_max` | Additional Names per Conflict Check |
+| `practice.conflict_name_max_chars` | Conflict Name Length Limit |
+| `payments.processor_pending_grant_days` | Days a Payment Service Can Update a Pending Payment |
+| `billing.invoice_number_start` | Starting Invoice Number |
+| `modules.inbound_webhook_max_bytes` | Incoming Module Message Size Limit |
+| `modules.inbound_webhook_rate_per_minute` | Incoming Module Messages per Minute |
+| `modules.service_call_limit.createConflictRecord` | Module Calls per Minute: Add Conflict Records |
+| `modules.service_call_limit.getCounty` | Module Calls per Minute: Read Counties |
+| `modules.service_call_limit.markFileStatus` | Module Calls per Minute: Change File Status |
+| `modules.service_call_limit.getNote` | Module Calls per Minute: Read a Note |
+| `modules.service_call_limit.listNote` | Module Calls per Minute: List Notes |
+| `modules.service_call_limit.listFile` | Module Calls per Minute: List Files |
+| `modules.service_call_limit.getDeadline` | Module Calls per Minute: Read a Deadline |
+| `modules.service_call_limit.listDeadline` | Module Calls per Minute: List Deadlines |
+| `modules.service_call_limit.getCalendarEvent` | Module Calls per Minute: Read a Calendar Event |
+| `modules.service_call_limit.listMatterParty` | Module Calls per Minute: List Matter Parties |
+| `modules.service_call_limit.getMatterParty` | Module Calls per Minute: Read a Matter Party |
+| `modules.service_call_limit.getFirmProfile` | Module Calls per Minute: Read Firm Details |
+| `modules.service_call_limit.listUserDirectory` | Module Calls per Minute: List Staff |
+| `modules.service_call_limit.listContactAddress` | Module Calls per Minute: List Contact Addresses |
+| `modules.service_call_limit.getContactAddress` | Module Calls per Minute: Read a Contact Address |
+| `modules.service_call_limit.listPartyRole` | Module Calls per Minute: List Party Roles |
+| `modules.service_call_limit.getPartyRole` | Module Calls per Minute: Read a Party Role |
+| `modules.service_call_limit.listCustomFieldDefinition` | Module Calls per Minute: List Custom Fields |
+| `modules.service_call_limit.getCustomFieldDefinition` | Module Calls per Minute: Read a Custom Field |
+| `modules.service_call_limit.listSettings` | Module Calls per Minute: List Settings |
+| `modules.service_call_limit.getSetting` | Module Calls per Minute: Read a Setting |
+| `modules.service_call_limit.createContact` | Module Calls per Minute: Add Contacts |
+| `modules.service_call_limit.getContact` | Module Calls per Minute: Read a Contact |
+| `modules.service_call_limit.listContact` | Module Calls per Minute: List Contacts |
+| `modules.service_call_limit.createContactEmail` | Module Calls per Minute: Add Contact Emails |
+| `modules.service_call_limit.updateContactEmail` | Module Calls per Minute: Change Contact Emails |
+| `modules.service_call_limit.getContactEmail` | Module Calls per Minute: Read a Contact Email |
+| `modules.service_call_limit.listContactEmail` | Module Calls per Minute: List Contact Emails |
+| `modules.service_call_limit.createContactPhone` | Module Calls per Minute: Add Contact Phones |
+| `modules.service_call_limit.updateContactPhone` | Module Calls per Minute: Change Contact Phones |
+| `modules.service_call_limit.getContactPhone` | Module Calls per Minute: Read a Contact Phone |
+| `modules.service_call_limit.listContactPhone` | Module Calls per Minute: List Contact Phones |
+| `modules.service_call_limit.createMatter` | Module Calls per Minute: Add Matters |
+| `modules.service_call_limit.createMatterParty` | Module Calls per Minute: Add Matter Parties |
+| `modules.service_call_limit.getMatter` | Module Calls per Minute: Read a Matter |
+| `modules.service_call_limit.listMatter` | Module Calls per Minute: List Matters |
+| `modules.service_call_limit.runConflictCheck` | Module Calls per Minute: Run Conflict Checks |
+| `modules.service_call_limit.getConflictCheck` | Module Calls per Minute: Read a Conflict Check |
+| `modules.service_call_limit.createCalendarEvent` | Module Calls per Minute: Add Calendar Events |
+| `modules.service_call_limit.updateCalendarEvent` | Module Calls per Minute: Change Calendar Events |
+| `modules.service_call_limit.deleteCalendarEvent` | Module Calls per Minute: Delete Calendar Events |
+| `modules.service_call_limit.listCalendarEvent` | Module Calls per Minute: List Calendar Events |
+| `modules.service_call_limit.previewAvailableDates` | Module Calls per Minute: Preview Available Dates |
+| `modules.service_call_limit.createDeadline` | Module Calls per Minute: Add Deadlines |
+| `modules.service_call_limit.updateDeadline` | Module Calls per Minute: Change Deadlines |
+| `modules.service_call_limit.createNote` | Module Calls per Minute: Add Notes |
+| `modules.service_call_limit.listMatterTimeline` | Module Calls per Minute: Read Matter Timelines |
+| `modules.service_call_limit.listFileRenditions` | Module Calls per Minute: List File Copies |
+| `modules.service_call_limit.downloadFileRendition` | Module Calls per Minute: Download File Copies |
+| `modules.public_page_rate_per_minute` | Public Module Page Requests per Minute |
+| `modules.public_page_max_bytes` | Public Module Page Request Size Limit |
+| `modules.contract_call_max_bytes` | Module to Module Request Size Limit |
+| `modules.staff_banner_order` | Staff Banner Order |
+
+## Payments tab additions
+
+| Key | Label |
+| --- | --- |
+| `payments.processor` | Payment Processor |
+| `lawpay.secret_key` | LawPay Secret Key |
+| `lawpay.public_key` | Hosted Fields Public Key |
+| `lawpay.operating_account` | LawPay Operating Account |
+| `lawpay.trust_account` | LawPay Trust Account |
+| `lawpay.core_trust_account` | Togavsu Trust Account |
+| `lawpay.api_url` | LawPay API Address |
+| `lawpay.hosted_fields_url` | LawPay Hosted Fields Script |
+| `lawpay.consult_fee_cents` | Consultation Fee |
+| `lawpay.emergency_fee_cents` | Emergency Consultation Fee |
+| `lawpay.min_deposit_cents` | Minimum Deposit |
+| `lawpay.max_deposit_cents` | Maximum Deposit |
+| `lawpay.pay_session_minutes` | Pay Session Length |
+| `lawpay.webhook_token` | Webhook Token |
+| `lawpay.missed_charge_email_extra` | Extra Missed-Charge Recipients |
