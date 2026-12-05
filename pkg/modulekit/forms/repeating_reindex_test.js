@@ -90,7 +90,10 @@ function pet(prefix, index, identity) {
   const name = prefix + "[" + index + "].name";
   return row(prefix, index, identity,
     input("__present", name), input(name, "Pet", { id: idFor(name) }),
-    el("span", { id: idFor(name) + "-hint" }));
+    el("span", { id: idFor(name) + "-hint" }),
+    // File pickers are unnamed; the label and upload key must follow the row.
+    el("label", { for: idFor(prefix + "[" + index + "].photo") }),
+    el("input", { type: "file", id: idFor(prefix + "[" + index + "].photo"), "data-field-file": prefix + "[" + index + "].photo" }));
 }
 function pets(outer, fullField = true) {
   const prefix = "kids[" + outer + "].pets";
@@ -142,6 +145,12 @@ for (const fullField of [true, false]) {
   assert.equal(named(deep.content, "kids[0].pets[2].toys[3].name").id, "f-kids-0-pets-2-toys-3-name");
   assert.equal(named(tpl.content, "kids[0].pets[2].__row").value, "");
   assert.equal(nested.querySelectorAll("span")[0].id, "f-kids-0-pets-0-name-hint");
+  const picker = nested.querySelectorAll("[data-field-file]")[0];
+  assert.equal(picker.id, "f-kids-0-pets-0-photo");
+  assert.equal(picker.getAttribute("data-field-file"), "kids[0].pets[0].photo");
+  assert.equal(nested.querySelectorAll("[for]")[0].getAttribute("for"), picker.id, "label follows its picker");
+  const tplLabel = tpl.content.querySelectorAll("[for]")[0];
+  assert.equal(tplLabel.getAttribute("for"), "f-kids-0-pets-2-photo");
 
   click(add(nested));
   assert.equal(rows(nested).length, 3);

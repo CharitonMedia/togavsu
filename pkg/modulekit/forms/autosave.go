@@ -196,7 +196,7 @@ const RepeatingJS = `(function(){
     var idStem = "f-" + prefix.replace(/\./g, "-").replace(/\[/g, "-").replace(/\]/g, "");
     var idRe = new RegExp("^" + escapeRegExp(idStem) + "-\\d+");
     function rebase(root, next, nextId){
-      var nodes = root.querySelectorAll("[name], [id], .tv-repeating, .tv-repeat-add, .tv-repeat-remove");
+      var nodes = root.querySelectorAll("[name], [id], [for], [data-field-file], .tv-repeating, .tv-repeat-add, .tv-repeat-remove");
       for (var j=0;j<nodes.length;j++){
         var el = nodes[j];
         var n = el.getAttribute("name");
@@ -208,7 +208,10 @@ const RepeatingJS = `(function(){
           el.setAttribute("name", n.replace(nameRe, next));
         }
         if (el.id && idRe.test(el.id)) el.id = el.id.replace(idRe, nextId);
-        ["data-name", "data-field"].forEach(function(attr){
+        // Labels point at controls by id; keep them attached to the renamed control.
+        var forId = el.getAttribute("for");
+        if (forId && idRe.test(forId)) el.setAttribute("for", forId.replace(idRe, nextId));
+        ["data-name", "data-field", "data-field-file"].forEach(function(attr){
           var path = el.getAttribute(attr);
           if (path && nameRe.test(path)) el.setAttribute(attr, path.replace(nameRe, next));
         });
