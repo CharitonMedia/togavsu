@@ -61,7 +61,7 @@ func (s *Service) setBuiltInRemoved(ctx context.Context, p domain.Principal, rem
 		if err != nil {
 			return err
 		}
-		if n == 0 {
+		if n == int64(0) {
 			return nil
 		}
 		old, next := "", k.KeyID
