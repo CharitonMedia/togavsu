@@ -9,25 +9,29 @@ Status: the tagged, signed release is not published yet. Until it is, build the 
 - A computer that stays on overnight (updates run in the update window, default 2:00 to 4:00 a.m.; backups run at 1:00 a.m. by default).
 - Docker Desktop on Windows or macOS, or Docker Engine with the Compose plugin on Linux. Give Docker at least 4 CPUs, 8 GB of memory and 40 GB of disk; Doc Tender's readers and the editor build use most of that.
 - Ports 80 and 443 free on the computer. Togavsu answers on one domain through its own reverse proxy (caddy).
-- A domain name for the firm's install, or `localhost` for a single computer. Caddy issues a local certificate; browsers ask you to trust it once.
+- A domain name or IPv4 address for the firm's install, or `localhost` for a single computer. Public hostnames get an automatic public certificate; localhost, IP addresses and private names use a local certificate that browsers ask you to trust. IPv6 addresses are not accepted as the install address; use a hostname instead.
+
+For a public certificate, point the domain's DNS at this computer and make ports 80 and 443 reach the install from the internet.
 
 ## Install
 
 1. Until the signed release is published, build from source: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`. Once it is published, download `compose.yaml` and the `deploy/` folder from the release page for your version.
 2. Open a terminal in that folder.
 3. Start the stack, naming the domain staff will use (leave it out for `localhost`):
-   - macOS or Linux: `TOGAVSU_DOMAIN=togavsu.firm.example docker compose up -d --wait`
-   - Windows PowerShell: `$env:TOGAVSU_DOMAIN="togavsu.firm.example"; docker compose up -d --wait`
+   - macOS or Linux: `TOGAVSU_DOMAIN=togavsu.yourfirm.com docker compose up -d --wait && docker compose exec -T core /usr/local/bin/core setup-link`
+   - Windows PowerShell: `$env:TOGAVSU_DOMAIN="togavsu.yourfirm.com"; docker compose up -d --wait; if ($LASTEXITCODE -eq 0) { docker compose exec -T core /usr/local/bin/core setup-link }`
 4. The first start generates the database passwords, the supervisor's token and the field encryption key into Docker volumes. You edit no file and set no environment value other than the domain. A one-time `migrate` step migrates the database and locks the trust ledger and audit log so that the running app can only add to them; the core then seeds its reference rows on its own. Only that step and the supervisor can read the database administrator's password (the `adminsecrets` volume); the running core never can, and it refuses to start on a database whose ledgers are not locked.
-5. Open `https://<your domain>/` (or `https://localhost/`). The browser shows first-run setup.
+5. Open the setup link printed by that command. The setup code is already filled in.
 
 Nothing else is needed. If `docker compose up` stops with an error, run `docker compose ps -a` and `docker compose logs core supervisor` and see Troubleshooting below.
 
 ## First-run setup
 
-First, read the setup code in the install log with `docker compose logs core`. Enter it in the Setup code field. To replace it, run `docker compose exec core /usr/local/bin/core setup-code`. Use the newest code. Letter case, spaces and hyphens do not matter.
+Open the printed setup link. To print it again, run `docker compose exec core /usr/local/bin/core setup-link`. It includes the current code and refuses an installation that is already set up. Keep the link private until setup finishes. The page fills in the code and removes it from the address bar; it still checks the code when you submit.
 
-The code changes whenever the core starts before setup is complete, and after five wrong guesses from any source. Read the new code from the log if the old one stops working. Setup codes and guesses never appear in the app or its audit log. The stored hash is deleted when setup finishes.
+The code changes whenever the core starts before setup is complete, after five wrong guesses from any source, or when you run `docker compose exec core /usr/local/bin/core setup-code`. Run `setup-link` again if your link stops working. Letter case, spaces and hyphens do not matter. The install log still prints the code. Guesses and setup-link query strings are not logged; the hash and encrypted code are deleted when setup finishes.
+
+Caddy automatically uses public certificates for dotted hostnames other than IP addresses and private suffixes such as `.local`, `.lan`, `.home`, `.internal`, `.test` and `.localhost`. It uses its normal ACME issuers (Let's Encrypt with ZeroSSL fallback). To force a mode, set `TOGAVSU_TLS=internal` or `TOGAVSU_TLS=public` before starting Compose (`$env:TOGAVSU_TLS="internal"` in PowerShell); unset it or use `auto` to restore automatic selection. Forcing public mode does not make a private name eligible for a public certificate.
 
 Existing installs receive the setup-code table through migration 1750, after batch2 migration 1700. A firm that already has its name and first admin keeps its completed setup; the upgrade does not print or require a setup code.
 
@@ -80,7 +84,7 @@ To move Togavsu to a new computer: install it there (Install, steps 1 to 4), com
 
 ## Troubleshooting
 
-- The browser warns about the certificate: caddy issues a local certificate for the domain. Trust it once, or put the install behind the firm's own certificate.
+- The browser warns about the certificate: localhost, IP addresses, private names and `TOGAVSU_TLS=internal` use Caddy's local CA. Trust that CA on staff computers. For a public domain, check DNS, incoming ports 80 and 443 and `docker compose logs caddy`; public mode obtains and renews the certificate automatically.
 - `docker compose up` says port 80 or 443 is in use: stop the other web server on the computer, or run Togavsu on a computer of its own.
 - The core keeps restarting: `docker compose logs core`. The core never prints passwords, keys or tokens. "refusing to serve: the append-only tables are not sealed" means the `migrate` step has not run or failed: `docker compose logs migrate`, then `docker compose up -d --wait` again.
 - Report a problem from inside Togavsu with the sidebar's Report a problem link; the report goes to the firm's admins.

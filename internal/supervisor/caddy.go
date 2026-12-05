@@ -26,10 +26,7 @@ type CaddyProxy struct {
 	AdminURL     string
 	AdminSocket  string
 	AdminListen  string
-	HTTPListen   string
-	HTTPSListen  string
 	UpstreamFile string
-	Domain       string
 	HTTP         *http.Client
 }
 
@@ -80,7 +77,20 @@ func (c *CaddyProxy) reconcile(ctx context.Context, upstream, prevUpstream strin
 }
 
 func (c *CaddyProxy) post(ctx context.Context, upstream string) error {
-	body, err := json.Marshal(caddyConfig(upstream, c.adminListen(), c.httpListen(), c.httpsListen(), c.domain()))
+	// The Caddyfile and its entrypoint own TLS selection, default SNI and log
+	// redaction. Preserve the live config rather than rebuilding those settings
+	// here, including when reconciliation switches back to the previous core.
+	cfg, err := c.activeConfig(ctx)
+	if err != nil {
+		return err
+	}
+	var targets []map[string]any
+	collectProxyUpstreams(cfg, &targets)
+	if len(targets) != 1 || targets[0] == nil {
+		return ErrProxyUnknown
+	}
+	targets[0]["dial"] = upstream
+	body, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
@@ -107,7 +117,7 @@ func (c *CaddyProxy) post(ctx context.Context, upstream string) error {
 	return nil
 }
 
-func (c *CaddyProxy) activeDials(ctx context.Context) ([]string, error) {
+func (c *CaddyProxy) activeConfig(ctx context.Context) (any, error) {
 	ctx, cancel := boundDocker(ctx, caddyAdminTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.AdminURL, "/")+"/config/", nil)
@@ -127,12 +137,53 @@ func (c *CaddyProxy) activeDials(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("caddy config %s", res.Status)
 	}
 	var cfg any
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&cfg); err != nil {
+		return nil, err
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, errors.New("invalid caddy config")
+	}
+	return cfg, nil
+}
+
+func (c *CaddyProxy) activeDials(ctx context.Context) ([]string, error) {
+	cfg, err := c.activeConfig(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var dials []string
 	collectDials(cfg, &dials)
 	return dials, nil
+}
+
+func collectProxyUpstreams(v any, out *[]map[string]any) {
+	switch val := v.(type) {
+	case map[string]any:
+		if val["handler"] == "reverse_proxy" {
+			upstreams, _ := val["upstreams"].([]any)
+			if len(upstreams) == 1 {
+				if target, ok := upstreams[0].(map[string]any); ok {
+					if dial, ok := target["dial"].(string); ok && validUpstream(dial) == nil {
+						*out = append(*out, target)
+						return
+					}
+				}
+			}
+			// Unknown/dynamic/load-balanced proxies must not be silently
+			// ignored when deciding whether this is one managed upstream.
+			*out = append(*out, nil)
+			return
+		}
+		for _, child := range val {
+			collectProxyUpstreams(child, out)
+		}
+	case []any:
+		for _, child := range val {
+			collectProxyUpstreams(child, out)
+		}
+	}
 }
 
 // readLimited waits for the body only until ctx ends, then closes it and
@@ -249,107 +300,4 @@ func validUpstream(upstream string) error {
 		return fmt.Errorf("upstream: %w", ErrBadRequest)
 	}
 	return nil
-}
-
-func (c *CaddyProxy) adminListen() string {
-	if c.AdminListen != "" {
-		return c.AdminListen
-	}
-	if c.AdminSocket != "" {
-		return "unix/" + c.AdminSocket
-	}
-	return "unix//run/caddy-admin/admin.sock"
-}
-
-func (c *CaddyProxy) httpListen() string {
-	if c.HTTPListen != "" {
-		return c.HTTPListen
-	}
-	return ":80"
-}
-
-func (c *CaddyProxy) httpsListen() string {
-	if c.HTTPSListen != "" {
-		return c.HTTPSListen
-	}
-	return ":443"
-}
-
-func (c *CaddyProxy) domain() string {
-	if c != nil && c.Domain != "" {
-		return c.Domain
-	}
-	if d := strings.TrimSpace(os.Getenv("TOGAVSU_DOMAIN")); d != "" {
-		return d
-	}
-	return "localhost"
-}
-
-func caddyConfig(upstream, adminListen, httpListen, httpsListen, domain string) map[string]any {
-	if domain == "" {
-		domain = "localhost"
-	}
-	hostMatch := map[string]any{"host": []string{domain}}
-	proxy := map[string]any{
-		"match": []any{hostMatch},
-		"handle": []any{map[string]any{
-			"handler":   "reverse_proxy",
-			"upstreams": []any{map[string]any{"dial": upstream}},
-		}},
-	}
-	ready := map[string]any{
-		"match": []any{map[string]any{"path": []string{"/ready"}}},
-		"handle": []any{map[string]any{
-			"handler":     "static_response",
-			"status_code": 200,
-			"body":        "ok",
-		}},
-	}
-	httpsReady := map[string]any{
-		"match": []any{map[string]any{"host": []string{domain}, "path": []string{"/ready"}}},
-		"handle": []any{map[string]any{
-			"handler":     "static_response",
-			"status_code": 200,
-			"body":        "ok",
-		}},
-	}
-	// Catch-all HTTP redirect matches deploy/caddy/Caddyfile. /ready stays
-	// on HTTP because its route is listed first.
-	httpRedirect := map[string]any{
-		"handle": []any{map[string]any{
-			"handler":     "static_response",
-			"status_code": 308,
-			"headers": map[string]any{
-				"Location": []string{"https://{http.request.host}{http.request.uri}"},
-			},
-		}},
-	}
-	return map[string]any{
-		"admin": map[string]any{"listen": adminListen},
-		"apps": map[string]any{
-			"http": map[string]any{
-				"servers": map[string]any{
-					"http": map[string]any{
-						"listen": []string{httpListen},
-						"routes": []any{ready, httpRedirect},
-					},
-					"https": map[string]any{
-						"listen": []string{httpsListen},
-						"routes": []any{httpsReady, proxy},
-						// The HTTP server already redirects. Automatic redirects
-						// would bind port 80 beside the configured HTTP listener.
-						"automatic_https": map[string]any{"disable_redirects": true},
-					},
-				},
-			},
-			"tls": map[string]any{
-				"automation": map[string]any{
-					"policies": []any{map[string]any{
-						"subjects": []string{domain},
-						"issuers":  []any{map[string]any{"module": "internal"}},
-					}},
-				},
-			},
-		},
-	}
 }
