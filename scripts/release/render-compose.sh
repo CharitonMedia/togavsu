@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: render-compose.sh <digests.json> [source-compose.yaml] > release-compose.yaml
-# Keep the source byte-for-byte except the core/supervisor image, build and index lines.
+# Keep the source byte-for-byte except the core/supervisor image, build and index lines,
+# and drop the optional source-built togavsu-marketplace service.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -67,5 +68,13 @@ def render(match):
 text = re.sub(r"^  (core|migrate|supervisor):\n(?:(?!^  \S|^\S)[^\n]*\n)*", render, text, flags=re.M)
 if seen != {"core", "migrate", "supervisor"}:
     refuse("expected core, migrate and supervisor services")
+# The optional local marketplace builds from source, and no marketplace image is published,
+# so the release compose leaves it out (with its comment block). Firms on a release use the
+# marketplace address set in the admin page.
+text, markets = re.subn(r"^(?:  #[^\n]*\n)*  togavsu-marketplace:\n(?:(?!^  \S|^\S)[^\n]*\n)*", "", text, flags=re.M)
+if markets != 1:
+    refuse("expected one togavsu-marketplace service")
+if re.search(r"^\s+build:", text, re.M) or ":local" in text:
+    refuse("a build section or local image tag is left")
 sys.stdout.write(text)
 PY

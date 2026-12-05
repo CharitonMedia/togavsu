@@ -5577,7 +5577,21 @@ def _modules(api: Contract) -> None:
         delete=True,
         events={"created": "signing_key.added", "deleted": "signing_key.removed"},
     )
-    for path in ("/api/v1/trusted-signing-keys", "/api/v1/trusted-signing-keys/{key_id}"):
+    api.add(
+        "post",
+        "/api/v1/trusted-signing-keys/{key_id}/restore",
+        operation_id="restoreTrustedKey",
+        summary="Restore the built-in signing key",
+        description="Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        response="TrustedKey",
+        events=["signing_key.restored"],
+    )
+    for path in ("/api/v1/trusted-signing-keys", "/api/v1/trusted-signing-keys/{key_id}",
+                 "/api/v1/trusted-signing-keys/{key_id}/restore"):
         for operation in api.spec["paths"][path].values():
             operation["description"] += " " + TRUSTED_KEY_DESCRIPTION
             operation["x-togavsu-mcp"]["description"] = operation["description"]

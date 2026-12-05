@@ -55,8 +55,18 @@ class TrustedKeyContractTest(unittest.TestCase):
 
     def test_admin_lifecycle_and_event_contract_reaches_both_catalogs(self):
         tools = {tool["name"]: tool for tool in render_mcp(self.spec)["tools"]}
-        expected_events = {"post": ["signing_key.added"], "delete": ["signing_key.removed"], "patch": ["signing_key.updated"]}
-        for path in (COLLECTION, COLLECTION + "/{key_id}"):
+        expected_events = {
+            (COLLECTION, "post"): ["signing_key.added"],
+            (COLLECTION + "/{key_id}", "delete"): ["signing_key.removed"],
+            (COLLECTION + "/{key_id}", "patch"): ["signing_key.updated"],
+            (COLLECTION + "/{key_id}/restore", "post"): ["signing_key.restored"],
+        }
+        restore = self.spec["paths"][COLLECTION + "/{key_id}/restore"]
+        self.assertEqual(list(restore), ["post"])
+        self.assertEqual(restore["post"]["operationId"], "restoreTrustedKey")
+        self.assertEqual(restore["post"]["responses"]["200"]["content"]["application/json"]["schema"],
+                         {"$ref": "#/components/schemas/TrustedKey"})
+        for path in (COLLECTION, COLLECTION + "/{key_id}", COLLECTION + "/{key_id}/restore"):
             for method, operation in self.spec["paths"][path].items():
                 with self.subTest(method=method, path=path):
                     access = operation["x-togavsu-access"]
@@ -66,13 +76,13 @@ class TrustedKeyContractTest(unittest.TestCase):
                     tool = tools[operation["operationId"]]
                     self.assertEqual(tool["roles"], ["admin"])
                     for description in (operation["description"], operation["x-togavsu-mcp"]["description"], tool["description"]):
-                        for phrase in ("trusted by default", "DELETE on its id", "only POST with its public key",
+                        for phrase in ("trusted by default", "DELETE on its id", "only restoreTrustedKey",
                                        "PATCH on its id returns 403", "same public key", "actor and source",
-                                       "no distinct restore event"):
+                                       "emits signing_key.restored"):
                             self.assertIn(phrase, description)
-                    if method in expected_events:
-                        self.assertEqual(operation["x-togavsu-events"], expected_events[method])
-        self.assertNotIn("signing_key.restored", self.spec["x-togavsu-core-events"])
+                    if (path, method) in expected_events:
+                        self.assertEqual(operation["x-togavsu-events"], expected_events[(path, method)])
+        self.assertIn("signing_key.restored", self.spec["x-togavsu-core-events"])
 
     @unittest.skipUnless(os.environ.get("TOGAVSU_TEST_DATABASE_URL"), "Postgres URL required for real API lifecycle")
     def test_postgres_http_lifecycle(self):

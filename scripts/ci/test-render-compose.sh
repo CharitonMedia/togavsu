@@ -44,15 +44,19 @@ for channel in ("public", "candidate"):
     index_line = "      TOGAVSU_RELEASE_INDEX: ${TOGAVSU_RELEASE_INDEX:-https://raw.githubusercontent.com/CharitonMedia/togavsu/release-index/" + filename + "}\n"
     # Independent expected edit at the supervisor's first environment key.
     expected = expected.replace("      SUPERVISOR_TOKEN_FILE:", index_line + "      SUPERVISOR_TOKEN_FILE:", 1)
+    start = expected.index("  # Optional marketplace beside the firm stack")
+    end = expected.index("\nvolumes:\n") + 1
+    assert "  togavsu-marketplace:\n" in expected[start:end]
+    expected = expected[:start] + expected[end:]
     (work / (channel + ".expected.yaml")).write_text(expected)
     for service in ("core", "migrate", "supervisor"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
-    # The optional marketplace service still builds locally under its existing profile.
-    marketplace = source[source.index("  togavsu-marketplace:\n"):]
-    assert rendered[rendered.index("  togavsu-marketplace:\n"):] == marketplace
     assert index_line in rendered
+    # The source-built marketplace service and its comment block are left out of a release.
+    assert "togavsu-marketplace:\n" not in rendered
+    assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
 for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag"):
     record = json.loads((work / "public.json").read_text())

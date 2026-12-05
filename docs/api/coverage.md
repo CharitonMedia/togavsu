@@ -477,6 +477,7 @@ It does not claim the handlers or the MCP server are implemented.
 | modules | `GET` | `/api/v1/trusted-signing-keys/{key_id}` | `getTrustedKey` | required:getTrustedKey | admin | modules:read |
 | modules | `PATCH` | `/api/v1/trusted-signing-keys/{key_id}` | `updateTrustedKey` | required:updateTrustedKey | admin | modules:write |
 | modules | `DELETE` | `/api/v1/trusted-signing-keys/{key_id}` | `deleteTrustedKey` | required:deleteTrustedKey | admin | modules:write |
+| modules | `POST` | `/api/v1/trusted-signing-keys/{key_id}/restore` | `restoreTrustedKey` | required:restoreTrustedKey | admin | modules:write |
 | domain-replacement | `GET` | `/api/v1/domain-handlers` | `listDomainHandlers` | required:listDomainHandlers | admin | modules:read |
 | domain-replacement | `PUT` | `/api/v1/domain-handlers/{domain}` | `putDomainHandler` | required:putDomainHandler | admin | modules:write |
 | modules, inbound-webhooks | `POST` | `/hooks/{module_id}/{hook_id}` | `postInboundWebhook` | required:postInboundWebhook | public | none |
@@ -492,4 +493,4 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 486.
+Operations: 487.

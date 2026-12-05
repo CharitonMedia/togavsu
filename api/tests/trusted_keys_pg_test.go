@@ -77,9 +77,10 @@ func TestTrustedKeyAPIContract(t *testing.T) {
 			assertFixed(admin.Must(http.StatusOK, "GET", path, nil).JSON, false)
 			admin.Must(http.StatusNoContent, "DELETE", path, nil)
 			caller.Must(http.StatusForbidden, "POST", collection, input)
+			caller.Must(http.StatusForbidden, "POST", path+"/restore", nil)
 			caller.Must(http.StatusForbidden, "PATCH", path, map[string]any{"name": "Changed"})
 			assertFixed(admin.Must(http.StatusOK, "GET", path, nil).JSON, true)
-			assertFixed(admin.Must(http.StatusCreated, "POST", collection, input).JSON, false)
+			assertFixed(admin.Must(http.StatusOK, "POST", path+"/restore", nil).JSON, false)
 		})
 	}
 	// Admin PATCH refuses both editable fields, including while trust is removed.
@@ -103,7 +104,9 @@ func TestTrustedKeyAPIContract(t *testing.T) {
 	for _, patch := range patches {
 		admin.Must(http.StatusForbidden, "PATCH", path, patch)
 	}
-	assertFixed(admin.Must(http.StatusCreated, "POST", collection, input).JSON, false)
+	// restoreTrustedKey restores the built-in; a second restore or a POST of the same key changes nothing.
+	assertFixed(admin.Must(http.StatusOK, "POST", path+"/restore", nil).JSON, false)
+	assertFixed(admin.Must(http.StatusOK, "POST", path+"/restore", nil).JSON, false)
 	assertFixed(admin.Must(http.StatusCreated, "POST", collection, input).JSON, false)
 	rows, err := app.Audit.Rows(ctx, audit.RowQuery{Entity: "trusted_signing_keys", EntityID: domain.ID(id)})
 	if err != nil || len(rows) != 10 { // Four role checks plus one restart lifecycle, two rows each.
@@ -142,6 +145,7 @@ func TestTrustedKeyAPIContract(t *testing.T) {
 	localPath := collection + "/" + string(localID)
 	flags(admin.Must(http.StatusOK, "GET", localPath, nil).JSON, false, false)
 	flags(admin.Must(http.StatusOK, "PATCH", localPath, map[string]any{"name": "Renamed local key"}).JSON, false, false)
+	admin.Must(http.StatusNotFound, "POST", localPath+"/restore", nil) // only the built-in key has a restore
 	admin.Must(http.StatusNoContent, "DELETE", localPath, nil)
 	admin.Must(http.StatusNotFound, "GET", localPath, nil)
 	assertFixed(admin.Must(http.StatusOK, "GET", path, nil).JSON, true)

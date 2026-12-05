@@ -38,6 +38,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("GET /api/v1/trusted-signing-keys/{key_id}", h.getKey)
 	m.HandleFunc("PATCH /api/v1/trusted-signing-keys/{key_id}", h.patchKey)
 	m.HandleFunc("DELETE /api/v1/trusted-signing-keys/{key_id}", h.deleteKey)
+	m.HandleFunc("POST /api/v1/trusted-signing-keys/{key_id}/restore", h.restoreKey)
 	return m
 }
 
@@ -407,6 +408,23 @@ func (h *Handler) deleteKey(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		if err = h.Svc.DeleteKey(r.Context(), p, id); err == nil {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	writeErr(w, err)
+}
+
+func (h *Handler) restoreKey(w http.ResponseWriter, r *http.Request) {
+	p, err := h.writeCaller(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	id, err := pathID(r, "key_id")
+	if err == nil {
+		var k LocalKey
+		if k, err = h.Svc.RestoreKey(r.Context(), p, id); err == nil {
+			writeJSON(w, http.StatusOK, keyJSON(k))
 			return
 		}
 	}
