@@ -66,7 +66,8 @@ button,.button{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid 
 button.danger{color:var(--danger)}
 button.link{border:0;background:none;padding:0;text-decoration:underline;color:inherit;text-align:left}
 form.inline{display:inline}
-input,select,textarea{font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}
+input,select,textarea{max-width:100%;min-width:0;font:inherit;padding:5px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text)}
+form label{max-width:100%;min-width:0}
 .form-grid{display:grid;grid-template-columns:minmax(160px,260px) 1fr;gap:8px 16px;align-items:center}
 .form-grid h2,.form-grid h3,.form-grid>div{grid-column:1/-1}
 table{border-collapse:collapse;width:100%}

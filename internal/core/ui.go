@@ -120,7 +120,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		return nil, errors.New("core: ui: calendar handler is not a ServeMux")
 	}
 	u.cal = calMux
-	cs := dashboard.CoreServices{Practice: app.Practice, Trust: app.Trust, Billing: app.Billing, Calendar: cal, DocTender: opt.DocTender, Settings: app.Settings, Now: now}
+	cs := dashboard.CoreServices{Practice: app.Practice, Files: app.Files, Trust: app.Trust, Billing: app.Billing, Calendar: cal, DocTender: opt.DocTender, Settings: app.Settings, Now: now}
 	staff := func(ctx context.Context) ([]domain.User, error) { return ListUsers(ctx, app) }
 	sources := cs.Sources()
 	for id, src := range opt.Sources {
