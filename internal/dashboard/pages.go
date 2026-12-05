@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
@@ -59,10 +60,11 @@ type view struct {
 }
 
 var funcs = template.FuncMap{
-	"url":   func(t Target) string { return t.URL() },
-	"join":  strings.Join,
-	"lower": strings.ToLower,
-	"dict":  templateDict,
+	"demoLocked": demo.LockedSetting,
+	"url":        func(t Target) string { return t.URL() },
+	"join":       strings.Join,
+	"lower":      strings.ToLower,
+	"dict":       templateDict,
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return ""
@@ -1038,6 +1040,7 @@ type roleLayoutView struct {
 }
 
 type adminView struct {
+	DemoUnavailable  string
 	Tabs             []struct{ ID, Label string }
 	Tab              string
 	LawPayWebhookURL string
@@ -1082,6 +1085,12 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		tab = adminTabs[0].ID
 	}
 	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if demo.Enabled {
+		switch tab {
+		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
+			v.DemoUnavailable = demo.Unavailable
+		}
+	}
 	if tab == settings.TabPayments {
 		w.Header().Set("Cache-Control", "no-store")
 		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
@@ -1165,13 +1174,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			return "", "", nil, err
 		}
 	case settings.TabAI:
-		if h.AICalls != nil {
+		if h.AICalls != nil && !demo.Enabled {
 			if v.AICalls, err = h.AICalls(r, p); err != nil {
 				return "", "", nil, err
 			}
 		}
 	case settings.TabModules:
-		if h.Modules != nil {
+		if h.Modules != nil && !demo.Enabled {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
 			}

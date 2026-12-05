@@ -11,6 +11,9 @@ import (
 	"errors"
 	"net"
 	"net/smtp"
+
+	"github.com/CharitonMedia/togavsu/internal/bootstrap"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // ErrNoSTARTTLS is returned, before any address or message is sent, when STARTTLS is
@@ -22,6 +25,12 @@ var ErrNoSTARTTLS = errors.New("smtp: the server does not offer STARTTLS, which 
 // net/smtp.SendMail does. With requireTLS it sends nothing unless STARTTLS succeeds
 // (mail.smtp_starttls). It returns once ctx is cancelled or passes its deadline.
 func Send(ctx context.Context, addr string, requireTLS bool, auth smtp.Auth, from string, to []string, raw []byte) error {
+	if demo.Enabled {
+		addr, requireTLS, auth = bootstrap.DemoSMTP(), false, nil
+		if addr == "" {
+			return errors.New("Demo mail held: TOGAVSU_DEMO_SMTP is empty; not sent")
+		}
+	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return err
@@ -56,7 +65,7 @@ func send(conn net.Conn, host string, requireTLS bool, auth smtp.Auth, from stri
 	if err := c.Hello("localhost"); err != nil {
 		return err
 	}
-	if ok, _ := c.Extension("STARTTLS"); ok {
+	if ok, _ := c.Extension("STARTTLS"); ok && !demo.Enabled {
 		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
 			return err
 		}

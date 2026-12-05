@@ -106,6 +106,9 @@ func (s *Service) SetTemporaryPassword(ctx context.Context, actor domain.Princip
 	if err != nil {
 		return err
 	}
+	if err := guardDemoButtonChange(ctx, s.users, user.ID); err != nil {
+		return err
+	}
 	roles, err := rolesOf(user)
 	if err != nil {
 		return err

@@ -12,7 +12,8 @@ import (
 	"strings"
 )
 
-// EnvNames is the only environment the core reads. Anything adjustable after
+// EnvNames is the normal core's pre-database environment. DemoSMTP is the
+// hosting-only exception in a compiled public demo. Anything adjustable after
 // the database is open belongs in the settings registry.
 var EnvNames = []string{
 	"TOGAVSU_DATABASE_URL",
