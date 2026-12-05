@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"strconv"
 	"strings"
@@ -248,6 +250,11 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 	}
 	if in.Write && in.SessionToken != "" {
 		in.CSRF = r.Header.Get("X-CSRF-Token")
+		// Receipt forms reach the password-change gate before billing can parse them.
+		// Probe only a small prefix; billing parses the complete body after auth.
+		if in.CSRF == "" && receiptFormPath(r.URL.Path) && strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+			in.CSRF = receiptFormCSRF(r)
+		}
 		if in.CSRF == "" && strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
 			// ParseForm keeps its existing size limit. Save exactly the bytes it
 			// consumes so the frame proxy can forward the original encoded body.
@@ -308,6 +315,50 @@ func (a *App) authenticate(r *http.Request) (identity.Caller, error) {
 		}
 	}
 	return c, nil
+}
+
+// receiptCSRFBytes bounds all pre-authentication reads, including multipart headers
+// and buffered read-ahead. 64 KiB comfortably fits the browser's first hidden csrf
+// field and framing, without depending on the much larger configurable upload cap.
+const receiptCSRFBytes = 64 << 10
+
+func receiptFormCSRF(r *http.Request) string {
+	mediaType, params, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" || params["boundary"] == "" || r.Body == nil {
+		return ""
+	}
+	var body bytes.Buffer
+	original := r.Body
+	defer func() {
+		// Replay even the parser's read-ahead, preserving every byte and Close.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body.Bytes()), original), original}
+	}()
+	reader := multipart.NewReader(io.TeeReader(io.LimitReader(original, receiptCSRFBytes), &body), params["boundary"])
+	for {
+		part, err := reader.NextPart()
+		if err != nil || part.FileName() != "" {
+			return ""
+		}
+		if part.FormName() == "csrf" {
+			token, err := io.ReadAll(part)
+			if err != nil {
+				return ""
+			}
+			return string(token)
+		}
+	}
+}
+
+func receiptFormPath(path string) bool {
+	rest, ok := strings.CutPrefix(path, "/billing/expenses/")
+	if !ok {
+		return false
+	}
+	id, suffix, ok := strings.Cut(rest, "/")
+	return ok && id != "" && suffix == "receipt"
 }
 
 // moduleRuntimeRoute reports a module token calling the runtime's module-facing routes

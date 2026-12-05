@@ -116,6 +116,8 @@ type page struct {
 	MatterNames   map[domain.ID]string
 	Activities    []NamedType
 	Report        Report
+	ReportFilter  ReportFilter
+	ReportCSV     string
 	Reports       []string
 	ReportTitles  map[string]string
 	Entry         TimeEntry
@@ -175,17 +177,36 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	}
 	post := func(pattern string, fn func(*http.Request, domain.Principal) (string, string, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			// These are browser forms; keep refusals readable while preserving their
+			// status. The shell may need the same rejected principal, so use Bare.
+			fail := func(err error) {
+				var api *domain.APIError
+				if !asAPI(err, &api) {
+					writeErr(w, err)
+					return
+				}
+				message := api.Message
+				if api.Code == "csrf_required" || api.Message == "csrf" {
+					message = "Your form could not be verified. Reload the page and try again."
+				}
+				frame.Bare(w, frame.Page{Title: "Form not submitted", Area: "billing", Status: api.HTTPStatus(), Error: message})
+			}
+			defer func() {
+				if r.MultipartForm != nil {
+					_ = r.MultipartForm.RemoveAll()
+				}
+			}()
 			p, err := h.principal(r)
 			if err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := h.parseForm(w, r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			if err := checkCSRF(r); err != nil {
-				writeErr(w, err)
+				fail(err)
 				return
 			}
 			back, notice, err := fn(r, p)
@@ -506,7 +527,10 @@ func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.
 }
 
 func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
-	f := ReportFilter{FromDate: q(r, "from_date"), ToDate: q(r, "to_date"), AsOf: q(r, "as_of")}
+	f := reportFilterOf(r)
+	if r.PathValue("report") == "ar-aging" && f.AsOf == "" {
+		f.AsOf = h.Svc.today(r.Context())
+	}
 	var rep Report
 	var err error
 	switch r.PathValue("report") {
@@ -542,6 +566,15 @@ func (h *Handler) reportPage(_ http.ResponseWriter, r *http.Request, p domain.Pr
 		}
 	}
 	pg.Title, pg.Report = reportTitles[rep.Report], rep
+	pg.ReportFilter = f
+	query := url.Values{"format": {"csv"}}
+	for k, v := range map[string]string{"from_date": f.FromDate, "to_date": f.ToDate, "as_of": f.AsOf,
+		"matter_id": string(f.MatterID), "user_id": string(f.UserID)} {
+		if v != "" {
+			query.Set(k, v)
+		}
+	}
+	pg.ReportCSV = "/api/v1/reports/" + rep.Report + "?" + query.Encode()
 	return "report.html", nil
 }
 

@@ -2338,7 +2338,11 @@ SCHEMAS = _register(
         "MeContactWrite": _obj(
             {
                 "email": {"type": "string", "format": "email"},
-                "phone": {"type": "string", "pattern": "^\\+[1-9]\\d{1,14}$"},
+                "phone": _null({
+                    "type": "string",
+                    "pattern": "^\\s*(?:\\+[1-9]\\d{1,14})?\\s*$",
+                    "description": "Trimmed E.164 phone. An explicit empty string removes the current primary phone, retaining its end-dated history row; the response phone is null. Whitespace-only strings also remove it. Omitted or null means no change.",
+                }),
                 "address": _ref("MailingAddress"),
             },
             description="Optional primary email, phone and mailing address. Omitted fields are left unchanged. Sign-in email stays on requestEmailChange.",

@@ -660,7 +660,11 @@ def _identity(api: Contract) -> None:
         summary="Update linked contact details",
         description=(
             "Changes the client caller's linked contact primary email, primary phone and/or mailing address. "
-            "A change sets effective_to on the old row and adds a new primary row. "
+            "A replacement sets effective_to on the old row and adds a new primary row. "
+            "For phone, an explicit empty string removes the current effective primary phone: "
+            "the old row is end-dated and made non-primary, no replacement is inserted, and the response phone is null. "
+            "Whitespace is trimmed before validation or removal. Omitted or null phone leaves it unchanged. "
+            "Clearing without a current primary phone succeeds without an event. "
             "Audited with the client as actor; emits contact.updated with a client-visible timeline row. "
             "Sign-in email stays on requestEmailChange."
         ),

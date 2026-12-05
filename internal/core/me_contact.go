@@ -33,7 +33,8 @@ func (a *App) patchMeContactJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Email   *string `json:"email"`
+		Email *string `json:"email"`
+		// Preserve an explicit empty phone for removal; omitted/null means no change.
 		Phone   *string `json:"phone"`
 		Address *struct {
 			Line1      string `json:"line1"`

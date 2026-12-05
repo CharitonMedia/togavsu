@@ -89,6 +89,16 @@ type view struct {
 	MatterBalance              int64
 	Today, Status              string
 	Labels                     map[string]string
+	ReportAccount              domain.ID
+	ReportCSV                  string
+}
+
+func reportCSV(name string, account domain.ID) string {
+	query := url.Values{"format": {"csv"}}
+	if !account.IsZero() {
+		query.Set("trust_account_id", string(account))
+	}
+	return "/api/v1/reports/" + name + "?" + query.Encode()
 }
 
 func (h *Handler) pageRoutes(mux *http.ServeMux) {
@@ -342,7 +352,10 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rep, err := h.Svc.BalancesReport(r.Context(), p, qID(r, "trust_account_id"))
+	v.ReportAccount = qID(r, "trust_account_id")
+	v.ReportCSV = reportCSV("trust-balances", v.ReportAccount)
+	v.Accounts, _ = h.Svc.accounts(r.Context())
+	rep, err := h.Svc.BalancesReport(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
 		return
@@ -458,7 +471,9 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v.Accounts, _ = h.Svc.accounts(r.Context())
-	recons, err := h.Svc.readRecons(r.Context(), p, qID(r, "trust_account_id"))
+	v.ReportAccount = qID(r, "trust_account_id")
+	v.ReportCSV = reportCSV("reconciliations", v.ReportAccount)
+	recons, err := h.Svc.readRecons(r.Context(), p, v.ReportAccount)
 	if err != nil {
 		h.fail(w, r, err)
 		return

@@ -1,11 +1,59 @@
 package modules
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/web/static"
 )
+
+func TestModuleFrameHeight(t *testing.T) {
+	css, err := static.FS.ReadFile("app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Matter panels live outside area-module and need the same explicit height.
+	for _, rule := range []string{
+		`.module-frame{display:block;width:100%;height:calc(100vh - 150px)`,
+		`.module-embed .module-frame{height:100vh;`,
+	} {
+		if !strings.Contains(string(css), rule) || strings.Contains(string(css), ".area-module .module-frame{") {
+			t.Errorf("missing shared frame height rule %s", rule)
+		}
+	}
+	for _, tc := range []struct {
+		name          string
+		screen, staff bool
+	}{
+		{"client", false, false}, {"staff-tab", true, true}, {"staff-panel", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/", nil)
+			w := httptest.NewRecorder()
+			sandbox := staffFrameSandbox
+			if !tc.staff {
+				sandbox = clientFrameSandbox
+			}
+			writeFrameSandbox(w, r, tc.screen, "Test frame", "/m/test/page", sandbox, "test", tc.staff)
+			body := w.Body.String()
+			for _, want := range []string{`href="/ui/static/app.css"`, `class="module-frame"`, `sandbox="` + sandbox + `"`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("missing %s", want)
+				}
+			}
+			if !tc.screen && !strings.Contains(body, `class="module-embed"`) {
+				t.Error("bare frame needs viewport height wrapper")
+			}
+			if strings.Contains(body, "<style>") || strings.Contains(body, `style="`) || strings.Contains(body, "allow-same-origin") {
+				t.Error("frame uses inline styles or relaxes its sandbox")
+			}
+			if !strings.Contains(w.Header().Get("Content-Security-Policy"), "style-src 'self'") {
+				t.Error("stylesheet blocked by CSP")
+			}
+		})
+	}
+}
 
 func TestBridgeNavigateURL(t *testing.T) {
 	mod := "matter-clock"
