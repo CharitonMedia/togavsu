@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const dockerAPI = "/v1.43"
+const dockerAPI = "/v1.44"
 
 // dockerWaitLimit bounds an engine call whose caller did not set a deadline.
 // Scheduled updates use the process lifetime context, so a stalled inspect,
