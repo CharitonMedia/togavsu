@@ -185,7 +185,7 @@ func (s *Service) searchInvoices(ctx context.Context, p domain.Principal, query 
 		}
 		hits = append(hits, SearchHit{
 			Title: row.Number, Subtitle: matterName, RecordType: "invoice",
-			RecordID: row.ID, TargetPath: "/practice/matters/" + string(row.MatterID),
+			RecordID: row.ID, TargetPath: "/billing/invoices/" + string(row.ID),
 		})
 	}
 	return hits
