@@ -58,6 +58,10 @@ summary.icon-btn::-webkit-details-marker,summary.chip::-webkit-details-marker{di
 .titlebar h1{margin:0 0 12px;font-size:1.6rem}
 .help-q{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;border:2px solid var(--accent);text-decoration:none;font-weight:700;margin-bottom:10px}
 .notice{background:#e8f4ea;border-left:4px solid #2e7d32;padding:8px 12px}
+.alpha-notice{display:flex;align-items:center;gap:12px;background:#fff6dc;border-left:4px solid var(--accent);padding:8px 12px;margin:0 0 12px}
+.alpha-notice[hidden]{display:none}
+.alpha-notice p{margin:0;flex:1}
+.alpha-close{background:none;border:0;font-size:1.4rem;line-height:1;cursor:pointer;color:var(--text);padding:0 4px}
 .error{background:#fdecea;border-left:4px solid var(--danger);padding:8px 12px}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px;margin:0 0 16px}
 .card h2{margin-top:0;font-size:1.15rem}

@@ -12,10 +12,14 @@ The core includes:
 - Calendars, deadlines and reminders.
 - Matter files, file versions and a document editor.
 
-## Alpha warning
+## Early alpha
 
-Togavsu is in public alpha.
-Test it before trusting it with client data. Keep backups, including a copy off the computer running Togavsu.
+Togavsu is early alpha software.
+Expect bugs, missing features and changes between releases that can break an install.
+Back up before every update, and keep a copy off the machine running Togavsu.
+Test it with sample data before you trust it with live client work.
+It's provided as is, with no warranty.
+
 Some work still needs the API; the [install guide](docs/release/INSTALL.md) identifies those limits.
 
 ## Install
