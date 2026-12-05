@@ -8,7 +8,9 @@
     "core-update-2g",
     "core-update-2h",
     "core-update-2i",
-    "alpha-lawpay-core"
+    "alpha-lawpay-core",
+    "alpha-first-run",
+    "alpha-release-pipeline"
   ],
   "alert_email": "",
   "idle_alert_seconds": 3600,
@@ -2219,10 +2221,6 @@
         "internal/domain/",
         "internal/dashboard/",
         "web/templates/",
-        "api/contract/",
-        "api/openapi/v1/",
-        "api/tests/",
-        "docs/api/",
         "docs/payments/",
         "docs/build/desk-fixes/settings-labels.md",
         "internal/modules/core_tables.txt",
@@ -2230,6 +2228,14 @@
         "internal/identity/",
         "internal/modules/processor_contract.go",
         "internal/modules/processor_contract_test.go"
+      ],
+      "excluded_paths": [
+        "internal/core/extensions_marketplace_catalog_pg_test.go",
+        "internal/core/modules_admin.go",
+        "internal/core/modules_admin_pg_test.go",
+        "internal/db/migrations/",
+        "web/templates/admin/",
+        "internal/db/ranges.go"
       ],
       "prd_sections": [
         "5",
@@ -2267,6 +2273,122 @@
         "Supervisor tests"
       ],
       "prompt": "Patrick's Dec 3, 2026 decision: LawPay card payments move into core as the default processor (togavsu-core-prd.md section 8.23). Build LawPay exactly as the firm's current PMS (Nolan PMS Unified) does it, with the webhook URL token and missed-charge email Patrick approved on Dec 3, 2026 at 7:29 PM CT: LawPay's Hosted Fields iframe tokenizes the card (never pre-filled); the client portal trust deposit and replenishment flow only (direct invoice payment returns 422, deposits leave invoices unchanged until staff apply trust), with a signed pay session, min/max deposit, and the charge then ledger deposit, payment and replenishment satisfaction in one transaction; operating charges for the intake consult fee and staff phone intake; the webhook that gets its sealed URL token from Admin > Payments (entered by the admin, never generated, with the full URL, token included, shown only on the admin-only Payments tab to paste into LawPay), refuses every request while unset, returns 401 and stores or changes nothing on a missing or wrong token, and with the right token logs every payload and only moves known pending LawPay payments to completed or failed without writing the ledger or changing completed, failed or reversed payments; refuse bodies over 1 MiB and make no live transaction read; the No-Go sequence in section 8.23 when an attorney records a No-Go decision on a conflict hit for a matter: inspect its most recent completed payment, refund a LawPay operating card consultation fee (standard or emergency) in full outside the core transaction and immediately record reversed with reason \"Conflict No-Go refund\" and the refund id, skip non-card, pro bono or missing payments with a recorded refund error, then email the client. Section 5 defines four core intake fields on every matter (intake_dob, opposing_party, situation_brief and intake_flags), written by intake modules through core and separate from admin custom fields. In one core transaction clear the first three to null and intake_flags to an empty list, keep name, email, phone, conflict flag and audit timestamps, deactivate the core Client user or record \"not locked\" when none exists, set the matter lifecycle status to the fixed system-defined Conflict No-Go (conflict_no_go), which the admin stage list does not control, and set intake_conflicts_result to no_go. Write core's own conflict audit record (separate from trust ledger sealing) with the matter, client name and email, conflict type client_level or matter_level, reason, conflict flag, decided by, all eight section 8.23 timestamps, refund id/amount in cents/error, deleted and retained field lists, account lock outcome, email delivery confirmation and login attempts. Validate the required timestamps and lists and refund outcome (issued or recorded error), accepting \"not locked\" with no lock timestamp for a client without a core user, then set sealed_at; sealed records only permit appended login attempts and no audit record may be deleted. Leave contacts and matter parties unchanged. Advisory refund/no-user problems are recorded in the audit and shown to staff and permit commitment when email, transaction and seal succeed. If email fails to send or the core transaction fails, roll back that whole transaction (fields, lock, lifecycle status, intake conflicts result, audit and seal); the issued LawPay refund and already reversed payment with reason and refund id stand, as does any email already sent, and staff see the error on the decision with the refund outcome. No retry or queue; all Payments-tab settings and defaults from section 8.7, including the emergency fee, deposit limits and pay session length, with the secret key, account ids and webhook token sealed and redacted on every settings, audit and API read, except the admin-only Payments tab's full webhook URL, and the non-secret public key returned only by GET /api/v1/payments/hosted-fields to callers with payments:read for the card iframe; the missed-charge email through system mail to admins, the responsible attorney and extra Payments-tab recipients with client, matter, amount, trust or operating account, LawPay transaction id and time when an approved charge cannot be recorded, alongside the log and client contact-the-firm message; Admin > Payments processor choice with module override; API endpoints for each route. Source lawpay is reserved to the built-in charge path. Refunds otherwise happen in the LawPay console: no refund UI, no hand status edits of LawPay payments, no retry, recovery or exceptions queue. Describe the built flow in docs/payments/lawpay.md. Run gofmt, go vet, sh api/check.sh, scripts/check_setup.py, the core settings checks and go test -race for every internal package. If staff record the No-Go again after such a rollback, core reuses the matter's existing reversed payment with reason \"Conflict No-Go refund\": its LawPay refund id, amount and time go into the conflict audit as the refund outcome, and no new refund is started. Use the exact routes, scopes and callers in section 8.23's Routes and authorization bullet. Only an attorney may record the No-Go decision (section 4: conflict decisions are attorney-only); the conflict reason in the conflict audit record is attorney-only and redacted for every other role on every read, including the timeline, API and MCP; staff see the refund outcome and errors but not the reason. When the admin picks an enabled payment processor module, POST /api/v1/portal/pay/init and POST /api/v1/operating/pay name that processor and the existing processor.payment.v1 contract (POST /api/v1/payments/processor-initializations) carries the charge; built-in LawPay charges only while the processor setting is LawPay. Before any refund, core checks that the client has an email address and system mail is set up; if either is missing the No-Go does not start, nothing is refunded or changed, and staff see why (as the PMS refuses a No-Go with no client email). Core also commits a refund-started mark on the selected payment before it calls LawPay. If LawPay refunds but the reversal write fails, core logs the refund id, shows it to staff and sends the missed-charge email (naming it a No-Go refund) to the same recipients. A later No-Go that finds a refund-started mark on the matter's consultation payment without a reversal starts no new refund; it records \"refund outcome unknown: check the LawPay console\" as the refund error. payments:write and trust:write held by a Client session or a module carrying a client context token allow only these pay routes; the generic payment and trust write endpoints refuse Client sessions and client context tokens."
+    },
+    {
+      "id": "alpha-first-run",
+      "wave": "alpha-first-run",
+      "phase": 9,
+      "depends_on": [
+        "alpha-lawpay-core"
+      ],
+      "owned_paths": [
+        ".github/workflows/setup-checks.yml",
+        "PONYTAIL-DEBT.md",
+        "cmd/core/main.go",
+        "cmd/core/setup_code_pg_test.go",
+        "compose.yaml",
+        "deploy/caddy/Caddyfile",
+        "deploy/caddy/entrypoint.sh",
+        "deploy/caddy/tls-mode.sh",
+        "deploy/core/entrypoint.sh",
+        "docs/platform/interfaces.md",
+        "docs/release/INSTALL.md",
+        "internal/bootstrap/config.go",
+        "internal/bootstrap/installed_test.go",
+        "internal/core/app.go",
+        "internal/core/migrations/1802_setup_link.sql",
+        "internal/core/pages.go",
+        "internal/core/setup_code.go",
+        "internal/core/setup_code_pg_test.go",
+        "internal/core/setup_link_pg_test.go",
+        "internal/core/setup_link_test.go",
+        "internal/settings/check.go",
+        "internal/supervisor/caddy.go",
+        "internal/supervisor/caddy_preserve_test.go",
+        "internal/supervisor/caddy_test.go",
+        "scripts/check_caddy.py",
+        "scripts/ci/test-bootstrap.sh",
+        "scripts/ci/test-compose-first-run.sh"
+      ],
+      "prd_sections": [
+        "6",
+        "11",
+        "12"
+      ],
+      "acceptance_ids": [
+        "AC-001"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "Setup checks",
+        "Supervisor tests"
+      ],
+      "prompt": "Read docs/build/alpha-first-run.md and build exactly what it requires, including its required checks (core PRD sections 6 and 12, AC-001). Keep docs/release/INSTALL.md in step with that behavior. Do not edit docs/build/alpha-first-run.md, docs/build/tasks.json or docs/build/controller-plan.json; the lead owns them."
+    },
+    {
+      "id": "alpha-release-pipeline",
+      "wave": "alpha",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/marketplace/",
+        "internal/modules/pkg.go",
+        "internal/core/extensions_marketplace_catalog_pg_test.go",
+        "internal/core/modules_admin.go",
+        "internal/core/modules_admin_pg_test.go",
+        "internal/db/migrations/",
+        "internal/db/ranges.go",
+        "web/templates/admin/",
+        ".github/workflows/release.yml",
+        ".github/workflows/module-release.yml",
+        ".github/workflows/release-checks.yml",
+        "deploy/release/",
+        "docs/release/",
+        "scripts/release/",
+        "scripts/ci/test-release-*.sh",
+        "scripts/ci/test-render-compose.sh",
+        "scripts/ci/test-sign-release.sh",
+        "scripts/ci/test-package-skill.sh",
+        "scripts/ci/testdata/",
+        "api/contract/",
+        "api/openapi/v1/",
+        "api/tests/",
+        "docs/api/"
+      ],
+      "excluded_paths": [
+        "docs/release/INSTALL.md"
+      ],
+      "prd_sections": [
+        "3",
+        "6",
+        "8.7",
+        "9.3",
+        "11.1"
+      ],
+      "acceptance_ids": [
+        "REL-01",
+        "REL-02",
+        "REL-03",
+        "REL-04",
+        "REL-05",
+        "REL-06",
+        "REL-07",
+        "REL-08",
+        "REL-09",
+        "REL-10",
+        "REL-11",
+        "REL-12",
+        "REL-13",
+        "REL-14"
+      ],
+      "required_checks": [
+        "Setup checks",
+        "Core tests",
+        "Release checks"
+      ],
+      "prompt": "Patrick's Dec 3, 2026 alpha release decision, confirmed Dec 4 (docs/decisions/2026-12-04-alpha-release-pipeline.md; core PRD 11.1 and 9.3): GitHub Actions builds and pushes all 14 alpha images (core, supervisor and the 12 modules in deploy/release/modules.txt) and never signs. Keep the Cosign release key and the one Chariton Media Ed25519 module key for all 12 modules off GitHub on Render-1, with the module key's encrypted backup on the NLF925; no GitHub secret holds either private key. Return image signatures through the verifying attach-signature job. Pin the image digest before signing each <id>.signed.json on the core release and on its module repository release, and list all 12 in modules.json on the core release with URLs and hashes. Core embeds the module public key, trusted by default without a key step; the firm admin can remove and restore it in Admin > Modules and the API, with persistent removal across restarts/upgrades and audited actions. Keep its name/public key fixed and ordinary duplicate local-key rows visible and removable; the template uses BuiltIn and Removed flags. Publish release-index.json and candidate-index.json on the release-index branch, verify the core signature before publishing either, keep the public channel forward-only with unchanged-digest reruns, and use the candidate channel for rc builds. Generate release compose.yaml with tag-and-digest pins and the matching index URL; preserve the supervisor's signature check on every update. Every core release carries togavsu-setup-skill.zip archived from skills/togavsu-setup at the tag; refuse missing SKILL.md and verify the zip. Pipeline PR 104 merges first, setup skill PR 106 right after, both before any release tag. Publish v1.0.0-alpha.1 as a prerelease with signatures, digests, the 12 signed module packages and modules.json, the skill zip and release notes. This supersedes per-module-repo GitHub Actions secret signing in initial modules PRD 11.1 and CORE-CHANGES-2.md 17.5. Add Release checks on pull requests and pushes to batch2 and main: pinned, checksum-verified actionlint and cosign v2.4.1; build cmd/togavsu-module; run the five release test scripts using committed scripts/ci/testdata/ fixtures by default, with MODULES_DIR override and no fixture skips. Run Docker signature-attachment tests in CI; skip only when Docker is unavailable locally. Carry REL-06 through the API contract: add built_in and removed to the trusted signing key read, the restore operation and its audit event in api/contract/, regenerate api/openapi/v1/ and docs/api/, and extend api/tests/. Add no timeouts. Schema migrations: use versions 1850-1899 only, the alpha-release block this task adds to internal/db/ranges.go after alpha-lawpay's 1800-1849; change no other range and renumber nothing else. Satisfy REL-01 through REL-14 in docs/build/acceptance-release.json with positive and refusal-path tests; run Setup checks, Core tests and Release checks."
     }
   ],
   "max_repairs": 1,
