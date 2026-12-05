@@ -70,11 +70,13 @@ After a fresh install, run `docker run --rm hello-world` to prove it works.
 
 Make a folder for the install (for example `~/togavsu` or `C:\togavsu`) and work in it.
 
-Find the newest published release:
+Find the newest published release that isn't a release candidate:
 
 ```sh
-curl -fsSL https://api.github.com/repos/CharitonMedia/togavsu/releases | jq -r '[.[] | select(.draft == false)][0] // empty | .tag_name, (.assets[].name)'
+curl -fsSL "https://api.github.com/repos/CharitonMedia/togavsu/releases?per_page=100" | jq -r '[.[] | select(.draft == false and (.tag_name | contains(".rc.") | not))][0] // empty | .tag_name, (.assets[].name)'
 ```
+
+Release candidates (tags with `.rc.`, such as `v1.0.0-alpha.1.rc.1`) are for testing and put the supervisor on the candidate update channel, so never install one for a firm unless the person names that exact tag. Tell the person which version you are installing; it updates from the public channel.
 
 Empty output means no release is published yet: use the source route at the end of this step.
 
@@ -120,7 +122,13 @@ A source build takes about ten minutes the first time; let it finish. Start the 
 
 Right after the first start, the supervisor may try a backup before setup has stored the backup passphrase. That attempt fails and queues a "Nightly backup failed" notice, which arrives once mail is set up. Tell the person to expect it; step 9 checks that later backups work.
 
-If `up` fails: `docker compose ps -a`, then `docker compose logs core supervisor migrate`, and the Troubleshooting section of the install guide.
+If `up` fails: `docker compose ps -a`, then the logs with the setup code line filtered out, because the core writes the code to its log:
+
+```sh
+docker compose logs core supervisor migrate | grep -v 'TOGAVSU SETUP CODE:'
+```
+
+In PowerShell, end that with `| Select-String -NotMatch 'TOGAVSU SETUP CODE:'`. If a setup code shows in your output anyway, run `setup-code` again before setup so the exposed one stops working. Then read the Troubleshooting section of the install guide.
 
 Treat the setup code like a password until setup is done. Give it only to the person.
 
@@ -140,18 +148,17 @@ Either way, check `GET /api/v1/setup` now answers `ready: true`.
 
 ## 7. Install modules
 
-Each module lives in its own `CharitonMedia/togavsu-<module>` repository with a signed package named `<module>.signed.json` on its release. List what's published:
+Modules come from the core release you installed in step 4 (`$TAG`), so they match that core. Its `modules.json` asset lists each module's id, version and package hash, and the release attaches each signed package as `<id>.signed.json`:
 
 ```sh
-curl -fsSL "https://api.github.com/orgs/CharitonMedia/repos?per_page=100" | jq -r '.[].name | select(startswith("togavsu-"))'
-curl -sSL "https://api.github.com/repos/CharitonMedia/togavsu-<module>/releases/latest" | jq -r '.tag_name // "no release", (.assets[]?.browser_download_url)'
+curl -fsSL "https://github.com/CharitonMedia/togavsu/releases/download/$TAG/modules.json" | jq -r '.modules[] | [.id, .version, .package_sha256] | @tsv'
 ```
 
-A chosen module with no repository listed, or with "no release", isn't published yet; skip it and list it in the report. Check `GET /api/v1/trusted-signing-keys` too: the core installs only packages signed by a key in that list. If the list is empty or lacks the Chariton Media module key, modules can't install yet; tell the person, skip modules and list them in the report.
+If the release has no `modules.json` (or you took the source route), no modules can install yet; tell the person, skip modules and list them in the report. A chosen module that isn't in the list isn't published for this version; skip it and list it in the report. Check `GET /api/v1/trusted-signing-keys` too: the core installs only packages signed by a key in that list. If the list is empty or lacks the Chariton Media module key, modules can't install yet; tell the person, skip modules and list them in the report.
 
 For each module the person chose:
 
-1. Download `<module>.signed.json` from its newest release into a scratch folder.
+1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/<id>.signed.json` into a scratch folder, and check its SHA-256 (`sha256sum`, or `Get-FileHash -Algorithm SHA256` in PowerShell) equals that module's `package_sha256` in `modules.json`. If it doesn't, stop and tell the person; don't upload it.
 2. Upload it: `POST /api/v1/modules` as multipart with the file in the field `package`. The core checks the signature against its trusted keys. If it refuses the signer, stop and tell the person; never add a trusted signing key yourself.
 3. The answer lists the permissions the module asks for, each with its reason. Have the person decide them in the browser, signed in as the admin: Administrative > Modules and marketplace (`/admin?tab=modules`), under Installed modules, choose Approve or Decline for each permission and press Save decisions. Approving gives the module its own token, and the core lets the approver grant only scopes it holds itself; the setup token holds only setup scopes, so approving with it fails with `scope_denied` for most modules, while the admin's own session holds every admin scope. Declining a required permission cancels that module's install.
 4. Check `GET /api/v1/modules/<id>` shows `installed` and `enabled`, and that its container is healthy:
@@ -160,7 +167,7 @@ For each module the person chose:
    docker ps --filter label=togavsu.module --format '{{.Label "togavsu.module"}}  {{.Status}}'
    ```
 
-A module with no published release can't be installed yet. List it in the report.
+A module that isn't in this release's `modules.json` can't be installed yet. List it in the report.
 
 ## 8. Mail and the AI provider
 
