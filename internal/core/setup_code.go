@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -11,7 +13,9 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"unicode"
@@ -26,7 +30,7 @@ const setupAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 const setupCodePrefix = "TOGAVSU SETUP CODE: "
 
 var errSetupComplete = &domain.APIError{Code: "already_set_up", Message: "Setup is already complete."}
-var errSetupCodeInvalid = &domain.APIError{Code: "setup_code_invalid", Message: "Setup code is missing or incorrect. Read the current code from the install log and try again."}
+var errSetupCodeInvalid = &domain.APIError{Code: "setup_code_invalid", Message: "Setup code is missing or incorrect. Run core setup-link on the install computer for the current setup link and try again."}
 
 // A process can rotate codes while serving requests. Keep each log entry whole.
 var setupLogMu sync.Mutex
@@ -106,19 +110,23 @@ func lockSetupCode(ctx context.Context, pool *sql.DB) (*sql.Tx, []byte, int, boo
 }
 
 func finishSetupCode(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, `UPDATE core_setup_code SET code_hash = NULL, failures = 0, complete = 1 WHERE singleton = 1`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE core_setup_code SET code_hash = NULL, code_sealed = NULL, failures = 0, complete = 1 WHERE singleton = 1`); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func replaceSetupCode(ctx context.Context, tx *sql.Tx, out io.Writer, help bool) error {
+func replaceSetupCode(ctx context.Context, tx *sql.Tx, out io.Writer, help bool, key []byte) error {
 	code, err := newSetupCode()
 	if err != nil {
 		return err
 	}
+	sealed, err := sealSetupCode(key, code)
+	if err != nil {
+		return err
+	}
 	hash := hashSetupCode(code)
-	if _, err := tx.ExecContext(ctx, `UPDATE core_setup_code SET code_hash = $1, failures = 0 WHERE singleton = 1`, hash[:]); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE core_setup_code SET code_hash = $1, code_sealed = $2, failures = 0 WHERE singleton = 1`, hash[:], sealed); err != nil {
 		return err
 	}
 	// Print under the row lock so concurrent rotations keep log order. Commit
@@ -130,7 +138,7 @@ func replaceSetupCode(ctx context.Context, tx *sql.Tx, out io.Writer, help bool)
 	return logErr
 }
 
-func rotateSetupCode(ctx context.Context, pool *sql.DB, out io.Writer, help bool) error {
+func rotateSetupCode(ctx context.Context, pool *sql.DB, out io.Writer, help bool, key []byte) error {
 	tx, _, _, complete, err := lockSetupCode(ctx, pool)
 	if err != nil {
 		return err
@@ -142,18 +150,18 @@ func rotateSetupCode(ctx context.Context, pool *sql.DB, out io.Writer, help bool
 		}
 		return errSetupComplete
 	}
-	return replaceSetupCode(ctx, tx, out, help)
+	return replaceSetupCode(ctx, tx, out, help, key)
 }
 
 // RegenerateSetupCode is core setup-code. It uses the running core's database,
 // starts no workers and prints only the code line. Migrations run at core startup.
-func RegenerateSetupCode(ctx context.Context, dsn string, out io.Writer) error {
+func RegenerateSetupCode(ctx context.Context, dsn string, key []byte, out io.Writer) error {
 	pool, err := db.OpenPostgres(dsn, "core")
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	return rotateSetupCode(ctx, pool, out, false)
+	return rotateSetupCode(ctx, pool, out, false, key)
 }
 
 // setupWithCode is shared by the HTML and JSON routes. No identity, settings or
@@ -178,7 +186,7 @@ func (a *App) setupWithCode(r *http.Request, body setupBody) (identity.Enrollmen
 		setupLogMu.Unlock()
 		failures++
 		if failures >= setupGuessLimit {
-			err = replaceSetupCode(ctx, tx, a.setupLog, true)
+			err = replaceSetupCode(ctx, tx, a.setupLog, true, a.setupKey)
 		} else {
 			_, err = tx.ExecContext(ctx, `UPDATE core_setup_code SET failures = $1 WHERE singleton = 1`, failures)
 			if err == nil {
@@ -208,9 +216,93 @@ func (a *App) startSetupCode(ctx context.Context, out io.Writer) error {
 		out = log.Writer()
 	}
 	a.setupLog = out
-	err := rotateSetupCode(ctx, a.Pool, out, true)
+	err := rotateSetupCode(ctx, a.Pool, out, true, a.setupKey)
 	if errors.Is(err, errSetupComplete) {
 		return nil
 	}
+	return err
+}
+
+// The retrievable copy is sealed with the installed field key. Only host commands
+// read it; guesses continue to use the constant-time digest comparison above.
+func setupCipher(key []byte) (cipher.AEAD, error) {
+	if len(key) != sha256.Size {
+		return nil, errors.New("setup-link: encryption key must be 32 bytes")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(block)
+}
+
+func sealSetupCode(key []byte, code string) ([]byte, error) {
+	aead, err := setupCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return aead.Seal(nonce, nonce, []byte(code), []byte("core_setup_code")), nil
+}
+
+// PrintSetupLink retrieves the current code under the same lock as rotation and
+// setup. Hash-only rows from an older release get one new, retrievable code.
+// It opens no core workers and writes no request or audit log.
+func PrintSetupLink(ctx context.Context, dsn string, key []byte, domain string, out io.Writer) error {
+	pool, err := db.OpenPostgres(dsn, "core")
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	tx, hash, _, complete, err := lockSetupCode(ctx, pool)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if complete {
+		if err := finishSetupCode(ctx, tx); err != nil {
+			return err
+		}
+		return errSetupComplete
+	}
+	var sealed []byte
+	if err := tx.QueryRowContext(ctx, `SELECT code_sealed FROM core_setup_code WHERE singleton = 1`).Scan(&sealed); err != nil {
+		return err
+	}
+	var code string
+	if len(sealed) == 0 {
+		var line strings.Builder
+		if err := replaceSetupCode(ctx, tx, &line, false, key); err != nil {
+			return err
+		}
+		code = strings.TrimSpace(strings.TrimPrefix(line.String(), setupCodePrefix))
+	} else {
+		aead, err := setupCipher(key)
+		if err != nil {
+			return err
+		}
+		if len(sealed) < aead.NonceSize() {
+			return errors.New("setup-link: sealed code is truncated")
+		}
+		plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte("core_setup_code"))
+		if err != nil {
+			return errors.New("setup-link: cannot open the current code")
+		}
+		code = string(plain)
+		if !matchesSetupCode(hash, code) {
+			return errors.New("setup-link: stored code does not match")
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if net.ParseIP(domain) != nil && strings.Contains(domain, ":") {
+		domain = "[" + domain + "]"
+	}
+	address := url.URL{Scheme: "https", Host: domain, Path: "/setup", RawQuery: url.Values{"code": {code}}.Encode()}
+	_, err = fmt.Fprintln(out, address.String())
 	return err
 }

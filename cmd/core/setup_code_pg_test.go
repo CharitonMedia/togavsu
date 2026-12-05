@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -22,7 +23,9 @@ func TestSetupCodeCommand(t *testing.T) {
 	}
 	defer app.Close()
 	old := testkit.SetupCode(t)
+	syntheticEnv(t)
 	t.Setenv("TOGAVSU_DATABASE_URL", dsn)
+	t.Setenv("TOGAVSU_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
 	var out, errs bytes.Buffer
 	if exit := setupCode(ctx, &out, &errs); exit != 0 || errs.Len() != 0 {
 		t.Fatalf("setup-code exit %d stderr %s", exit, errs.String())
@@ -31,7 +34,7 @@ func TestSetupCodeCommand(t *testing.T) {
 	if !strings.HasPrefix(line, "TOGAVSU SETUP CODE: ") || strings.Count(line, "\n") != 1 || strings.Contains(line, old) {
 		t.Fatal("command must print only the fresh code line")
 	}
-	// A second invocation invalidates the first; the database stores a digest only.
+	// A second invocation invalidates the first; the database stores a digest for validation.
 	var firstHash, nextHash []byte
 	if err := app.Pool.QueryRow(`SELECT code_hash FROM core_setup_code`).Scan(&firstHash); err != nil {
 		t.Fatal(err)

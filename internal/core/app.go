@@ -102,6 +102,7 @@ type Config struct {
 // App is one running core.
 type App struct {
 	setupLog io.Writer
+	setupKey []byte
 	Pool     *sql.DB
 	Audit    *audit.Service
 	Settings *settings.Registry
@@ -316,7 +317,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{
+	app := &App{setupKey: append([]byte(nil), cfg.Key...),
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
