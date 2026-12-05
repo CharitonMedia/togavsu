@@ -2469,7 +2469,8 @@
         "scripts/release/check-non-demo.sh",
         "web/templates/admin/admin.html",
         ".github/workflows/product-ci.yml",
-        "scripts/ci/test-demo.sh"
+        "scripts/ci/test-demo.sh",
+        "internal/billing/pages.go"
       ],
       "prd_sections": [
         "8.24"
