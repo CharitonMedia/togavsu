@@ -21,7 +21,8 @@
       "integrate-finance",
       "integrate-documents",
       "integrate-extensions",
-      "release-final"
+      "release-final",
+      "alpha-first-run"
     ],
     "implementing_domains": [
       "contracts",
@@ -30,7 +31,8 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-first-run"
     ],
     "pending_dependencies": [
       "contracts",
@@ -39,7 +41,8 @@
       "integrate-practice",
       "integrate-finance",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-first-run"
     ],
     "note": "Phase 1 is one Compose up to the first-run form. Phase 7 runs that same check on a clean Docker Desktop install. Linux Compose CI does not meet the phase 7 recheck.",
     "legacy_failures": [],
