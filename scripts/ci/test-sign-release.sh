@@ -215,7 +215,7 @@ PY
 expect_refusal 'tag/version mismatch' bash "$signer" "$tag" "$test_work/bad-tags"
 [[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating all tags'
 
-# Full offline signing run: 14 dispatches, 12 package uploads and one index upload.
+# Full offline signing run: 14 dispatches, 12 packages on module releases, the same 12 and one index on the core release.
 WORKDIR=$test_work/requested-work bash "$signer" "$tag" "$test_work/tags" > "$test_work/sign.log" 2>&1 || { cat "$test_work/sign.log" >&2; fail 'full signing run'; }
 [[ ! -e $test_work/requested-work ]] || fail 'WORKDIR was not removed'
 index=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/modules.json
@@ -226,8 +226,8 @@ root, index = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 calls = [json.loads(line) for line in (root / 'gh.log').read_text().splitlines()]
 dispatches = [row for row in calls if row[:2] == ['workflow', 'run']]
 uploads = [row for row in calls if row[:2] == ['release', 'upload']]
-if len(dispatches) != 14 or len(uploads) != 13:
-    sys.exit('expected exactly 14 image dispatches and 13 asset uploads')
+if len(dispatches) != 14 or len(uploads) != 25:
+    sys.exit('expected exactly 14 image dispatches and 25 asset uploads')
 for row in calls:
     if row[0] not in ['api', 'release', 'workflow', 'run'] or '--clobber' in row:
         sys.exit('unexpected GitHub mutation')
@@ -238,6 +238,9 @@ for row in json.loads(index.read_text())['modules']:
     package = root / 'releases/assets' / row['repo'] / row['tag'] / row['package']
     if hashlib.sha256(package.read_bytes()).hexdigest() != row['package_sha256']:
         sys.exit('modules.json package hash mismatch')
+    core_copy = index.parent / row['package']
+    if core_copy.read_bytes() != package.read_bytes():
+        sys.exit('core release package differs from module release package')
 PY
 echo "PASS full flow and C5 modules.json shape, package names, URLs and hashes"
 cp "$LOCAL_RELEASE_LOG" "$test_work/first-gh.log"
@@ -294,7 +297,12 @@ cp "$test_work/package.good" "$package"
 printf '\n' >> "$index"
 expect_refusal 'modules.json already exists with different bytes' bash "$signer" "$tag" "$test_work/tags"
 cp "$test_work/index.good" "$index"
-echo "PASS immutable asset refusals and downloaded package SHA-256 check"
+core_package=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/$first_name
+cp "$core_package" "$test_work/core-package.good"
+printf '\n' >> "$core_package"
+expect_refusal "$first_name differs from the $ORG/togavsu-$first_id release asset" env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+cp "$test_work/core-package.good" "$core_package"
+echo "PASS immutable asset refusals, downloaded package SHA-256 check and core release package copy"
 
 # These packages have matching file hashes, so the verifier must independently
 # check the package signature and the manifest inside the signed archive.

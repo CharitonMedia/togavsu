@@ -105,7 +105,7 @@ Use the accepted core revision on the signing machine. Prerequisites: Bash, Pyth
    For public alpha, repeat tag/publish/sign with its final core tag and use
    `channel=public`. An older index version is refused unless its digest is unchanged.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
-   all 14 images, 12 package signatures/hashes and packaged image digests must verify,
+   all 14 images, 12 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` (checked with Python's
    `zipfile`, without `unzip`). Rerun full acceptance on the

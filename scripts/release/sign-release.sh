@@ -82,6 +82,7 @@ while read -r id module_tag; do
   "$TOGAVSU_MODULE_BIN" verify -pub "$work/module.pub" -file "$dir/$package"
   release_data package "$dir/$package" "$id" "$version" "$image" "$digest"
   release_upload "$repo" "$module_tag" "$dir/$package"
+  release_upload "$ORG/togavsu" "$tag" "$dir/$package"
   jq --arg id "$id" --arg repo "$repo" --arg tag "$module_tag" --arg version "$version" \
     --arg image "$ref" --arg digest "$digest" --arg package "$package" \
     --arg url "https://github.com/$repo/releases/download/$module_tag/$package" \
