@@ -23,8 +23,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns marketplace migrations, starting at 1100; later additions
-// follow the current core head. They run in schema core under the core owner.
+// Migrations returns marketplace migrations: 1100 from the marketplace block and
+// 1850 from the alpha-release block. They run in schema core under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // Settings is the part of the settings registry the service reads on every call, so a

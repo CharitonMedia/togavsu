@@ -114,7 +114,7 @@ def container(text):
 
 def check_tag(tag, version):
     need(re.fullmatch(SEMVER, version), 'invalid module version: ' + version)
-    need(tag == 'v' + version or re.fullmatch(re.escape('v' + version) + r'-rc\.[0-9]+', tag),
+    need(tag == 'v' + version or re.fullmatch(re.escape('v' + version) + r'-rc\.[1-9][0-9]*', tag),
          'tag/version mismatch: ' + tag + ' versus ' + version)
 
 def manifest(text, ident, version, image, digest):

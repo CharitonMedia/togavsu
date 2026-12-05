@@ -80,13 +80,16 @@ first = (index_dir / "candidate-index.json").stat().st_mtime_ns
 run("v1.0.0-alpha.1.rc.1")
 assert (index_dir / "candidate-index.json").stat().st_mtime_ns == first
 run("v1.0.0-alpha.1.rc.1", "b", success=False)  # Same version, conflicting digest.
-# The candidate channel takes any other signed version: rc tags sort after their final.
+# The candidate channel moves forward only: each rc comes before its own final.
 run("v1.0.0-alpha.1.rc.2", "b")
 run("v1.0.0-alpha.1", "e")  # Testers on candidates move to the final alpha.
 assert current()["version"] == "1.0.0-alpha.1"
 run("v1.0.0-alpha.1", "e")  # Idempotent.
 run("v1.0.0-alpha.1", "f", success=False)  # Same version, conflicting digest.
 run("v1.0.0-alpha.2.rc.1", "c")
+assert current()["version"] == "1.0.0-alpha.2.rc.1"
+run("v1.0.0-alpha.1.rc.3", "d", success=False)  # Never back to an older line.
+run("v1.0.0-alpha.1", "d", success=False)  # Nor to the previous final.
 assert current()["version"] == "1.0.0-alpha.2.rc.1"
 run("v1.0.0-alpha.2.rc.1", "c", fail_cosign=True, success=False)
 # The public channel only moves forward under semver ordering.

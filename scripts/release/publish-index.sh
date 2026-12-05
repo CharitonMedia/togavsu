@@ -40,6 +40,14 @@ def semver(version):
     return tuple(map(int, match.group(1, 2, 3))), prerelease is None, tuple(identifiers)
 
 
+def candidate_rank(version):
+    # X.Y.Z-alpha.N.rc.M ranks as (X.Y.Z-alpha.N, before final, M); a final ranks after its rcs.
+    match = re.fullmatch(r"(.+)\.rc\.([1-9][0-9]*)", version)
+    if match:
+        return semver(match[1]), 0, int(match[2])
+    return semver(version), 1, 0
+
+
 def read_json(path):
     try:
         return json.loads(path.read_text())
@@ -85,13 +93,15 @@ if target.exists():
     if current["image"] == ref:
         print(f"{target}: same digest, already published")
         sys.exit(0)
-    # The public channel only moves forward. Release candidates are tagged
-    # X.Y.Z-alpha.N.rc.M, which semver sorts after X.Y.Z-alpha.N, so the candidate
-    # channel accepts any other signed version (the supervisor updates on any change).
+    # Both channels only move forward. The public channel uses semver order. Release
+    # candidates are tagged X.Y.Z-alpha.N.rc.M, which semver sorts after X.Y.Z-alpha.N,
+    # so the candidate channel orders each rc before its own final: rc.1, rc.2, then the
+    # final, then the next line's rc.1. Testers can move from rc builds to the final,
+    # never back to an older build whose migrations their database has passed.
     if channel == "public" and new_version <= old_version:
         refuse(f"{version} is not newer than {current['version']}")
-    if channel == "candidate" and version == current["version"]:
-        refuse(f"{version} is already on the candidate channel with a different digest")
+    if channel == "candidate" and candidate_rank(version) <= candidate_rank(current["version"]):
+        refuse(f"{version} is not newer than {current['version']} on the candidate channel")
 
 directory.mkdir(parents=True, exist_ok=True)
 temporary = None
