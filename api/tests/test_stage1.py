@@ -334,6 +334,7 @@ class Stage1InventoryTest(unittest.TestCase):
         self.assertEqual(
             delta_ids,
             {
+                "lawlab-second-round-search-mail",
                 "merge-matter-both-walls",
                 "matter-patch-cannot-reopen",
                 "stopped-timer-response",

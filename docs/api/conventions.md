@@ -146,3 +146,7 @@ tolerance may only shorten it). Existing `VerifyWebhookHeaders` behavior stays
 unchanged and does not authenticate sender identity. Deduplicate event ids across
 retries; a retry has a fresh timestamp/signature. Sender identity grants no core
 record access. See [the complete format and kit helpers](modules.md#core-update-2e-authenticated-delivery-sender).
+
+Invoice search hits open `/billing/invoices/{invoice_id}`, including for a billing reader such as an accountant. Files and All search names and saved Markdown through the files service, with its matter walls and attorney-only checks. File hits open `/files/{file_id}/edit`; the Files scope keeps its staff role gate so clients and accountants receive no editor links.
+
+`POST /api/v1/invoices/{invoice_id}/send` with `deliver=email` returns HTTP 409 and `mail_not_configured` when outgoing email is unset. Its message is "Email isn't set up yet. An administrator can set it up under Settings." The readiness check leaves the invoice and its history unchanged. The staff form redirects back to the invoice with that message; configured email and `deliver=file` retain their existing behavior.

@@ -320,11 +320,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 }
 
 func asAPI(err error, out **domain.APIError) bool {
-	api, ok := err.(*domain.APIError)
-	if ok {
-		*out = api
-	}
-	return ok
+	return errors.As(err, out)
 }
 
 func formCents(r *http.Request, field string) (domain.Cents, error) {

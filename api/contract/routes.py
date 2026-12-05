@@ -2148,7 +2148,9 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/send",
         operation_id="sendInvoice",
         summary="Send an invoice",
-        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent.",
+        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent. If outgoing email is not configured, email delivery returns 409 mail_not_configured with: Email isn't set up yet. An administrator can set it up under Settings. The invoice stays unchanged.",
+        error_codes=["conflict", "mail_not_configured"],
+        extra_responses={"409": {"description": "Invoice cannot be sent in its current state, or outgoing email is not configured (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
         roles=ATTORNEY,
@@ -3938,7 +3940,8 @@ def _shell(api: Contract) -> None:
         description=(
             "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. "
             "q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. "
-            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden."
+            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden. "
+            "Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service; file hits target /files/{file_id}/edit, offered only to staff roles that can open that page."
         ),
         tag="Shell",
         features=["search"],

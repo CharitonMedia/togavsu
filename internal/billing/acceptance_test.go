@@ -176,7 +176,7 @@ func TestSendFailuresWriteNothing(t *testing.T) {
 	}
 	before = f.snapshot()
 	f.svc.d.Mail = nil
-	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "email")), domain.CodeConflict)
+	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "email")), domain.CodeMailNotConfigured)
 	wantCode(t, mustErr(f.svc.SendInvoice(f.ctx, f.attorney, id, "fax")), domain.CodeValidation)
 	if f.snapshot() != before {
 		t.Fatal("a failed send wrote rows")
