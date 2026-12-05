@@ -351,7 +351,8 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 	return next, nil
 }
 
-// SetWall replaces the users allowed into a matter. An empty list removes the wall. Admin only.
+// SetWall replaces the users allowed into a matter. An empty list removes the wall.
+// Only an admin allowed through the current wall may change it.
 func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) (err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -360,6 +361,9 @@ func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain
 	}
 	if _, err := s.db.Matter(ctx, matter); err != nil {
 		return missing(err, "matter")
+	}
+	if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		return err
 	}
 	rows := make([]domain.MatterWall, 0, len(users))
 	seen := map[domain.ID]bool{}
@@ -385,6 +389,45 @@ func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain
 		New: fmt.Sprintf("%d", len(rows)), Kind: "update", Action: "matter.wall_set",
 		Summary: "Updated the matter wall",
 	}})
+}
+
+// SetWallMember changes one member of an existing wall. Read, authorization and
+// replacement share the unit so an account form cannot overwrite a concurrent edit.
+// Removing the last member is reserved for SetWall's explicit clear operation.
+func (s *Service) SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) (err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite}); err != nil {
+		return err
+	}
+	ws, err := s.MatterWall(ctx, p, matter)
+	if err != nil {
+		return err
+	}
+	if len(ws) == 0 {
+		return domain.Invalid("matter_id", "this matter has no wall; set one on the matter first")
+	}
+	var ids []domain.ID
+	found := false
+	for _, w := range ws {
+		if w.UserID == user {
+			found = true
+			if !on {
+				continue
+			}
+		}
+		ids = append(ids, w.UserID)
+	}
+	if on == found {
+		return nil
+	}
+	if on {
+		ids = append(ids, user)
+	}
+	if len(ids) == 0 {
+		return domain.Invalid("matter_id", "this is the last person on the wall; remove the wall on the matter instead")
+	}
+	return s.SetWall(ctx, p, matter, ids)
 }
 
 // NeedsCaseNumber lists open matters with a court or a docket-shaped name and no case number.
