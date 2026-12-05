@@ -882,7 +882,18 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		before = inv
 		if deliver == "email" {
 			if s.d.Mail == nil {
-				return domain.Conflict("system mail is not configured")
+				return domain.MailNotConfigured()
+			}
+			// Core's mail router can exist before either SMTP or a mail module is set
+			// up. Check readiness before writing delivery fields or a sent event.
+			if mail, ok := s.d.Mail.(interface{ Configured(context.Context) error }); ok {
+				if err := mail.Configured(t.ctx); err != nil {
+					var api *domain.APIError
+					if errors.As(err, &api) && api.Code == domain.CodeConflict {
+						return domain.MailNotConfigured()
+					}
+					return err
+				}
 			}
 			to := s.clientEmails(t.ctx, inv.MatterID)
 			if len(to) == 0 {
@@ -926,6 +937,11 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	}
 	if msg != nil {
 		if mailErr := s.d.Mail.Send(ctx, *msg); mailErr != nil {
+			// A mail module can decline delivery after the preflight, leaving an
+			// unset SMTP fallback. Keep this translation specific to invoice sends.
+			if errors.Is(mailErr, ErrMailNotConfigured) {
+				mailErr = domain.MailNotConfigured()
+			}
 			mailErr = fmt.Errorf("billing: system mail: %w", mailErr)
 			if err := s.undoSend(ctx, p, before, out, mailErr); err != nil {
 				return Invoice{}, errors.Join(mailErr, err)
