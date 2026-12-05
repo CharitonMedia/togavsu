@@ -52,7 +52,8 @@ CI_OWNERSHIP = (
     "Do not start another run or subscription to continue waiting."
 )
 CHECK_WORKFLOWS = {"Codex checkpoint": ".github/workflows/codex-checkpoint.yml",
-                   "Setup checks": ".github/workflows/setup-checks.yml"}
+                   "Setup checks": ".github/workflows/setup-checks.yml",
+                   "Release checks": ".github/workflows/release-checks.yml"}
 for _name in ("Core tests", "API contract tests", "QA harness tests", "Supervisor tests", "Backup integration", "Supervisor image", "Full acceptance"):
     CHECK_WORKFLOWS[_name] = ".github/workflows/product-ci.yml"
 PROTECTED = {
@@ -62,6 +63,7 @@ PROTECTED = {
     "scripts/check_review.py", "scripts/check_setup.py", "scripts/test_review_gate.py",
     "docs/build/controller-plan.json", "docs/build/tasks.json", "docs/build/review.schema.json",
     "docs/build/batch2-plan.json", "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/decisions/2026-12-03-lawpay-in-core.md",
+    "docs/build/acceptance-release.json", "docs/decisions/2026-12-04-alpha-release-pipeline.md",
     "docs/build/prompts/codex-review.md", "togavsu-initial-modules-prd.md", "docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
 } | {"docs/modules/" + _m + "/SPEC.md" for _m in ("documents", "email", "client-portal", "lawpay-docuseal", "quickbooks")}
 MODULES_PRD = ("This is an initial modules task: also read the full togavsu-initial-modules-prd.md, the approved scope for "
