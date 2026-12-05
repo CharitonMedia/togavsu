@@ -1022,6 +1022,20 @@ EVENT_EXEMPTIONS = {
     ),
 }
 
+TRUSTED_KEY_DESCRIPTION = (
+    "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust "
+    "and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; "
+    "only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it "
+    "and returns the built-in row with removed=false. "
+    "Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. "
+    "All key reads and writes require a firm admin. An ordinary local row with the same public key "
+    "stays visible, editable and removable independently. Removing a key leaves installed modules running. "
+    "Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; "
+    "repeated removal or restoration does not add another audit row. "
+    "Events: signing_key.added, signing_key.removed and signing_key.updated, and "
+    "restoreTrustedKey emits signing_key.restored."
+)
+
 MUTATION_EVENTS = {
     "login": ["auth.login_challenged"],
     "verifyTotp": ["session.created"],
@@ -1072,6 +1086,9 @@ MUTATION_EVENTS = {
     "createModuleContextToken": ["module.context_issued"],
     "createModuleDeviceGrant": ["module_device.created"],
     "revokeModuleDeviceGrant": ["module_device.revoked"],
+    "createTrustedKey": ["signing_key.added"],
+    "deleteTrustedKey": ["signing_key.removed"],
+    "restoreTrustedKey": ["signing_key.restored"],
     "updateTrustedKey": ["signing_key.updated"],
     "grantClientAccess": ["client_access.granted"],
     "resetClientAccessPassword": ["client_access.password_reset"],

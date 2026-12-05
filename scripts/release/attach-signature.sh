@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Attach one release signature made off GitHub (.github/workflows/release.yml,
 # job attach-signature). The release private key never reaches GitHub and signatures
 # are not in the public transparency log. Refuses, before anything is attached, unless:
@@ -8,8 +8,11 @@
 #   - SIGNATURE (base64) verifies over that payload with the release public key.
 # Then it runs cosign attach signature and cosign verify --key on the image.
 # Env: TAG DIGEST SIGNATURE PAYLOAD DIGESTS_FILE; optional REGISTRY, COSIGN_BIN,
-# RELEASE_KEY, COSIGN_REGISTRY_FLAGS (tests: --allow-http-registry=true).
-set -eu
+# RELEASE_KEY, ALLOWED_IMAGES (space-separated, default core and supervisor),
+# COSIGN_REGISTRY_FLAGS (tests: --allow-http-registry=true).
+# Preserve callers that explicitly invoke this formerly POSIX script with sh.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
 registry=${REGISTRY:-ghcr.io/charitonmedia}
 cosign=${COSIGN_BIN:-cosign}
@@ -31,10 +34,15 @@ printf '%s' "${PAYLOAD:-}" | base64 -d > "$work/payload.json" 2>/dev/null && [ -
 ref=$(jq -r --arg d "$DIGEST" --arg t "$TAG" 'select(.tag == $t) | .images[] | select(.digest == $d) | .ref' "$DIGESTS_FILE") \
   || refuse "digests.json does not parse"
 [ -n "$ref" ] && [ "$(printf '%s\n' "$ref" | wc -l)" -eq 1 ] || refuse "$DIGEST is not one of release $TAG's recorded images"
-case "$ref" in
-  "$registry/togavsu-core@$DIGEST" | "$registry/togavsu-supervisor@$DIGEST") ;;
-  *) refuse "recorded ref $ref is not a release image in $registry" ;;
-esac
+read -r -a allowed_images <<< "${ALLOWED_IMAGES-togavsu-core togavsu-supervisor}"
+allowed=false
+for name in "${allowed_images[@]}"; do
+  if [ "$ref" = "$registry/$name@$DIGEST" ]; then
+    allowed=true
+    break
+  fi
+done
+[ "$allowed" = true ] || refuse "recorded ref $ref is not a release image in $registry"
 named=$(jq -r '.critical.image["docker-manifest-digest"] // empty' "$work/payload.json" 2>/dev/null || true)
 [ "$named" = "$DIGEST" ] || refuse "the payload signs '${named}', not $DIGEST"
 
