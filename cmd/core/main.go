@@ -51,6 +51,9 @@ func main() {
 			defer stop()
 			os.Exit(migrate(ctx, os.Stdout, os.Stderr))
 		default:
+			if code, ok := demoCommand(os.Args[1], os.Args[2:]); ok {
+				os.Exit(code)
+			}
 			fmt.Fprintf(os.Stderr, "core: unknown command %q\n", os.Args[1])
 			os.Exit(2)
 		}

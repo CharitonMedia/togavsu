@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/storage"
@@ -78,6 +79,9 @@ func (s *Service) CreateUpload(ctx context.Context, p domain.Principal, in Uploa
 	max, err := s.intSetting(ctx, "files.max_upload_bytes")
 	if err != nil {
 		return Upload{}, err
+	}
+	if demo.Enabled && max > demo.MaxUploadBytes {
+		max = demo.MaxUploadBytes
 	}
 	if in.SizeBytes > max {
 		return Upload{}, domain.Invalid("size_bytes", fmt.Sprintf("the largest upload is %d bytes", max))

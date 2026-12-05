@@ -12,6 +12,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
@@ -85,6 +86,10 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /api/v1/invoices/{invoice_id}/payability", a.invoicePayabilityJSON)
 	m.HandleFunc("GET /api/v1/matters/{matter_id}/payability", a.matterPayabilityJSON)
 	m.HandleFunc("POST /hooks/lawpay", func(w http.ResponseWriter, r *http.Request) {
+		if demo.Enabled {
+			http.NotFound(w, r)
+			return
+		}
 		token, err := a.Settings.Get(r.Context(), "lawpay.webhook_token")
 		expected := sha256.Sum256([]byte(token))
 		provided := sha256.Sum256([]byte(r.URL.Query().Get("token")))
@@ -305,10 +310,17 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	public, _ := a.Settings.Get(r.Context(), "lawpay.public_key")
 	script, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	if demo.Enabled {
+		public, script = "", ""
+	}
 	standard, _ := a.Billing.OperatingFee(r.Context(), "standard_consultation")
 	emergency, _ := a.Billing.OperatingFee(r.Context(), "emergency_consultation")
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}})
+	config := map[string]any{"processor": processor, "public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}}
+	if demo.Enabled {
+		config["demo"] = true
+	}
+	writeJSON(w, http.StatusOK, config)
 }
 
 func (a *App) intakePaymentJSON(w http.ResponseWriter, r *http.Request) {

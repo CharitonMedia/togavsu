@@ -205,6 +205,13 @@ func updatesUnconfigured(err error) bool {
 func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 	ctx = Scheduled(ctx)
 	o := s.Ops
+	if o != nil {
+		if err := refusePublicDemo(ctx, o.PublicDemo, true); errors.Is(err, ErrPublicDemo) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+	}
 	if o == nil || o.Ledger == nil {
 		return errors.New("scheduler has no ledger")
 	}

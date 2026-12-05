@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
@@ -36,6 +37,10 @@ func (a *App) payPageRoutes(m *http.ServeMux) {
 	})
 	m.HandleFunc("GET /portal/pay/hostedfields.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
+		if demo.Enabled {
+			_, _ = w.Write([]byte(demoPaymentJS))
+			return
+		}
 		_, _ = w.Write([]byte(payHostedFields))
 	})
 	m.HandleFunc("GET /portal/pay/help", func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +89,10 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 	a.renderPaymentScreen(w, r, true)
 }
 func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
+	if demo.Enabled {
+		a.renderDemoPaymentScreen(w, r, staff)
+		return
+	}
 	hosted, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
 	u, err := url.Parse(hosted)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") {

@@ -1,4 +1,4 @@
-{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}
+{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}{{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
 <nav class="tabs" aria-label="Admin tabs">{{$tab := .Tab}}{{range .Tabs}}<a href="/admin?tab={{.ID}}"{{if eq .ID $tab}} aria-current="page" class="active"{{end}}>{{.Label}}</a>{{end}}</nav>
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
@@ -303,7 +303,7 @@
 <tr id="s-{{$id}}"{{if .Changed}} class="changed"{{end}}>
   <td>{{.Label}}<p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}{{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}</td>
   <td>
-  {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">read only</span>
+  {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
     <form method="post" action="/admin/settings/{{.Key}}" class="setting-form"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">
