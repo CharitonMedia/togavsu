@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -236,6 +237,9 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		if demo.LockedSetting(def.Key) {
+			def.Locked = true
+		}
 		entry := Entry{Definition: def, Value: value, Overridden: ok}
 		if def.Secret {
 			if value != "" {
@@ -258,6 +262,9 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	def, err := r.definition(key)
 	if err != nil {
 		return Change{}, err
+	}
+	if demo.LockedSetting(key) && !demo.IsSetup(ctx) {
+		return Change{}, domain.Forbidden(demo.Locked)
 	}
 	if who.UserID.IsZero() {
 		return Change{}, ErrActor
@@ -406,6 +413,9 @@ func (r *Registry) definition(key string) (Definition, error) {
 }
 
 func (r *Registry) current(ctx context.Context, def Definition) (string, error) {
+	if value, ok := demo.SettingValue(def.Key); ok {
+		return value, nil
+	}
 	value, ok, err := r.store.Get(ctx, def.Key)
 	if err != nil {
 		return "", err

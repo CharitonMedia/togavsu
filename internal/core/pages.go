@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -32,10 +33,17 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 {{define "bottom"}}</main></body></html>{{end}}
 
 {{define "setup"}}{{template "top" .}}
+<script>
+const setupAddress = new URL(window.location.href);
+if (setupAddress.searchParams.has('code')) {
+  setupAddress.searchParams.delete('code');
+  history.replaceState(null, '', setupAddress.pathname + setupAddress.search + setupAddress.hash);
+}
+</script>
 <p>Name the firm and create the first administrator. Two-factor sign-in is offered next; you can skip it.</p>
 <form class="card" method="post" action="/setup">
-<p><label>Setup code<br><input name="setup_code" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
-<p id="setup-code-help">Find the code in the install log with <code>docker compose logs core</code>, or run <code>docker compose exec core /usr/local/bin/core setup-code</code> for a new one. Enter it here to set up your firm.</p>
+<p><label>Setup code<br><input name="setup_code" value="{{.Form.setup_code}}" required autocomplete="one-time-code" aria-describedby="setup-code-help"></label></p>
+<p id="setup-code-help">Open the setup link printed by the installer, or run <code>docker compose exec core /usr/local/bin/core setup-link</code> on the install computer to get it again.</p>
 <p><label>Firm name<br><input name="firm_name" required value="{{.Form.firm_name}}"></label></p>
 <p><label>Time zone<br><input name="time_zone" required value="{{or .Form.time_zone "America/Chicago"}}"></label></p>
 <p><label>Your name<br><input name="admin_name" required value="{{.Form.admin_name}}"></label></p>
@@ -61,7 +69,8 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 <p><a href="/practice/matters">Continue to matters</a></p>
 {{template "bottom" .}}{{end}}
 
-{{define "login"}}{{template "top" .}}
+{{define "login"}}{{template "top" .}}{{if .Demo}}
+<div class="card" aria-label="Demo roles">{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
 <form class="card" method="post" action="/login">
 <p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
@@ -114,7 +123,7 @@ td form{display:inline-block;margin:0 6px 4px 0}ul.card{padding-left:2.2em}heade
 {{range .Settings}}<tr><td>{{.Label}}<br><span class="muted">{{.Help}}</span><details><summary>Advanced</summary><small class="muted">{{.Key}}</small></details></td>
 <td>{{if .Secret}}<span class="muted">{{if .SecretSet}}configured{{else}}not set{{end}}</span>{{else}}{{.ValuePlain}}{{end}}{{if and (not .Secret) (ne .Value .Default)}} <span class="badge">changed</span>{{end}}</td>
 <td>{{if not .Secret}}{{.DefaultPlain}}{{end}}</td>
-<td>{{if .Locked}}<span class="muted">locked</span>{{else}}
+<td>{{if .Locked}}<span class="muted">{{if $.Demo}}Locked in the public demo{{else}}locked{{end}}</span>{{else}}
 <form method="post" action="/admin/settings/{{.Key}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}">
 <input name="value" aria-label="New value for {{.Label}}" {{if not .Secret}}value="{{.Value}}"{{end}} {{if .Secret}}type="password"{{end}}> <button type="submit">Save</button></form>
 {{if and (not .Secret) (ne .Value .Default)}}<form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{$.Tab}}"><button type="submit">Reset to default</button></form>{{end}}{{end}}</td></tr>
@@ -149,10 +158,13 @@ type view struct {
 	Tabs             []string
 	Tab              string
 	Settings         []coreSettingRow
+	Demo             bool
+	DemoRoles        []string
 	PasswordOptional bool
 }
 
 func render(w http.ResponseWriter, code int, name string, v view) {
+	v.Demo = demo.Enabled
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
@@ -197,19 +209,24 @@ func (a *App) home(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) setupPage(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	if ok, _ := a.Ready(r.Context()); ok {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	render(w, http.StatusOK, "setup", view{Title: "Set up Togavsu", Form: map[string]string{}})
+	render(w, http.StatusOK, "setup", view{Title: "Set up Togavsu", Form: map[string]string{"setup_code": r.URL.Query().Get("code")}})
 }
 
 func (a *App) setupPost(w http.ResponseWriter, r *http.Request) {
-	in := setupBody{SetupCode: r.FormValue("setup_code"), FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
+	in := setupBody{SetupCode: r.PostFormValue("setup_code"), FirmName: r.FormValue("firm_name"), TimeZone: r.FormValue("time_zone"), AdminName: r.FormValue("admin_name"),
 		AdminEmail: r.FormValue("admin_email"), Password: r.FormValue("password"), BackupPassphrase: r.FormValue("backup_passphrase")}
 	e, err := a.setupWithCode(r, in)
 	if err != nil {
 		form := map[string]string{"firm_name": in.FirmName, "time_zone": in.TimeZone, "admin_name": in.AdminName, "admin_email": in.AdminEmail}
+		if api, ok := err.(*domain.APIError); ok && api.Code == domain.CodeValidation {
+			form["setup_code"] = in.SetupCode
+		}
 		render(w, status(err), "setup", view{Title: "Set up Togavsu", Error: message(err), Form: form})
 		return
 	}
@@ -236,7 +253,7 @@ func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errT
 	if form == nil {
 		form = map[string]string{}
 	}
-	v := view{Title: "Sign in", Error: errText, Form: form}
+	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}}
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}

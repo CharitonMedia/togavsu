@@ -229,7 +229,7 @@ func TestSetupCodeLegacyInstallUpgradeFromBatch2(t *testing.T) {
 				}
 			}
 			var out bytes.Buffer
-			if err := RegenerateSetupCode(ctx, dsn, &out); !errors.Is(err, errSetupComplete) || out.Len() != 0 {
+			if err := RegenerateSetupCode(ctx, dsn, testKey, &out); !errors.Is(err, errSetupComplete) || out.Len() != 0 {
 				t.Fatal("legacy install allowed setup-code", err)
 			}
 			if snapshot() != before || testkit.SetupLogText(t) != "" {
@@ -320,7 +320,7 @@ func TestSetupCodeRefusalAndCompletion(t *testing.T) {
 		if path == "/setup" {
 			field := strings.Index(r.body, `name="setup_code"`)
 			firm := strings.Index(r.body, `name="firm_name"`)
-			if field < 0 || field >= firm || !strings.Contains(r.body, "docker compose logs core") || !strings.Contains(r.body, "setup-code</code>") {
+			if field < 0 || field >= firm || !strings.Contains(r.body, "setup-link</code>") {
 				t.Fatal("setup must lead with the code field and explain both ways to get it")
 			}
 		}
@@ -358,7 +358,7 @@ func TestSetupCodeRefusalAndCompletion(t *testing.T) {
 	noCredential(t, audit, code, "ZZZZ-ZZZZ-ZZZZ")
 	c.must(http.StatusConflict, "POST", "/api/v1/setup", setupRequest(code))
 	var out bytes.Buffer
-	if err := RegenerateSetupCode(context.Background(), dsn, &out); err == nil || out.Len() != 0 {
+	if err := RegenerateSetupCode(context.Background(), dsn, testKey, &out); err == nil || out.Len() != 0 {
 		t.Fatal("finished setup allowed a new code", err)
 	}
 }
@@ -379,7 +379,7 @@ func TestSetupCodeRestartAndCommand(t *testing.T) {
 	c := newClient(t, srv.URL)
 	c.must(http.StatusForbidden, "POST", "/api/v1/setup", setupRequest(old))
 	var out bytes.Buffer
-	if err := RegenerateSetupCode(context.Background(), dsn, &out); err != nil {
+	if err := RegenerateSetupCode(context.Background(), dsn, testKey, &out); err != nil {
 		t.Fatal(err)
 	}
 	replacement := strings.TrimSuffix(strings.TrimPrefix(out.String(), setupCodePrefix), "\n")

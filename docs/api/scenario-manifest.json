@@ -404,6 +404,7 @@
     "resolveTrustFlag",
     "restoreFile",
     "restoreFileVersion",
+    "restoreTrustedKey",
     "resumeTimer",
     "retireCustomFieldDefinition",
     "retryDocTenderJob",

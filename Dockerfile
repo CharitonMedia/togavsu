@@ -6,6 +6,8 @@ WORKDIR /src
 COPY cmd/supervisor ./cmd/supervisor
 COPY internal/supervisor ./internal/supervisor
 COPY internal/ledgerseal ./internal/ledgerseal
+COPY internal/demo ./internal/demo
+COPY internal/bootstrap ./internal/bootstrap
 RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > go.mod \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor
 

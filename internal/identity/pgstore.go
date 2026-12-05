@@ -165,6 +165,9 @@ func (s pgUsers) LockSetup(ctx context.Context) error {
 }
 
 func (s pgUsers) Update(ctx context.Context, row domain.User) error {
+	if err := guardDemoSample(ctx, s, row); err != nil {
+		return err
+	}
 	return s.execOne(ctx, `UPDATE users SET updated_at=?, name=?, email=?, roles=?, active=?, must_change_password=?, default_hourly_rate_cents=?, contact_id=?, bar_number=?, bar_state=? WHERE id=?`,
 		domain.UnixMicroUTC(row.UpdatedAt), row.Name, row.Email, row.Roles, flag(row.Active), flag(row.MustChangePassword), int64(row.DefaultHourlyRateCents), nullID(row.ContactID), row.BarNumber, row.BarState, string(row.ID))
 }

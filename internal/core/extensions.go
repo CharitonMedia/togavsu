@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -134,12 +135,18 @@ func (x *extensions) port(module string) (port int) {
 
 // start re-registers enabled modules' widgets and sidebar entries.
 func (x *extensions) start(ctx context.Context) error {
+	if demo.Enabled {
+		return nil
+	}
 	return x.Modules.Start(ctx)
 }
 
 // run starts the event pump and webhook delivery every interval and the marketplace
 // alert check. The core calls it once no restore hold keeps users out.
 func (x *extensions) run(every time.Duration) {
+	if demo.Enabled {
+		return
+	}
 	bg, stop := context.WithCancel(context.Background())
 	x.stop, x.done = stop, make(chan struct{})
 	x.Market.Start(bg, log.Printf)
@@ -195,7 +202,7 @@ func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, e
 // an include= read adds module rows the caller may see. A replaced domain's request
 // clears the core's own gates before it reaches the module (gateReplaced).
 func (a *App) extend(h http.Handler) http.Handler {
-	if a.ext == nil {
+	if demo.Enabled || a.ext == nil {
 		return h
 	}
 	routed := a.ext.Modules.Router(a.principal, a.ext.modH.Include(h))

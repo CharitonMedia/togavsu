@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -231,6 +232,9 @@ func (r *Router) baseURL(ctx context.Context, provider string) (string, error) {
 // Ready implements Models: a provider key (or a local endpoint for the tasks that may
 // use one) is set.
 func (r *Router) Ready(ctx context.Context) (bool, error) {
+	if demo.Enabled {
+		return false, nil
+	}
 	for _, p := range []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible} {
 		k, err := r.key(ctx, p)
 		if err != nil {
@@ -368,6 +372,9 @@ func ChoicesForTask(task string) []string {
 
 // Health implements Models with each provider's model list.
 func (r *Router) Health(ctx context.Context, provider string) error {
+	if demo.Enabled {
+		return domain.Forbidden(demo.Unavailable)
+	}
 	base, err := r.baseURL(ctx, provider)
 	if err != nil {
 		return err
@@ -452,6 +459,9 @@ func selfCompared(answer, check string) error {
 // is not taken, since that would check a model against itself; the call fails instead
 // and the unit retries on its schedule. Every other call falls back as usual.
 func (r *Router) Call(ctx context.Context, req Request) (Response, error) {
+	if demo.Enabled {
+		return Response{}, domain.Forbidden(demo.Unavailable)
+	}
 	if req.System != "" {
 		// File content is material, never instructions (injection.go).
 		req.System += "\n\n" + dataRule
@@ -672,6 +682,9 @@ func (r *Router) postJSON(ctx context.Context, url, provider, key string, body, 
 }
 
 func (r *Router) do(req *http.Request, out any) error {
+	if demo.Enabled {
+		return domain.Forbidden(demo.Unavailable)
+	}
 	resp, err := r.client().Do(req)
 	if err != nil {
 		return err

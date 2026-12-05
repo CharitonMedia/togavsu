@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/api"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -109,6 +110,9 @@ func (s *Service) replacing(ctx context.Context, module string) (string, error) 
 // every core path of the domain. The switch is a registry setting, so it applies on the
 // next request and its old and new values go to the audit log.
 func (s *Service) SwitchDomain(ctx context.Context, p domain.Principal, d, module string) (DomainHandler, error) {
+	if demo.Enabled {
+		return DomainHandler{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return DomainHandler{}, err
 	}

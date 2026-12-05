@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contract.model import Contract, _batch
-from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, finalize, version_publication
+from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
 ATTORNEY = ["admin", "attorney"]
@@ -5577,6 +5577,24 @@ def _modules(api: Contract) -> None:
         delete=True,
         events={"created": "signing_key.added", "deleted": "signing_key.removed"},
     )
+    api.add(
+        "post",
+        "/api/v1/trusted-signing-keys/{key_id}/restore",
+        operation_id="restoreTrustedKey",
+        summary="Restore the built-in signing key",
+        description="Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        response="TrustedKey",
+        events=["signing_key.restored"],
+    )
+    for path in ("/api/v1/trusted-signing-keys", "/api/v1/trusted-signing-keys/{key_id}",
+                 "/api/v1/trusted-signing-keys/{key_id}/restore"):
+        for operation in api.spec["paths"][path].values():
+            operation["description"] += " " + TRUSTED_KEY_DESCRIPTION
+            operation["x-togavsu-mcp"]["description"] = operation["description"]
     api.add(
         "get",
         "/api/v1/domain-handlers",

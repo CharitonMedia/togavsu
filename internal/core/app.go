@@ -102,6 +102,7 @@ type Config struct {
 // App is one running core.
 type App struct {
 	setupLog io.Writer
+	setupKey []byte
 	Pool     *sql.DB
 	Audit    *audit.Service
 	Settings *settings.Registry
@@ -316,7 +317,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{
+	app := &App{setupKey: append([]byte(nil), cfg.Key...),
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
@@ -483,9 +484,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	// (AC-017); the memo ends with the request, so changes apply from the next one.
 	inner := ui.Handler()
 	app.handler = app.holdGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if app.localTestInstall(w, r) {
+			return
+		}
 		r = memoCaller(r)
 		inner.ServeHTTP(w, r.WithContext(practice.WithRequestMemo(r.Context())))
 	}))
+	app.handler = app.demoSurface(app.handler)
 	if err := ext.start(ctx); err != nil {
 		return fail(err)
 	}

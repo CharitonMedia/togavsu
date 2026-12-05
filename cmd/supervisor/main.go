@@ -159,13 +159,15 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 	if err != nil {
 		return nil, err
 	}
+	demoCheck := func(ctx context.Context) (bool, error) { return supervisor.PublicDemoCore(ctx, docker) }
 	updater := &supervisor.Updater{
-		Window:   sched.Window,
-		Paused:   cfg.UpdatesPaused,
-		Registry: supervisor.IndexRegistry{URL: cfg.ReleaseIndexURL, HTTP: &http.Client{Timeout: 30 * time.Second}},
-		Verifier: supervisor.CLIVerifier{Cosign: cfg.CosignBin, KeyPath: cfg.CosignKey, Flags: cfg.CosignFlags},
-		Runtime:  docker,
-		Migrator: supervisor.DockerMigrator{Docker: docker},
+		PublicDemo: demoCheck,
+		Window:     sched.Window,
+		Paused:     cfg.UpdatesPaused,
+		Registry:   supervisor.IndexRegistry{URL: cfg.ReleaseIndexURL, HTTP: &http.Client{Timeout: 30 * time.Second}},
+		Verifier:   supervisor.CLIVerifier{Cosign: cfg.CosignBin, KeyPath: cfg.CosignKey, Flags: cfg.CosignFlags},
+		Runtime:    docker,
+		Migrator:   supervisor.DockerMigrator{Docker: docker},
 		Backup: func(ctx context.Context, reason string) (supervisor.BackupMeta, error) {
 			pass, err := cfg.ReloadPassphrase()
 			if err != nil {
@@ -187,6 +189,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		UpstreamFile:  cfg.UpstreamFile,
 	}
 	ops := &supervisor.Operations{
+		PublicDemo:    demoCheck,
 		Store:         store,
 		Updater:       updater,
 		Runtime:       docker,

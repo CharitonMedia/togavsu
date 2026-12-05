@@ -58,19 +58,7 @@ func (a *App) openNoGo() {
 		SendEmail: func(ctx context.Context, to, subject, text string) error {
 			return a.Billing.SendNoGoEmail(ctx, to, subject, text)
 		},
-		LockPortal: func(ctx context.Context, contact domain.ID) (bool, error) {
-			user, found, err := a.Identity.UserByContact(ctx, contact)
-			if err != nil || !found {
-				return false, err
-			}
-			if err = clientOnlyUser(user); err != nil {
-				return false, err
-			}
-			return true, a.Store.InTx(ctx, func(ctx context.Context) error {
-				user.Active = false
-				return identity.NewPG(a.Pool).Users().Update(ctx, user)
-			})
-		},
+		LockPortal: a.lockNoGoPortal,
 		SealAudit: func(ctx context.Context, meta domain.Meta, record practice.NoGoAudit) error {
 			raw, err := json.Marshal(record)
 			if err != nil {
@@ -86,5 +74,26 @@ func (a *App) openNoGo() {
 				return err
 			})
 		},
+	})
+}
+
+// lockNoGoPortal deactivates the matter client's portal account inside the No-Go
+// transaction; false means no portal account was locked.
+func (a *App) lockNoGoPortal(ctx context.Context, contact domain.ID) (bool, error) {
+	user, found, err := a.Identity.UserByContact(ctx, contact)
+	if err != nil || !found {
+		return false, err
+	}
+	if err = clientOnlyUser(user); err != nil {
+		return false, err
+	}
+	// The demo's Client-button account stays usable until the next reset; the
+	// No-Go records it as not locked instead of failing.
+	if button, err := a.Identity.DemoButtonAccount(ctx, user.ID); err != nil || button {
+		return false, err
+	}
+	return true, a.Store.InTx(ctx, func(ctx context.Context) error {
+		user.Active = false
+		return identity.NewPG(a.Pool).Users().Update(ctx, user)
 	})
 }

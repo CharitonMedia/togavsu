@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -341,9 +342,14 @@ func csrf(w http.ResponseWriter, r *http.Request) string {
 
 // parseForm reads a screen form. A multipart form (the expense receipt upload) is capped at
 // files.max_upload_bytes plus a little for the other fields; parts past 1 MiB spool to disk.
+// The demo build caps it at demo.MaxUploadBytes whatever the setting says.
 func (h *Handler) parseForm(w http.ResponseWriter, r *http.Request) error {
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt == "multipart/form-data" {
-		if max := int64(h.Svc.settingInt(r.Context(), "files.max_upload_bytes")); positive(max) {
+		max := int64(h.Svc.settingInt(r.Context(), "files.max_upload_bytes"))
+		if demo.Enabled && (!positive(max) || max > demo.MaxUploadBytes) {
+			max = demo.MaxUploadBytes
+		}
+		if positive(max) {
 			r.Body = http.MaxBytesReader(w, r.Body, max+multipartSlack)
 		}
 		if err := r.ParseMultipartForm(multipartSlack); err != nil {

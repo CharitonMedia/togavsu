@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // Client errors. A caller maps them to API errors; none of them means a module is unsafe.
@@ -101,6 +103,9 @@ func (c *Client) do(ctx context.Context, path string, q url.Values, dst any) err
 }
 
 func (c *Client) read(ctx context.Context, path string, q url.Values, limit int64, dst any) error {
+	if demo.Enabled {
+		return errors.New(demo.Unavailable)
+	}
 	if c == nil || c.Address == nil {
 		return ErrNotConfigured
 	}
