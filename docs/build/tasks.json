@@ -2381,7 +2381,8 @@
       "phase": 9,
       "depends_on": [
         "alpha-lawpay-core",
-        "alpha-first-run"
+        "alpha-first-run",
+        "alpha-release-pipeline"
       ],
       "owned_paths": [
         "Dockerfile",
