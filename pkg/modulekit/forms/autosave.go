@@ -70,8 +70,12 @@ const OfflineQueueJS = `(function(){
     });
     if (migrated) save(q);
     var sent = new Set();
+    // Each entry is a full copy of a form. Once one fails, later copies for the same
+    // URL wait, so an older copy is never sent after a newer one and overwrites it.
+    var blocked = new Set();
     for (var i=0;i<q.length;i++){
       var item = q[i];
+      if (blocked.has(item.url)) continue;
       try {
         var hdrs = Object.assign({}, item.headers||{});
         if (!hdrs["Content-Type"] && !hdrs["content-type"]) {
@@ -87,8 +91,8 @@ const OfflineQueueJS = `(function(){
           body: item.body,
           credentials: "include"
         });
-        if (res.ok) sent.add(item.id);
-      } catch (e) { /* Failed replays stay queued. */ }
+        if (res.ok) sent.add(item.id); else blocked.add(item.url);
+      } catch (e) { blocked.add(item.url); /* Failed replays stay queued. */ }
     }
     // Enqueue may have appended edits while fetch was pending. Remove only sent IDs.
     save(load().filter(function(item){ return !sent.has(item.id); }));
