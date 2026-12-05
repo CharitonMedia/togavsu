@@ -62,6 +62,8 @@ version = tag[1:]
 new_version = semver(version)
 if channel not in ("public", "candidate"):
     refuse("channel must be public or candidate")
+if channel == "public" and re.search(r"\.rc\.[0-9]+$", version):
+    refuse(f"{tag} is a release candidate; candidates publish only to the candidate channel")
 record = read_json(Path(digests_path))
 if not isinstance(record, dict) or record.get("tag") != tag or not isinstance(record.get("images"), list):
     refuse("digests.json does not record this tag")

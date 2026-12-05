@@ -92,12 +92,14 @@ run("v1.0.0-alpha.1.rc.3", "d", success=False)  # Never back to an older line.
 run("v1.0.0-alpha.1", "d", success=False)  # Nor to the previous final.
 assert current()["version"] == "1.0.0-alpha.2.rc.1"
 run("v1.0.0-alpha.2.rc.1", "c", fail_cosign=True, success=False)
-# The public channel only moves forward under semver ordering.
-run("v1.0.0-alpha.1.rc.1", "a", channel="public")
-run("v1.0.0-alpha.1.rc.10", "c", channel="public")  # Numeric, not lexical: rc.10 > rc.2.
-run("v1.0.0-alpha.1.rc.2", "d", channel="public", success=False)
+# The public channel takes no release candidates and only moves forward under semver ordering.
+run("v1.0.0-alpha.1.rc.1", "a", channel="public", success=False)
+assert not (index_dir / "release-index.json").exists()
+run("v1.0.0-alpha.2", "a", channel="public")
+run("v1.0.0-alpha.10", "c", channel="public")  # Numeric, not lexical: alpha.10 > alpha.2.
+run("v1.0.0-alpha.3", "d", channel="public", success=False)
 run("v1.0.0", "d", channel="public")  # Final follows all prereleases.
-run("v1.0.0-alpha.1.rc.11", "e", channel="public", success=False)
+run("v1.0.0-alpha.11", "e", channel="public", success=False)
 assert current("public")["version"] == "1.0.0"
 run("v0.9.0", "d", channel="public")  # Same digest is idempotent and never rewinds the file.
 assert current("public")["version"] == "1.0.0"

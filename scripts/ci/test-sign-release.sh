@@ -283,6 +283,9 @@ expect_refusal 'supervisor image ships a different cosign.pub' env TOGAVSU_RELEA
 first_ref=$(jq -r '.modules[0].image' "$index")
 expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$first_ref" sh "$verifier"
 echo "PASS sh entrypoint, unsigned core/supervisor/module and shipped-key refusals"
+pending=$(env GH=gh GITHUB_ACTIONS=true GH_TOKEN= GITHUB_TOKEN= TOGAVSU_RELEASE_TAG="$tag" sh "$verifier" 2>&1) && status=0 || status=$?
+[[ $status == 3 && $pending == *'PENDING signed release: this job has no GitHub token'* ]] || fail "tokenless Actions job must stay pending, got $status: $pending"
+echo "PASS tokenless Actions job stays pending"
 
 first_id=$(jq -r '.modules[0].id' "$index")
 first_tag=$(jq -r '.modules[0].tag' "$index")

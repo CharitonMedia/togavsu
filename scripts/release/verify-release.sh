@@ -27,13 +27,25 @@ if [[ -z $tag ]]; then
   exit 3
 fi
 release_tag "$tag" || release_fail "not a release tag: $tag"
+# Draft release assets need a signed-in gh. A GitHub Actions job without a token (Product
+# CI's full acceptance on a tag) cannot read them, so the gate stays pending there.
+if [[ $GH == gh && ${GITHUB_ACTIONS:-} == true && -z ${GH_TOKEN:-} && -z ${GITHUB_TOKEN:-} ]]; then
+  echo "PENDING signed release: this job has no GitHub token to read the $tag release assets; the integration lead verifies on the signing machine"
+  exit 3
+fi
 docker=${DOCKER:-docker}
-release_require "$COSIGN_BIN" "$docker" "$GH" "$TOGAVSU_MODULE_BIN" python3 jq
+release_require "$COSIGN_BIN" "$docker" "$GH" python3 jq
 [[ -s $MODULE_PUBLIC_KEY ]] || release_fail "deploy/release/module-key.pub is missing"
 release_work
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Build the module checker from this revision when it is not installed.
+if ! command -v "$TOGAVSU_MODULE_BIN" >/dev/null; then
+  release_require go
+  (cd "$release_root" && go build -o "$work/bin/togavsu-module" ./cmd/togavsu-module) || release_fail "cannot build togavsu-module"
+  TOGAVSU_MODULE_BIN=$work/bin/togavsu-module
+fi
 # Only the local dry run may omit the skill before its source PR is merged.
 if [[ ${TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK:-0} == 1 ]]; then
   [[ -n ${LOCAL_RELEASES_DIR:-} ]] || release_fail "skill check may only be skipped for a local dry run"
