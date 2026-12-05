@@ -113,7 +113,8 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    `zipfile`, without `unzip`). Rerun full acceptance on the
    tag, collect clean Windows/Mac Docker Desktop evidence, then publish the drafts.
 6. For v1.0.0-alpha.1, publish only on Patrick's yes (REL-13). Mark the core release
-   as a prerelease and give it release notes, keeping every asset above: signatures,
+   as a prerelease and give it release notes that open with
+   [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, keeping every asset above: signatures,
    digests, the 12 `<id>.signed.json` packages, `modules.json`, the pinned
    `compose.yaml` and `togavsu-setup-skill.zip`:
 
