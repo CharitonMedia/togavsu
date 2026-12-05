@@ -169,7 +169,7 @@ POST /v1/authors/me/packages takes the kit's signed package file as its body, un
 
 ### 17.4 Public marketplace
 
-The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private. The alpha does not need the public marketplace: firms install the 12 signed packages from the module releases listed in the core release's `modules.json`.
+The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private. The alpha does not need the public marketplace: firms install the 12 signed packages attached to the core release, which its `modules.json` lists.
 
 ### 17.5 Signing and release
 

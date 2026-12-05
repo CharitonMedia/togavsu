@@ -753,7 +753,7 @@ REL-01 GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonme
 
 REL-02 No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 14 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature.
 
-REL-03 One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to its own module repository release; no per-repository GitHub Actions secret signs it.
+REL-03 One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it.
 
 REL-04 The core release carries modules.json with exactly the 12 module ids, repositories, tags, manifest versions, pinned image references and digests, package filenames, package URLs and signed-file SHA-256 hashes. Verification refuses a missing package, wrong hash, invalid Ed25519 signature or package image digest that differs from the recorded digest.
 
@@ -773,7 +773,7 @@ REL-11 Release verification checks all 14 image signatures with the committed Co
 
 REL-12 The Release checks workflow runs on pull requests and pushes to batch2 and main, installs pinned actionlint and cosign v2.4.1 with SHA-256 checks, builds cmd/togavsu-module and runs test-release-workflows.sh, test-render-compose.sh, test-package-skill.sh, test-sign-release.sh and test-release-attach.sh. With MODULES_DIR unset, the tests use committed synthetic fixtures under scripts/ci/testdata/ for all 12 modules without skipping fixture cases; MODULES_DIR still overrides. Signature attachment runs against Docker in CI, skipping only on machines without a Docker engine. The workflow passes actionlint and adds no timeouts.
 
-REL-13 On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, modules.json linking the 12 signed module release assets, the pinned compose.yaml, togavsu-setup-skill.zip and release notes.
+REL-13 On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 12 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes.
 
 REL-14 Core tags use v<semver>, with candidates such as v1.0.0-alpha.1.rc.N. Module tags use v<manifest version> or v<manifest version>-rc.N; a tag whose version prefix differs from the manifest is refused and the signed package retains the manifest version.
 

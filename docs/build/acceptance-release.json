@@ -9,7 +9,7 @@
   },
   {
     "id": "REL-03",
-    "requirement": "One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to its own module repository release; no per-repository GitHub Actions secret signs it."
+    "requirement": "One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it."
   },
   {
     "id": "REL-04",
@@ -49,7 +49,7 @@
   },
   {
     "id": "REL-13",
-    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, modules.json linking the 12 signed module release assets, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
+    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 12 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
   },
   {
     "id": "REL-14",
