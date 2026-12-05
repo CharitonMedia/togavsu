@@ -187,6 +187,7 @@ type page struct {
 	Activity      []ActivityGroup
 	Feed          ActivityView
 	Needs         []domain.Matter
+	CanFiles      bool
 	CanReopen     bool
 	MarkerChoices []string
 	Areas         []domain.PracticeArea
@@ -312,6 +313,9 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	_, filesErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
+		Resource: domain.ResFile, Action: domain.ActionRead, MatterID: id,
+	})
 	_, reopenErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
 		Resource: domain.ResMatter, Action: domain.ActionConflictDecide, MatterID: id,
 	})
@@ -355,6 +359,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	h.renderMatter(w, r, page{
 		Title: view.Matter.Number + " " + view.Matter.Name, CSRF: h.csrf(w, r),
 		Matter: view, History: history, Timeline: timeline, MatterNotes: notes, Checks: checks,
+		CanFiles:      filesErr == nil,
 		CanReopen:     reopenErr == nil && view.Matter.Status == StatusClosed,
 		MarkerChoices: h.Svc.markerChoices(r.Context()),
 		PartyRoles:    h.Svc.listSetting(r.Context(), "practice.party_roles", domain.DefaultPartyRoles()),

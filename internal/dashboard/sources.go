@@ -9,6 +9,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -21,6 +22,7 @@ import (
 // Documents > Doc Tender count (PRD 8.21).
 type CoreServices struct {
 	Practice  *practice.Service
+	Files     *files.Service
 	Trust     *trust.Service
 	Billing   *billing.Service
 	Calendar  *calendar.Service
@@ -417,6 +419,11 @@ func (c CoreServices) Searcher() Searcher {
 	if c.Practice == nil {
 		return nil
 	}
+	// Mount once during composition, so the header, full search and practice API
+	// all use the same file access checks and scope limits.
+	if c.Files != nil {
+		c.Practice.SetFileSearch(c.fileSearch)
+	}
 	return practiceSearch{c.Practice}
 }
 
@@ -434,4 +441,18 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 		out = append(out, sg)
 	}
 	return out, nil
+}
+
+// fileSearch keeps files.Service's wall, role and attorney-only checks. The Files
+// scope's staff role gate also ensures the viewer can open the staff editor page.
+func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
+	rows, err := c.Files.Search(ctx, p, q, limit)
+	if err != nil {
+		return nil, err
+	}
+	hits := make([]practice.SearchHit, 0, len(rows))
+	for _, f := range rows {
+		hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: "/files/" + string(f.ID) + "/edit"})
+	}
+	return hits, nil
 }
