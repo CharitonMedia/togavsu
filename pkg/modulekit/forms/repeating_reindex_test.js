@@ -1,97 +1,166 @@
 #!/usr/bin/env node
-// RepeatingJS must reindex only the edited group's own [N] (Codex P2 on e729d02).
-// Interactive click coverage runs when jsdom is installed; otherwise the source
-// contract alone fails closed on the first-[N] rewrite bug.
-const fs = require("fs");
-const path = require("path");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
 
 const src = fs.readFileSync(path.join(__dirname, "autosave.go"), "utf8");
-const marker = "const RepeatingJS = `";
-const start = src.indexOf(marker);
-if (start < 0) {
-  console.error("RepeatingJS not found in autosave.go");
-  process.exit(1);
-}
-const bodyStart = start + marker.length;
-const end = src.indexOf("`\n\n// AutosavePatch", bodyStart);
-if (end < 0) {
-  console.error("RepeatingJS closing backtick not found");
-  process.exit(1);
-}
-const js = src.slice(bodyStart, end);
+const js = src.split("const RepeatingJS = `")[1].split("`\n\n// AutosavePatch")[0];
 
-function fail(msg) {
-  console.error(msg);
-  process.exit(1);
+// Small DOM fixture: template children belong to a separate DocumentFragment.
+// Queries on an element never enter template.content; cloning preserves it.
+// This keeps behavioral coverage mandatory without a jsdom dependency.
+class Element {
+  constructor(tag, attrs = {}, children = []) {
+    this.tag = tag;
+    this.attrs = { ...attrs };
+    this.children = [];
+    this.value = attrs.value || "";
+    this.classList = { contains: (name) => (this.attrs.class || "").split(" ").includes(name) };
+    for (const child of children) this.insertBefore(child, null);
+  }
+  getAttribute(name) { return this.attrs[name] ?? null; }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  get name() { return this.attrs.name || ""; }
+  get id() { return this.attrs.id || ""; }
+  set id(value) { this.attrs.id = value; }
+  matches(selector) {
+    const attr = selector.match(/^\[([^\]]+)\]$/);
+    if (attr) return this.getAttribute(attr[1]) !== null;
+    const [tag, cls] = selector.split(".");
+    return (!tag || this.tag === tag) && (!cls || this.classList.contains(cls));
+  }
+  querySelectorAll(selector) {
+    if (selector.startsWith(":scope > ")) return this.children.filter((c) => c.matches(selector.slice(9)));
+    const selectors = selector.split(",").map((s) => s.trim());
+    const found = [];
+    function visit(root) {
+      for (const child of root.children) {
+        if (selectors.some((s) => child.matches(s))) found.push(child);
+        visit(child);
+      }
+    }
+    visit(this);
+    return found;
+  }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
+  closest(selector) {
+    for (let el = this; el; el = el.parentNode) if (el.matches(selector)) return el;
+    return null;
+  }
+  insertBefore(node, before) {
+    if (node.tag === "#fragment") {
+      for (const child of [...node.children]) this.insertBefore(child, before);
+      return;
+    }
+    if (node.parentNode) node.parentNode.removeChild(node);
+    const index = before === null ? this.children.length : this.children.indexOf(before);
+    assert.ok(index >= 0, "insertBefore target must be a child");
+    this.children.splice(index, 0, node);
+    node.parentNode = this;
+  }
+  removeChild(node) {
+    const index = this.children.indexOf(node);
+    assert.ok(index >= 0);
+    this.children.splice(index, 1);
+    node.parentNode = null;
+  }
+  cloneNode(deep) {
+    const clone = new Element(this.tag, this.attrs, deep ? this.children.map((c) => c.cloneNode(true)) : []);
+    clone.value = this.value;
+    if (this.content) clone.content = this.content.cloneNode(deep);
+    return clone;
+  }
 }
+const el = (tag, attrs, ...children) => new Element(tag, attrs, children);
+const input = (name, value, extra = {}) => el("input", { name, value, ...extra });
+const button = (action, field) => el("button", { class: "tv-repeat-" + action, "data-field": field });
+const idFor = (name) => "f-" + name.replace(/\./g, "-").replace(/\[/g, "-").replace(/\]/g, "");
+function template(row) {
+  const tpl = el("template", { class: "tv-repeat-template" });
+  tpl.content = el("#fragment", {}, row);
+  return tpl;
+}
+function row(prefix, index, identity, ...children) {
+  return el("fieldset", { class: "tv-repeat-row", "data-index": String(index) },
+    input(prefix + "[" + index + "].__row", identity, { "data-tv-row-id": "1" }),
+    ...children, button("remove", prefix));
+}
+function pet(prefix, index, identity) {
+  const name = prefix + "[" + index + "].name";
+  return row(prefix, index, identity,
+    input("__present", name), input(name, "Pet", { id: idFor(name) }),
+    el("span", { id: idFor(name) + "-hint" }));
+}
+function pets(outer, fullField = true) {
+  const prefix = "kids[" + outer + "].pets";
+  const field = fullField ? prefix : "pets";
+  const wrap = el("div", { class: "tv-repeating", "data-name": prefix, "data-field": field, id: idFor(prefix) },
+    pet(prefix, 0, "drop"), pet(prefix, 1, "keep"), template(pet(prefix, 2, "")), button("add", field));
+  return wrap;
+}
+const listeners = {};
+const document = { addEventListener(type, fn) { listeners[type] = fn; } };
+vm.runInNewContext(js, { document, window: {} });
+const click = (target) => listeners.click({ target });
+const rows = (wrap) => wrap.querySelectorAll(":scope > fieldset.tv-repeat-row");
+const remove = (r) => r.children[r.children.length - 1];
+const add = (wrap) => wrap.children[wrap.children.length - 1];
+const named = (root, name) => root.querySelectorAll("[name]").find((node) => node.name === name);
 
-if (!js.includes('getAttribute("data-name")') && !js.includes("getAttribute('data-name')")) {
-  fail("RepeatingJS must read data-name for the group name prefix");
-}
-// The pre-fix bug: rewrite only the first [N] in every control name.
-if (/n\.replace\(\/\\\[\\d\+\\\]\/,\s*"\["\s*\+\s*i\s*\+\s*"\]"\)/.test(js)) {
-  fail("RepeatingJS still rewrites only the first [N] (breaks nested groups)");
-}
-if (!js.includes("__present")) {
-  fail("RepeatingJS must reindex __present values for the group prefix");
-}
+// Inner reindex preserves the outer index and every __row value.
+const inner = pets(1);
+click(remove(rows(inner)[0]));
+assert.equal(rows(inner).length, 1);
+assert.equal(named(inner, "kids[1].pets[0].__row").value, "keep");
+assert.ok(named(inner, "kids[1].pets[0].name"));
+assert.equal(named(inner, "__present").value, "kids[1].pets[0].name");
+assert.equal(named(inner, "kids[1].pets[0].name").id, "f-kids-1-pets-0-name");
 
-let jsdom;
-try {
-  jsdom = require("jsdom");
-} catch (_) {
-  jsdom = null;
-}
+// Remove outer row zero, then add inside the rebased nested group.
+for (const fullField of [true, false]) {
+  const nested = pets(1, fullField);
+  const outer = el("div", { class: "tv-repeating", "data-name": "kids", "data-field": "kids" },
+    row("kids", 0, "kid-a"), row("kids", 1, "kid-b", nested),
+    template(row("kids", 2, "", pets(2, fullField))), button("add", "kids"));
+  const tpl = nested.querySelector("template.tv-repeat-template");
+  // A deeper template verifies traversal through multiple fragment boundaries.
+  const deep = template(pet("kids[1].pets[2].toys", 3, "toy-template"));
+  tpl.content.children[0].insertBefore(deep, null);
+  click(remove(rows(outer)[0]));
+  assert.equal(rows(outer).length, 1);
+  assert.equal(named(outer, "kids[0].__row").value, "kid-b");
+  assert.equal(nested.getAttribute("data-name"), "kids[0].pets");
+  assert.equal(nested.getAttribute("data-field"), fullField ? "kids[0].pets" : "pets");
+  assert.equal(nested.id, "f-kids-0-pets");
+  assert.equal(add(nested).getAttribute("data-field"), fullField ? "kids[0].pets" : "pets");
+  assert.equal(remove(rows(nested)[0]).getAttribute("data-field"), "kids[0].pets");
+  assert.ok(named(nested, "kids[0].pets[1].name"), "inner index stays unchanged");
+  assert.equal(named(tpl.content, "kids[0].pets[2].name").id, "f-kids-0-pets-2-name");
+  assert.equal(named(tpl.content, "__present").value, "kids[0].pets[2].name");
+  assert.equal(named(deep.content, "kids[0].pets[2].toys[3].__row").value, "toy-template");
+  assert.equal(named(deep.content, "kids[0].pets[2].toys[3].name").id, "f-kids-0-pets-2-toys-3-name");
+  assert.equal(named(tpl.content, "kids[0].pets[2].__row").value, "");
+  assert.equal(nested.querySelectorAll("span")[0].id, "f-kids-0-pets-0-name-hint");
 
-if (!jsdom) {
-  console.log("repeating_reindex_test.js: ok (source contract; jsdom not installed)");
-  process.exit(0);
-}
+  click(add(nested));
+  assert.equal(rows(nested).length, 3);
+  const newRow = rows(nested)[2];
+  assert.ok(named(newRow, "kids[0].pets[2].name"));
+  assert.ok(named(newRow, "kids[0].pets[2].__row").value, "added row gets a fresh identity");
+  assert.equal(named(nested, "kids[0].pets[1].__row").value, "keep");
+  // A subsequent inner delete must still match and reindex the new live controls.
+  click(remove(rows(nested)[0]));
+  assert.equal(rows(nested).length, 2);
+  assert.ok(named(rows(nested)[1], "kids[0].pets[1].name"));
+  assert.equal(named(nested, "kids[0].pets[0].__row").value, "keep");
 
-const {JSDOM} = jsdom;
-const html = `
-<div class="tv-repeating" data-field="kids" data-name="kids">
-  <fieldset class="tv-repeat-row" data-index="1">
-    <input type="hidden" name="kids[1].__row" value="kid-b" data-tv-row-id="1">
-    <div class="tv-repeating" data-field="pets" data-name="kids[1].pets">
-      <fieldset class="tv-repeat-row" data-index="0">
-        <input type="hidden" name="__present" value="kids[1].pets[0].name">
-        <input type="hidden" name="kids[1].pets[0].__row" value="pet-drop" data-tv-row-id="1">
-        <input type="text" name="kids[1].pets[0].name" id="f-kids-1-pets-0-name" value="Drop">
-        <button type="button" class="tv-repeat-remove">Remove</button>
-      </fieldset>
-      <fieldset class="tv-repeat-row" data-index="1">
-        <input type="hidden" name="__present" value="kids[1].pets[1].name">
-        <input type="hidden" name="kids[1].pets[1].__row" value="pet-keep" data-tv-row-id="1">
-        <input type="text" name="kids[1].pets[1].name" id="f-kids-1-pets-1-name" value="Keep">
-        <button type="button" class="tv-repeat-remove">Remove</button>
-      </fieldset>
-      <button type="button" class="tv-repeat-add" data-field="pets">Add</button>
-    </div>
-  </fieldset>
-</div>
-`;
-
-const dom = new JSDOM(html, {runScripts: "outside-only"});
-dom.window.eval(js);
-const wrap = dom.window.document.querySelector('.tv-repeating[data-name="kids[1].pets"]');
-if (!wrap) fail("missing nested pets wrap");
-wrap.querySelector('fieldset.tv-repeat-row[data-index="0"] .tv-repeat-remove').click();
-const rows = wrap.querySelectorAll(":scope > fieldset.tv-repeat-row");
-if (rows.length !== 1) fail("expected one pet row after delete, got " + rows.length);
-const nameInput = rows[0].querySelector('input[type="text"]');
-if (!nameInput || nameInput.name !== "kids[1].pets[0].name") {
-  fail("inner reindex rewrote outer index: name=" + (nameInput && nameInput.name));
+  // Outer Add must rebase nested metadata and its templates as well.
+  click(add(outer));
+  const addedNested = rows(outer)[1].querySelector(".tv-repeating");
+  assert.equal(addedNested.getAttribute("data-name"), "kids[1].pets");
+  assert.ok(named(addedNested.querySelector("template.tv-repeat-template").content, "kids[1].pets[2].name"));
+  click(add(addedNested));
+  assert.ok(named(rows(addedNested)[2], "kids[1].pets[2].name"));
 }
-const rowId = rows[0].querySelector("[data-tv-row-id]");
-if (!rowId || rowId.name !== "kids[1].pets[0].__row" || rowId.value !== "pet-keep") {
-  fail("row id name/value wrong: " + (rowId && rowId.name) + "=" + (rowId && rowId.value));
-}
-const present = Array.from(rows[0].querySelectorAll('input[name="__present"]')).map((el) => el.value);
-if (present.indexOf("kids[1].pets[0].name") < 0) {
-  fail("__present value not reindexed: " + JSON.stringify(present));
-}
-if (present.some((v) => v.startsWith("kids[0]."))) {
-  fail("outer index corrupted in __present: " + JSON.stringify(present));
-}
-console.log("repeating_reindex_test.js: ok (jsdom)");
+console.log("repeating_reindex_test.js: ok (nested remove/add, metadata and template fragments)");

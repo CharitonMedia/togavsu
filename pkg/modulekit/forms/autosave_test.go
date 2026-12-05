@@ -249,6 +249,25 @@ func TestOpaqueOriginOfflineQueueJS(t *testing.T) {
 	}
 }
 
+func TestFormsJSRegressions(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not available for forms JavaScript checks")
+	}
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("no caller")
+	}
+	for _, script := range []string{"offline_queue_test.js", "repeating_reindex_test.js"} {
+		t.Run(script, func(t *testing.T) {
+			out, err := exec.Command(node, filepath.Join(filepath.Dir(file), script)).CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s: %v\n%s", script, err, out)
+			}
+		})
+	}
+}
+
 func TestAutosaveHandlerAcceptsFormURLEncoded(t *testing.T) {
 	form := Form{Tracks: []Track{{Screens: []Screen{{Fields: []Field{
 		{ID: "name", Type: TypeText},

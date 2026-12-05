@@ -35,6 +35,12 @@ const OfflineQueueJS = `(function(){
   // Opaque-origin CSP sandboxes (no allow-same-origin) throw on localStorage; keep a
   // same-tab memory fallback so enqueue/flush still work on /p/ and /m/ pages.
   var mem = [];
+  var sequence = 0;
+  var flushing = null;
+  var flushAgain = false;
+  function queueId(){
+    return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2) + "-" + sequence++;
+  }
   function load(){
     try { return JSON.parse(localStorage.getItem(KEY)||"[]"); }
     catch (e) { return mem.slice(); }
@@ -50,14 +56,20 @@ const OfflineQueueJS = `(function(){
   }
   function enqueue(url, body, headers){
     var q = load();
-    q.push({url:url, body:body, headers:headers||{}, at:Date.now()});
+    q.push({id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()});
     save(q);
   }
-  async function flush(){
+  async function replay(){
     if (!navigator.onLine) return;
     var q = load();
     if (!q.length) return;
-    var keep = [];
+    // Persist identities for entries queued by older versions before awaiting fetch.
+    var migrated = false;
+    q.forEach(function(item){
+      if (!item.id) { item.id = queueId(); migrated = true; }
+    });
+    if (migrated) save(q);
+    var sent = new Set();
     for (var i=0;i<q.length;i++){
       var item = q[i];
       try {
@@ -75,10 +87,23 @@ const OfflineQueueJS = `(function(){
           body: item.body,
           credentials: "include"
         });
-        if (!res.ok) keep.push(item);
-      } catch (e) { keep.push(item); }
+        if (res.ok) sent.add(item.id);
+      } catch (e) { /* Failed replays stay queued. */ }
     }
-    save(keep);
+    // Enqueue may have appended edits while fetch was pending. Remove only sent IDs.
+    save(load().filter(function(item){ return !sent.has(item.id); }));
+  }
+  function flush(){
+    if (flushing) { flushAgain = true; return flushing; }
+    flushing = (async function(){
+      try {
+        do {
+          flushAgain = false;
+          await replay();
+        } while (flushAgain);
+      } finally { flushing = null; }
+    })();
+    return flushing;
   }
   document.addEventListener("htmx:configRequest", function(e){
     var elt = e.detail && e.detail.elt;
@@ -170,25 +195,34 @@ const RepeatingJS = `(function(){
     var nameRe = new RegExp("^" + escapeRegExp(prefix) + "\\[\\d+\\]");
     var idStem = "f-" + prefix.replace(/\./g, "-").replace(/\[/g, "-").replace(/\]/g, "");
     var idRe = new RegExp("^" + escapeRegExp(idStem) + "-\\d+");
+    function rebase(root, next, nextId){
+      var nodes = root.querySelectorAll("[name], [id], .tv-repeating, .tv-repeat-add, .tv-repeat-remove");
+      for (var j=0;j<nodes.length;j++){
+        var el = nodes[j];
+        var n = el.getAttribute("name");
+        if (n === "__present") {
+          var v = el.value || "";
+          if (nameRe.test(v)) el.value = v.replace(nameRe, next);
+        } else if (n && nameRe.test(n)) {
+          // Keep the __row value; rewrite only this group's [N] in the name.
+          el.setAttribute("name", n.replace(nameRe, next));
+        }
+        if (el.id && idRe.test(el.id)) el.id = el.id.replace(idRe, nextId);
+        ["data-name", "data-field"].forEach(function(attr){
+          var path = el.getAttribute(attr);
+          if (path && nameRe.test(path)) el.setAttribute(attr, path.replace(nameRe, next));
+        });
+      }
+      // Template descendants live in separate fragments, including deeper templates.
+      var templates = root.querySelectorAll("template.tv-repeat-template");
+      for (var k=0;k<templates.length;k++) rebase(templates[k].content, next, nextId);
+    }
     var rows = container.querySelectorAll(":scope > fieldset.tv-repeat-row");
     for (var i=0;i<rows.length;i++){
       rows[i].setAttribute("data-index", String(i));
       var next = prefix + "[" + i + "]";
       var nextId = idStem + "-" + i;
-      var inputs = rows[i].querySelectorAll("[name]");
-      for (var j=0;j<inputs.length;j++){
-        var el = inputs[j];
-        var n = el.getAttribute("name");
-        if (n === "__present") {
-          var v = el.value || "";
-          if (nameRe.test(v)) el.value = v.replace(nameRe, next);
-          continue;
-        }
-        if (!n) continue;
-        // Keep the __row value; rewrite only this group's [N] in the name.
-        if (nameRe.test(n)) el.setAttribute("name", n.replace(nameRe, next));
-        if (el.id && idRe.test(el.id)) el.id = el.id.replace(idRe, nextId);
-      }
+      rebase(rows[i], next, nextId);
     }
   }
   function assignRowId(root){
@@ -204,7 +238,7 @@ const RepeatingJS = `(function(){
       var field = t.getAttribute("data-field");
       var wrap = t.closest(".tv-repeating") || document.querySelector('.tv-repeating[data-field="'+field+'"]');
       if (!wrap) return;
-      var tpl = wrap.querySelector("template.tv-repeat-template");
+      var tpl = wrap.querySelector(":scope > template.tv-repeat-template");
       if (!tpl) return;
       var node = tpl.content.cloneNode(true);
       assignRowId(node);
