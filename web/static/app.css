@@ -292,7 +292,9 @@ td.nowrap{white-space:nowrap}
 .area-editor .notice.locked{background:#fdecc8;border-left-color:#c58b1d}
 .area-editor .editor-foot{font-size:.8rem;color:var(--muted);padding:.25rem 0}
 .area-editor form label{display:block;margin:.75rem 0}
-.area-module .module-frame{display:block;width:100%;height:calc(100vh - 150px);border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.module-frame{display:block;width:100%;height:calc(100vh - 150px);border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.module-embed{margin:0}
+.module-embed .module-frame{height:100vh;border:0;border-radius:0}
 /* CORE-34 staff banner slot: height via iframe height attr + stepped classes (CSP style-src self; no inline style). */
 .staff-banners{display:flex;flex-direction:column;gap:0;width:100%}
 .staff-banner{width:100%;overflow:hidden}
