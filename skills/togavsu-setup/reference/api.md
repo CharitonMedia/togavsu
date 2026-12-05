@@ -1,0 +1,138 @@
+# Togavsu setup API calls
+
+Every call goes to `https://<address>`, the address the stack was started with. JSON in and out. A bearer token works only on the routes in `api/openapi/v1/mcp-tools.json`; every route below is one of them except the setup and sign-in calls, which take no token.
+
+## Reaching the install
+
+Pick one way and use it for every call.
+
+- Public certificate: plain `curl https://<address>/...`.
+- Local certificate on Linux: `curl --cacert ./togavsu-local-root.crt https://<address>/...` (copy it out with `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./togavsu-local-root.crt`).
+- Local certificate on Windows: `curl.exe -k` against this install's own address only, or `Invoke-RestMethod -SkipCertificateCheck` in PowerShell 7. Never skip certificate checks for any other host.
+- A public domain whose DNS doesn't point here yet: add `--resolve <address>:443:127.0.0.1` so the call reaches this computer.
+
+The examples use Linux `curl` with these variables. Set `C` to the flags you picked. They use `--fail-with-body` so a failed call stops and still shows Togavsu's reason (`{"code","message","field","status"}`); plain `-f` hides it. Run every step that needs `$T` in one shell or one script (SKILL.md, the rules).
+
+```sh
+BASE=https://<address>
+C="--fail-with-body -sS --cacert ./togavsu-local-root.crt"   # drop --cacert for a public certificate
+```
+
+In PowerShell, use `curl.exe` with the same arguments, or `Invoke-RestMethod -Method <M> -Uri $BASE/... -Headers @{Authorization="Bearer $T"} -ContentType application/json -Body (ConvertTo-Json -Compress $obj)`. Build JSON bodies with `jq -n` or `ConvertTo-Json`, never by pasting a secret into a string by hand.
+
+## Health and setup state
+
+```sh
+curl $C $BASE/api/v1/health          # {"status":"ok","version":"..."}
+curl $C $BASE/api/v1/setup           # {"ready":false,"setup_code_required":true} before setup
+```
+
+## Route B: first-run setup through the API
+
+The code comes from `docker compose exec -T core /usr/local/bin/core setup-code`, which makes a new code and prints `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`.
+
+```sh
+CODE=$(docker compose exec -T core /usr/local/bin/core setup-code | sed -n 's/^TOGAVSU SETUP CODE: //p' | tr -d '\r')   # never echo it
+[ -n "$CODE" ] || { echo 'no setup code'; exit 1; }
+# ADMIN_PW and PASSPHRASE hold what the person told you. Never echo them.
+jq -n --arg code "$CODE" --arg firm "<firm name>" --arg tz "<time zone>" \
+      --arg name "<admin name>" --arg email "<admin email>" \
+      --arg pw "$ADMIN_PW" --arg pp "$PASSPHRASE" \
+  '{setup_code:$code, firm_name:$firm, time_zone:$tz, admin_name:$name, admin_email:$email, password:$pw, backup_passphrase:$pp}' \
+| { SETUP=$(curl $C -X POST $BASE/api/v1/setup -H 'Content-Type: application/json' --data-binary @-) \
+    && echo setup done || echo "setup failed: $(printf %s "$SETUP" | jq -r '.code // "no answer"')"; }
+unset SETUP
+```
+
+The answer holds the admin's two-factor secret, so never print it; the block above prints only `setup done` or Togavsu's error code, then clears it. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-code` once more and retry once; if it fails again, stop and tell the person. `already_set_up` means someone finished setup already.
+
+Sign in and issue the setup token. The session lives in a cookie jar in a scratch folder; delete it afterwards.
+
+```sh
+JAR=$(mktemp)
+LOGIN=$(jq -n --arg e "<admin email>" --arg p "$ADMIN_PW" '{email:$e,password:$p}' \
+  | curl $C -c "$JAR" -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' --data-binary @-)
+[ "$(printf %s "$LOGIN" | jq -r .status)" = authenticated ] || { echo "login status: $(printf %s "$LOGIN" | jq -r '.status // .code')"; rm -f "$JAR"; exit 1; }
+CSRF=$(printf %s "$LOGIN" | jq -r .csrf_token)
+TOK=$(curl $C -b "$JAR" -X POST $BASE/api/v1/api-tokens -H 'Content-Type: application/json' -H "X-CSRF-Token: $CSRF" \
+  -d '{"name":"togavsu-setup","scopes":["settings:read","settings:write","modules:read","modules:write","ai:admin","backups:admin","tokens:read","tokens:write","updates:admin"]}')
+T=$(printf %s "$TOK" | jq -r '.secret // empty'); TOKEN_ID=$(printf %s "$TOK" | jq -r '.token.id // empty')
+[ -n "$T" ] && [ -n "$TOKEN_ID" ] || { echo "token not issued: $(printf %s "$TOK" | jq -r '.code // "no answer"')"; rm -f "$JAR"; exit 1; }
+rm -f "$JAR"; unset ADMIN_PW PASSPHRASE CODE TOK CSRF LOGIN
+```
+
+Login answers `status: authenticated` when signed in. Any other status (for example `totp_required`), the account already has two-factor on; use route A instead.
+
+From here on every call sends `-H "Authorization: Bearer $T"`. Writes with a bearer token need no CSRF header.
+
+```sh
+A=(-H "Authorization: Bearer $T" -H 'Content-Type: application/json')
+```
+
+## Settings
+
+```sh
+curl $C "${A[@]}" "$BASE/api/v1/settings?tab=<tab>"         # list a tab: key, value, default, help
+curl $C "${A[@]}" $BASE/api/v1/settings/<key>                # one setting
+curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/<key> -d '{"value": <json value>}'
+```
+
+Values are typed: strings in quotes, numbers and booleans bare (`{"value":587}`, `{"value":true}`).
+
+## Mail
+
+```sh
+set_setting() { jq -n --argjson v "$2" '{value:$v}' | curl $C "${A[@]}" -X PATCH "$BASE/api/v1/settings/$1" --data-binary @- > /dev/null; }
+set_setting mail.smtp_host     "$(jq -n --arg v '<host>' '$v')"
+set_setting mail.smtp_port     <port>
+set_setting mail.smtp_username "$(jq -n --arg v '<user>' '$v')"          # leave '' for a no-sign-in relay
+set_setting mail.smtp_from     "$(jq -n --arg v '<From address>' '$v')"  # may hold spaces: "Firm <x@y>"
+set_setting mail.smtp_starttls true                                       # false only for a no-sign-in relay
+jq -n --arg p "$SMTP_PW" '{password:$p}' | curl $C "${A[@]}" -X PUT $BASE/api/v1/mail/smtp-password --data-binary @-   # 204
+unset SMTP_PW
+curl $C "${A[@]}" -X POST $BASE/api/v1/mail/test -d '{"to":"<address>"}'   # 202 {"accepted":true}; 400 says why
+```
+
+A 400 of "the test message was not sent: unencrypted connection" means a user name is set and STARTTLS is off; Togavsu won't send a password unencrypted. "the server does not offer STARTTLS" means the server can't encrypt.
+
+## AI provider
+
+```sh
+jq -n --arg k "$AI_KEY" '{api_key:$k}' \
+  | curl $C "${A[@]}" -X PUT $BASE/api/v1/ai/providers/<anthropic|openai>/key --data-binary @-
+# openai_compatible and local also take base_url:
+#   jq -n --arg k "$AI_KEY" --arg u "<https://host/v1>" '{api_key:$k, base_url:$u}'
+unset AI_KEY
+curl $C "${A[@]}" -X POST $BASE/api/v1/ai/providers/<provider>/check   # {"ok":true} or {"ok":false,"detail":...}
+curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_provider -d '{"value":"<anthropic|openai|compatible|local>"}'
+curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_strong_model -d '{"value":"<model>"}'
+curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_fast_model -d '{"value":"<model>"}'
+```
+
+## Modules
+
+```sh
+curl $C "${A[@]}" $BASE/api/v1/trusted-signing-keys          # keys the core trusts for module packages
+curl $C -H "Authorization: Bearer $T" -X POST $BASE/api/v1/modules -F "package=@<dir>/<module>.signed.json"
+#   202: {"id":..., "status":"awaiting_approval", "permissions":[{"scope","reason","required","approved"}], ...}
+curl $C "${A[@]}" $BASE/api/v1/modules                         # data[]: id, name, version, enabled, status
+```
+
+The person decides the permissions in the browser (SKILL.md step 7). `POST /api/v1/modules/<id>/permissions` needs a decision, `approve` or `decline`, for every pending permission, and the module token it issues can't hold a scope the caller lacks, so the setup token can't approve a module that asks for anything beyond the setup scopes. A required permission that's declined leaves the module uninstalled. Status `installed` with `enabled: true` is done; then check the container with `docker ps --filter label=togavsu.module`.
+
+## Backups
+
+```sh
+curl $C "${A[@]}" -X POST $BASE/api/v1/backups               # 202 with status completed; answer has its id
+curl $C "${A[@]}" $BASE/api/v1/backups                       # data[]: id, created_at, status, bytes, kind
+```
+
+The test restore has no core API yet. Run it inside the supervisor with `scripts/test-restore.sh`, as SKILL.md step 9 shows. Never call `POST /api/v1/restores` during setup: it replaces the live database.
+
+## Tokens
+
+```sh
+curl $C "${A[@]}" $BASE/api/v1/api-tokens                     # data[]: id, name, revoked; check before revoking your own token
+curl $C -H "Authorization: Bearer $T" -X DELETE $BASE/api/v1/api-tokens/$TOKEN_ID   # revoke the setup token last; 204 confirms it, and the token can't be used after
+unset T
+```
