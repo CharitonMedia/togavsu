@@ -43,7 +43,7 @@ func newFakeEngine() *fakeEngine {
 func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	p := strings.TrimPrefix(r.URL.Path, "/v1.43")
+	p := strings.TrimPrefix(r.URL.Path, "/v1.44")
 	e.order = append(e.order, r.Method+" "+p)
 	switch {
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/images/") && strings.HasSuffix(p, "/json"):
