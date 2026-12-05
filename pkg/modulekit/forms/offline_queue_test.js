@@ -57,23 +57,44 @@ async function checks(opaque) {
   await b.api.flush();
   assert.deepEqual(b.calls, ["A", "B"], "A removed, B preserved and replayed exactly once");
 
-  // Both HTTP failure and network rejection keep their entry, and a newer copy of
-  // the same form waits behind it, so the older copy can't overwrite the newer one.
-  // Another form's entry is not held up.
-  for (const failure of [async () => ({ ok: false }), async () => { throw new Error("offline"); }]) {
+  // Each entry is a full copy of a form, so a newer copy replaces older ones.
+  const n = browser(opaque);
+  n.api.enqueue("/save", "older");
+  n.api.enqueue("/save", "newer");
+  if (!opaque) assert.deepEqual(n.queue().map((item) => item.body), ["newer"]);
+  await n.api.flush();
+  assert.deepEqual(n.calls, ["newer"], "an older copy is never sent once a newer one is queued");
+
+  // A rejected or unreachable entry stays queued without holding up any other
+  // form, and the next copy of its own form replaces it and replays.
+  for (const failure of [async () => ({ ok: false, status: 400 }), async () => { throw new Error("offline"); }]) {
     const f = browser(opaque);
-    f.api.enqueue("/save", "older");
-    f.api.enqueue("/save", "newer");
+    f.api.enqueue("/save", "rejected");
     f.api.enqueue("/other", "other");
-    f.fetch((url, opts) => opts.body === "older" ? failure() : Promise.resolve({ ok: true }));
+    f.fetch((url, opts) => opts.body === "rejected" ? failure() : Promise.resolve({ ok: true }));
     await f.api.flush();
-    assert.deepEqual(f.calls, ["older", "other"], "newer copy must not be sent after the older one failed");
-    if (!opaque) assert.deepEqual(f.queue().map((item) => item.body), ["older", "newer"]);
-    f.fetch(async () => ({ ok: true }));
+    assert.deepEqual(f.calls, ["rejected", "other"]);
+    if (!opaque) assert.deepEqual(f.queue().map((item) => item.body), ["rejected"]);
+    f.api.enqueue("/save", "fixed");
+    if (!opaque) assert.deepEqual(f.queue().map((item) => item.body), ["fixed"]);
     await f.api.flush();
-    await f.api.flush();
-    assert.deepEqual(f.calls, ["older", "other", "older", "newer"], "replayed in order, newest last");
+    assert.deepEqual(f.calls, ["rejected", "other", "fixed"], "the newer copy replays despite the earlier rejection");
+    if (!opaque) assert.deepEqual(f.queue(), []);
   }
+
+  // A copy superseded while an earlier fetch is pending is skipped, not sent
+  // after the newer copy has already been queued.
+  const s = browser(opaque);
+  const supersedeGate = deferred();
+  s.api.enqueue("/a", "a1");
+  s.api.enqueue("/b", "b1");
+  s.fetch((url, opts) => opts.body === "a1" ? supersedeGate.promise : Promise.resolve({ ok: true }));
+  const supersedeFlush = s.api.flush();
+  s.api.enqueue("/b", "b2");
+  supersedeGate.resolve({ ok: true });
+  await supersedeFlush;
+  await s.api.flush();
+  assert.deepEqual(s.calls, ["a1", "b2"], "superseded b1 is not replayed");
 
   // DOMContentLoaded and repeated online events share one replay, then coalesce
   // into one more pass. The second gate proves all callers await that pass too.
@@ -148,6 +169,15 @@ async function main() {
   gate.resolve({ ok: true });
   await pending;
   assert.deepEqual(legacy.queue().map((item) => item.body), ["new"]);
+  // Legacy duplicates for one form collapse to the newest copy.
+  const dupes = browser(false);
+  dupes.seed([
+    { url: "/save", body: "first", headers: {}, at: 1 },
+    { url: "/other", body: "other", headers: {}, at: 2 },
+    { url: "/save", body: "last", headers: {}, at: 3 },
+  ]);
+  await dupes.api.flush();
+  assert.deepEqual(dupes.calls, ["other", "last"]);
   console.log("offline_queue_test.js: ok (localStorage and opaque-origin fallback)");
 }
 let completed = false;

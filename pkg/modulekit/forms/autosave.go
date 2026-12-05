@@ -55,7 +55,10 @@ const OfflineQueueJS = `(function(){
     return el && el.value ? el.value : (window.TOGAVSU_PUBLIC_CSRF || "");
   }
   function enqueue(url, body, headers){
-    var q = load();
+    // Autosave posts the whole form, so each entry is a full copy of it. The newest
+    // copy replaces older ones, which keeps an older copy from overwriting it and
+    // keeps a copy the server rejects from holding up later edits.
+    var q = load().filter(function(item){ return item.url !== url; });
     q.push({id:queueId(), url:url, body:body, headers:headers||{}, at:Date.now()});
     save(q);
   }
@@ -63,19 +66,25 @@ const OfflineQueueJS = `(function(){
     if (!navigator.onLine) return;
     var q = load();
     if (!q.length) return;
-    // Persist identities for entries queued by older versions before awaiting fetch.
+    // Persist identities for entries queued by older versions before awaiting fetch,
+    // and collapse their duplicate copies of one form to the newest.
     var migrated = false;
-    q.forEach(function(item){
-      if (!item.id) { item.id = queueId(); migrated = true; }
-    });
+    var seen = new Set();
+    var newest = [];
+    for (var j=q.length-1;j>=0;j--){
+      var entry = q[j];
+      if (seen.has(entry.url)) { migrated = true; continue; }
+      seen.add(entry.url);
+      if (!entry.id) { entry.id = queueId(); migrated = true; }
+      newest.unshift(entry);
+    }
+    q = newest;
     if (migrated) save(q);
     var sent = new Set();
-    // Each entry is a full copy of a form. Once one fails, later copies for the same
-    // URL wait, so an older copy is never sent after a newer one and overwrites it.
-    var blocked = new Set();
     for (var i=0;i<q.length;i++){
       var item = q[i];
-      if (blocked.has(item.url)) continue;
+      // Skip a copy that a newer one replaced while an earlier fetch was pending.
+      if (!load().some(function(x){ return x.id === item.id; })) continue;
       try {
         var hdrs = Object.assign({}, item.headers||{});
         if (!hdrs["Content-Type"] && !hdrs["content-type"]) {
@@ -91,8 +100,8 @@ const OfflineQueueJS = `(function(){
           body: item.body,
           credentials: "include"
         });
-        if (res.ok) sent.add(item.id); else blocked.add(item.url);
-      } catch (e) { blocked.add(item.url); /* Failed replays stay queued. */ }
+        if (res.ok) sent.add(item.id);
+      } catch (e) { /* Failed replays stay queued until a newer copy replaces them. */ }
     }
     // Enqueue may have appended edits while fetch was pending. Remove only sent IDs.
     save(load().filter(function(item){ return !sent.has(item.id); }));
