@@ -570,6 +570,7 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 	t.Helper()
 	cfg := service.Defaults()
 	cfg.SecureCookies = false
+	configureMarketplaceTestScanner(t, &cfg)
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -594,9 +595,15 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 		}
 		defer res.Body.Close()
 		b, _ := io.ReadAll(res.Body)
+		if method == "POST" && path == "/v1/authors/me/packages" && res.StatusCode == http.StatusAccepted {
+			if err := m.ScanTick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return res.StatusCode, b
 	}
 	call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"})
+	verifyMarketplaceTestAuthor(t, m, call)
 	_, b := call("POST", "/v1/sessions", "", map[string]any{"email": "author@example.test", "password": "synthetic author password"})
 	var tok struct{ Token string }
 	_ = json.Unmarshal(b, &tok)
@@ -611,7 +618,7 @@ func publishSample(t *testing.T) (string, func(method, path, token string, body 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID}); code != http.StatusCreated {
+	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID}); code != http.StatusAccepted {
 		t.Fatalf("publish: %d %s", code, b)
 	}
 	return market.URL, call, priv

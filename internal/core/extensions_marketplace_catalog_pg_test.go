@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"html"
 	"io"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	service "github.com/CharitonMedia/togavsu/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // TestExtensionsMarketplaceCatalog is the desk-fix catalog on the admin Modules tab:
@@ -172,6 +174,7 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 	t.Helper()
 	cfg := service.Defaults()
 	cfg.SecureCookies = false
+	configureMarketplaceTestScanner(t, &cfg)
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -196,9 +199,15 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 		}
 		defer res.Body.Close()
 		b, _ := io.ReadAll(res.Body)
+		if method == "POST" && path == "/v1/authors/me/packages" && res.StatusCode == http.StatusAccepted {
+			if err := m.ScanTick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
 		return res.StatusCode, b
 	}
 	call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"})
+	verifyMarketplaceTestAuthor(t, m, call)
 	_, b := call("POST", "/v1/sessions", "", map[string]any{"email": "author@example.test", "password": "synthetic author password"})
 	var tok struct{ Token string }
 	_ = json.Unmarshal(b, &tok)
@@ -220,7 +229,7 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 	}
 	if code, b := call("POST", "/v1/authors/me/packages", tok.Token, map[string]any{
 		"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": k.KeyID,
-	}); code != http.StatusCreated {
+	}); code != http.StatusAccepted {
 		t.Fatalf("publish matter-clock: %d %s", code, b)
 	}
 	for _, id := range []string{"mod-alpha", "mod-beta"} {
@@ -231,15 +240,28 @@ func publishCatalog(t *testing.T) (string, func(method, path, token string, body
 
 func publishCatalogVersion(t *testing.T, call func(method, path, token string, body any) (int, []byte), priv ed25519.PrivateKey, keyID, id, version string, token *string) {
 	t.Helper()
-	man, _ := json.Marshal(map[string]any{"id": id, "name": "Module " + id, "version": version, "permissions": []string{"matters:read"}, "price": "Free"})
-	pkg, err := marketplace.BuildPackage(man, nil)
+	man := fmt.Sprintf(`id: %s
+name: Module %s
+version: %s
+author: Synthetic Author
+price: Free
+permissions:
+  - scope: matters:read
+    reason: Read matters.
+network: []
+container:
+  image: example.test/module
+  digest: sha256:%s
+  port: 8080
+`, id, id, version, strings.Repeat("a", 64))
+	pkg, err := modulekit.Archive(map[string][]byte{modulekit.ManifestFile: []byte(man)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	auth := authorToken(t, call, token)
 	if code, b := call("POST", "/v1/authors/me/packages", auth, map[string]any{
 		"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": keyID,
-	}); code != http.StatusCreated {
+	}); code != http.StatusAccepted {
 		t.Fatalf("publish %s %s: %d %s", id, version, code, b)
 	}
 }
@@ -258,7 +280,7 @@ func publishMatterClockVersion(t *testing.T, call func(method, path, token strin
 	auth := authorToken(t, call, nil)
 	if code, b := call("POST", "/v1/authors/me/packages", auth, map[string]any{
 		"package_base64": base64.StdEncoding.EncodeToString(pkg), "signature": marketplace.Sign(priv, pkg), "key_id": keyID,
-	}); code != http.StatusCreated {
+	}); code != http.StatusAccepted {
 		t.Fatalf("publish matter-clock %s: %d %s", version, code, b)
 	}
 }
