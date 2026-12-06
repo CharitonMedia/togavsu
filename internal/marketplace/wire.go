@@ -7,7 +7,7 @@ import "time"
 // contract does not list yet are marked; the PR proposes them for the contract.
 
 // Notice is the text every listing shows (PRD 10.2).
-const Notice = "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."
+const Notice = "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk. An automated malware scan is not a review or a warranty."
 
 // FlagWarning opens the warning a flagged listing, an install and a firm alert show
 // (PRD 10.3).

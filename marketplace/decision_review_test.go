@@ -1,6 +1,7 @@
 package marketplace
 
 import (
+	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
 	"os"
 	"strings"
 	"testing"
@@ -31,5 +32,18 @@ func TestMarketplaceSafetyDecisionAndPRD(t *testing.T) {
 				t.Errorf("%s missing %q", path, phrase)
 			}
 		}
+	}
+}
+
+func TestSafetyNoticeMatchesPRD(t *testing.T) {
+	raw, err := os.ReadFile("../togavsu-core-prd.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(shared.Notice, "An automated malware scan is not a review or a warranty.") {
+		t.Fatal("listing notice omits scan disclaimer")
+	}
+	if !strings.Contains(string(raw), `"`+shared.Notice+`"`) {
+		t.Fatal("listing notice differs from the approved PRD")
 	}
 }

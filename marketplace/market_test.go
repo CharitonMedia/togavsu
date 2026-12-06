@@ -374,7 +374,7 @@ func TestUploadAndListing(t *testing.T) {
 		t.Fatalf("search by author %+v", found)
 	}
 	page := e.do("GET", "/listings/matter-clock", "", nil)
-	for _, want := range []string{"Synthetic Author", a.keyID, "matters:read", "0.1.0", "0.2.0", "0.2.1", "$10 per month", "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."} {
+	for _, want := range []string{"Synthetic Author", a.keyID, "matters:read", "0.1.0", "0.2.0", "0.2.1", "$10 per month", "An automated malware scan is not a review or a warranty.", "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."} {
 		if !strings.Contains(string(page.body), want) && !strings.Contains(string(page.body), htmlEscape(want)) {
 			t.Fatalf("listing page lacks %q", want)
 		}
