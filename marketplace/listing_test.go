@@ -18,12 +18,12 @@ import (
 
 func pkgWithPrice(t *testing.T, id, version string, price any, perms ...string) []byte {
 	t.Helper()
-	man := map[string]any{"id": id, "name": id + " Module", "version": version, "permissions": perms}
+	man := map[string]any{"id": id, "name": id + " Module", "version": version, "permissions": fixturePermissions(perms), "author": "Synthetic provider", "container": map[string]any{"image": "example.test/module", "digest": "sha256:" + strings.Repeat("a", 64), "port": 8080}, "network": []any{}}
 	if price != nil {
 		man["price"] = price
 	}
-	raw, _ := json.Marshal(man)
-	b, err := shared.BuildPackage(raw, map[string][]byte{"migrations/0001_init.sql": []byte("-- synthetic\n")})
+	raw := fixtureManifest(man)
+	b, err := modulekit.Archive(map[string][]byte{shared.ManifestName: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func (e *env) publishPriced(a author, id, version string, price any) []byte {
 	e.t.Helper()
 	pkg := pkgWithPrice(e.t, id, version, price, "matters:read")
 	r := e.do("POST", "/v1/authors/me/packages", a.token, kitSignedFile(e.t, a, pkg))
-	if r.code != http.StatusCreated {
+	if r.code != http.StatusAccepted {
 		e.t.Fatalf("publish %d %s", r.code, r.body)
 	}
 	return pkg
@@ -126,7 +126,7 @@ func TestMKT02SignedUpload(t *testing.T) {
 	if err := json.Unmarshal(raw, &good); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.do("POST", "/v1/authors/me/packages", a.token, good); r.code != http.StatusCreated {
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, good); r.code != http.StatusAccepted {
 		t.Fatalf("kit SignFile upload: %d %s", r.code, r.body)
 	}
 
@@ -176,7 +176,7 @@ func TestMKT02SignedUpload(t *testing.T) {
 	_ = json.Unmarshal(man.Raw, &pkgMan)
 	okMeta["immutable"] = true
 	okMeta["manifest"] = pkgMan
-	if r := e.do("POST", "/v1/authors/me/packages", a.token, okMeta); r.code != http.StatusCreated {
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, okMeta); r.code != http.StatusAccepted {
 		t.Fatalf("matching immutable+manifest: %d %s", r.code, r.body)
 	}
 }
@@ -402,6 +402,8 @@ func TestConfigOverridesPriceAndSalesURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.SecureCookies = false
+	cfg.ScannerURL = e.m.config().ScannerURL
+	cfg.ScannerTokenFile = e.m.config().ScannerTokenFile
 	cfg.CentsPerMajorUnit = 10 // example default is 100; 100 cents → "10.0" with unit 10
 	cfg.MaxSalesURLRunes = 40
 	cfg.CurrencyCodeLength = 3
@@ -526,14 +528,13 @@ func TestMKT04KeylessInstall(t *testing.T) {
 	}
 }
 
-// MKT-05: no checkout, subscription, renewal, refund, payment-service, platform-fee or license-key
-// route, setting or state record.
+// MKT-05: module selling and licensing stay with providers. The Dec 6 contract
+// adds author registration fees and mail, separate from module purchases.
 func TestMKT05NoBilling(t *testing.T) {
 	e := newEnv(t)
 	forbiddenPaths := []string{
 		"/v1/listings/x/checkout",
 		"/v1/stripe/checkout/complete",
-		"/v1/stripe/webhook",
 		"/v1/subscriptions/cancel",
 		"/v1/subscriptions/renew",
 		"/v1/licenses/renew",
@@ -553,12 +554,15 @@ func TestMKT05NoBilling(t *testing.T) {
 		}
 	}
 	cfg := Defaults()
+	if cfg.FeeMode != "off" || cfg.AuthorFeeCents != 2000 || cfg.AuthorFeePeriod != "once" {
+		t.Fatal("registration fee defaults changed")
+	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	low := strings.ToLower(string(raw))
-	for _, bad := range []string{"stripe", "license", "platform_fee", "smtp", "checkout", "subscription", "webhook", "refund"} {
+	for _, bad := range []string{"license", "platform_fee", "subscription", "refund"} {
 		if strings.Contains(low, bad) {
 			t.Fatalf("config defaults mention %q: %s", bad, raw)
 		}
@@ -567,7 +571,7 @@ func TestMKT05NoBilling(t *testing.T) {
 	for i := 0; i < st.NumField(); i++ {
 		name := strings.ToLower(st.Field(i).Name)
 		tag := strings.ToLower(st.Field(i).Tag.Get("json"))
-		for _, bad := range []string{"subscription", "license", "stripe", "mail", "payment", "fee", "refund", "invoice"} {
+		for _, bad := range []string{"subscription", "license", "payment", "refund", "invoice"} {
 			if strings.Contains(name, bad) || strings.Contains(tag, bad) {
 				t.Fatalf("state field %s looks like billing", st.Field(i).Name)
 			}
