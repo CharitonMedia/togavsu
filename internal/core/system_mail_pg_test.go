@@ -98,6 +98,33 @@ func TestCORE05SystemMailRouting(t *testing.T) {
 		t.Fatalf("SMTP fallback missing: got %d", len(x.smtp.to("blake@firm.example")))
 	}
 
+	// A mail module must not deliver the alert about its own blocked connection.
+	// The display name differs from its id, so this must use the durable outbox link.
+	if err := x.app.Market.NotifyEgressDenied(context.Background(), "mail-router", "Mail Router", "blocked.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	var denialID string
+	if err := x.app.Pool.QueryRowContext(context.Background(), `SELECT id FROM core.mail_outbox WHERE kind='module_egress_denied' AND record_id='mail-router' ORDER BY id LIMIT 1`).Scan(&denialID); err != nil {
+		t.Fatal(err)
+	}
+	status = http.StatusAccepted
+	mu.Lock()
+	beforePosts := len(posts)
+	mu.Unlock()
+	beforeDenied := len(x.smtp.to("denial@firm.example"))
+	if err := x.app.sysMail.deliver(context.Background(), systemMail{ID: denialID, Kind: "module_egress_denied", To: []string{"denial@firm.example"}, Subject: "Blocked module connection", Text: "Module Mail Router tried to reach blocked.example.com, which it did not list. The connection was blocked."}); err != nil {
+		t.Fatal(err)
+	}
+	if len(x.smtp.to("denial@firm.example")) != beforeDenied+1 {
+		t.Fatal("own egress alert did not use SMTP")
+	}
+	mu.Lock()
+	afterPosts := len(posts)
+	mu.Unlock()
+	if afterPosts != beforePosts {
+		t.Fatal("mail module received its own blocked-connection alert")
+	}
+
 	pkg2 := x.build(func(f map[string][]byte) {
 		m := string(f[modules.ManifestFile])
 		m = strings.Replace(m, "id: matter-clock", "id: mail-router-2", 1)

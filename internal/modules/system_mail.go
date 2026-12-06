@@ -54,12 +54,12 @@ func (s *Service) SystemMailRoute(ctx context.Context) (SystemMailRoute, bool, e
 	}, true, nil
 }
 
-// OutboxAlertModule returns the module_id for a module_alert outbox row when known.
+// OutboxAlertModule identifies the module an alert or egress refusal concerns.
 func (s *Service) OutboxAlertModule(ctx context.Context, outboxID string) (string, error) {
 	var mod string
-	err := s.q(ctx).QueryRowContext(ctx, `SELECT a.module_id FROM mail_outbox o
-JOIN core.module_alerts a ON a.id = o.record_id
-WHERE o.id = $1 AND o.kind = 'module_alert'`, outboxID).Scan(&mod)
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT CASE WHEN o.kind = 'module_egress_denied' THEN o.record_id ELSE a.module_id END
+FROM core.mail_outbox o LEFT JOIN core.module_alerts a ON a.id = o.record_id
+WHERE o.id = $1 AND o.kind IN ('module_alert', 'module_egress_denied')`, outboxID).Scan(&mod)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
