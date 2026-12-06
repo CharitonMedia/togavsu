@@ -649,20 +649,16 @@ func TestReportsHideRescanThresholdRestoreAndLimits(t *testing.T) {
 			expectCode(t, e.do("POST", "/v1/reports", "", map[string]string{"module_id": "reported", "reason": "Duplicate"}), 429, "rate_limited")
 			scanOne(t, e)
 			st := snapshot(e)
-			if st.Listings[0].Hidden != (threshold == 1) || len(st.Outbox) != 2 || !st.Reports[0].Closed {
+			if st.Listings[0].Hidden || len(st.Outbox) != 2 || !st.Reports[0].Closed {
 				t.Fatal("report resolution", st)
 			}
-			if threshold == 1 {
-				if !strings.Contains(st.Outbox[1].Body, "stays down until restored") {
-					t.Fatal(st.Outbox)
-				}
-				expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", "", nil), 401, "unauthenticated")
-				expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", opToken, nil), 200, "")
-				if snapshot(e).Listings[0].Hidden {
-					t.Fatal("restore did not unhide")
-				}
-			} else if !strings.Contains(st.Outbox[1].Body, "rescan clean; listing restored") {
+			if !strings.Contains(st.Outbox[1].Body, "rescan clean; listing restored") {
 				t.Fatal(st.Outbox)
+			}
+			expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", "", nil), 401, "unauthenticated")
+			expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", opToken, nil), 200, "")
+			if snapshot(e).Listings[0].Hidden {
+				t.Fatal("restore did not unhide")
 			}
 			// Daily report limit still counts closed reports.
 			e.publish(a, pkg(t, "reported-two", "1.0.0"), nil)
@@ -767,8 +763,8 @@ func TestReportThresholdCountsDistinctIPsWithinWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanOne(t, e)
-	if !snapshot(e).Listings[0].Hidden {
-		t.Fatal("three distinct reporters should keep listing hidden")
+	if snapshot(e).Listings[0].Hidden {
+		t.Fatal("reports after a clean rescan hid the listing again")
 	}
 }
 

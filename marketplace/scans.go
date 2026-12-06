@@ -21,11 +21,13 @@ import (
 
 // ScanJob is durable. Report rescans share the single scan worker with uploads.
 type ScanJob struct {
-	ID       string `json:"id"`
-	ModuleID string `json:"module_id"`
-	Version  string `json:"version"`
-	Rescan   bool   `json:"rescan"`
-	Report   bool   `json:"report"`
+	Failures    int       `json:"failures,omitempty"`
+	NextAttempt time.Time `json:"next_attempt,omitempty"`
+	ID          string    `json:"id"`
+	ModuleID    string    `json:"module_id"`
+	Version     string    `json:"version"`
+	Rescan      bool      `json:"rescan"`
+	Report      bool      `json:"report"`
 }
 
 func enqueueScan(st *State, id, version string, rescan, report bool, now time.Time) {
@@ -207,7 +209,12 @@ func (m *Market) ScanTick(ctx context.Context) error {
 		if len(st.ScanQueue) == 0 {
 			return
 		}
-		job = st.ScanQueue[0]
+		for _, candidate := range st.ScanQueue {
+			if !m.now().Before(candidate.NextAttempt) {
+				job = candidate
+				break
+			}
+		}
 		for _, l := range st.Listings {
 			if l.ID == job.ModuleID && !l.Pulled {
 				for _, x := range l.Versions {
@@ -255,7 +262,14 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				}
 				if scanErr != nil {
 					x.ScanErrors++
-					if x.ScanErrors >= 3 && !x.ScanErrorNotified {
+					if job.Report {
+						st.ScanQueue[pos].Failures++
+						st.ScanQueue[pos].NextAttempt = m.now().Add(reportScanBackoff(st.ScanQueue[pos].Failures))
+						if st.ScanQueue[pos].Failures >= 3 && !l.ReportScanErrorNotified {
+							l.ReportScanErrorNotified = true
+							m.queueMail(st, m.cfg.OperatorEmail, "Marketplace reported listing still hidden: scan cannot run", fmt.Sprintf("Module %s version %s is still hidden because its report rescan cannot run after three failed attempts. Retries continue with backoff.", l.ID, x.Version))
+						}
+					} else if x.ScanErrors >= 3 && !x.ScanErrorNotified {
 						x.ScanErrorNotified = true
 						if job.Rescan && visible(*x) {
 							m.flagScan(st, l, x, []string{"Could not be rescanned"}, true)
@@ -338,20 +352,25 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 			clean = false
 		}
 	}
-	l.ReportScanVersions = nil
-	l.ReportScanBefore = nil
-	distinct := map[string]bool{}
-	cutoff := m.now().AddDate(0, 0, -m.cfg.ReportWindowDays)
-	for i := range st.Reports {
-		r := &st.Reports[i]
-		if r.ModuleID == l.ID {
-			if !r.CreatedAt.Before(cutoff) {
-				distinct[r.IP] = true
+	if clean {
+		for i := range l.Versions {
+			v := &l.Versions[i]
+			if slices.Contains(l.ReportScanVersions, v.Version) {
+				v.ReportCleanAt = m.now()
+				v.ReportCleanImageDigest = imageDigest(*v)
+				v.ReportRepeatNotified = false
 			}
-			r.Closed = true
 		}
 	}
-	if clean && len(distinct) < m.cfg.ReportThreshold {
+	l.ReportScanVersions = nil
+	l.ReportScanBefore = nil
+	l.ReportScanErrorNotified = false
+	for i := range st.Reports {
+		if st.Reports[i].ModuleID == l.ID {
+			st.Reports[i].Closed = true
+		}
+	}
+	if clean {
 		l.Hidden = false
 		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace rescan clean; listing restored", l.ID+": rescan clean; listing restored")
 	} else {
@@ -543,4 +562,25 @@ func worseScanRiskIDs(before, after []string) bool {
 		}
 	}
 	return false
+}
+
+// Report failures retry indefinitely, doubling the delay up to one hour.
+func reportScanBackoff(failures int) time.Duration {
+	delay := time.Minute
+	for i := 1; i < failures && delay < time.Hour; i++ {
+		delay *= 2
+	}
+	if delay > time.Hour {
+		return time.Hour
+	}
+	return delay
+}
+
+func imageDigest(v Version) string {
+	raw, _ := json.Marshal(v.Manifest["container"])
+	var c struct {
+		Digest string `json:"digest"`
+	}
+	_ = json.Unmarshal(raw, &c)
+	return c.Digest
 }

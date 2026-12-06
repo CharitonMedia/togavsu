@@ -63,12 +63,15 @@ type Key struct {
 
 // Version is one immutable upload.
 type Version struct {
-	ScanFindingIDs    []string  `json:"scan_finding_ids,omitempty"`
-	ScanStatus        string    `json:"scan_status,omitempty"`
-	ScanReasons       []string  `json:"scan_reasons,omitempty"`
-	ScanErrors        int       `json:"scan_errors,omitempty"`
-	ScanErrorNotified bool      `json:"scan_error_notified,omitempty"`
-	LastScanned       time.Time `json:"last_scanned,omitempty"`
+	ReportCleanAt          time.Time `json:"report_clean_at,omitempty"`
+	ReportCleanImageDigest string    `json:"report_clean_image_digest,omitempty"`
+	ReportRepeatNotified   bool      `json:"report_repeat_notified,omitempty"`
+	ScanFindingIDs         []string  `json:"scan_finding_ids,omitempty"`
+	ScanStatus             string    `json:"scan_status,omitempty"`
+	ScanReasons            []string  `json:"scan_reasons,omitempty"`
+	ScanErrors             int       `json:"scan_errors,omitempty"`
+	ScanErrorNotified      bool      `json:"scan_error_notified,omitempty"`
+	LastScanned            time.Time `json:"last_scanned,omitempty"`
 
 	Version     string         `json:"version"`
 	Name        string         `json:"name"`
@@ -86,13 +89,14 @@ type Version struct {
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
-	ReportScanBefore   map[string]string `json:"report_scan_before,omitempty"`
-	ReportScanVersions []string          `json:"report_scan_versions,omitempty"`
-	Hidden             bool              `json:"hidden"`
-	ID                 string            `json:"id"`
-	AuthorID           string            `json:"author_id"`
-	PriceNote          string            `json:"price_note"`
-	Price              ListingPrice      `json:"price"`
+	ReportScanErrorNotified bool              `json:"report_scan_error_notified,omitempty"`
+	ReportScanBefore        map[string]string `json:"report_scan_before,omitempty"`
+	ReportScanVersions      []string          `json:"report_scan_versions,omitempty"`
+	Hidden                  bool              `json:"hidden"`
+	ID                      string            `json:"id"`
+	AuthorID                string            `json:"author_id"`
+	PriceNote               string            `json:"price_note"`
+	Price                   ListingPrice      `json:"price"`
 	// SalesURL is an optional link to the author's own sales page (not a Togavsu checkout).
 	SalesURL  string    `json:"sales_url,omitempty"`
 	Versions  []Version `json:"versions"`

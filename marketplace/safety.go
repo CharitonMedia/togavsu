@@ -211,6 +211,7 @@ func (m *Market) VersionStatus(a Author, id, version string) (Version, error) {
 
 // Report records a public safety report. Reporter IPs are kept private to the operator.
 type Report struct {
+	ImageDigest  string    `json:"image_digest,omitempty"`
 	ID           string    `json:"id"`
 	ModuleID     string    `json:"module_id"`
 	Version      string    `json:"version,omitempty"`
@@ -261,25 +262,43 @@ func (m *Market) Report(ip string, in Report) error {
 				return ErrPulled
 			}
 			found := false
-			latestVersion := ""
-			for _, v := range l.Versions {
-				if visible(v) && (in.Version == "" || v.Version == in.Version) {
+			var reported *Version
+			for j := range l.Versions {
+				v := &l.Versions[j]
+				if visible(*v) && (in.Version == "" || v.Version == in.Version) {
 					found = true
-					latestVersion = v.Version
+					reported = v
 				}
 			}
 			if !found {
 				return ErrNotFound
 			}
 			if in.Version == "" {
-				in.Version = latestVersion
+				in.Version = reported.Version
 			}
 			in.ID = hashToken(fmt.Sprint(now, ip, in.ModuleID, len(st.Reports)))
 			in.IP = ip
 			in.Reason = reason
 			in.CreatedAt = now
 			in.Closed = false
+			in.ImageDigest = imageDigest(*reported)
 			st.Reports = append(st.Reports, in)
+			if !reported.ReportCleanAt.IsZero() && now.Before(reported.ReportCleanAt.Add(30*24*time.Hour)) && reported.ReportCleanImageDigest == in.ImageDigest {
+				distinct := map[string]bool{}
+				for _, r := range st.Reports {
+					if r.ModuleID == l.ID && r.Version == in.Version && r.ImageDigest == in.ImageDigest && !r.Closed && !r.CreatedAt.Before(reported.ReportCleanAt) {
+						distinct[r.IP] = true
+					}
+				}
+				if len(distinct) >= 3 && !reported.ReportRepeatNotified {
+					reported.ReportRepeatNotified = true
+					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace repeated reports after clean rescan", fmt.Sprintf("Module %s version %s image %s: at least three distinct IPs reported again; the listing remains available after its clean rescan.", l.ID, in.Version, in.ImageDigest))
+				}
+				return nil
+			}
+			if !l.Hidden {
+				l.ReportScanErrorNotified = false
+			}
 			l.Hidden = true
 			for _, v := range l.Versions {
 				if visible(v) {
