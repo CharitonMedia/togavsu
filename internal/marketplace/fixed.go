@@ -11,6 +11,8 @@ import (
 // They are not firm settings; the firm's choices are modules.marketplace_address and
 // modules.alert_check in the settings registry.
 type limits struct {
+	MaxEgressHosts       int            `json:"max_egress_hosts"`
+	MaxEgressHostLength  int            `json:"max_egress_host_length"`
 	ClientTimeoutSeconds int            `json:"client_timeout_seconds"`
 	MaxPackageBytes      int64          `json:"max_package_bytes"`
 	MaxManifestBytes     int64          `json:"max_manifest_bytes"`

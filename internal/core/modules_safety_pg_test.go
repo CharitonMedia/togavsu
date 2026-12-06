@@ -50,11 +50,14 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	}))
 	t.Cleanup(scanner.Close)
 	cfg.ScannerURL = scanner.URL
-	m, err := service.Open(t.TempDir(), time.Hour, nil)
+	marketTime := time.Now().UTC()
+	var clockOffset atomic.Int64
+	marketNow := func() time.Time { return marketTime.Add(time.Duration(clockOffset.Load())) }
+	m, err := service.Open(t.TempDir(), time.Hour, marketNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := service.NewServer(m, cfg, strings.Repeat("o", 32), nil)
+	srv, err := service.NewServer(m, cfg, strings.Repeat("o", 32), marketNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,16 +154,22 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if problem != "" || !strings.Contains(notice, "The listing is under review.") || reports.Load() != 1 {
 		t.Fatalf("notice=%s problem=%s reports=%d", notice, problem, reports.Load())
 	}
-	// A clean rescan closes the first report. The JSON route then returns the
-	// real marketplace answer too, before a duplicate hits the open-report limit.
+	// A clean rescan closes the first report. The per-module report window
+	// still prevents a repeat from the same client IP.
 	if err := m.ScanTick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	closedRepeat := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
+	if closedRepeat.code != http.StatusTooManyRequests || !strings.Contains(closedRepeat.body, `"code":"rate_limited"`) {
+		t.Fatalf("closed report window: %d %s", closedRepeat.code, closedRepeat.body)
+	}
+	// The JSON route accepts a new report after the report window elapses.
+	clockOffset.Store(int64(time.Duration(cfg.ReportWindowDays+1) * 24 * time.Hour))
 	accepted := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
 	if accepted.code != http.StatusOK || !strings.Contains(accepted.body, `"status":"under_review"`) {
 		t.Fatalf("report answer: %d %s", accepted.code, accepted.body)
 	}
-	// A second open report preserves the marketplace's rate limit and answer.
+	// A duplicate report preserves the marketplace's rate limit and answer.
 	limited := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
 	if limited.code != http.StatusTooManyRequests || !strings.Contains(limited.body, `"code":"rate_limited"`) {
 		t.Fatalf("report limit: %d %s", limited.code, limited.body)

@@ -19,7 +19,7 @@ func TestRegistryFailuresAreErrors(t *testing.T) {
 			}
 		})
 	}
-	for _, msg := range []string{"MANIFEST_UNKNOWN", "NAME_UNKNOWN", "GET /v2/repo/manifests/digest: 404 Not Found"} {
+	for _, msg := range []string{"MANIFEST_UNKNOWN", "NAME_UNKNOWN", "404", "GET /v2/repo/manifests/digest: 404 Not Found"} {
 		t.Run(msg, func(t *testing.T) {
 			s := fixture(t, "registry-error")
 			t.Setenv("REGISTRY_ERROR", msg)

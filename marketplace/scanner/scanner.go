@@ -524,7 +524,7 @@ func imageUnavailable(err error) bool {
 			return true
 		}
 	}
-	return regexp.MustCompile(`(?i)(\b404\s+not found\b|\bstatus(?: code)?[: ]+404\b|^404$)`).MatchString(msg)
+	return regexp.MustCompile(`(?i)(\b404\s+not found\b|\bstatus(?: code)?[: ]+404\b|(?:^|: )404$)`).MatchString(msg)
 }
 
 func (s *Service) clamscan(ctx context.Context, path, tempDir, where string) ([]Malware, error) {

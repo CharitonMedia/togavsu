@@ -3,10 +3,12 @@ package marketplace
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"strings"
+	"time"
 )
 
 const EgressDeniedKind = "module_egress_denied"
@@ -43,7 +45,7 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 			return err
 		}
 		hosts := []string{}
-		count := 0
+		count := int(0)
 		for rows.Next() {
 			var h string
 			if err := rows.Scan(&h); err != nil {
@@ -51,7 +53,7 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 				return err
 			}
 			count++
-			if len(hosts) < 5 {
+			if len(hosts) < fixed.MaxEgressHosts {
 				hosts = append(hosts, SanitizeEgressHost(h))
 			}
 		}
@@ -95,7 +97,7 @@ func SanitizeEgressHost(host string) string {
 	for _, c := range host {
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-' || c == ':' {
 			out.WriteByte(byte(c))
-			if out.Len() == 253 {
+			if out.Len() == fixed.MaxEgressHostLength {
 				break
 			}
 		}
@@ -104,5 +106,9 @@ func SanitizeEgressHost(host string) string {
 }
 func egressNoticeID(module, day, user, channel string) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("egress:%q:%q:%q:%q", module, day, user, channel)))
-	return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
+	var first [2]byte
+	copy(first[:], sum[:])
+	stamp, _ := time.Parse(time.DateOnly, day) // day is produced by time.Format above.
+	id, _ := domain.ComposeV7(uint64(stamp.UnixMilli()), binary.BigEndian.Uint16(first[:])&((1<<12)-1), binary.BigEndian.Uint64(sum[len(first):])&((1<<62)-1))
+	return string(id)
 }
