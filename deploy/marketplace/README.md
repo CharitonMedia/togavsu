@@ -1,11 +1,20 @@
 # Marketplace beside the firm stack
 
 The optional `marketplace` Compose profile starts `togavsu-marketplace` and
-`togavsu-marketplace-scanner` on the stack's Docker network. A normal
+`togavsu-marketplace-scanner`. Only the marketplace joins the firm stack's default
+network. Both services share a separate `marketplace_scanner` network; the scanner
+joins only that network, with internet access for registry and database downloads. A normal
 `docker compose up` does not start them. They expose 8090 and 8091 internally.
 Neither service publishes a host port.
 
 ## Start
+
+Configure SMTP in `deploy/marketplace/config.json` before starting. Email verification
+is required by default; the committed deployment leaves `smtp_host` empty and refuses
+to start until it is configured. For SMTP-free development only, explicitly set
+`require_email_verification` to `false`; startup logs a warning and publishing
+skips the verification gate. Existing authors without verification records are
+migrated as verified; newer unverified accounts stay unverified.
 
 ```sh
 docker compose --profile marketplace up -d --build
@@ -19,15 +28,18 @@ crane 0.22.1. It verifies the published SHA-256 checksums before installation.
 Update the versions and checksums together when upgrading the tools. Debian may
 retire an old package revision from its mirrors, requiring a pin update.
 
-Bootstrap writes two independent random tokens once in `marketsecrets`:
+Bootstrap writes two independent random tokens once, in separate volumes:
 
 - `/marketsecrets/operator_token` authenticates the marketplace operator.
-- `/marketsecrets/scanner_token` authenticates marketplace scan requests.
+- `/scannersecrets/scanner_token` authenticates marketplace scan requests.
 
 Each file is root:65532, mode 0640, in a directory with mode 0750. Bootstrap mounts
-the volume to write it. Both services mount it read-only. The core, supervisor and
-Caddy do not mount it. Keep the operator token private from module authors. The
-scanner shares this volume and can therefore also read the operator token.
+both volumes to write them. The marketplace mounts `marketsecrets` and
+`scannersecrets` read-only; the scanner mounts only `scannersecrets` read-only.
+The scanner cannot read the operator token or SMTP/Stripe credentials. The core,
+supervisor and Caddy mount neither volume. Bootstrap moves an existing shared
+scanner token into `scannersecrets`, preserves its value and removes the old copy.
+Keep the operator token private from module authors.
 
 Marketplace state lives in `marketdata` at `/var/lib/togavsu-marketplace`.
 `scannerdb` holds ClamAV databases at `/var/lib/clamav`. `scannercache` holds the
@@ -66,6 +78,18 @@ not count as malware. It also enables `--alert-exceeds-max=yes` and treats `Heur
 errors. Image exports stream through a disk size cap equal to the aggregate scan
 size by default. An export over the cap is an error. Raise archive settings when needed, within the engine's limits.
 
+Registry image hosts must be explicit public DNS names. Single-label names such as
+`postgres`, `core` and `supervisor`, localhost and IP literals are refused. Every
+resolved address must be public; mixed public/private DNS answers are refused.
+The scanner and marketplace apply the same address classification as the core
+module proxy, including metadata, CGNAT and IPv6 transition addresses.
+
+For isolated tests/dev only, `allowed_insecure_registries` is an exact list of
+registry host[:port] entries, default `[]`, in marketplace JSON. Configure the
+scanner independently with `-allowed-insecure-registries` or the comma-separated
+`ALLOWED_INSECURE_REGISTRIES` environment variable. Both must explicitly allow
+the same test registry. Keep this list empty in deployment; no wildcard is accepted.
+
 ## Scanner settings
 
 Set these environment variables on `togavsu-marketplace-scanner`, or pass the
@@ -75,7 +99,8 @@ in Compose or a config file.
 | Environment | Flag | Default |
 | --- | --- | --- |
 | `LISTEN` | `-listen` | `:8091` |
-| `TOKEN_FILE` | `-token-file` | `/marketsecrets/scanner_token` |
+| `ALLOWED_INSECURE_REGISTRIES` | `-allowed-insecure-registries` | Empty (tests/dev only) |
+| `TOKEN_FILE` | `-token-file` | `/scannersecrets/scanner_token` |
 | `WORK_DIR` | `-work-dir` | `/tmp/togavsu-scanner` |
 | `CLAMAV_DB_DIR` | `-clamav-db` | `/var/lib/clamav` |
 | `TRIVY_CACHE_DIR` | `-trivy-cache` | `/var/cache/trivy` |
@@ -95,7 +120,7 @@ in Compose or a config file.
 `deploy/marketplace/config.json` is mounted read-only at
 `/etc/togavsu-marketplace/config.json`. The marketplace safety implementation owns
 these fields. Set `scanner_url` to `http://togavsu-marketplace-scanner:8091` and
-`scanner_token_file` to `/marketsecrets/scanner_token`, the same file the scanner
+`scanner_token_file` to `/scannersecrets/scanner_token`, the same file the scanner
 reads through `TOKEN_FILE`.
 
 The committed public address is `https://marketplace.togavsu.com`. Exception mail
@@ -109,8 +134,8 @@ address for per-IP limits and the distinct-reporter count.
 
 Mail delivery needs `smtp_host`, port 465 or 587, `mail_from` and `operator_email`.
 Set `smtp_user` and `smtp_password_file` if the server requires authentication.
-With no SMTP host, queued verification and exception mail stays in the operator
-outbox. Failed messages retry after 1, 2, 4 minutes and so on, capped at 60 minutes.
+When verification is explicitly disabled and SMTP is unset, queued mail stays in
+the operator outbox. Failed messages retry after 1, 2, 4 minutes and so on, capped at 60 minutes.
 
 The safety settings and defaults are:
 
@@ -118,6 +143,7 @@ The safety settings and defaults are:
 | --- | --- |
 | `public_url` | Public address used in emailed links. Set it to the deployed address. |
 | `trusted_proxies` | CIDRs allowed to supply the final X-Forwarded-For entry. Default `[]`. |
+| `require_email_verification` | `true`. Refuses startup with an empty `smtp_host`; an explicit `false` skips the publishing gate and logs a warning. |
 | `smtp_host`, `smtp_port`, `smtp_user` | Mail server. Port 465 uses TLS; 587 uses STARTTLS. An empty host disables delivery and leaves messages in the operator outbox. |
 | `smtp_password_file`, `mail_from`, `operator_email` | SMTP password path, sender address and exception recipient. Set them for mail delivery. |
 | `mail_retry_minutes`, `mail_retry_max_minutes` | Per-message retry backoff: `1` minute initially, capped at `60` minutes. |
@@ -129,7 +155,7 @@ The safety settings and defaults are:
 | `scanner_url`, `scanner_token_file` | Internal scanner URL and shared token path, as above. |
 | `rescan_hours` | Periodic marketplace rescan interval: `24`. |
 | `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. Malware rejects the upload and bans its author. |
-| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct reporter IPs, `30` days, `10` reports per IP per day. Reports hide the listing immediately and queue a rescan. |
+| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct repeat IPs for a once-only operator email during the 30-day clean-rescan protection; `30` days between reports from one IP on one module; `10` reports per IP per day. Clean report rescans always restore the listing. |
 | `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
 | `email_token_hours` | Email verification lifetime: `48`. |
 
@@ -137,8 +163,7 @@ Mount SMTP and Stripe credentials as Docker secrets under `/run/secrets/`, or
 place files beside the operator token in `marketsecrets` with the same file
 permissions. Set the corresponding `*_file` fields to those paths. Never put
 credential values in JSON. Separate Docker secrets keep payment and mail
-credentials out of the scanner container. If using files in `marketsecrets`,
-the scanner can read them too.
+credentials out of the scanner container. Files in `marketsecrets` are visible only to the marketplace.
 
 The marketplace does not sell or bill modules. Their providers do. The separate
 one-time author registration fee and emails about authors, scan findings and

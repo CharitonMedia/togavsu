@@ -14,6 +14,7 @@ services:
       - adminsecrets:/adminsecrets
       - backupkey:/backupkey
       - marketsecrets:/marketsecrets
+      - scannersecrets:/scannersecrets
     restart: "no"
 
   postgres:
@@ -201,6 +202,7 @@ services:
   # local signing keys, set Marketplace Address to http://togavsu-marketplace:8090, and
   # publish with togavsu-module publish -market http://togavsu-marketplace:8090.
   togavsu-marketplace:
+    networks: [default, marketplace_scanner]
     profiles: ["marketplace"]
     build:
       context: .
@@ -210,6 +212,7 @@ services:
     volumes:
       - ./deploy/marketplace/config.json:/etc/togavsu-marketplace/config.json:ro
       - marketsecrets:/marketsecrets:ro
+      - scannersecrets:/scannersecrets:ro
       - marketdata:/var/lib/togavsu-marketplace
     depends_on:
       bootstrap:
@@ -219,6 +222,7 @@ services:
     restart: unless-stopped
 
   togavsu-marketplace-scanner:
+    networks: [marketplace_scanner]
     profiles: ["marketplace"]
     build:
       context: .
@@ -226,11 +230,11 @@ services:
     image: togavsu-marketplace-scanner:local
     user: "65532:65532"
     environment:
-      TOKEN_FILE: /marketsecrets/scanner_token
+      TOKEN_FILE: /scannersecrets/scanner_token
       CLAMAV_DB_DIR: /var/lib/clamav
       TRIVY_CACHE_DIR: /var/cache/trivy
     volumes:
-      - marketsecrets:/marketsecrets:ro
+      - scannersecrets:/scannersecrets:ro
       - scannerdb:/var/lib/clamav
       - scannercache:/var/cache/trivy
     depends_on:
@@ -254,6 +258,7 @@ volumes:
   mail_outbox:
   core_data:
   marketsecrets:
+  scannersecrets:
   marketdata:
   scannerdb:
   scannercache:
@@ -261,3 +266,4 @@ volumes:
 networks:
   modules:
     internal: true
+  marketplace_scanner: {}

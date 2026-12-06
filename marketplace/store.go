@@ -154,6 +154,22 @@ func (f fileStore) load() (State, error) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		return st, fmt.Errorf("marketplace: %s: %w", stateName, err)
 	}
+	// Pre-verification authors have no verification fields at all. An explicit
+	// false or a pending/expired token belongs to a newer account and stays unverified.
+	var document struct {
+		Authors []map[string]json.RawMessage `json:"authors"`
+	}
+	if err := json.Unmarshal(b, &document); err != nil {
+		return st, err
+	}
+	for i, fields := range document.Authors {
+		_, hasVerified := fields["email_verified"]
+		_, hasToken := fields["email_token_hash"]
+		_, hasExpiry := fields["email_token_expires"]
+		if !hasVerified && !hasToken && !hasExpiry {
+			st.Authors[i].EmailVerified = true
+		}
+	}
 	return st, nil
 }
 

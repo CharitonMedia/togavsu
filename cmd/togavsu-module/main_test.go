@@ -580,6 +580,11 @@ func TestPublishSubmitsSignedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := marketplace.Defaults()
+	// SMTP is synthetic; verification still gates publishing and the tests consume the outbox.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"ghcr.io"}
 	cfg.DataDir = mktDir
 	cfg.SecureCookies = false
 	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -29,6 +29,12 @@ import sys
 
 root, work = map(Path, sys.argv[1:])
 source = (root / "compose.yaml").read_text()
+scanner = re.search(r"^  togavsu-marketplace-scanner:\n(?:(?!^  \S|^\S)[^\n]*\n)*", source, re.M)[0]
+assert "scannersecrets:/scannersecrets:ro" in scanner
+assert "marketsecrets" not in scanner
+assert "TOKEN_FILE: /scannersecrets/scanner_token" in scanner
+assert "networks: [marketplace_scanner]" in scanner
+assert "  marketplace_scanner: {}" in source
 for channel in ("public", "candidate"):
     rendered = (work / (channel + ".yaml")).read_text()
     expected = source

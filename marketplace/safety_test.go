@@ -139,6 +139,12 @@ func TestEmailVerificationExpiryResendAndProfile(t *testing.T) {
 func TestPublishAuthorGatesAndPendingVisibility(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Gates", "gates@example.test")
+	configure(t, e, func(c *Config) {
+		c.RequireEmailVerification = true
+		c.SMTPHost = "smtp.example.test"
+		c.MailFrom = "market@example.test"
+		c.OperatorEmail = "operator@example.test"
+	})
 	e.autoScan = false
 	current, _ := e.m.Author(a.token)
 	if err := e.m.commit(func(st *State) error { findAuthor(st, current.ID).EmailVerified = false; return nil }); err != nil {
@@ -727,8 +733,8 @@ func TestOutboxRetryAndOldStateMigration(t *testing.T) {
 	if len(snapshot(e).ScanQueue) != 1 {
 		t.Fatal("old version not queued on first rescan")
 	}
-	if snapshot(e).Authors[0].EmailVerified {
-		t.Fatal("migration invented verification")
+	if !snapshot(e).Authors[0].EmailVerified {
+		t.Fatal("legacy author was not migrated as verified")
 	}
 	_ = a
 }

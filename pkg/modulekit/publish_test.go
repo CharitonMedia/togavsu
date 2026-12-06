@@ -30,6 +30,11 @@ func marketServer(t *testing.T) (*httptest.Server, string, *marketplace.Market) 
 		t.Fatal(err)
 	}
 	cfg := marketplace.Defaults()
+	// SMTP is synthetic; verification still gates publishing and the tests consume the outbox.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"ghcr.io"}
 	cfg.DataDir = dir
 	cfg.OperatorTokenFile = tokenPath
 	cfg.SecureCookies = false

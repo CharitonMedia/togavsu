@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -23,6 +22,7 @@ import (
 	"time"
 
 	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 const opToken = "synthetic-operator-token-0123456789abcdef"
@@ -47,6 +47,8 @@ func (e *env) clock() time.Time { e.now = e.now.Add(time.Second); return e.now }
 
 func (e *env) open() {
 	cfg := Defaults()
+	cfg.RequireEmailVerification = false
+	cfg.AllowedInsecureRegistries = []string{"example.test"}
 	cfg.SecureCookies = false
 	cfg.IPRequestsPerMinute = 10000
 	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -662,7 +664,7 @@ func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
 	cfgFile := filepath.Join(dir, "config.json")
-	os.WriteFile(cfgFile, []byte(`{"data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
+	os.WriteFile(cfgFile, []byte(`{"require_email_verification":false,"data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
 	cfg, err := LoadConfig(cfgFile)
 	if err != nil {
 		t.Fatal(err)

@@ -119,6 +119,7 @@ echo db > "$CLAMDB/daily.cvd"
 	t.Setenv("DIGEST", testDigest)
 	t.Setenv("CALLS", filepath.Join(root, "calls"))
 	settings := DefaultSettings()
+	settings.AllowedInsecureRegistries = []string{"local.invalid"}
 	settings.TokenFile = filepath.Join(root, "token")
 	settings.WorkDir = filepath.Join(root, "work")
 	settings.ClamDBDir = filepath.Join(root, "clam")
@@ -381,6 +382,7 @@ func TestPeriodicRefresh(t *testing.T) {
 }
 func TestTokenMinimum(t *testing.T) {
 	settings := DefaultSettings()
+	settings.AllowedInsecureRegistries = []string{"local.invalid"}
 	settings.TokenFile = filepath.Join(t.TempDir(), "token")
 	if err := os.WriteFile(settings.TokenFile, []byte("short\n"), 0600); err != nil {
 		t.Fatal(err)

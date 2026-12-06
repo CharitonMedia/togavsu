@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 )
 
 // Runner is the process boundary. Tool names are resolved on PATH by ExecRunner.
@@ -97,6 +99,8 @@ func sizeBytes(size string) (int64, error) {
 }
 
 type Settings struct {
+	AllowedInsecureRegistries                    []string
+	RegistryResolver                             netpolicy.Resolver
 	TokenFile, WorkDir, ClamDBDir, TrivyCacheDir string
 	Clamscan, Freshclam, Trivy, Crane            string
 	RefreshInterval                              time.Duration
@@ -106,7 +110,7 @@ type Settings struct {
 }
 
 func DefaultSettings() Settings {
-	return Settings{TokenFile: "/marketsecrets/scanner_token", WorkDir: "/tmp/togavsu-scanner", ClamDBDir: "/var/lib/clamav", TrivyCacheDir: "/var/cache/trivy", Clamscan: "clamscan", Freshclam: "freshclam", Trivy: "trivy", Crane: "crane", RefreshInterval: 6 * time.Hour, MaxFileSize: "2048M", MaxScanSize: "8192M", MaxFiles: 1000000, MaxRecursion: 64}
+	return Settings{TokenFile: "/scannersecrets/scanner_token", WorkDir: "/tmp/togavsu-scanner", ClamDBDir: "/var/lib/clamav", TrivyCacheDir: "/var/cache/trivy", Clamscan: "clamscan", Freshclam: "freshclam", Trivy: "trivy", Crane: "crane", RefreshInterval: 6 * time.Hour, MaxFileSize: "2048M", MaxScanSize: "8192M", MaxFiles: 1000000, MaxRecursion: 64}
 }
 
 type Request struct {
@@ -166,6 +170,9 @@ type Service struct {
 }
 
 func New(settings Settings, runner Runner) (*Service, error) {
+	if err := netpolicy.ValidateInsecureRegistries(settings.AllowedInsecureRegistries); err != nil {
+		return nil, err
+	}
 	token, err := os.ReadFile(settings.TokenFile)
 	if err != nil {
 		return nil, fmt.Errorf("read scanner token: %w", err)
@@ -242,7 +249,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(result)
 }
 
-var imagePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/-]*$`)
+var imagePattern = regexp.MustCompile(`^[a-zA-Z0-9\[][a-zA-Z0-9.\[\]_:/-]*$`)
 var digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 func nonempty(path string) bool {
@@ -327,6 +334,9 @@ func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) (r
 	}
 	if !imagePattern.MatchString(image) || !digestPattern.MatchString(digest) {
 		return fail(errors.New("invalid image or digest"))
+	}
+	if err := netpolicy.ValidateRegistry(ctx, image, s.settings.AllowedInsecureRegistries, s.settings.RegistryResolver); err != nil {
+		return fail(err)
 	}
 	dir, err := os.MkdirTemp(s.settings.WorkDir, "scan-")
 	if err != nil {

@@ -43,7 +43,7 @@ func publishAllowed(st *State, id string, cfg Config) error {
 	if a.Banned {
 		return ErrAuthorBanned
 	}
-	if !a.EmailVerified {
+	if cfg.RequireEmailVerification && !a.EmailVerified {
 		return ErrEmailUnverified
 	}
 	if cfg.FeeMode != "off" && cfg.AuthorFeeCents > 0 && !a.FeePaid {
@@ -290,9 +290,9 @@ func (m *Market) Report(ip string, in Report) error {
 						distinct[r.IP] = true
 					}
 				}
-				if len(distinct) >= 3 && !reported.ReportRepeatNotified {
+				if len(distinct) >= m.cfg.ReportThreshold && !reported.ReportRepeatNotified {
 					reported.ReportRepeatNotified = true
-					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace repeated reports after clean rescan", fmt.Sprintf("Module %s version %s image %s: at least three distinct IPs reported again; the listing remains available after its clean rescan.", l.ID, in.Version, in.ImageDigest))
+					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace repeated reports after clean rescan", fmt.Sprintf("Module %s version %s image %s: %d distinct IPs reported again; the listing remains available after its clean rescan.", l.ID, in.Version, in.ImageDigest, len(distinct)))
 				}
 				return nil
 			}

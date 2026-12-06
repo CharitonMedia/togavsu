@@ -20,7 +20,7 @@
   "stripe_webhook_secret_file": "/marketsecrets/stripe_webhook_secret",
   "stripe_webhook_skew_seconds": 300,
   "scanner_url": "http://togavsu-marketplace-scanner:8091",
-  "scanner_token_file": "/marketsecrets/scanner_token",
+  "scanner_token_file": "/scannersecrets/scanner_token",
   "rescan_hours": 24,
   "reject_severities": [
     "CRITICAL"
@@ -37,5 +37,7 @@
   "ip_requests_per_minute": 20,
   "email_token_hours": 48,
   "mail_retry_minutes": 1,
-  "mail_retry_max_minutes": 60
+  "mail_retry_max_minutes": 60,
+  "require_email_verification": true,
+  "allowed_insecure_registries": []
 }

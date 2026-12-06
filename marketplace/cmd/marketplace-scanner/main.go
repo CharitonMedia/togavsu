@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -49,7 +50,12 @@ func main() {
 	}
 	flag.IntVar(&settings.MaxFiles, "max-files", maxFiles, "ClamAV maximum archive members")
 	flag.IntVar(&settings.MaxRecursion, "max-recursion", recursion, "ClamAV maximum archive depth")
+	allowed := flag.String("allowed-insecure-registries", env("ALLOWED_INSECURE_REGISTRIES", ""), "allowed_insecure_registries: comma-separated exact registry hosts for tests/dev only")
 	flag.Parse()
+	if *allowed != "" {
+		settings.AllowedInsecureRegistries = strings.Split(*allowed, ",")
+		log.Print("WARNING: allowed_insecure_registries is for tests/dev only")
+	}
 	service, err := scanner.New(settings, nil)
 	if err != nil {
 		log.Fatal(err)

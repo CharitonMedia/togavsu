@@ -401,9 +401,12 @@ func TestConfigOverridesPriceAndSalesURL(t *testing.T) {
 	if err := dec.Decode(&cfg); err != nil {
 		t.Fatal(err)
 	}
+	cfg.RequireEmailVerification = false
+	cfg.SMTPHost = ""
 	cfg.SecureCookies = false
 	cfg.ScannerURL = e.m.config().ScannerURL
 	cfg.ScannerTokenFile = e.m.config().ScannerTokenFile
+	cfg.AllowedInsecureRegistries = []string{"example.test"}
 	cfg.CentsPerMajorUnit = 10 // example default is 100; 100 cents → "10.0" with unit 10
 	cfg.MaxSalesURLRunes = 40
 	cfg.CurrencyCodeLength = 3
@@ -438,7 +441,7 @@ func TestLoadConfigRefusesBadTunables(t *testing.T) {
 	write := func(name string, overlay map[string]any) string {
 		t.Helper()
 		base := map[string]any{
-			"listen": ":0", "data_dir": dir, "operator_token_file": filepath.Join(dir, "tok"),
+			"require_email_verification": false, "listen": ":0", "data_dir": dir, "operator_token_file": filepath.Join(dir, "tok"),
 			"author_session_hours": 1, "operator_session_minutes": 1,
 			"cents_per_major_unit": 100, "currency_code_length": 3, "max_sales_url_runes": 2048,
 		}
@@ -470,6 +473,7 @@ func TestLoadConfigRefusesBadTunables(t *testing.T) {
 			t.Fatalf("%s: want error naming %q, got %v", tc.name, tc.want, err)
 		}
 		cfg := Defaults()
+		cfg.RequireEmailVerification = false
 		cfg.DataDir = dir
 		cfg.Listen = ":0"
 		cfg.AuthorSessionHours = 1

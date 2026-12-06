@@ -29,6 +29,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
@@ -52,13 +53,14 @@ func invalid(field, msg string) error { return &InvalidError{Field: field, Messa
 
 // Market holds the state and applies every rule. Its methods are safe for concurrent use.
 type Market struct {
-	verifyPassword func(string, string) bool
-	scanMu         sync.Mutex
-	mailMu         sync.Mutex
-	startOnce      sync.Once
-	lookupTXT      func(context.Context, string) ([]string, error)
-	sendMail       func(context.Context, Message) error
-	httpClient     *http.Client
+	registryResolver netpolicy.Resolver
+	verifyPassword   func(string, string) bool
+	scanMu           sync.Mutex
+	mailMu           sync.Mutex
+	startOnce        sync.Once
+	lookupTXT        func(context.Context, string) ([]string, error)
+	sendMail         func(context.Context, Message) error
+	httpClient       *http.Client
 
 	mu    sync.Mutex
 	st    State
@@ -514,6 +516,19 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	}
 	if _, ok := manifest["network"]; !ok {
 		return shared.Listing{}, invalid("network", "list the internet addresses the module connects to in network:")
+	}
+	var container struct {
+		Image string `json:"image"`
+	}
+	raw, _ := json.Marshal(manifest["container"])
+	if err := json.Unmarshal(raw, &container); err != nil {
+		return shared.Listing{}, invalid("container.image", "an image is required")
+	}
+	m.mu.Lock()
+	resolver := m.registryResolver
+	m.mu.Unlock()
+	if err := netpolicy.ValidateRegistry(context.Background(), container.Image, cfg.AllowedInsecureRegistries, resolver); err != nil {
+		return shared.Listing{}, invalid("container.image", err.Error())
 	}
 	var allowed error
 	m.read(func(st *State) { allowed = publishAllowed(st, a.ID, m.cfg) })

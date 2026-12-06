@@ -120,6 +120,7 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 			body := pkg(t, "scanner-contract", "1.0.0")
 			cfg := e.m.config()
 			settings := scanner.DefaultSettings()
+			settings.AllowedInsecureRegistries = []string{"example.test"}
 			settings.TokenFile = cfg.ScannerTokenFile
 			root := t.TempDir()
 			settings.WorkDir = filepath.Join(root, "work")
@@ -178,12 +179,9 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 }
 
 func TestScannerDeploymentConfig(t *testing.T) {
-	cfg, err := LoadConfig("../deploy/marketplace/config.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := deploymentConfig(t)
 	want := scanner.DefaultSettings().TokenFile
-	if want != "/marketsecrets/scanner_token" || cfg.ScannerTokenFile != want || Defaults().ScannerTokenFile != want {
+	if want != "/scannersecrets/scanner_token" || cfg.ScannerTokenFile != want || Defaults().ScannerTokenFile != want {
 		t.Fatalf("scanner token paths: deploy=%q default=%q scanner=%q", cfg.ScannerTokenFile, Defaults().ScannerTokenFile, want)
 	}
 	// A missing token must keep a submission pending. Never fall back to an

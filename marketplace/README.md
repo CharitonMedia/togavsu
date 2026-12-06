@@ -26,8 +26,11 @@ HTTP endpoint and never runs inside the marketplace process.
 An author signs up with a name, email, and password of at least 12 characters. Signup
 queues a verification email. The link works once and expires after 48 hours by default.
 Resending creates a fresh link and invalidates the old one. Authors must verify their
-email before publishing. Existing accounts load with verification and fee fields false;
-their existing listed versions stay available, but new uploads need verification.
+email before publishing by default. Authors created before verification was introduced
+load as email verified; newer unverified accounts stay unverified. Fee status is unchanged.
+With `require_email_verification: true`, an empty `smtp_host` refuses startup with an
+error naming both settings. SMTP-free development must explicitly set verification to
+false; startup logs a warning and publishing skips that gate.
 
 The default fee is 2000 USD cents, paid once per author. The committed config has
 `fee_mode: "off"`, so no payment is required until the operator enables it. `dummy`
@@ -54,7 +57,11 @@ signature, digest, ownership, metadata, price, and immutable-version checks. It 
 `modulekit.CheckPackage`. The manifest must explicitly include `network`. Use
 `network: []` when a module needs no outbound internet. A missing key returns validation
 field `network`: `list the internet addresses the module connects to in network:`.
-The shared manifest validator checks each network entry.
+The shared manifest validator checks each network entry. Both the marketplace and
+scanner require an explicit public DNS registry host, reject single-label hosts,
+localhost and IP literals, and refuse the host if any resolved address is private or
+special-use. `allowed_insecure_registries`, empty by default, is an exact host[:port]
+override for tests/dev only; configure it independently on both services.
 
 Register a public signing key and prove possession by signing the returned `proof_message`.
 Upload the kit's signed package file unchanged. Its `digest`, `listing_id`, `version`, and
@@ -99,10 +106,18 @@ Each report queues a rescan and emails the operator the module, version, reason,
 contact. Only one open report is allowed per client IP per module. The default daily
 limit is ten reports per IP, including reports already closed.
 
-After clean report rescans, fewer than three distinct reporter IPs in the last 30 days
-restores the listing automatically. The operator gets `rescan clean; listing restored`.
-At or above that threshold, it stays hidden until the operator restores it. Findings
-also keep it hidden. Malware pulls it and bans its author.
+A clean report rescan closes those reports and restores the listing regardless of
+report count. The operator gets `rescan clean; listing restored`. For 30 days after
+that scan, reports on the same version and image digest are recorded without hiding
+it again. Three distinct IPs reporting again (the default `report_threshold`) email
+the operator once during that period. A new version or image digest gets no inherited
+protection. Worsened scan findings keep a listing hidden; malware pulls it and bans
+its author.
+
+A failed report rescan stays queued and keeps the listing hidden. Retries back off
+from one minute, doubling to a one-hour cap, and continue indefinitely. After three
+failed attempts, the operator gets one notice that the listing is still hidden
+because its scan cannot run. The retry schedule and notification survive restarts.
 
 A ban records a reason and time, pulls all the author's listings, revokes all their keys,
 and drops all their sessions. The malware listing emits a `malware` alert; the author's
@@ -127,7 +142,9 @@ read them there. Set `public_url` before sending verification links. Set `operat
 for exception mail. SMTP port 465 uses implicit TLS. Port 587 requires STARTTLS. SMTP
 passwords, Stripe secrets, scanner tokens, and the operator token are read from files,
 never embedded in config. Mount them as Docker secrets or files beside the operator token
-in `/marketsecrets`. The deployment config points to `smtp_password`, `stripe_secret`,
+in `/marketsecrets`. The scanner token alone lives in `/scannersecrets`; only the
+marketplace and scanner mount that volume. The scanner cannot read `marketsecrets`.
+The deployment config points to `smtp_password`, `stripe_secret`,
 and `stripe_webhook_secret` there. Create those files only for the services you enable.
 Do not put secret values in the repository.
 
@@ -196,14 +213,17 @@ last entry is used. Invalid forwarded addresses fall back to the peer address.
 ## Settings
 
 Config is JSON. Omitted fields use `fixed.json`; unknown fields are refused.
-The committed deployment config keeps fees and mail disabled. All secret-file values
+The committed deployment config keeps fee collection off and email verification on;
+configure SMTP before starting it. All secret-file values
 below are paths, never the secret contents.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `public_url` | empty | Public marketplace origin for email and checkout links. |
 | `trusted_proxies` | `[]` | Proxy CIDRs allowed to supply the last X-Forwarded-For entry. |
-| `smtp_host` | empty | SMTP server. Empty keeps mail queued. |
+| `require_email_verification` | `true` | Require verified author email; requires `smtp_host`. False logs a startup warning and skips the publishing gate. |
+| `allowed_insecure_registries` | `[]` | Exact registry host[:port] overrides for tests/dev only. |
+| `smtp_host` | empty | SMTP server. Empty keeps mail queued only when verification is explicitly disabled. |
 | `smtp_port` | `587` | `465` for implicit TLS or `587` for required STARTTLS. |
 | `smtp_user` | empty | SMTP authentication user. Empty skips authentication. |
 | `smtp_password_file` | empty | SMTP password file. |
@@ -218,13 +238,13 @@ below are paths, never the secret contents.
 | `stripe_webhook_secret_file` | empty | Stripe webhook signing secret file. |
 | `stripe_webhook_skew_seconds` | `300` | Allowed webhook timestamp difference. |
 | `scanner_url` | `http://togavsu-marketplace-scanner:8091` | Internal scanner origin. |
-| `scanner_token_file` | `/marketsecrets/scanner_token` | Shared scanner bearer token file, at least 32 bytes. |
+| `scanner_token_file` | `/scannersecrets/scanner_token` | Shared scanner bearer token file, at least 32 bytes. |
 | `rescan_hours` | `24` | Interval between scans of listed versions. |
 | `reject_severities` | `["CRITICAL"]` | Vulnerability severities that reject a new upload. Use uppercase. |
 | `flag_severities` | `["HIGH"]` | Vulnerability severities that list with a warning. |
 | `reject_secrets` | `true` | Reject secret findings. |
-| `report_threshold` | `3` | Distinct reporter IPs that keep a clean listing hidden. |
-| `report_window_days` | `30` | Reporter-count window. |
+| `report_threshold` | `3` | Distinct repeat reporter IPs that email the operator once during clean-rescan protection. |
+| `report_window_days` | `30` | Per-IP, per-module duplicate-report window. |
 | `reports_per_ip_per_day` | `10` | Report allowance in a rolling day. |
 | `login_max_failures` | `5` | Failed sign-ins before account lockout. |
 | `login_lockout_minutes` | `15` | Account lock duration. |

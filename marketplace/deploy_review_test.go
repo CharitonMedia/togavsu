@@ -1,15 +1,19 @@
 package marketplace
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
 )
 
 func TestDeploymentSafetyConfig(t *testing.T) {
-	c, err := LoadConfig("../deploy/marketplace/config.json")
-	if err != nil {
-		t.Fatal(err)
+	c := deploymentConfig(t)
+	if _, err := LoadConfig("../deploy/marketplace/config.json"); err == nil || !strings.Contains(err.Error(), "smtp_host") || !strings.Contains(err.Error(), "require_email_verification") {
+		t.Fatalf("deployment must require SMTP configuration: %v", err)
+	}
+	if !c.RequireEmailVerification {
+		t.Fatal("deployment must require verification")
 	}
 	if c.PublicURL != "https://marketplace.togavsu.com" || c.OperatorEmail != "pnolan@nemolegal.com" || c.FeeMode != "off" {
 		t.Fatalf("deployment config: %+v", c)
@@ -23,4 +27,17 @@ func TestDeploymentSafetyConfig(t *testing.T) {
 			t.Errorf("deployment guide missing %s", text)
 		}
 	}
+}
+
+func deploymentConfig(t *testing.T) Config {
+	t.Helper()
+	raw, err := os.ReadFile("../deploy/marketplace/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Defaults()
+	if err := json.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

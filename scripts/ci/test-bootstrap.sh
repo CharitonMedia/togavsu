@@ -14,11 +14,11 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
-mkdir -p "$work/pgsecrets" "$work/appsecrets" "$work/adminsecrets" "$work/backupkey" "$work/marketsecrets"
+mkdir -p "$work/pgsecrets" "$work/appsecrets" "$work/adminsecrets" "$work/backupkey" "$work/marketsecrets" "$work/scannersecrets"
 # An earlier layout: the superuser URL and a set passphrase beside the core's secrets.
 echo "postgres://legacy" > "$work/appsecrets/admin_database_url"
 echo "legacy-phrase" > "$work/appsecrets/backup_passphrase"
-sed "s#/pgsecrets#$work/pgsecrets#g; s#/appsecrets#$work/appsecrets#g; s#/adminsecrets#$work/adminsecrets#g; s#/backupkey#$work/backupkey#g; s#/marketsecrets#$work/marketsecrets#g" \
+sed "s#/pgsecrets#$work/pgsecrets#g; s#/appsecrets#$work/appsecrets#g; s#/adminsecrets#$work/adminsecrets#g; s#/backupkey#$work/backupkey#g; s#/marketsecrets#$work/marketsecrets#g; s#/scannersecrets#$work/scannersecrets#g" \
   "$root/deploy/bootstrap/bootstrap-secrets.sh" > "$work/bootstrap.sh"
 sudo sh "$work/bootstrap.sh"
 sudo sh "$work/bootstrap.sh"
@@ -32,9 +32,15 @@ sudo test -s "$work/appsecrets/database_url"
 # Marketplace operator token: at least 32 bytes, not overwritten, root:65532 0640 / 0750.
 sudo test -s "$work/marketsecrets/operator_token"
 market1=$(sudo cat "$work/marketsecrets/operator_token")
-scanner1=$(sudo cat "$work/marketsecrets/scanner_token")
+scanner1=$(sudo cat "$work/scannersecrets/scanner_token")
 test "$market1" != "$scanner1"
-for token_name in operator_token scanner_token; do
+sudo test ! -e "$work/marketsecrets/scanner_token"
+# Exercise migration from the older shared volume as well as fresh bootstrap.
+sudo mv "$work/scannersecrets/scanner_token" "$work/marketsecrets/scanner_token"
+sudo sh "$work/bootstrap.sh"
+test "$scanner1" = "$(sudo cat "$work/scannersecrets/scanner_token")"
+sudo test ! -e "$work/marketsecrets/scanner_token"
+for token_path in marketsecrets/operator_token scannersecrets/scanner_token; do
 sudo python3 -c '
 import os, stat, sys
 path, raw = sys.argv[1], open(sys.argv[1], "rb").read().strip()
@@ -46,7 +52,7 @@ if st.st_uid != 0 or st.st_gid != 65532 or stat.S_IMODE(st.st_mode) != 0o640:
 dst = os.stat(os.path.dirname(path))
 if dst.st_uid != 0 or dst.st_gid != 65532 or stat.S_IMODE(dst.st_mode) != 0o750:
     sys.exit("marketsecrets dir owner/mode %d:%d %o" % (dst.st_uid, dst.st_gid, stat.S_IMODE(dst.st_mode)))
-' "$work/marketsecrets/$token_name"
+' "$work/$token_path"
 done
 # The legacy files moved out of the core's volume; the set passphrase was carried over.
 sudo test ! -e "$work/appsecrets/admin_database_url"
@@ -64,7 +70,7 @@ test "$pass1" = "$(sudo cat "$work/pgsecrets/postgres_password")"
 test "$app1" = "$(sudo cat "$work/pgsecrets/app_password")"
 test "$app1" != "$pass1"
 test "$market1" = "$(sudo cat "$work/marketsecrets/operator_token")"
-test "$scanner1" = "$(sudo cat "$work/marketsecrets/scanner_token")"
+test "$scanner1" = "$(sudo cat "$work/scannersecrets/scanner_token")"
 # The core logs in as the non-superuser togavsu_app; the superuser URL is only in the
 # admin volume (migrate and the supervisor mount it, a serving core does not).
 sudo grep -q "postgres://togavsu_app:${app1}@postgres:5432/togavsu" "$work/appsecrets/database_url"
@@ -79,6 +85,7 @@ import os, sys
 os.setgroups([])
 os.setgid(65532)
 os.setuid(65532)
+open(sys.argv[4]).read()
 open(sys.argv[1]).read()
 open(sys.argv[2], "w").write("set-at-first-run\n")
 try:
@@ -86,7 +93,7 @@ try:
 except PermissionError:
     sys.exit(0)
 sys.exit("core user overwrote the supervisor token")
-' "$work/appsecrets/database_url" "$work/backupkey/backup_passphrase" "$work/appsecrets/supervisor_token"
+' "$work/appsecrets/database_url" "$work/backupkey/backup_passphrase" "$work/appsecrets/supervisor_token" "$work/scannersecrets/scanner_token"
 
 sudo python3 -c '
 import os, sys
@@ -111,10 +118,10 @@ test "$(sudo cat "$work/appsecrets/domain")" = "localhost"
 
 hexwork=$(mktemp -d)
 chmod 755 "$hexwork"
-mkdir -p "$hexwork/pgsecrets" "$hexwork/appsecrets" "$hexwork/adminsecrets" "$hexwork/backupkey" "$hexwork/marketsecrets"
+mkdir -p "$hexwork/pgsecrets" "$hexwork/appsecrets" "$hexwork/adminsecrets" "$hexwork/backupkey" "$hexwork/marketsecrets" "$hexwork/scannersecrets"
 python3 -c 'import sys; open(sys.argv[1], "w").write("11"*32 + "\n")' "$hexwork/appsecrets/field_key"
 before=$(python3 -c 'import sys; print(open(sys.argv[1],"rb").read().hex())' "$hexwork/appsecrets/field_key")
-sed "s#/pgsecrets#$hexwork/pgsecrets#g; s#/appsecrets#$hexwork/appsecrets#g; s#/adminsecrets#$hexwork/adminsecrets#g; s#/backupkey#$hexwork/backupkey#g; s#/marketsecrets#$hexwork/marketsecrets#g" \
+sed "s#/pgsecrets#$hexwork/pgsecrets#g; s#/appsecrets#$hexwork/appsecrets#g; s#/adminsecrets#$hexwork/adminsecrets#g; s#/backupkey#$hexwork/backupkey#g; s#/marketsecrets#$hexwork/marketsecrets#g; s#/scannersecrets#$hexwork/scannersecrets#g" \
   "$root/deploy/bootstrap/bootstrap-secrets.sh" > "$hexwork/bootstrap.sh"
 sudo sh "$hexwork/bootstrap.sh"
 after=$(sudo python3 -c 'import sys; print(open(sys.argv[1],"rb").read().hex())' "$hexwork/appsecrets/field_key")

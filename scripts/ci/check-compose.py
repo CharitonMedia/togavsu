@@ -89,8 +89,8 @@ if "COPY deploy/release/cosign.pub /usr/share/togavsu/cosign.pub" not in dockerf
     problems.append("the supervisor image does not ship deploy/release/cosign.pub")
 
 # Marketplace profile: only under profiles: ["marketplace"], mounts marketsecrets
-# read-only and marketdata at /var/lib/togavsu-marketplace, publishes no port; only
-# bootstrap, marketplace and scanner mount marketsecrets.
+# read-only and marketdata at /var/lib/togavsu-marketplace, publishes no port.
+# Only bootstrap and marketplace mount marketsecrets.
 def service_block(text, name):
     needle = "  %s:" % name
     if needle not in text:
@@ -125,26 +125,47 @@ else:
             elif line.startswith("    ") and not line.startswith("     "):
                 in_ports = False
 for name, (env, vols) in svc.items():
-    if any(v.split(":")[0] == "marketsecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace", "togavsu-marketplace-scanner"):
+    if any(v.split(":")[0] == "marketsecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace"):
         problems.append(name + " mounts marketsecrets")
 scanner = service_block(text, "togavsu-marketplace-scanner")
 if scanner is None:
     problems.append("togavsu-marketplace-scanner service is missing")
 else:
     for required in ('profiles: ["marketplace"]', 'dockerfile: marketplace/scanner.Dockerfile',
-                     'marketsecrets:/marketsecrets:ro', 'scannerdb:/var/lib/clamav',
-                     'scannercache:/var/cache/trivy', 'TOKEN_FILE: /marketsecrets/scanner_token',
+                     'scannersecrets:/scannersecrets:ro', 'scannerdb:/var/lib/clamav',
+                     'scannercache:/var/cache/trivy', 'TOKEN_FILE: /scannersecrets/scanner_token',
                      'expose:\n      - "8091"'):
         if required not in scanner:
             problems.append("scanner missing " + required)
     if any(line.strip() == "ports:" for line in scanner.splitlines()):
         problems.append("scanner publishes a port")
-    if any(v.split(":")[0] in ("appsecrets", "adminsecrets", "pgsecrets", "pgdata", "marketdata")
+    if any(v.split(":")[0] in ("appsecrets", "adminsecrets", "pgsecrets", "pgdata", "marketdata", "marketsecrets", "backupkey")
            for v in svc.get("togavsu-marketplace-scanner", ([], []))[1]):
         problems.append("scanner mounts unrelated secrets or marketplace state")
+for name, (_, vols) in svc.items():
+    if any(v.split(":")[0] == "scannersecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace", "togavsu-marketplace-scanner"):
+        problems.append(name + " mounts scannersecrets")
+for name in ("togavsu-marketplace", "togavsu-marketplace-scanner"):
+    if "scannersecrets:/scannersecrets:ro" not in svc.get(name, ([], []))[1]:
+        problems.append(name + " must mount scannersecrets read-only")
+# Scanner joins its own internet-capable network, shared only with marketplace.
+if "networks: [marketplace_scanner]" not in (scanner or ""):
+    problems.append("scanner must join only marketplace_scanner")
+if "networks: [default, marketplace_scanner]" not in (mkt or ""):
+    problems.append("marketplace must join default and marketplace_scanner")
+if "  marketplace_scanner: {}" not in text:
+    problems.append("marketplace_scanner network is missing")
+for name in svc:
+    if name not in ("togavsu-marketplace", "togavsu-marketplace-scanner") and "marketplace_scanner" in (service_block(text, name) or ""):
+        problems.append(name + " shares the scanner network")
+allowed_scanner_volumes = {"scannersecrets:/scannersecrets:ro", "scannerdb:/var/lib/clamav", "scannercache:/var/cache/trivy"}
+if set(svc.get("togavsu-marketplace-scanner", ([], []))[1]) != allowed_scanner_volumes:
+    problems.append("scanner must mount only its token and database/cache volumes")
 boot_vols = svc.get("bootstrap", ([], []))[1]
 if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
     problems.append("bootstrap does not mount marketsecrets")
+if "scannersecrets:/scannersecrets" not in boot_vols:
+    problems.append("bootstrap does not mount scannersecrets")
 
 for name in ("core", "postgres"):
     if "networks: [default, modules]" not in (service_block(text,name) or ""):

@@ -8,13 +8,13 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/netip"
 	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 )
 
 // Resolver is implemented by net.Resolver. Tests supply Docker and destination DNS.
@@ -87,30 +87,8 @@ func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, m Module, host stri
 	http.Error(w, "This connection was blocked.", http.StatusForbidden)
 }
 
-var blocked = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"),
-	// Prevent translation and transition addresses from reaching a forbidden IPv4 peer.
-	netip.MustParsePrefix("64:ff9b::/96"), netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("2002::/16"), netip.MustParsePrefix("2001::/32"),
-}
-
-// PublicIP refuses local, private, metadata, CGNAT, unspecified and multicast addresses.
-func PublicIP(ip net.IP) bool {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	addr = addr.Unmap()
-	if !addr.IsGlobalUnicast() || addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, prefix := range blocked {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
-}
+// PublicIP shares the scanner registry address policy.
+func PublicIP(ip net.IP) bool { return netpolicy.PublicIP(ip) }
 
 func destination(r *http.Request) (string, int, error) {
 	var authority string

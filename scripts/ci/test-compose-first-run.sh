@@ -12,7 +12,21 @@ docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
 base=${TOGAVSU_CI_BASE:-https://localhost}
 work=$(mktemp -d)
-compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" "$@"; }
+# Synthetic SMTP-free CI explicitly opts out; the deployment config keeps verification on.
+python3 - "$root/deploy/marketplace/config.json" "$work/marketplace-config.json" <<'PYCONFIG'
+import json, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[1]).read_text())
+config["require_email_verification"] = False
+Path(sys.argv[2]).write_text(json.dumps(config))
+PYCONFIG
+cat > "$work/marketplace-ci.yaml" <<EOF
+services:
+  togavsu-marketplace:
+    volumes:
+      - $work/marketplace-config.json:/etc/togavsu-marketplace/config.json:ro
+EOF
+compose() { "$docker" compose -p "$project" -f "$root/compose.yaml" -f "$work/marketplace-ci.yaml" "$@"; }
 cleanup() {
   status=$?
   if [ "$status" -ne 0 ]; then

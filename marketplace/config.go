@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 )
 
 // Config is the service's own configuration, read from a JSON file named on the command
@@ -20,37 +22,39 @@ import (
 // docs/decisions/2026-12-06-marketplace-safety.md supersedes the Nov 17, 2026
 // no-Stripe/SMTP/platform-fee note.
 type Config struct {
-	PublicURL                string   `json:"public_url"`
-	TrustedProxies           []string `json:"trusted_proxies"`
-	MailRetryMinutes         int      `json:"mail_retry_minutes"`
-	MailRetryMaxMinutes      int      `json:"mail_retry_max_minutes"`
-	SMTPHost                 string   `json:"smtp_host"`
-	SMTPPort                 int      `json:"smtp_port"`
-	SMTPUser                 string   `json:"smtp_user"`
-	SMTPPasswordFile         string   `json:"smtp_password_file"`
-	MailFrom                 string   `json:"mail_from"`
-	OperatorEmail            string   `json:"operator_email"`
-	AuthorFeeCents           int64    `json:"author_fee_cents"`
-	AuthorFeeCurrency        string   `json:"author_fee_currency"`
-	AuthorFeePeriod          string   `json:"author_fee_period"`
-	FeeMode                  string   `json:"fee_mode"`
-	StripeURL                string   `json:"stripe_url"`
-	StripeSecretFile         string   `json:"stripe_secret_file"`
-	StripeWebhookSecretFile  string   `json:"stripe_webhook_secret_file"`
-	StripeWebhookSkewSeconds int      `json:"stripe_webhook_skew_seconds"`
-	ScannerURL               string   `json:"scanner_url"`
-	ScannerTokenFile         string   `json:"scanner_token_file"`
-	RescanHours              int      `json:"rescan_hours"`
-	RejectSeverities         []string `json:"reject_severities"`
-	FlagSeverities           []string `json:"flag_severities"`
-	RejectSecrets            bool     `json:"reject_secrets"`
-	ReportThreshold          int      `json:"report_threshold"`
-	ReportWindowDays         int      `json:"report_window_days"`
-	ReportsPerIPPerDay       int      `json:"reports_per_ip_per_day"`
-	LoginMaxFailures         int      `json:"login_max_failures"`
-	LoginLockoutMinutes      int      `json:"login_lockout_minutes"`
-	IPRequestsPerMinute      int      `json:"ip_requests_per_minute"`
-	EmailTokenHours          int      `json:"email_token_hours"`
+	AllowedInsecureRegistries []string `json:"allowed_insecure_registries"`
+	RequireEmailVerification  bool     `json:"require_email_verification"`
+	PublicURL                 string   `json:"public_url"`
+	TrustedProxies            []string `json:"trusted_proxies"`
+	MailRetryMinutes          int      `json:"mail_retry_minutes"`
+	MailRetryMaxMinutes       int      `json:"mail_retry_max_minutes"`
+	SMTPHost                  string   `json:"smtp_host"`
+	SMTPPort                  int      `json:"smtp_port"`
+	SMTPUser                  string   `json:"smtp_user"`
+	SMTPPasswordFile          string   `json:"smtp_password_file"`
+	MailFrom                  string   `json:"mail_from"`
+	OperatorEmail             string   `json:"operator_email"`
+	AuthorFeeCents            int64    `json:"author_fee_cents"`
+	AuthorFeeCurrency         string   `json:"author_fee_currency"`
+	AuthorFeePeriod           string   `json:"author_fee_period"`
+	FeeMode                   string   `json:"fee_mode"`
+	StripeURL                 string   `json:"stripe_url"`
+	StripeSecretFile          string   `json:"stripe_secret_file"`
+	StripeWebhookSecretFile   string   `json:"stripe_webhook_secret_file"`
+	StripeWebhookSkewSeconds  int      `json:"stripe_webhook_skew_seconds"`
+	ScannerURL                string   `json:"scanner_url"`
+	ScannerTokenFile          string   `json:"scanner_token_file"`
+	RescanHours               int      `json:"rescan_hours"`
+	RejectSeverities          []string `json:"reject_severities"`
+	FlagSeverities            []string `json:"flag_severities"`
+	RejectSecrets             bool     `json:"reject_secrets"`
+	ReportThreshold           int      `json:"report_threshold"`
+	ReportWindowDays          int      `json:"report_window_days"`
+	ReportsPerIPPerDay        int      `json:"reports_per_ip_per_day"`
+	LoginMaxFailures          int      `json:"login_max_failures"`
+	LoginLockoutMinutes       int      `json:"login_lockout_minutes"`
+	IPRequestsPerMinute       int      `json:"ip_requests_per_minute"`
+	EmailTokenHours           int      `json:"email_token_hours"`
 
 	Listen                   string `json:"listen"`
 	DataDir                  string `json:"data_dir"`
@@ -102,6 +106,12 @@ func LoadConfig(path string) (Config, error) {
 
 // validateConfig refuses incomplete session settings and non-positive price/sales tunables.
 func validateConfig(c Config) error {
+	if err := netpolicy.ValidateInsecureRegistries(c.AllowedInsecureRegistries); err != nil {
+		return err
+	}
+	if c.RequireEmailVerification && strings.TrimSpace(c.SMTPHost) == "" {
+		return errors.New("marketplace: require_email_verification is true but smtp_host is empty; configure smtp_host or explicitly set require_email_verification to false")
+	}
 	for _, cidr := range c.TrustedProxies {
 		if _, _, err := net.ParseCIDR(cidr); err != nil {
 			return fmt.Errorf("marketplace: invalid trusted proxy: %w", err)

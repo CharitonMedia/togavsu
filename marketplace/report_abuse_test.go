@@ -9,7 +9,10 @@ import (
 )
 
 func TestCleanReportRescanClosesAllReportsAndProtectsDigest(t *testing.T) {
-	e := reviewListing(t)
+	e := newEnv(t)
+	a := e.author("Report protection", "protection@example.test")
+	expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+	clearMail(t, e)
 	for i := 1; i <= 8; i++ {
 		if err := e.m.Report(fmt.Sprintf("192.0.2.%d", i), Report{ModuleID: "review", Reason: "check"}); err != nil {
 			t.Fatal(err)
@@ -52,18 +55,7 @@ func TestCleanReportRescanClosesAllReportsAndProtectsDigest(t *testing.T) {
 		t.Fatal("repeated reports not retained or wrong notice")
 	}
 	// A new version has no inherited protection, even with the same image digest.
-	a := e.author("New version", "new-version@example.test")
-	e.publish(a, pkg(t, "new-module", "1.0.0"), nil)
-	if err := e.m.commit(func(s *State) error {
-		v := s.Listings[0].Versions[0]
-		v.Version = "2.0.0"
-		v.ReportCleanAt = time.Time{}
-		v.ReportCleanImageDigest = ""
-		s.Listings[0].Versions = append(s.Listings[0].Versions, v)
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
 	if err := e.m.Report("203.0.113.1", Report{ModuleID: "review", Version: "2.0.0", Reason: "new version"}); err != nil {
 		t.Fatal(err)
 	}
