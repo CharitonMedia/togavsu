@@ -23,10 +23,15 @@ package_command = 'bash scripts/release/package-skill.sh "$TAG" "$RUNNER_TEMP/to
 assert package_command in core_workflow
 assert core_workflow.index(package_command) < core_workflow.index('      - name: Build and push\n')
 upload = next(line for line in core_workflow.splitlines() if 'gh release upload ' in line)
-for asset in ('digests.json', 'compose.yaml', 'togavsu-setup-skill.zip'):
+for asset in ('digests.json', 'compose.yaml', 'togavsu-setup-skill.zip', 'togavsu-install-$TAG.zip'):
     assert '"$RUNNER_TEMP/' + asset + '"' in upload, upload
 assert '--clobber' not in upload
-print("core publish: skill packaged from the tag before image builds and uploaded with digests/compose")
+install_command = 'bash scripts/release/package-install.sh "$TAG" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-install-$TAG.zip"'
+assert install_command in core_workflow
+assert core_workflow.index('      - name: Render release compose\n') < core_workflow.index(install_command) < core_workflow.index(upload)
+notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in line)
+assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
+print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
 assert guard in index_job and "REF: ${{ github.ref }}" in index_job

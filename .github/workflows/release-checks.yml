@@ -45,6 +45,8 @@ jobs:
         run: sh scripts/ci/test-render-compose.sh
       - name: Test setup skill packaging
         run: sh scripts/ci/test-package-skill.sh
+      - name: Test install zip packaging
+        run: sh scripts/ci/test-package-install.sh
       - name: Test release signing
         run: sh scripts/ci/test-sign-release.sh
       - name: Test signature attachment with Docker
