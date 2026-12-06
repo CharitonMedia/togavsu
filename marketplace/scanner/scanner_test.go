@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,6 +41,8 @@ for arg do
 done
 printf '%s\n' "$*" >> "$CALLS"
 case "$SCENARIO:$path" in
+ encrypted:*) echo "$path: Heuristics.Encrypted.Zip FOUND"; exit 1;;
+ arm-malware:*rootfs.tar) if [ -f "$TMPDIR/arm" ]; then echo "$path: Arm.Malware FOUND"; exit 1; fi;;
  crash-clam:*) echo 'engine died' >&2; exit 2;;
  malware-package:*package.bin|malware-image:*rootfs.tar) echo "$path: Win.Test.Signature FOUND"; exit 1;;
  limits:*rootfs.tar) echo "$path: Heuristics.Limits.Exceeded.MaxScanSize FOUND"; exit 1;;
@@ -56,6 +59,7 @@ if [ -n "${TMPDIR:-}" ]; then echo scratch > "$TMPDIR/tool-scratch"; fi
 case "$1" in
  digest)
   case "$SCENARIO" in
+   registry-error) echo "$REGISTRY_ERROR" >&2; exit 1;;
    unavailable) echo 'MANIFEST_UNKNOWN: image not found' >&2; exit 1;;
    crash-crane) echo 'tool died' >&2; exit 2;;
    mismatch) echo 'sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';;
@@ -69,12 +73,16 @@ case "$1" in
  manifest)
   case "$SCENARIO" in
    malformed-manifest) echo '{}';;
-   multi-platform) echo '{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"}}]}';;
+   multi-platform|arm-malware|arm-findings) echo '{"schemaVersion":2,"manifests":[{"platform":{"os":"linux","architecture":"amd64"}},{"platform":{"os":"linux","architecture":"arm64","variant":"v8"}}]}';;
    *) echo '{"schemaVersion":2,"config":{},"layers":[]}';;
   esac;;
  export)
   if [ "$SCENARIO" = crash-export ]; then exit 2; fi
-  printf 'fake tar' > "$3";;
+  case "$*" in *linux/arm64*) touch "$TMPDIR/arm";; esac
+  target=$3
+  if [ "$SCENARIO" = export-large ]; then
+   if [ "$target" = - ]; then head -c 65 /dev/zero; else head -c 65 /dev/zero > "$target"; fi
+  elif [ "$target" = - ]; then printf 'fake tar'; else printf 'fake tar' > "$target"; fi;;
  *) exit 2;;
 esac
 `, 0755)
@@ -92,6 +100,7 @@ for arg do
  fi
 done
 case "$SCENARIO" in
+ arm-findings) case "$*" in *linux/arm64*) echo '{"Results":[{"Target":"/app/key","Vulnerabilities":[{"VulnerabilityID":"CVE-arm","Severity":"HIGH"}],"Secrets":[{"RuleID":"arm-key"}]}]}';; *) echo '{"Results":[]}';; esac;;
  crash-trivy) echo 'scan died' >&2; exit 2;;
  malformed-trivy) echo '{}';;
  empty-image) echo '{"SchemaVersion":2}';;
@@ -187,7 +196,7 @@ func TestVerdicts(t *testing.T) {
 					t.Fatalf("malware: %+v", result.Malware)
 				}
 			case "vulns":
-				if len(result.Vulnerabilities) != 2 || result.Vulnerabilities[0] != (Vulnerability{"CVE-1", "CRITICAL", "libssl", "1", "2"}) || result.Vulnerabilities[1].Severity != "HIGH" {
+				if len(result.Vulnerabilities) != 2 || result.Vulnerabilities[0] != (Vulnerability{"image", "CVE-1", "CRITICAL", "libssl", "1", "2"}) || result.Vulnerabilities[1].Severity != "HIGH" {
 					t.Fatalf("vulns: %+v", result.Vulnerabilities)
 				}
 			case "secret":
@@ -389,4 +398,11 @@ func TestMissingToolIsError(t *testing.T) {
 		t.Fatalf("missing tool: %+v", result)
 	}
 	assertCleanup(t, s)
+}
+
+func (r *observeRunner) RunTo(ctx context.Context, dst io.Writer, name string, args ...string) ([]byte, error) {
+	return r.delegate.RunTo(ctx, dst, name, args...)
+}
+func (r *refreshRunner) RunTo(ctx context.Context, dst io.Writer, name string, args ...string) ([]byte, error) {
+	return r.delegate.RunTo(ctx, dst, name, args...)
 }

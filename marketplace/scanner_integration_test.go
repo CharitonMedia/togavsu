@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -198,4 +199,16 @@ func TestScannerDeploymentConfig(t *testing.T) {
 	if v := snapshot(e).Listings[0].Versions[0]; v.ScanStatus != "pending" || v.ScanErrors != 1 {
 		t.Fatalf("missing token version: %+v", v)
 	}
+}
+
+func (f scanTools) RunTo(ctx context.Context, dst io.Writer, tool string, args ...string) ([]byte, error) {
+	if tool == "crane" && args[0] == "export" {
+		_, err := io.WriteString(dst, "synthetic rootfs archive")
+		return nil, err
+	}
+	out, stderr, err := f.Run(ctx, tool, args...)
+	if err == nil {
+		_, err = dst.Write(out)
+	}
+	return stderr, err
 }

@@ -38,6 +38,7 @@ func main() {
 	flag.StringVar(&settings.Crane, "crane", env("CRANE", settings.Crane), "crane executable")
 	flag.StringVar(&settings.MaxFileSize, "max-filesize", env("CLAMAV_MAX_FILESIZE", settings.MaxFileSize), "ClamAV maximum file size")
 	flag.StringVar(&settings.MaxScanSize, "max-scansize", env("CLAMAV_MAX_SCANSIZE", settings.MaxScanSize), "ClamAV maximum expanded archive scan size")
+	flag.StringVar(&settings.MaxExportSize, "max-export-size", env("MAX_EXPORT_SIZE", ""), "maximum image export bytes (defaults to ClamAV max scan size)")
 	maxFiles, err := strconv.Atoi(env("CLAMAV_MAX_FILES", strconv.Itoa(settings.MaxFiles)))
 	if err != nil {
 		log.Fatal(err)

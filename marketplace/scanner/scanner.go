@@ -25,6 +25,7 @@ import (
 // Stdout stays separate from stderr so tool diagnostics cannot corrupt JSON.
 type Runner interface {
 	Run(context.Context, string, ...string) ([]byte, []byte, error)
+	RunTo(context.Context, io.Writer, string, ...string) ([]byte, error)
 }
 type ExecRunner struct{}
 
@@ -41,11 +42,66 @@ func (ExecRunner) Run(ctx context.Context, tool string, args ...string) ([]byte,
 	return []byte(stdout.String()), []byte(stderr.String()), err
 }
 
+// RunTo streams large tool output directly to its bounded destination.
+func (ExecRunner) RunTo(ctx context.Context, dst io.Writer, tool string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, tool, args...)
+	if dir, ok := ctx.Value(tempDirectoryKey{}).(string); ok {
+		cmd.Env = append(os.Environ(), "TMPDIR="+dir)
+	}
+	var stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = dst, &stderr
+	err := cmd.Run()
+	return []byte(stderr.String()), err
+}
+
+type cappedWriter struct {
+	dst       io.Writer
+	remaining int64
+	exceeded  bool
+}
+
+func (w *cappedWriter) Write(p []byte) (int, error) {
+	if int64(len(p)) > w.remaining {
+		w.exceeded = true
+		n, err := w.dst.Write(p[:int(w.remaining)])
+		w.remaining -= int64(n)
+		if err != nil {
+			return n, err
+		}
+		return n, errors.New("image export exceeds size cap")
+	}
+	n, err := w.dst.Write(p)
+	w.remaining -= int64(n)
+	return n, err
+}
+func sizeBytes(size string) (int64, error) {
+	multiplier := int64(1)
+	if len(size) > 0 {
+		switch size[len(size)-1] {
+		case 'K':
+			multiplier = 1 << 10
+		case 'M':
+			multiplier = 1 << 20
+		case 'G':
+			multiplier = 1 << 30
+		}
+		if multiplier != 1 {
+			size = size[:len(size)-1]
+		}
+	}
+	n, err := strconv.ParseInt(size, 10, 64)
+	if err != nil || n <= 0 || n > (1<<63-1)/multiplier {
+		return 0, errors.New("invalid size cap")
+	}
+	return n * multiplier, nil
+}
+
 type Settings struct {
 	TokenFile, WorkDir, ClamDBDir, TrivyCacheDir string
 	Clamscan, Freshclam, Trivy, Crane            string
 	RefreshInterval                              time.Duration
 	MaxFileSize, MaxScanSize                     string
+	MaxExportSize                                string
 	MaxFiles, MaxRecursion                       int
 }
 
@@ -64,6 +120,7 @@ type Malware struct {
 	Signature string `json:"signature"`
 }
 type Vulnerability struct {
+	Where     string `json:"where,omitempty"`
 	ID        string `json:"id"`
 	Severity  string `json:"severity"`
 	Package   string `json:"package"`
@@ -91,6 +148,7 @@ type Engine struct {
 type Response struct {
 	Verdict         string          `json:"verdict"`
 	Error           string          `json:"error"`
+	Encrypted       []Malware       `json:"encrypted"`
 	Malware         []Malware       `json:"malware"`
 	Vulnerabilities []Vulnerability `json:"vulnerabilities"`
 	Secrets         []Secret        `json:"secrets"`
@@ -119,8 +177,11 @@ func New(settings Settings, runner Runner) (*Service, error) {
 	if settings.RefreshInterval <= 0 || settings.MaxFiles <= 0 || settings.MaxRecursion <= 0 {
 		return nil, errors.New("refresh interval and archive limits must be positive")
 	}
-	for _, size := range []string{settings.MaxFileSize, settings.MaxScanSize} {
-		if !regexp.MustCompile(`^[1-9][0-9]*[KMG]?$`).MatchString(size) {
+	if settings.MaxExportSize == "" {
+		settings.MaxExportSize = settings.MaxScanSize
+	}
+	for _, size := range []string{settings.MaxFileSize, settings.MaxScanSize, settings.MaxExportSize} {
+		if _, err := sizeBytes(size); err != nil || !regexp.MustCompile(`^[1-9][0-9]*[KMG]?$`).MatchString(size) {
 			return nil, errors.New("archive sizes must be positive bytes or K, M, G sizes")
 		}
 	}
@@ -242,10 +303,24 @@ func (s *Service) run(ctx context.Context, tool string, args ...string) ([]byte,
 	return out, nil
 }
 
-func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) Response {
+func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) (result Response) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	result := Response{Verdict: "clean", Malware: []Malware{}, Vulnerabilities: []Vulnerability{}, Secrets: []Secret{}, Image: Image{ExposedPorts: []string{}, Platforms: []string{}}}
+	result = Response{Verdict: "clean", Malware: []Malware{}, Vulnerabilities: []Vulnerability{}, Secrets: []Secret{}, Image: Image{ExposedPorts: []string{}, Platforms: []string{}}}
+	defer func() {
+		malware := result.Malware[:0]
+		for _, finding := range result.Malware {
+			if strings.HasPrefix(finding.Signature, "Heuristics.Encrypted.") {
+				result.Encrypted = append(result.Encrypted, finding)
+			} else {
+				malware = append(malware, finding)
+			}
+		}
+		result.Malware = malware
+		if result.Verdict == "malware" && len(malware) == 0 {
+			result.Verdict = "clean"
+		}
+	}()
 	fail := func(err error) Response { result.Verdict = "error"; result.Error = err.Error(); return result }
 	if !s.Healthy() {
 		return fail(errors.New("scanner databases are not ready"))
@@ -291,36 +366,12 @@ func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) Re
 	if !result.Image.DigestMatches {
 		return result
 	}
-	config, err := s.run(ctx, s.settings.Crane, "config", ref)
+	manifest, err := s.run(ctx, s.settings.Crane, "manifest", ref)
 	if err != nil {
 		if imageUnavailable(err) {
 			result.Image.Available = false
 			return result
 		}
-		return fail(err)
-	}
-	var cfg struct {
-		Architecture string `json:"architecture"`
-		OS           string `json:"os"`
-		Variant      string `json:"variant"`
-		Config       *struct {
-			User         string
-			ExposedPorts map[string]json.RawMessage
-		}
-	}
-	if err = json.Unmarshal(config, &cfg); err != nil {
-		return fail(fmt.Errorf("parse crane config: %w", err))
-	}
-	if cfg.Config == nil || cfg.OS == "" || cfg.Architecture == "" {
-		return fail(errors.New("incomplete crane image config"))
-	}
-	result.Image.User = cfg.Config.User
-	for port := range cfg.Config.ExposedPorts {
-		result.Image.ExposedPorts = append(result.Image.ExposedPorts, port)
-	}
-	sort.Strings(result.Image.ExposedPorts)
-	manifest, err := s.run(ctx, s.settings.Crane, "manifest", ref)
-	if err != nil {
 		return fail(err)
 	}
 	var mf struct {
@@ -347,11 +398,16 @@ func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) Re
 			platforms[name] = true
 		}
 	}
-	if len(mf.Manifests) == 0 && cfg.OS != "" && cfg.Architecture != "" {
-		name := cfg.OS + "/" + cfg.Architecture
-		if cfg.Variant != "" {
-			name += "/" + cfg.Variant
+	if len(mf.Manifests) == 0 {
+		name, err := s.imageConfig(ctx, ref, nil, &result.Image)
+		if err != nil {
+			if imageUnavailable(err) {
+				result.Image.Available = false
+				return result
+			}
+			return fail(err)
 		}
+
 		platforms[name] = true
 	}
 	for name := range platforms {
@@ -361,45 +417,100 @@ func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) Re
 	if len(result.Image.Platforms) == 0 {
 		return fail(errors.New("image has no platform information"))
 	}
-	rootfs := filepath.Join(dir, "rootfs.tar")
-	if _, err = s.run(ctx, s.settings.Crane, "export", ref, rootfs); err != nil {
-		return fail(err)
-	}
-	found, err = s.clamscan(ctx, rootfs, dir, "image")
-	result.Malware = append(result.Malware, found...)
-	if err != nil {
-		return fail(err)
-	}
-	if len(result.Malware) > 0 {
-		result.Verdict = "malware"
-	}
-	output, err := s.run(ctx, s.settings.Trivy, "image", "--cache-dir", s.settings.TrivyCacheDir, "--skip-db-update", "--image-src", "remote", "--scanners", "vuln,secret", "--format", "json", "--quiet", ref)
-	if err != nil {
-		return fail(err)
-	}
-	var report struct {
-		SchemaVersion int
-		Results       *[]struct {
-			Target          string
-			Vulnerabilities []struct{ VulnerabilityID, Severity, PkgName, InstalledVersion, FixedVersion string }
-			Secrets         []struct{ RuleID string }
+	linuxPlatforms := 0
+	for _, platform := range result.Image.Platforms {
+		if !strings.HasPrefix(platform, "linux/") {
+			continue
+		}
+		linuxPlatforms++
+		where := "image"
+		platformArgs := []string{}
+		if len(mf.Manifests) > 0 {
+			where += " " + platform
+			platformArgs = []string{"--platform", platform}
+			if _, err := s.imageConfig(ctx, ref, platformArgs, &result.Image); err != nil {
+				if imageUnavailable(err) {
+					result.Image.Available = false
+					return result
+				}
+				return fail(err)
+			}
+
+		}
+		rootfs := filepath.Join(dir, "rootfs.tar")
+		file, err := os.OpenFile(rootfs, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+		if err != nil {
+			return fail(err)
+		}
+		capBytes, _ := sizeBytes(s.settings.MaxExportSize)
+		writer := &cappedWriter{dst: file, remaining: capBytes}
+		stderr, exportErr := s.runner.RunTo(ctx, writer, s.settings.Crane, append([]string{"export", ref, "-"}, platformArgs...)...)
+		closeErr := file.Close()
+		if writer.exceeded {
+			return fail(fmt.Errorf("image export exceeds size cap (%s)", s.settings.MaxExportSize))
+		}
+		if exportErr != nil {
+			exportErr = fmt.Errorf("crane export: %w: %s", exportErr, stderr)
+			if imageUnavailable(exportErr) {
+				result.Image.Available = false
+				return result
+			}
+			return fail(exportErr)
+		}
+		if closeErr != nil {
+			return fail(closeErr)
+		}
+		found, err = s.clamscan(ctx, rootfs, dir, where)
+		result.Malware = append(result.Malware, found...)
+		if err != nil {
+			return fail(err)
+		}
+		if len(result.Malware) > 0 {
+			result.Verdict = "malware"
+		}
+		output, err := s.run(ctx, s.settings.Trivy, append([]string{"image", "--cache-dir", s.settings.TrivyCacheDir, "--skip-db-update", "--image-src", "remote", "--scanners", "vuln,secret", "--format", "json", "--quiet", ref}, platformArgs...)...)
+		if err != nil {
+			return fail(err)
+		}
+		var report struct {
+			SchemaVersion int
+			Results       *[]struct {
+				Target          string
+				Vulnerabilities []struct{ VulnerabilityID, Severity, PkgName, InstalledVersion, FixedVersion string }
+				Secrets         []struct{ RuleID string }
+			}
+		}
+		if err = json.Unmarshal(output, &report); err != nil || (report.Results == nil && report.SchemaVersion != 2) {
+			return fail(errors.New("invalid Trivy scan JSON: missing Results"))
+		}
+		if report.Results == nil {
+			continue
+		}
+		for _, r := range *report.Results {
+			for _, v := range r.Vulnerabilities {
+				result.Vulnerabilities = append(result.Vulnerabilities, Vulnerability{where, v.VulnerabilityID, v.Severity, v.PkgName, v.InstalledVersion, v.FixedVersion})
+			}
+			for _, secret := range r.Secrets {
+				result.Secrets = append(result.Secrets, Secret{where, r.Target, secret.RuleID})
+			}
 		}
 	}
-	if err = json.Unmarshal(output, &report); err != nil || (report.Results == nil && report.SchemaVersion != 2) {
-		return fail(errors.New("invalid Trivy scan JSON: missing Results"))
+	if linuxPlatforms == 0 {
+		return fail(errors.New("image has no linux platforms"))
 	}
-	if report.Results == nil {
-		return result
-	}
-	for _, r := range *report.Results {
-		for _, v := range r.Vulnerabilities {
-			result.Vulnerabilities = append(result.Vulnerabilities, Vulnerability{v.VulnerabilityID, v.Severity, v.PkgName, v.InstalledVersion, v.FixedVersion})
-		}
-		for _, secret := range r.Secrets {
-			result.Secrets = append(result.Secrets, Secret{"image", r.Target, secret.RuleID})
-		}
-	}
+	sort.Strings(result.Image.ExposedPorts)
+	result.Image.ExposedPorts = compactStrings(result.Image.ExposedPorts)
 	return result
+}
+
+func compactStrings(in []string) []string {
+	out := in[:0]
+	for _, v := range in {
+		if len(out) == 0 || out[len(out)-1] != v {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func imageUnavailable(err error) bool {
@@ -408,16 +519,16 @@ func imageUnavailable(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
-	for _, text := range []string{"manifest_unknown", "manifest unknown", "name_unknown", "not found", "unauthorized", "denied", "no such host", "connection refused"} {
+	for _, text := range []string{"manifest_unknown", "manifest unknown", "name_unknown"} {
 		if strings.Contains(msg, text) {
 			return true
 		}
 	}
-	return false
+	return regexp.MustCompile(`(?i)(\b404\s+not found\b|\bstatus(?: code)?[: ]+404\b|^404$)`).MatchString(msg)
 }
 
 func (s *Service) clamscan(ctx context.Context, path, tempDir, where string) ([]Malware, error) {
-	args := []string{"--no-summary", "--infected", "--scan-archive=yes", "--alert-exceeds-max=yes", "--database=" + s.settings.ClamDBDir, "--tempdir=" + tempDir, "--max-filesize=" + s.settings.MaxFileSize, "--max-scansize=" + s.settings.MaxScanSize, "--max-files=" + strconv.Itoa(s.settings.MaxFiles), "--max-recursion=" + strconv.Itoa(s.settings.MaxRecursion), path}
+	args := []string{"--no-summary", "--infected", "--scan-archive=yes", "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--database=" + s.settings.ClamDBDir, "--tempdir=" + tempDir, "--max-filesize=" + s.settings.MaxFileSize, "--max-scansize=" + s.settings.MaxScanSize, "--max-files=" + strconv.Itoa(s.settings.MaxFiles), "--max-recursion=" + strconv.Itoa(s.settings.MaxRecursion), path}
 	out, stderr, err := s.runner.Run(ctx, s.settings.Clamscan, args...)
 	combined := string(out) + "\n" + string(stderr)
 	var found []Malware
@@ -473,4 +584,36 @@ func (s *Service) engine(ctx context.Context, engine *Engine) error {
 	engine.Trivy = version.Version
 	engine.TrivyDBUpdated = version.VulnerabilityDB.UpdatedAt
 	return nil
+}
+
+// Read the selected platform's config, merging ports so every platform is checked.
+func (s *Service) imageConfig(ctx context.Context, ref string, platformArgs []string, image *Image) (string, error) {
+	raw, err := s.run(ctx, s.settings.Crane, append([]string{"config", ref}, platformArgs...)...)
+	if err != nil {
+		return "", err
+	}
+	var cfg struct {
+		Architecture string `json:"architecture"`
+		OS           string `json:"os"`
+		Variant      string `json:"variant"`
+		Config       *struct {
+			User         string
+			ExposedPorts map[string]json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return "", fmt.Errorf("parse crane config: %w", err)
+	}
+	if cfg.Config == nil || cfg.OS == "" || cfg.Architecture == "" {
+		return "", errors.New("incomplete crane image config")
+	}
+	image.User = cfg.Config.User
+	for port := range cfg.Config.ExposedPorts {
+		image.ExposedPorts = append(image.ExposedPorts, port)
+	}
+	name := cfg.OS + "/" + cfg.Architecture
+	if cfg.Variant != "" {
+		name += "/" + cfg.Variant
+	}
+	return name, nil
 }
