@@ -142,3 +142,14 @@ const (
 	LawPayErrorCodeChars        = 10
 	LawPayChargeStatusChars     = 8
 )
+
+// Module network protocol bounds and defaults.
+const (
+	ModuleNetworkMaxEntries  = 32
+	ModuleNetworkDefaultPort = 443
+	ModuleNetworkMaxPort     = 65535
+	DNSLabelMaxBytes         = 63
+	DNSNameMaxBytes          = 253
+)
+
+const ModuleHTTPPort = 80

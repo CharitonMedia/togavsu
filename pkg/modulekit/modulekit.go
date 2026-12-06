@@ -565,3 +565,14 @@ func VerifyFile(file []byte, trusted []TrustedKey) (Verified, []Migration, error
 // literal outside a setting, as the core's own check does. Test files, vendor and
 // testdata are skipped.
 func CheckSource(root string) error { return settings.CheckModule(root) }
+
+// NetworkEntry is one declared internet destination and its reason.
+type NetworkEntry = modules.NetworkEntry
+
+// Network returns declared access, or legacy unrestricted access when absent.
+func Network(m Manifest) []NetworkEntry { return m.EffectiveNetwork() }
+
+// HTTPClient honors the supervisor's HTTP_PROXY and HTTPS_PROXY environment.
+func HTTPClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+}

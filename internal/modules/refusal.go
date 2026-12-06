@@ -225,6 +225,9 @@ func checkManifest(src []byte) (Manifest, Refusals, bool) {
 	if err != nil {
 		return Manifest{}, Refusals{manifestRefusal(RefuseYAML, "", "", invalid("manifest", err.Error()))}, false
 	}
+	if err := checkNetworkShape(raw); err != nil {
+		return Manifest{}, Refusals{manifestRefusal(RefuseManifest, "network", "", err)}, false
+	}
 	var doc any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -251,6 +254,10 @@ func checkManifest(src []byte) (Manifest, Refusals, bool) {
 	strict := json.NewDecoder(bytes.NewReader(raw))
 	strict.DisallowUnknownFields()
 	if err := strict.Decode(&m); err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Field == "network" {
+			return Manifest{}, append(refs, manifestRefusal(RefuseManifest, "network", "", api)), false
+		}
 		return Manifest{}, append(refs, manifestRefusal(RefuseManifest, "", "", invalid("manifest", fmt.Errorf("%w: %v", ErrYAML, err).Error()))), false
 	}
 	for _, err := range m.ValidateAll() {
