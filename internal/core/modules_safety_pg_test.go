@@ -40,11 +40,13 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
+	var scanReply atomic.Value
+	scanReply.Store(`{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
 	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
 			t.Error("bad scanner request")
 		}
-		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+		io.WriteString(w, scanReply.Load().(string))
 	}))
 	t.Cleanup(scanner.Close)
 	cfg.ScannerURL = scanner.URL
@@ -172,4 +174,23 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err != nil || !v.Enabled {
 		t.Fatalf("report changed enabled state: %+v %v", v, err)
 	}
+	// The report rescan now finds malware. The real marketplace emits the ban
+	// alert and the admin page renders the contract warning for the installed module.
+	scanReply.Store(`{"verdict":"malware","malware":[{"where":"image","path":"app/fixture","signature":"Test.Malware"}],"image":{"available":true,"digest_matches":true}}`)
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	checked, err := x.app.Market.Check(context.Background())
+	if err != nil || len(checked.New) != 1 || checked.New[0].Kind != marketplace.KindMalware {
+		t.Fatalf("malware alert: %+v %v", checked, err)
+	}
+	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(tab.body, marketplace.Warning(marketplace.KindMalware, "")) || !strings.Contains(tab.body, "Nothing is switched off remotely: you decide") {
+		t.Fatalf("malware warning on admin page: %s", tab.body)
+	}
+	v, err = x.app.Modules.Get(context.Background(), x.adminP(), "matter-clock")
+	if err != nil || !v.Enabled {
+		t.Fatalf("malware alert changed enabled state: %+v %v", v, err)
+	}
+
 }
