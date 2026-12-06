@@ -3,6 +3,11 @@ package marketplace
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +27,9 @@ func reviewRescan(t *testing.T, e *env, reply string) {
 	if err := e.m.commit(func(st *State) error { enqueueScan(st, "review", "1.0.0", true, false, e.now); return nil }); err != nil {
 		t.Fatal(err)
 	}
+	if next := snapshot(e).ScanQueue[0].NextAttempt; next.After(e.now) {
+		e.now = next
+	}
 	scanOne(t, e)
 }
 
@@ -34,6 +42,9 @@ func TestListedRescanErrorsFlagAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 4; i++ {
+		if next := snapshot(e).ScanQueue[0].NextAttempt; next.After(e.now) {
+			e.now = next
+		}
 		if e.m.ScanTick(context.Background()) == nil {
 			t.Fatal("missing error")
 		}
@@ -59,6 +70,9 @@ func TestListedRescanErrorsFlagAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
+		if next := snapshot(e).ScanQueue[0].NextAttempt; next.After(e.now) {
+			e.now = next
+		}
 		_ = e.m.ScanTick(context.Background())
 	}
 	if len(snapshot(e).Outbox) != 4 {
@@ -213,5 +227,55 @@ func TestPlatformFindingIsShownInMarketplace(t *testing.T) {
 	v := snapshot(e).Listings[0].Versions[0]
 	if v.ScanStatus != "flagged" || !strings.Contains(v.FlagNote, "image linux/arm64") {
 		t.Fatalf("platform lost: %+v", v)
+	}
+}
+
+func TestUploadAndRescanBackoffCapsAndDoesNotRewriteWhileWaiting(t *testing.T) {
+	for _, rescan := range []bool{false, true} {
+		t.Run(fmt.Sprint("rescan=", rescan), func(t *testing.T) {
+			e := reviewListing(t)
+			if err := e.m.commit(func(st *State) error { enqueueScan(st, "review", "1.0.0", rescan, false, e.now); return nil }); err != nil {
+				t.Fatal(err)
+			}
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				http.Error(w, "scanner offline", http.StatusServiceUnavailable)
+			}))
+			defer server.Close()
+			configure(t, e, func(c *Config) { c.ScannerURL = server.URL })
+			now := e.now
+			e.m.now = func() time.Time { return now }
+			for attempt, delay := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 16 * time.Minute, 32 * time.Minute, time.Hour, time.Hour, time.Hour} {
+				if err := e.m.ScanTick(context.Background()); err == nil {
+					t.Fatal("missing scanner error")
+				}
+				job := snapshot(e).ScanQueue[0]
+				if calls != attempt+1 || job.Failures != attempt+1 || !job.NextAttempt.Equal(now.Add(delay)) {
+					t.Fatalf("attempt=%d calls=%d job=%+v", attempt+1, calls, job)
+				}
+				before, err := os.Stat(filepath.Join(e.dir, stateName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				now = job.NextAttempt.Add(-time.Nanosecond)
+				for i := 0; i < 20; i++ {
+					if err := e.m.ScanTick(context.Background()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				after, err := os.Stat(filepath.Join(e.dir, stateName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if calls != attempt+1 || !os.SameFile(before, after) {
+					t.Fatal("waiting job retried or rewrote durable state")
+				}
+				now = job.NextAttempt
+			}
+		})
+	}
+	if got := scanBackoff(int(^uint(0) >> 1)); got != time.Hour {
+		t.Fatalf("backoff overflowed: %v", got)
 	}
 }

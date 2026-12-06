@@ -262,9 +262,9 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				}
 				if scanErr != nil {
 					x.ScanErrors++
+					st.ScanQueue[pos].Failures++
+					st.ScanQueue[pos].NextAttempt = m.now().Add(scanBackoff(st.ScanQueue[pos].Failures))
 					if job.Report {
-						st.ScanQueue[pos].Failures++
-						st.ScanQueue[pos].NextAttempt = m.now().Add(reportScanBackoff(st.ScanQueue[pos].Failures))
 						if st.ScanQueue[pos].Failures >= 3 && !l.ReportScanErrorNotified {
 							l.ReportScanErrorNotified = true
 							m.queueMail(st, m.cfg.OperatorEmail, "Marketplace reported listing still hidden: scan cannot run", fmt.Sprintf("Module %s version %s is still hidden because its report rescan cannot run after three failed attempts. Retries continue with backoff.", l.ID, x.Version))
@@ -577,8 +577,8 @@ func worseScanRiskIDs(before, after []string) bool {
 	return false
 }
 
-// Report failures retry indefinitely, doubling the delay up to one hour.
-func reportScanBackoff(failures int) time.Duration {
+// All scan failures retry indefinitely, doubling the delay up to one hour.
+func scanBackoff(failures int) time.Duration {
 	delay := time.Minute
 	for i := 1; i < failures && delay < time.Hour; i++ {
 		delay *= 2

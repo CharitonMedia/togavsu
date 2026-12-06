@@ -115,7 +115,7 @@ func TestReportScanFailuresBackOffNotifyOnceAndKeepRetrying(t *testing.T) {
 		if !st.Listings[0].Hidden || len(st.Outbox) != wantMail || v.ScanStatus != "passed" || v.Flagged || job.Failures != attempt {
 			t.Fatalf("attempt %d: %+v", attempt, st)
 		}
-		if job.NextAttempt.Sub(e.now) < reportScanBackoff(attempt)-2*time.Second {
+		if job.NextAttempt.Sub(e.now) < scanBackoff(attempt)-2*time.Second {
 			t.Fatal("missing backoff")
 		}
 		if err := e.m.ScanTick(context.Background()); err != nil {

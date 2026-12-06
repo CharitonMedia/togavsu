@@ -555,6 +555,9 @@ func TestScannerErrorRetriesDurablyAndEmailsOnce(t *testing.T) {
 	scannerFake(t, e, `{"verdict":"error","error":"synthetic failure"}`)
 	expectCode(t, e.publish(a, pkg(t, "retry-mod", "1.0.0"), nil), 202, "")
 	for i := 0; i < 4; i++ {
+		if next := snapshot(e).ScanQueue[0].NextAttempt; next.After(e.now) {
+			e.now = next
+		}
 		if err := e.m.ScanTick(context.Background()); err == nil {
 			t.Fatal("scanner error not returned")
 		}
@@ -566,6 +569,7 @@ func TestScannerErrorRetriesDurablyAndEmailsOnce(t *testing.T) {
 	e.open()
 	e.autoScan = false
 	scannerFake(t, e, cleanScan)
+	e.now = snapshot(e).ScanQueue[0].NextAttempt
 	scanOne(t, e)
 	st = snapshot(e)
 	if st.Listings[0].Versions[0].ScanStatus != "passed" || st.Listings[0].Versions[0].ScanErrors != 0 || len(st.Outbox) != 1 {
@@ -902,6 +906,9 @@ func TestScannerUnavailableAndMailDisabledKeepWork(t *testing.T) {
 	unavailable.Close()
 	configure(t, e, func(c *Config) { c.ScannerURL = unavailable.URL; c.OperatorEmail = "operator@example.test" })
 	for i := 0; i < 4; i++ {
+		if next := snapshot(e).ScanQueue[0].NextAttempt; next.After(e.now) {
+			e.now = next
+		}
 		if err := e.m.ScanTick(context.Background()); err == nil {
 			t.Fatal("scanner failure missing")
 		}
