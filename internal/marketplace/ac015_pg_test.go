@@ -193,6 +193,11 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, ctx: context.Background(), db: appDB(t), now: time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)}
 	// The marketplace service runs separately, on its own data directory.
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
 	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {

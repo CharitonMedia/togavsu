@@ -34,6 +34,11 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	}
 	// Use the real marketplace handler so its actual answer reaches the core UI.
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
 	cfg.IPRequestsPerMinute = 1000
 	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")

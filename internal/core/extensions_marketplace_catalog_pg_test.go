@@ -173,6 +173,11 @@ func TestExtensionsMarketplaceCatalog(t *testing.T) {
 func publishCatalog(t *testing.T) (string, func(method, path, token string, body any) (int, []byte), ed25519.PrivateKey, string) {
 	t.Helper()
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
 	configureMarketplaceTestScanner(t, &cfg)
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)

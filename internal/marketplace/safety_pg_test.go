@@ -69,6 +69,11 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 	}))
 	defer scanner.Close()
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.ScannerURL = scanner.URL
 	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
 	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
