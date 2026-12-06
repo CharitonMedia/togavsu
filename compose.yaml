@@ -215,6 +215,28 @@ services:
       - "8090"
     restart: unless-stopped
 
+  togavsu-marketplace-scanner:
+    profiles: ["marketplace"]
+    build:
+      context: .
+      dockerfile: marketplace/scanner.Dockerfile
+    image: togavsu-marketplace-scanner:local
+    user: "65532:65532"
+    environment:
+      TOKEN_FILE: /marketsecrets/scanner_token
+      CLAMAV_DB_DIR: /var/lib/clamav
+      TRIVY_CACHE_DIR: /var/cache/trivy
+    volumes:
+      - marketsecrets:/marketsecrets:ro
+      - scannerdb:/var/lib/clamav
+      - scannercache:/var/cache/trivy
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    expose:
+      - "8091"
+    restart: unless-stopped
+
 volumes:
   pgdata:
   pgsecrets:
@@ -230,3 +252,5 @@ volumes:
   core_data:
   marketsecrets:
   marketdata:
+  scannerdb:
+  scannercache:
