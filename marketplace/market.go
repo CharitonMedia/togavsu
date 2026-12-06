@@ -3,6 +3,8 @@
 // upload signed modules; the service shows listing pages and search; the operator flags
 // and pulls; and the core reads listings, packages, keys and alerts through a read API.
 //
+// The operator does not review, test or vouch for modules. No person reviews
+// submissions; an automated scan gates versions and rescans listings, without warranty.
 // Uploads pass signature and install checks, then wait for the automatic safety scan.
 package marketplace
 

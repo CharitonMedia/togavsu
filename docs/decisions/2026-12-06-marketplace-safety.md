@@ -1,0 +1,13 @@
+# Marketplace safety (Dec 6, 2026)
+
+Decision owner: Patrick Nolan, product owner.
+
+## Decision
+
+Marketplace safety is automated. No person reviews or authorizes submissions, and the operator does not review, test or vouch for modules. An automated scan gates new versions and periodically rescans listed versions; passing is not a warranty. Core PRD sections 9 and 10 record the permissions, author requirements and marketplace behavior.
+
+## Record
+
+- Dec 6, 2026, 9:34 AM CT, Patrick: "I don't want to get into reviewing and having to authorize", while harmful modules such as spyware must still be excluded.
+- Dec 6, 2026, 9:40 AM CT, Patrick approved building the five safety items: "Let's build 1-5." (automated scan gate with periodic rescans; declared network access shown at install and enforced by the core; author email verification plus a fee; signed packages verified; report button with fast takedown, bans for confirmed malware, operator emailed only on flags and reports).
+- Dec 6, 2026, 9:41 AM CT, Patrick: "$20 for the fee." Built as a one-time author registration fee; amount and period are settings. This supersedes the Nov 17, 2026 note that the marketplace has no Stripe, SMTP or fee setting.

@@ -17,6 +17,8 @@ import (
 // line (config.example.json). Fields left out keep the defaults in fixed.json. The
 // operator token is read from a file, a Docker secret, never from the config itself.
 // Mail and the one-time author fee are separate from module sales and licensing.
+// docs/decisions/2026-12-06-marketplace-safety.md supersedes the Nov 17, 2026
+// no-Stripe/SMTP/platform-fee note.
 type Config struct {
 	PublicURL                string   `json:"public_url"`
 	TrustedProxies           []string `json:"trusted_proxies"`

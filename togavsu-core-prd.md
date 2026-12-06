@@ -22,7 +22,7 @@ Out of core scope (modules, interface only): document templates and assembly, di
 - **Replaceable domains:** time/invoicing, trust and calendar can each be replaced by a module.
 - **Roles:** admin, attorney, staff, accountant, client.
 - **Trust below zero:** never blocked; always flagged; the flag emails the admin and the responsible attorney.
-- **Marketplace:** modules must be signed. The operator does not review, inspect or vouch for modules. The operator can flag a module and can pull it from the marketplace. Firms that already run it keep it; the firm admin decides what to do.
+- **Marketplace:** modules must be signed. The operator does not review, test or vouch for modules; automated safety scans gate marketplace versions (section 10). The operator can flag a module and can pull it from the marketplace. Firms that already run it keep it; the firm admin decides what to do.
 - **Every feature has an API endpoint agents can use.** The UI calls the same endpoints.
 - **Everything adjustable is on the admin page.** No tunable value lives only in code or in env files (section 8.7).
 - **One file store:** every file is a core file record; its bytes sit on the storage backend the admin picks. No module keeps a file store of its own (section 8.19).
@@ -427,7 +427,7 @@ Every file in Togavsu is a core record in the database; its bytes live on the st
 - **How bytes are kept:** under opaque keys (the version's id), never under the file's name, so renames and folder moves never touch storage. Bytes are encrypted with AES-256-GCM before they leave the core: always on S3-compatible storage and Dropbox, and by default on local disk and network paths, where the admin can turn it off per backend. Every read checks the SHA-256; a mismatch fails the read, raises a storage alert and emails the admins.
 - **Moving between backends:** new files go to the default backend. The admin moves all files, or one matter's, to another backend from the Files and storage tab. The move runs in the background: it copies each version and rendition, checks its SHA-256 on the new backend, then points the record at the new copy. Files stay readable throughout, a stopped move resumes where it stopped, and progress shows on the tab. Old copies are deleted only after the whole move checks out and the admin confirms.
 - **Drop folder:** a network path backend can have a drop folder, with one subfolder per open matter, named by matter number. A file dropped into a matter's subfolder joins that matter; one dropped at the top joins no matter, and Doc Tender matches it. A dropped file is taken once its size and SHA-256 hold steady for 30 seconds, then removed from the drop folder.
-- **Malware scanning** is a module's job: it subscribes to file.version\_created and can mark a version quarantined through the API. A quarantined version shows a warning and downloads only after the user confirms; it's never hidden.
+- **Malware scanning (firm files)** is a module's job: it subscribes to file.version\_created and can mark a version quarantined through the API. A quarantined version shows a warning and downloads only after the user confirms; it's never hidden.
 - **Rule for modules:** a module that handles files stores every file as a core file record through this API. It keeps no file bytes in its schema or on its volume, apart from temporary working copies it deletes when done.
 - API: /api/v1/files (list, upload, read, rename, move, mark status, trash, restore), /api/v1/files/{id}/versions (list, add, download, restore), /api/v1/files/{id}/renditions (Markdown copy, PDF preview), /api/v1/storage-backends and /api/v1/storage-moves (admin only), all also through /mcp. Scopes: files:read and files:write.
 
@@ -579,6 +579,7 @@ Each module ships a signed togavsu-module.yaml:
 - id, name, version, author, homepage, license, price note
 - container image reference and digest
 - permissions requested (API scopes, for example matters:read, time:write)
+- declared network access: destination domains and ports, or an explicit empty list for no internet access
 - widgets (id, title, default size, sizes allowed, click-through target: one of the module's own tabs or a core page, with the filter parameters it passes); install refuses a widget with no target
 - help guide (the heading its pages file under, default the module's name; each page's title, Markdown body, search keywords and the widget, tab or screen it covers)
 - tabs (home-screen tabs and matter-screen tabs)
@@ -593,6 +594,7 @@ Each module ships a signed togavsu-module.yaml:
 - Install from the marketplace or from a local file.
 - The core verifies the module's signature before anything runs. Accepted signers: keys published through the marketplace, the Chariton Media module key built into the core (trusted by default; the firm admin can remove it and restore it), plus any keys the firm admin adds as trusted local keys. A firm that patches a module signs its build with its own local key. See the [alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md).
 - The admin sees every requested permission and approves or declines them at install. A declined required permission cancels the install. A new version asking for new permissions waits for the admin's approval; it keeps running on the old version meanwhile.
+- Declared network access is shown at install and enforced by the core through the module egress proxy; undeclared destinations and private network addresses are blocked. New network access on update requires admin approval.
 - The core issues the module a scoped token. Every module call is checked against its approved permissions and written to the audit log under the module's id.
 - Install, update, disable and remove happen without restarting the core.
 
@@ -661,20 +663,24 @@ The first five modules are documents and templates, email, client portal and mes
 
 ### 10.1 Operator stance
 
-The operator does not review, inspect, test or vouch for modules. Review would imply liability for them. Signing proves who published a module, not that it works.
+The operator does not review, test or vouch for modules. No person reviews submissions. An automated scan for malware and known-vulnerable dependencies gates new versions and periodically rescans listed versions. Passing the scan is not a warranty. Signing proves who published a module, not that it works. See the [marketplace safety decision](docs/decisions/2026-12-06-marketplace-safety.md).
 
 ### 10.2 Listings
 
-Each listing shows the author, the author's verified signing key, the permissions the module requests, the version history, the price if any, and this notice: "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."
+Each listing shows the author, the author's verified signing key, the permissions and network access the module requests, the version history, the price if any, and this notice: "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk. An automated malware scan is not a review or a warranty."
+
+Authors verify their email before publishing and pay a one-time $20 registration fee when fee collection is enabled; the fee amount and period are marketplace settings. Existing authors are migrated as email verified. Email verification is required by default and needs SMTP; an operator can explicitly disable it, with a startup warning. Repeated failed author logins trigger account lockout. Module sales remain between authors and firms.
 
 ### 10.3 Flagging
 
 - The operator can flag a module, or one version, with a short note.
+- A report hides a listing until a rescan comes back clean, regardless of report count, then closes those reports and restores the listing. Reports for the same version and image digest do not hide it again for 30 days after a clean report rescan; three distinct reporting IPs during that period email the operator once. Failed report rescans retry with backoff, keeping the listing hidden; after three failures the operator is emailed once and retries continue.
 - A flagged listing shows a warning: "We've been alerted that this item has problems." plus the note.
 - Installs stay possible; the warning shows again at install.
 
 ### 10.4 Pulling a module
 
+- Confirmed malware automatically pulls the module and bans its author, revokes their keys and sessions, and pulls their other listings. The operator is emailed on flags and reports, including confirmed malware, without submission approval requests.
 - The operator can pull a module off the marketplace. A pulled module disappears from search and can't be installed from the marketplace.
 - Firms can still install it from a local file. The marketplace doesn't control code a firm already has.
 
