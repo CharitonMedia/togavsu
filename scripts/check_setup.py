@@ -32,6 +32,13 @@ rows_release = [{"id": i, "requirement": r} for i, r in re.findall(r"^(REL-\d\d)
 assert rows_release == acceptance_release and rows_release, "Release acceptance index drift"
 assert len({x["id"] for x in acceptance_release}) == len(acceptance_release), "Duplicate release acceptance ids"
 ids = ids | {x["id"] for x in acceptance_release}
+# Hosted demo criteria come from their own block in core PRD section 8.24.
+demo = prd.split("### 8.24 Hosted demo build", 1)[1].split("## 9. Module interface", 1)[0]
+acceptance_demo = json.loads((root / "docs/build/acceptance-demo.json").read_text())
+rows_demo = [{"id": i, "requirement": r} for i, r in re.findall(r"^(DEMO-\d\d) (.+)$", demo, re.M)]
+assert rows_demo == acceptance_demo and rows_demo, "Demo acceptance index drift"
+assert len({x["id"] for x in acceptance_demo}) == len(acceptance_demo), "Duplicate demo acceptance ids"
+ids = ids | {x["id"] for x in acceptance_demo}
 tasks = {t["id"]: t for t in plan["tasks"]}
 assert len(tasks) == len(plan["tasks"])
 for t in tasks.values():
@@ -98,6 +105,7 @@ assert set(batch2["held_tasks"]) <= b2.keys()
 for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","docs/build/prompts/codex-review.md","PONYTAIL-DEBT.md",
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json",
-          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
+          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/build/acceptance-demo.json", "docs/build/alpha-demo.md",
+          "docs/decisions/2026-12-04-hosted-demo.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
-print(f"PASS: 52 core, 25 batch 2, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
+print(f"PASS: 52 core, 25 batch 2, {len(acceptance_lawpay)} LawPay, {len(acceptance_release)} release and {len(acceptance_demo)} demo criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
