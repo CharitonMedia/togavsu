@@ -394,8 +394,8 @@ An approved `*` also connects the module to the stack's default network for dire
 internet access. Other modules use `http://core:3128` as their HTTP and HTTPS
 proxy. The supervisor sets `HTTP_PROXY`, `HTTPS_PROXY`, and their lower-case
 copies, plus `NO_PROXY=core,postgres,localhost,127.0.0.1` and its lower-case copy.
-Secrets remain files. The core listener address is the `modules.egress_listen`
-setting, initially `:3128`; the module proxy endpoint uses port 3128.
+Secrets remain files. The core proxy listens on the fixed container address
+`:3128`, shared with the supervisor; it is not an admin setting.
 
 Use `modulekit.Network(manifest)` for the effective declarations and
 `modulekit.HTTPClient()` for a client that honors those proxy variables. Use this

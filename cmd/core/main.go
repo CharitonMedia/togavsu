@@ -28,6 +28,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/core"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // listen is the container port Caddy proxies to (deploy/caddy/Caddyfile CORE_UPSTREAM).
@@ -116,12 +117,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer app.Close()
 	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
-	proxyAddr, err := app.Settings.Get(ctx, "modules.egress_listen")
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	proxyListener, err := net.Listen("tcp", proxyAddr)
+	proxyListener, err := net.Listen("tcp", moduleProxyListen)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -178,3 +174,6 @@ func setupLink(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// Fixed container protocol; the supervisor configures this same proxy port.
+const moduleProxyListen = ":" + domain.ModuleEgressProxyPort

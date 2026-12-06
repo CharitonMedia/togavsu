@@ -18,7 +18,6 @@ var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
-	{Key: "modules.egress_listen", Label: "Module Proxy Address", Kind: KindString, Default: ":3128", Tab: TabModules, Help: "Local listen address for module internet access. The module proxy uses port 3128."},
 	{Key: "lawpay.hosted_fields_url", Label: "LawPay Hosted Fields Script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", Tab: TabPayments, Help: "LawPay hosted fields script address.", Special: "https_url"},
 	{Key: "payments.processor", Label: "Payment Processor", Kind: KindString, Default: "lawpay", Tab: TabPayments, Help: "LawPay (built in), or the id of an installed and enabled payment processor module."},
 	{Key: "lawpay.secret_key", Label: "LawPay Secret Key", Kind: KindString, Default: "", Tab: TabPayments, Help: "Enter at runtime. Stored sealed; never shown in settings or audit values.", Secret: true, Optional: true},

@@ -153,3 +153,6 @@ const (
 )
 
 const ModuleHTTPPort = 80
+
+// ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
+const ModuleEgressProxyPort = "3128"

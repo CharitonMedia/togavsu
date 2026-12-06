@@ -9,7 +9,6 @@ import (
 // expectedLabels are the desk-fix plain names from docs/build/desk-fixes/settings-labels.md,
 // word for word. Every catalog key must carry exactly this label.
 var expectedLabels = map[string]string{
-	"modules.egress_listen":            "Module Proxy Address",
 	"lawpay.emergency_fee_cents":       "Emergency Consultation Fee",
 	"lawpay.min_deposit_cents":         "Minimum Deposit",
 	"lawpay.max_deposit_cents":         "Maximum Deposit",

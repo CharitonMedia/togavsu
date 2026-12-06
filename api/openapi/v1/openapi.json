@@ -81740,7 +81740,6 @@
       "SettingKey": {
         "type": "string",
         "enum": [
-          "modules.egress_listen",
           "firm.name",
           "firm.short_name",
           "firm.address",
@@ -93232,15 +93231,6 @@
     ]
   },
   "x-togavsu-settings": [
-    {
-      "key": "modules.egress_listen",
-      "type": "string",
-      "tab": "modules",
-      "default": ":3128",
-      "secret": false,
-      "locked": false,
-      "help": "Local listen address for module internet access. The module proxy uses port 3128."
-    },
     {
       "key": "firm.name",
       "type": "string",

@@ -1,11 +1,14 @@
 package modules_test
 
 import (
-	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 func TestPGEgressNotificationDedupDaily(t *testing.T) {
@@ -49,7 +52,7 @@ func TestPGEgressNotificationDedupDaily(t *testing.T) {
 	if err := e.svc.AuditEgressDenied(e.ctx, "", "blocked.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.app.Settings.Set(e.ctx, "modules.egress_listen", ":3128", domain.Principal{UserID: e.admin.UserID, Roles: e.admin.Roles, Source: domain.SourceUI}); err != nil {
+	if _, err := e.app.Settings.Set(e.ctx, "modules.egress_listen", ":9999", domain.Principal{UserID: e.admin.UserID, Roles: e.admin.Roles, Source: domain.SourceUI}); !errors.Is(err, settings.ErrUnknown) {
 		t.Fatal(err)
 	}
 }
