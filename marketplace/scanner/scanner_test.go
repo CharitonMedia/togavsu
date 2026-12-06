@@ -53,6 +53,8 @@ esac
 exit 0
 `, 0755)
 	write("crane", `#!/bin/sh
+
+[ -n "$HTTPS_PROXY" ] && [ "$HTTP_PROXY" = "$HTTPS_PROXY" ] && [ "$https_proxy" = "$HTTPS_PROXY" ] && [ "$http_proxy" = "$HTTPS_PROXY" ] && [ -z "$NO_PROXY" ] && [ -z "$no_proxy" ] || { echo 'missing scanner proxy' >&2; exit 2; }
 printf '%s\n' "$*" >> "$CALLS"
 # Tool scratch files must follow the scanner's per-request cleanup too.
 if [ -n "${TMPDIR:-}" ]; then echo scratch > "$TMPDIR/tool-scratch"; fi
@@ -87,6 +89,8 @@ case "$1" in
 esac
 `, 0755)
 	write("trivy", `#!/bin/sh
+
+[ -n "$HTTPS_PROXY" ] && [ "$HTTP_PROXY" = "$HTTPS_PROXY" ] && [ "$https_proxy" = "$HTTPS_PROXY" ] && [ "$http_proxy" = "$HTTPS_PROXY" ] && [ -z "$NO_PROXY" ] && [ -z "$no_proxy" ] || { echo 'missing scanner proxy' >&2; exit 2; }
 printf '%s\n' "$*" >> "$CALLS"
 if [ "$1" = version ]; then
  echo '{"Version":"0.77.0","VulnerabilityDB":{"UpdatedAt":"2026-12-06T00:00:00Z"}}'; exit 0
@@ -359,7 +363,7 @@ type refreshRunner struct {
 }
 
 func (r *refreshRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	out, stderr, err := r.delegate.Run(context.Background(), name, args...)
+	out, stderr, err := r.delegate.Run(context.WithoutCancel(ctx), name, args...)
 	if name == "freshclam" {
 		r.count++
 		if r.count == 2 {

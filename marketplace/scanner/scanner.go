@@ -35,9 +35,7 @@ type tempDirectoryKey struct{}
 
 func (ExecRunner) Run(ctx context.Context, tool string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, tool, args...)
-	if dir, ok := ctx.Value(tempDirectoryKey{}).(string); ok {
-		cmd.Env = append(os.Environ(), "TMPDIR="+dir)
-	}
+	cmd.Env = toolEnvironment(ctx)
 	var stdout, stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -47,9 +45,7 @@ func (ExecRunner) Run(ctx context.Context, tool string, args ...string) ([]byte,
 // RunTo streams large tool output directly to its bounded destination.
 func (ExecRunner) RunTo(ctx context.Context, dst io.Writer, tool string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, tool, args...)
-	if dir, ok := ctx.Value(tempDirectoryKey{}).(string); ok {
-		cmd.Env = append(os.Environ(), "TMPDIR="+dir)
-	}
+	cmd.Env = toolEnvironment(ctx)
 	var stderr strings.Builder
 	cmd.Stdout, cmd.Stderr = dst, &stderr
 	err := cmd.Run()
@@ -269,6 +265,11 @@ func (s *Service) Healthy() bool {
 func (s *Service) Refresh(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ctx, closeProxy, err := s.proxyContext(ctx)
+	if err != nil {
+		return err
+	}
+	defer closeProxy()
 	var failures []error
 	if _, err := s.run(ctx, s.settings.Freshclam, "--stdout", "--datadir="+s.settings.ClamDBDir); err != nil {
 		failures = append(failures, err)
@@ -344,6 +345,11 @@ func (s *Service) Scan(ctx context.Context, pkg []byte, image, digest string) (r
 	}
 	defer os.RemoveAll(dir)
 	ctx = context.WithValue(ctx, tempDirectoryKey{}, dir)
+	ctx, closeProxy, err := s.proxyContext(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	defer closeProxy()
 	if err = s.engine(ctx, &result.Engine); err != nil {
 		return fail(err)
 	}
