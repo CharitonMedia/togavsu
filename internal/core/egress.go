@@ -2,12 +2,13 @@ package core
 
 import (
 	"context"
-	"errors"
-	"github.com/CharitonMedia/togavsu/internal/egress"
 	"net/http"
+
+	"github.com/CharitonMedia/togavsu/internal/egress"
 )
 
-// EgressProxy serves only the modules network listener, never the public API mux.
+// EgressProxy identifies module peers on its dedicated listener. Docker assigns
+// network addresses dynamically; unknown peers are refused without durable writes.
 func (a *App) EgressProxy() http.Handler {
 	return &egress.Proxy{
 		Modules: func(ctx context.Context) ([]egress.Module, error) {
@@ -22,7 +23,12 @@ func (a *App) EgressProxy() http.Handler {
 			return out, nil
 		},
 		Denied: func(ctx context.Context, m egress.Module, host string) error {
-			return errors.Join(a.Modules.AuditEgressDenied(ctx, m.ID, host), a.Market.NotifyEgressDenied(ctx, m.ID, m.Name, host))
+			return a.Audit.Atomic(ctx, func(ctx context.Context) error {
+				if err := a.Modules.AuditEgressDenied(ctx, m.ID, host); err != nil {
+					return err
+				}
+				return a.Market.NotifyEgressDenied(ctx, m.ID, m.Name, host)
+			})
 		},
 	}
 }

@@ -88,8 +88,14 @@ func TestProxyPolicyAndPlainHTTP(t *testing.T) {
 				if rec.Code != 200 || rec.Body.String() != "forwarded" || dials != 1 || delivered != 1 || denied != 0 || rec.Header().Get("X-Private") != "" {
 					t.Fatalf("status=%d body=%s dial=%d delivered=%d denied=%d", rec.Code, rec.Body.String(), dials, delivered, denied)
 				}
-			} else if rec.Code != 403 || dials != 0 || delivered != 0 || denied != 1 {
-				t.Fatalf("status=%d dials=%d denied=%d", rec.Code, dials, denied)
+			} else {
+				wantDenied := 1
+				if tc.name == "unknown caller" {
+					wantDenied = 0
+				}
+				if rec.Code != 403 || dials != 0 || delivered != 0 || denied != wantDenied {
+					t.Fatalf("status=%d dials=%d denied=%d", rec.Code, dials, denied)
+				}
 			}
 		})
 	}
@@ -148,5 +154,46 @@ func TestDestinationIPFilter(t *testing.T) {
 		if !PublicIP(net.ParseIP(ip)) {
 			t.Errorf("blocked public %s", ip)
 		}
+	}
+}
+
+func TestNonModuleCallersNeverAuditAndLoadEgressSetOnce(t *testing.T) {
+	loads, audits := 0, 0
+	p := &Proxy{Modules: func(context.Context) ([]Module, error) { loads++; return []Module{{ID: "clock", Enabled: true}}, nil }, Resolver: resolver("10.1.0.2", "169.254.169.254"), Denied: func(context.Context, Module, string) error { audits++; return nil }}
+	for _, remote := range []string{"10.1.0.3:5678", "127.0.0.1:5678", "not-an-address"} {
+		for i := 0; i < 20; i++ {
+			req := httptest.NewRequest(http.MethodGet, "http://blocked.example.com/", nil)
+			req.RemoteAddr = remote
+			req.Header.Set("X-Forwarded-For", "10.1.0.2")
+			rec := httptest.NewRecorder()
+			before := loads
+			p.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || audits != 0 || loads-before > 1 {
+				t.Fatalf("status=%d audit=%d loads=%d", rec.Code, audits, loads-before)
+			}
+		}
+	}
+	req := httptest.NewRequest(http.MethodGet, "http://blocked.example.com/", nil)
+	req.RemoteAddr = "10.1.0.2:5678"
+	before := loads
+	p.ServeHTTP(httptest.NewRecorder(), req)
+	if audits != 1 || loads-before != 1 {
+		t.Fatalf("audit=%d loads=%d", audits, loads-before)
+	}
+}
+
+func TestUnknownPeerConnectionIsClosedWithoutAudit(t *testing.T) {
+	p := &Proxy{Modules: func(context.Context) ([]Module, error) { return []Module{{ID: "clock", Enabled: true}}, nil }, Resolver: resolver("10.1.0.2", "203.0.113.1"), Denied: func(context.Context, Module, string) error {
+		t.Error("unknown peer reached audit callback")
+		return nil
+	}}
+	server := httptest.NewServer(p)
+	defer server.Close()
+	res, err := server.Client().Get(server.URL)
+	if res != nil {
+		res.Body.Close()
+	}
+	if err == nil {
+		t.Fatal("unknown peer connection was kept open")
 	}
 }

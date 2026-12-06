@@ -2,45 +2,77 @@ package modules
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/marketplace"
 )
 
-// EgressModules includes disabled modules so refusals can identify and audit them.
+// EgressModules reads one current snapshot, including disabled modules. The joined
+// approvals avoid per-module queries and stale Installed cache entries.
 func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id FROM core.modules WHERE status IN ('installed','disabled') ORDER BY id`)
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT m.id, m.enabled, p.manifest,
+ COALESCE(json_agg(mp.scope) FILTER (WHERE mp.scope IS NOT NULL), '[]')
+ FROM core.modules m JOIN core.module_packages p ON p.id=m.package_id
+ LEFT JOIN core.module_permissions mp ON mp.module_id=m.id AND mp.decision='approved' AND mp.scope LIKE 'network:%'
+ WHERE m.status IN ('installed','disabled') GROUP BY m.id,p.id ORDER BY m.id`)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	defer rows.Close()
+	out := []*Installed{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
+		var in Installed
+		var enabled int
+		var manifest, scopes string
+		if err := rows.Scan(&in.ID, &enabled, &manifest, &scopes); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*Installed, 0, len(ids))
-	for _, id := range ids {
-		in, err := s.Installed(ctx, id)
-		if err != nil {
+		if err := json.Unmarshal([]byte(manifest), &in.Manifest); err != nil {
 			return nil, err
 		}
-		out = append(out, in)
+		var approved []string
+		if err := json.Unmarshal([]byte(scopes), &approved); err != nil {
+			return nil, err
+		}
+		in.Enabled = enabled == one
+		in.ApprovedNetwork = []NetworkEntry{}
+		grants := map[string]bool{}
+		for _, scope := range approved {
+			grants[scope] = true
+		}
+		for _, entry := range in.Manifest.EffectiveNetwork() {
+			if grants[entry.approvalScope()] {
+				in.ApprovedNetwork = append(in.ApprovedNetwork, entry)
+			}
+		}
+		out = append(out, &in)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
-// AuditEgressDenied records every refusal, including an unknown source address.
+// AuditEgressDenied records at most one refusal per module, host and UTC day. Its
+// marker and append-only audit row commit together, including across core replicas.
 func (s *Service) AuditEgressDenied(ctx context.Context, id, host string) error {
 	if id == "" {
-		id = "unknown"
+		return nil
 	}
-	return s.audit(ctx, domain.Principal{UserID: domain.SystemUserID, Source: domain.SourceSystem}, id, "egress_denied", "", host, "The connection was blocked.")
+	host = marketplace.SanitizeEgressHost(host)
+	day := s.now().Format("2006-01-02")
+	return s.commit(ctx, func(ctx context.Context) error {
+		if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "egress:"+id+":"+day); err != nil {
+			return err
+		}
+		result, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,audited)
+ VALUES ($1,$2,$3,TRUE) ON CONFLICT (module_id,host,day) DO UPDATE SET audited=TRUE
+ WHERE NOT module_egress_notices.audited`, id, host, day)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+		return s.audit(ctx, domain.Principal{UserID: domain.SystemUserID, Source: domain.SourceSystem}, id, "egress_denied", "", host, "The connection was blocked.")
+	})
 }

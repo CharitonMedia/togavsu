@@ -5,16 +5,17 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
-	"github.com/CharitonMedia/togavsu/internal/audit"
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 const EgressDeniedKind = "module_egress_denied"
 
 // NotifyEgressDenied updates one notification per module per UTC day,
-// even across restarts and overlapping cores. Every request is separately audited.
+// even across restarts and overlapping cores. Repeated hosts add to its refusal count.
 func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host string) error {
 	if module == "" {
 		return nil
@@ -32,27 +33,26 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 		if _, err := q.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "egress:"+module+":"+day); err != nil {
 			return err
 		}
-		result, err := q.ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, module, host, day)
+		_, err := q.ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,refusals) VALUES ($1,$2,$3,1) ON CONFLICT (module_id,host,day) DO UPDATE SET refusals=module_egress_notices.refusals+1`, module, host, day)
 		if err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil || n == int64(0) {
-			return err
-		}
-		rows, err := q.QueryContext(ctx, `SELECT host FROM core.module_egress_notices WHERE module_id=$1 AND day=$2 ORDER BY host`, module, day)
+		rows, err := q.QueryContext(ctx, `SELECT host, refusals FROM core.module_egress_notices WHERE module_id=$1 AND day=$2 ORDER BY host`, module, day)
 		if err != nil {
 			return err
 		}
 		hosts := []string{}
 		count := int(0)
+		var refusals int64
 		for rows.Next() {
 			var h string
-			if err := rows.Scan(&h); err != nil {
+			var attempts int64
+			if err := rows.Scan(&h, &attempts); err != nil {
 				rows.Close()
 				return err
 			}
 			count++
+			refusals += attempts
 			if len(hosts) < fixed.MaxEgressHosts {
 				hosts = append(hosts, SanitizeEgressHost(h))
 			}
@@ -67,6 +67,9 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 			summary += fmt.Sprintf(" and %d more", count-len(hosts))
 		}
 		text := fmt.Sprintf("Module %s tried to reach %s, which it did not list. The connection was blocked.", name, summary)
+		if refusals > 1 {
+			text += fmt.Sprintf(" %d connections blocked today.", refusals)
+		}
 		for _, u := range admins {
 			inApp, email, err := s.kindChannels(ctx, u.ID, EgressDeniedKind)
 			if err != nil {

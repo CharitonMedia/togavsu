@@ -28,8 +28,7 @@ type Module struct {
 }
 
 // Proxy never trusts client forwarding headers or resolves a destination in a dialer.
-// Denied records every refusal; its production implementation suppresses duplicate
-// notifications durably while retaining every audit record.
+// Denied aggregates identified module refusals. Unknown callers never reach it.
 type Proxy struct {
 	Modules     func(context.Context) ([]Module, error)
 	Resolver    Resolver
@@ -122,9 +121,23 @@ func destination(r *http.Request) (string, int, error) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	host, port, err := destination(r)
+	// Core receives no modules-interface address at startup. Fail closed on the
+	// actual peer address; forwarding headers never establish module identity.
+	// Unknown peers lose their connection without an audit or digest write.
 	m, callerErr := p.caller(r.Context(), r.RemoteAddr)
-	if err != nil || callerErr != nil || !m.Enabled {
+	if callerErr != nil {
+		if hijack, ok := w.(http.Hijacker); ok {
+			conn, _, err := hijack.Hijack()
+			if err == nil {
+				_ = conn.Close()
+				return
+			}
+		}
+		http.Error(w, "This connection was blocked.", http.StatusForbidden)
+		return
+	}
+	host, port, err := destination(r)
+	if err != nil || !m.Enabled {
 		p.deny(w, r, m, host)
 		return
 	}
