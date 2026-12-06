@@ -31,6 +31,8 @@ assert install_command in core_workflow
 assert core_workflow.index('      - name: Render release compose\n') < core_workflow.index(install_command) < core_workflow.index(upload)
 notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in line)
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
+assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
+assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'

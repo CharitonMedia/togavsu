@@ -160,7 +160,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"
-            { cat docs/release/alpha-notice.md; echo; echo "The core and supervisor images and every module package are signed with the Togavsu release key before this release is published, and each signature verifies against it. digests.json records each image digest."; echo; echo "To install, download togavsu-install-$TAG.zip, unzip it, and follow the install guide from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
+            { cat docs/release/alpha-notice.md; echo; echo "Before this release is published, the core and supervisor images are signed with the Togavsu release key (deploy/release/cosign.pub), and every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). Each signature verifies against its key. digests.json records each image digest."; echo; echo "To install, download togavsu-install-$TAG.zip, unzip it, and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes-file "$notes"
           fi
