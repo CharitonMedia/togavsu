@@ -271,12 +271,13 @@ func ParseManifest(body []byte) (Manifest, error) {
 	return m, nil
 }
 
-// BuildPackage writes a tar archive holding manifest as togavsu-module.yaml plus extra
+// BuildPackage writes a gzip tar archive holding manifest as togavsu-module.yaml plus extra
 // files. It is for author tooling and tests; the module runtime defines what else a
 // package carries.
 func BuildPackage(manifest []byte, extra map[string][]byte) ([]byte, error) {
 	var b bytes.Buffer
-	tw := tar.NewWriter(&b)
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
 	write := func(name string, body []byte) error {
 		if err := tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(body)), Typeflag: tar.TypeReg}); err != nil {
 			return err
@@ -298,6 +299,9 @@ func BuildPackage(manifest []byte, extra map[string][]byte) ([]byte, error) {
 		}
 	}
 	if err := tw.Close(); err != nil {
+		return nil, err
+	}
+	if err := gz.Close(); err != nil {
 		return nil, err
 	}
 	return b.Bytes(), nil

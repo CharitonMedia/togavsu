@@ -371,10 +371,12 @@ func TestFractionalAmountCentsRefused(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Frac Author", "frac@example.test")
 	man := map[string]any{
-		"id": "frac-mod", "name": "Frac", "version": "1.0.0", "permissions": []string{"matters:read"},
-		"price": map[string]any{"amount_cents": 49.99, "currency": "USD", "interval": "month"},
+		"id": "frac-mod", "name": "Frac", "version": "1.0.0", "permissions": fixturePermissions([]string{"matters:read"}),
+		"author": "Synthetic provider", "network": []any{},
+		"container": map[string]any{"image": "example.test/module", "digest": "sha256:" + strings.Repeat("a", 64), "port": 8080},
+		"price":     map[string]any{"amount_cents": 49.99, "currency": "USD", "interval": "month"},
 	}
-	raw, _ := json.Marshal(man)
+	raw := fixtureManifest(man)
 	pkg, err := shared.BuildPackage(raw, map[string][]byte{"migrations/0001_init.sql": []byte("-- synthetic\n")})
 	if err != nil {
 		t.Fatal(err)

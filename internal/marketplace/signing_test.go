@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -97,13 +98,20 @@ func TestReadManifest(t *testing.T) {
 	if m.ID != "matter-clock" || m.Version != "1.2.3" || strings.Join(m.Permissions, ",") != "matters:read,time:read" {
 		t.Fatalf("manifest %+v", m)
 	}
-	// gzip-compressed packages read the same way.
-	var gz bytes.Buffer
-	w := gzip.NewWriter(&gz)
-	w.Write(testPackage(t, "matter-clock", "1.2.3"))
-	w.Close()
-	if m, err := ReadManifest(gz.Bytes()); err != nil || m.ID != "matter-clock" {
-		t.Fatalf("gzip: %v", err)
+	// BuildPackage emits gzip; legacy plain tar packages still read the same way.
+	gz, err := gzip.NewReader(bytes.NewReader(testPackage(t, "matter-clock", "1.2.3")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := ReadManifest(plain); err != nil || m.ID != "matter-clock" {
+		t.Fatalf("plain tar: %v", err)
 	}
 	bad := map[string][]byte{
 		"no manifest": func() []byte {
