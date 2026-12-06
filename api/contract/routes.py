@@ -5017,6 +5017,13 @@ def _modules(api: Contract) -> None:
         writes=False,
     )
     api.add(
+        "post", "/api/v1/modules/{module_id}/report",
+        operation_id="reportModule", summary="Report an installed module",
+        description="An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
+        tag="Modules", features=["modules","marketplace"], roles=ADMIN, scopes=["modules:write"],
+        body="ModuleReport",response="ModuleReportAnswer", events=["module.reported"], error_codes=["validation_failed","marketplace_unconfigured","unavailable"],
+    )
+    api.add(
         "post",
         "/api/v1/modules/{module_id}/permissions",
         operation_id="decideModulePermissions",

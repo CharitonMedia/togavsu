@@ -64498,6 +64498,140 @@
         ]
       }
     },
+    "/api/v1/modules/{module_id}/report": {
+      "post": {
+        "operationId": "reportModule",
+        "summary": "Report an installed module",
+        "description": "An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "description": "Path parameter module_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleReportAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules",
+          "marketplace"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "modules:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "module.reported"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reportModule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "marketplace_unconfigured",
+          "unavailable"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleReport"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/modules/{module_id}/permissions": {
       "post": {
         "operationId": "decideModulePermissions",
@@ -81600,6 +81734,7 @@
       "SettingKey": {
         "type": "string",
         "enum": [
+          "modules.egress_listen",
           "firm.name",
           "firm.short_name",
           "firm.address",
@@ -84557,6 +84692,75 @@
         "properties": {},
         "description": "Starts an update now. A scheduled run stays inside the window. This admin action may run outside the window."
       },
+      "ManifestNetworkEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."
+          },
+          "port": {
+            "type": "integer",
+            "default": 443
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "required": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "host",
+          "reason"
+        ],
+        "description": "Declared internet access. A wildcard excludes its apex. Host * ignores its port.",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "host": {
+                  "not": {
+                    "const": "*"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "port": {
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ModuleReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Reports an installed marketplace module to its marketplace."
+      },
+      "ModuleReportAnswer": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "The marketplace's answer to the firm's report."
+      },
       "Module": {
         "type": "object",
         "additionalProperties": false,
@@ -84591,6 +84795,9 @@
                 },
                 "approved": {
                   "type": "boolean"
+                },
+                "network": {
+                  "$ref": "#/components/schemas/ManifestNetworkEntry"
                 }
               },
               "required": [
@@ -84672,7 +84879,7 @@
           "permissions",
           "status"
         ],
-        "description": "An installed module."
+        "description": "An installed module. permissions includes network approvals named network:{host}:{port}; * uses port 0. Network approvals never become API token scopes."
       },
       "ModuleContractLink": {
         "type": "object",
@@ -84830,7 +85037,7 @@
         "required": [
           "decisions"
         ],
-        "description": "Approves or declines scopes from the signed manifest. required on this request is ignored. A declined required permission cancels the install. Declining an optional permission leaves it off the token. The previous version keeps running when a new version asks for more."
+        "description": "Approves or declines scopes and network entries from the signed manifest. Network decisions use the scope key returned in Module.permissions. required on this request is ignored. A declined required permission cancels the install. Declining an optional permission leaves it off the token. The previous version keeps running when a new version asks for more."
       },
       "ModuleUninstall": {
         "type": "object",
@@ -85087,7 +85294,8 @@
             "type": "string",
             "enum": [
               "flag",
-              "pull"
+              "pull",
+              "malware"
             ]
           },
           "note": {
@@ -85707,6 +85915,14 @@
               "reference",
               "digest"
             ]
+          },
+          "network": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestNetworkEntry"
+            },
+            "maxItems": 32,
+            "description": "Absent means legacy unrestricted access; [] means no internet. Required for marketplace uploads."
           },
           "permissions": {
             "type": "array",
@@ -92959,6 +93175,9 @@
     "module.install_requested": [
       "modules:read"
     ],
+    "module.reported": [
+      "modules:read"
+    ],
     "module.permissions_decided": [
       "modules:read"
     ],
@@ -93007,6 +93226,15 @@
     ]
   },
   "x-togavsu-settings": [
+    {
+      "key": "modules.egress_listen",
+      "type": "string",
+      "tab": "modules",
+      "default": ":3128",
+      "secret": false,
+      "locked": false,
+      "help": "Local listen address for module internet access. The module proxy uses port 3128."
+    },
     {
       "key": "firm.name",
       "type": "string",
@@ -93902,6 +94130,11 @@
           "email_required": false
         },
         "module.alert": {
+          "in_app": true,
+          "email": true,
+          "email_required": false
+        },
+        "module_egress_denied": {
           "in_app": true,
           "email": true,
           "email_required": false
@@ -95682,6 +95915,7 @@
     "module.installed",
     "module.permissions_decided",
     "module.removed",
+    "module.reported",
     "module.update_requested",
     "module.updated",
     "module_device.created",

@@ -413,3 +413,29 @@ A contact subsequently placed only on a matter the viewer cannot read hides its
 existing payment's module rows; an allowed viewer retains access and removing the
 wall restores the rows on the next read. Matter-bound payments retain their own
 matter's policy.
+
+## Network approval and module reports
+
+Manifest `network` entries declare a DNS host, an optional port (443 by default),
+a required reason, and an optional `required` flag (true by default). An absent
+key means legacy unrestricted access. `network: []` declares no internet access.
+See [Network access](../modules/MODULE-KIT.md#network-access) for validation and
+proxy enforcement.
+
+`GET /api/v1/modules/{module_id}` includes network decisions beside scope decisions
+in `permissions`. A network row has a `network` object and a decision key in
+`scope`, such as `network:api.example.com:443` or `network:*:0`. Send that key to
+`POST /api/v1/modules/{module_id}/permissions` with `approve` or `decline`, just as
+for an API scope. These reserved keys never enter an API token. New network entries
+on updates use the existing pending approval and rollback behavior.
+
+`POST /api/v1/modules/{module_id}/report` requires an admin, `modules:write` for
+bearer tokens, and session CSRF for cookie writes. The body is `{"reason":"..."}`.
+The installed module must come from the marketplace. Core forwards its id,
+installed version, reason and source `firm` to the marketplace, returns the
+marketplace's JSON answer, and audits the report as `module.reported`.
+
+Marketplace alerts accept `flag`, `pull` and `malware`. A malware alert tells the
+admin to disable the module and includes the existing decision sentence. No alert
+switches off a module automatically. Blocked internet connections use notification
+kind `module_egress_denied`, with one notification per module and host per UTC day.

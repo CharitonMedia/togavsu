@@ -384,6 +384,7 @@
     "replaceModuleHelpPages",
     "reportArAging",
     "reportDocTenderSpend",
+    "reportModule",
     "reportOperatingIntakeWriteFailure",
     "reportPaymentsReceived",
     "reportReconciliations",

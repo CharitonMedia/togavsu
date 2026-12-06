@@ -72,6 +72,7 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("POST /api/v1/modules/{module_id}/enable", h.write("modules:write", h.enable))
 	m.HandleFunc("POST /api/v1/modules/{module_id}/disable", h.write("modules:write", h.disable))
 	m.HandleFunc("POST /api/v1/modules/{module_id}/uninstall", h.write("modules:write", h.uninstall))
+	m.HandleFunc("POST /api/v1/modules/{module_id}/report", h.write("modules:write", h.report))
 	m.HandleFunc("POST /api/v1/modules/{module_id}/update", h.write("modules:write", h.update))
 	m.HandleFunc("GET /api/v1/modules/{module_id}/settings", h.scoped("", h.getSettings))
 	m.HandleFunc("PUT /api/v1/modules/{module_id}/own-settings", h.write("module_settings:write", h.putSettings))
@@ -1333,4 +1334,20 @@ func copyResponse(w http.ResponseWriter, rec *httptest.ResponseRecorder) {
 	}
 	w.WriteHeader(rec.Code)
 	_, _ = w.Write(rec.Body.Bytes())
+}
+
+func (h *Handler) report(w http.ResponseWriter, r *http.Request, c Caller) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, err)
+		return
+	}
+	answer, err := h.Svc.Report(r.Context(), c.Principal, r.PathValue("module_id"), body.Reason)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, answer)
 }

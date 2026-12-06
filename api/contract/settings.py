@@ -26,6 +26,7 @@ def _s(key: str, value_type: str, tab: str, default, help_text: str, **constrain
 
 
 SETTINGS: list[dict] = [
+ _s("modules.egress_listen", "string", "modules", ":3128", "Local listen address for module internet access. The module proxy uses port 3128."),
     _s("firm.name", "string", "firm_profile", "", "Firm name on invoices, letters, and pleadings."),
     _s("firm.short_name", "string", "firm_profile", "", "Short name at the top of the sidebar."),
     _s("firm.address", "string", "firm_profile", "", "Firm mailing address."),
@@ -227,6 +228,7 @@ SETTINGS: list[dict] = [
             "matter.assigned": {"in_app": True, "email": False, "email_required": False},
             "update.failed": {"in_app": True, "email": True, "email_required": False},
             "module.alert": {"in_app": True, "email": True, "email_required": False},
+ "module_egress_denied": {"in_app": True, "email": True, "email_required": False},
         },
         "Firm default channel for each core notification kind. trust.flag_raised email to admins and the responsible attorney stays on.",
     ),
