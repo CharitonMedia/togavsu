@@ -61,6 +61,7 @@ for channel in ("public", "candidate"):
         assert "networks: [default, modules]" in block, service
     # The source-built marketplace service and its comment block are left out of a release.
     assert "togavsu-marketplace:\n" not in rendered
+    assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
 for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag"):

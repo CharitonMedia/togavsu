@@ -9,7 +9,7 @@
 #   /adminsecrets   admin_database_url, the Postgres superuser. Only the migrate one-shot
 #                   and the supervisor mount it; a serving core never does.
 #   /backupkey      backup_passphrase, the one secret the core writes.
-#   /marketsecrets  operator_token for togavsu-marketplace only (compose profile marketplace).
+#   /marketsecrets  operator_token and scanner_token (compose profile marketplace).
 #                   Never into appsecrets or any volume the core, supervisor or caddy mount.
 set -eu
 umask 077
@@ -97,15 +97,20 @@ chmod 750 /pgsecrets
 chmod 640 /pgsecrets/postgres_password /pgsecrets/app_password
 
 # Marketplace operator token: at least 32 random bytes, written once, never overwritten.
-# root:65532 0640 in a 0750 directory so only bootstrap and togavsu-marketplace (uid 65532) read it.
+# root:65532 0640 in a 0750 directory shared by the marketplace and scanner.
 if [ ! -s /marketsecrets/operator_token ]; then
   head -c 32 /dev/urandom | base64 -w 0 > /marketsecrets/operator_token
   printf '\n' >> /marketsecrets/operator_token
 fi
+# Scanner bearer token uses the same permissions and persistence as the operator token.
+if [ ! -s /marketsecrets/scanner_token ]; then
+  head -c 32 /dev/urandom | base64 -w 0 > /marketsecrets/scanner_token
+  printf '\n' >> /marketsecrets/scanner_token
+fi
 chown "root:${core_gid}" /marketsecrets
 chmod 750 /marketsecrets
-chown "root:${core_gid}" /marketsecrets/operator_token
-chmod 640 /marketsecrets/operator_token
+chown "root:${core_gid}" /marketsecrets/operator_token /marketsecrets/scanner_token
+chmod 640 /marketsecrets/operator_token /marketsecrets/scanner_token
 
 # The core creates the one-time credential after it starts, never in installer files.
 echo 'After the core starts, read the setup code with docker compose logs core, or run docker compose exec core /usr/local/bin/core setup-code. Enter it on the setup page.'

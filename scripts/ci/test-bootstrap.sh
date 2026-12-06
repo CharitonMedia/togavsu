@@ -32,6 +32,9 @@ sudo test -s "$work/appsecrets/database_url"
 # Marketplace operator token: at least 32 bytes, not overwritten, root:65532 0640 / 0750.
 sudo test -s "$work/marketsecrets/operator_token"
 market1=$(sudo cat "$work/marketsecrets/operator_token")
+scanner1=$(sudo cat "$work/marketsecrets/scanner_token")
+test "$market1" != "$scanner1"
+for token_name in operator_token scanner_token; do
 sudo python3 -c '
 import os, stat, sys
 path, raw = sys.argv[1], open(sys.argv[1], "rb").read().strip()
@@ -43,7 +46,8 @@ if st.st_uid != 0 or st.st_gid != 65532 or stat.S_IMODE(st.st_mode) != 0o640:
 dst = os.stat(os.path.dirname(path))
 if dst.st_uid != 0 or dst.st_gid != 65532 or stat.S_IMODE(dst.st_mode) != 0o750:
     sys.exit("marketsecrets dir owner/mode %d:%d %o" % (dst.st_uid, dst.st_gid, stat.S_IMODE(dst.st_mode)))
-' "$work/marketsecrets/operator_token"
+' "$work/marketsecrets/$token_name"
+done
 # The legacy files moved out of the core's volume; the set passphrase was carried over.
 sudo test ! -e "$work/appsecrets/admin_database_url"
 sudo test ! -e "$work/appsecrets/backup_passphrase"
@@ -60,6 +64,7 @@ test "$pass1" = "$(sudo cat "$work/pgsecrets/postgres_password")"
 test "$app1" = "$(sudo cat "$work/pgsecrets/app_password")"
 test "$app1" != "$pass1"
 test "$market1" = "$(sudo cat "$work/marketsecrets/operator_token")"
+test "$scanner1" = "$(sudo cat "$work/marketsecrets/scanner_token")"
 # The core logs in as the non-superuser togavsu_app; the superuser URL is only in the
 # admin volume (migrate and the supervisor mount it, a serving core does not).
 sudo grep -q "postgres://togavsu_app:${app1}@postgres:5432/togavsu" "$work/appsecrets/database_url"

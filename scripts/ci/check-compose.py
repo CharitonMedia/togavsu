@@ -90,7 +90,7 @@ if "COPY deploy/release/cosign.pub /usr/share/togavsu/cosign.pub" not in dockerf
 
 # Marketplace profile: only under profiles: ["marketplace"], mounts marketsecrets
 # read-only and marketdata at /var/lib/togavsu-marketplace, publishes no port; only
-# bootstrap and togavsu-marketplace mount marketsecrets.
+# bootstrap, marketplace and scanner mount marketsecrets.
 def service_block(text, name):
     needle = "  %s:" % name
     if needle not in text:
@@ -125,8 +125,23 @@ else:
             elif line.startswith("    ") and not line.startswith("     "):
                 in_ports = False
 for name, (env, vols) in svc.items():
-    if any(v.split(":")[0] == "marketsecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace"):
+    if any(v.split(":")[0] == "marketsecrets" for v in vols) and name not in ("bootstrap", "togavsu-marketplace", "togavsu-marketplace-scanner"):
         problems.append(name + " mounts marketsecrets")
+scanner = service_block(text, "togavsu-marketplace-scanner")
+if scanner is None:
+    problems.append("togavsu-marketplace-scanner service is missing")
+else:
+    for required in ('profiles: ["marketplace"]', 'dockerfile: marketplace/scanner.Dockerfile',
+                     'marketsecrets:/marketsecrets:ro', 'scannerdb:/var/lib/clamav',
+                     'scannercache:/var/cache/trivy', 'TOKEN_FILE: /marketsecrets/scanner_token',
+                     'expose:\n      - "8091"'):
+        if required not in scanner:
+            problems.append("scanner missing " + required)
+    if any(line.strip() == "ports:" for line in scanner.splitlines()):
+        problems.append("scanner publishes a port")
+    if any(v.split(":")[0] in ("appsecrets", "adminsecrets", "pgsecrets", "pgdata", "marketdata")
+           for v in svc.get("togavsu-marketplace-scanner", ([], []))[1]):
+        problems.append("scanner mounts unrelated secrets or marketplace state")
 boot_vols = svc.get("bootstrap", ([], []))[1]
 if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
     problems.append("bootstrap does not mount marketsecrets")

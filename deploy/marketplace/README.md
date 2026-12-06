@@ -1,21 +1,127 @@
 # Marketplace beside the firm stack
 
-The optional `togavsu-marketplace` Compose service (profile `marketplace`) runs the
-marketplace from `marketplace/` on the firm's internal Docker network. A normal
-`docker compose up` does not start it.
+The optional `marketplace` Compose profile starts `togavsu-marketplace` and
+`togavsu-marketplace-scanner` on the stack's Docker network. A normal
+`docker compose up` does not start them. They expose 8090 and 8091 internally.
+Neither service publishes a host port.
 
 ## Start
 
 ```sh
-docker compose --profile marketplace up -d --wait
+docker compose --profile marketplace up -d --build
 ```
 
-Bootstrap writes the operator token once to the `marketsecrets` volume
-(`/marketsecrets/operator_token`, root:65532 mode 0640). Only bootstrap and
-`togavsu-marketplace` mount that volume. State lives in `marketdata` at
-`/var/lib/togavsu-marketplace`. This config file is mounted read-only at
-`/etc/togavsu-marketplace/config.json`. The service listens on 8090 inside the
-network only (no published port).
+The marketplace image runs the web service. The separate scanner image runs
+ClamAV, freshclam, Trivy and crane as UID:GID 65532:65532. The marketplace itself
+runs no scanning tools. The scanner image supports amd64 and arm64. Its Dockerfile
+pins ClamAV and freshclam 1.4.6 from Debian bookworm-security, Trivy 0.77.0 and
+crane 0.22.1. It verifies the published SHA-256 checksums before installation.
+Update the versions and checksums together when upgrading the tools. Debian may
+retire an old package revision from its mirrors, requiring a pin update.
+
+Bootstrap writes two independent random tokens once in `marketsecrets`:
+
+- `/marketsecrets/operator_token` authenticates the marketplace operator.
+- `/marketsecrets/scanner_token` authenticates marketplace scan requests.
+
+Each file is root:65532, mode 0640, in a directory with mode 0750. Bootstrap mounts
+the volume to write it. Both services mount it read-only. The core, supervisor and
+Caddy do not mount it. Keep the operator token private from module authors. The
+scanner shares this volume and can therefore also read the operator token.
+
+Marketplace state lives in `marketdata` at `/var/lib/togavsu-marketplace`.
+`scannerdb` holds ClamAV databases at `/var/lib/clamav`. `scannercache` holds the
+Trivy database and analysis cache at `/var/cache/trivy`. Keep both scanner volumes
+across restarts to avoid downloading the databases again. Scan files live under
+`/tmp/togavsu-scanner/scan-*` and are removed after each request, including failures.
+The scanner reads the exported image tar as an archive. It does not unpack that
+tar into a directory.
+
+On first start the scanner downloads its databases with `freshclam` and
+`trivy image --download-db-only`. These downloads need internet access. They may
+take several minutes. `GET /healthz` on scanner port 8091 returns 503 until both
+databases are present, then 200. A failed update is logged. Existing databases
+remain usable. Scans and updates share one mutex, so concurrent scans wait and
+cannot use a database while the scanner updates it. The scanner retries database
+updates every six hours by default.
+
+The scanner answers authenticated `POST /v1/scan` requests synchronously. Send
+`Authorization: Bearer <scanner_token>` and JSON with `package_base64`, `image`
+(without a digest) and `digest` (`sha256:` plus 64 lower-case hex digits). Its
+response contains `verdict`, `error`, `malware`, `vulnerabilities`, `secrets`,
+`image` and `engine`. Vulnerabilities and secrets remain findings for the
+marketplace policy to assess. An unavailable image or mismatching digest is
+reported in `image`. A tool failure or incomplete scan returns verdict `error`.
+
+ClamAV defaults here are 2048M per file, 8192M aggregate scan size, one million
+archive members and 64 levels of nesting. They allow a 2 GB decimal image archive.
+ClamAV has a hard per-file ceiling just below 2 GiB regardless of settings. A larger
+image or a decompression limit cannot receive a clean verdict. The scanner enables
+`--alert-exceeds-max=yes` and treats `Heuristics.Limits` and limit warnings as
+errors. Raise archive settings when needed, within the engine's limits.
+
+## Scanner settings
+
+Set these environment variables on `togavsu-marketplace-scanner`, or pass the
+matching command flags. Flags override environment values. No token value goes
+in Compose or a config file.
+
+| Environment | Flag | Default |
+| --- | --- | --- |
+| `LISTEN` | `-listen` | `:8091` |
+| `TOKEN_FILE` | `-token-file` | `/marketsecrets/scanner_token` |
+| `WORK_DIR` | `-work-dir` | `/tmp/togavsu-scanner` |
+| `CLAMAV_DB_DIR` | `-clamav-db` | `/var/lib/clamav` |
+| `TRIVY_CACHE_DIR` | `-trivy-cache` | `/var/cache/trivy` |
+| `DB_REFRESH_INTERVAL` | `-db-refresh-interval` | `6h` |
+| `CLAMSCAN` | `-clamscan` | `clamscan` |
+| `FRESHCLAM` | `-freshclam` | `freshclam` |
+| `TRIVY` | `-trivy` | `trivy` |
+| `CRANE` | `-crane` | `crane` |
+| `CLAMAV_MAX_FILESIZE` | `-max-filesize` | `2048M` |
+| `CLAMAV_MAX_SCANSIZE` | `-max-scansize` | `8192M` |
+| `CLAMAV_MAX_FILES` | `-max-files` | `1000000` |
+| `CLAMAV_MAX_RECURSION` | `-max-recursion` | `64` |
+
+## Marketplace configuration
+
+`deploy/marketplace/config.json` is mounted read-only at
+`/etc/togavsu-marketplace/config.json`. The marketplace safety implementation owns
+these fields. Set `scanner_url` to `http://togavsu-marketplace-scanner:8091` and
+`scanner_token_file` to `/marketsecrets/scanner_token`, the same file the scanner
+reads through `TOKEN_FILE`.
+
+The safety settings and defaults are:
+
+| Fields | Meaning and default |
+| --- | --- |
+| `public_url` | Public address used in emailed links. Set it to the deployed address. |
+| `trusted_proxies` | CIDRs allowed to supply the final X-Forwarded-For entry. Default `[]`. |
+| `smtp_host`, `smtp_port`, `smtp_user` | Mail server. Port 465 uses TLS; 587 uses STARTTLS. An empty host disables delivery and leaves messages in the operator outbox. |
+| `smtp_password_file`, `mail_from`, `operator_email` | SMTP password path, sender address and exception recipient. Set them for mail delivery. |
+| `author_fee_cents`, `author_fee_currency`, `author_fee_period` | One-time author registration: `2000`, `usd`, `once`. |
+| `fee_mode` | `off` in the committed config. `dummy` uses a local test checkout. `stripe` enables payment. |
+| `stripe_url` | `https://api.stripe.com`. |
+| `stripe_secret_file`, `stripe_webhook_secret_file` | Secret file paths for Stripe payment and webhook verification. |
+| `stripe_webhook_skew_seconds` | Webhook timestamp allowance: `300`. |
+| `scanner_url`, `scanner_token_file` | Internal scanner URL and shared token path, as above. |
+| `rescan_hours` | Periodic marketplace rescan interval: `24`. |
+| `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. Malware rejects the upload and bans its author. |
+| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct reporter IPs, `30` days, `10` reports per IP per day. Reports hide the listing immediately and queue a rescan. |
+| `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
+| `email_token_hours` | Email verification lifetime: `48`. |
+
+Mount SMTP and Stripe credentials as Docker secrets under `/run/secrets/`, or
+place files beside the operator token in `marketsecrets` with the same file
+permissions. Set the corresponding `*_file` fields to those paths. Never put
+credential values in JSON. Separate Docker secrets keep payment and mail
+credentials out of the scanner container. If using files in `marketsecrets`,
+the scanner can read them too.
+
+The marketplace does not sell or bill modules. Their providers do. The separate
+one-time author registration fee and emails about authors, scan findings and
+reports are marketplace safety features. Submissions pass an automatic gate;
+there is no human approval step.
 
 ## Use with the core
 
@@ -32,5 +138,6 @@ togavsu-module publish \
   -password-file password.txt module.signed.json
 ```
 
-See `marketplace/README.md` and `docs/modules/MODULE-KIT.md` (Submitting to the
-marketplace).
+The author must verify their email, pay the registration fee when enabled, and
+supply `network:` in the manifest. Uploads stay pending until the scan finishes.
+See `marketplace/README.md` and `docs/modules/MODULE-KIT.md`.
