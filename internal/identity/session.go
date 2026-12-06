@@ -45,6 +45,9 @@ func (s *Service) authSession(ctx context.Context, in Presented) (Caller, error)
 	}
 	if in.Write {
 		want := csrfToken(s.key, row.ID)
+		if in.FrameModule != "" {
+			want = s.FrameCSRF(row.ID, in.FrameModule)
+		}
 		if !constantTimeEqual([]byte(in.CSRF), []byte(want)) {
 			return Caller{}, apiCode("csrf_required", "csrf token is required")
 		}
@@ -62,8 +65,9 @@ func (s *Service) authSession(ctx context.Context, in Presented) (Caller, error)
 	if err := touch.Touch(ctx, row.ID, exp, exp, now); err != nil {
 		return Caller{}, domain.Unauthenticated("sign in is required")
 	}
-	return Caller{Principal: domain.Principal{
+	return Caller{CSRFToken: csrfToken(s.key, row.ID), Principal: domain.Principal{
 		UserID: user.ID, Roles: roles, Source: domain.SourceUI, SessionID: row.ID,
+		MustChangePassword: user.MustChangePassword,
 	}}, nil
 }
 
@@ -102,6 +106,7 @@ func (s *Service) authBearer(ctx context.Context, raw string) (Caller, error) {
 		}
 		who.UserID = user.ID
 		who.Roles = roles
+		who.MustChangePassword = user.MustChangePassword
 	}
 	if row.ModuleID != "" && row.UserID.IsZero() {
 		who.Source = domain.SourceModule
@@ -111,7 +116,8 @@ func (s *Service) authBearer(ctx context.Context, raw string) (Caller, error) {
 
 // RequireScopes checks a bearer token. A session is authorized by role.
 func (c Caller) RequireScopes(need ...string) error {
-	if c.Principal.Source != domain.SourceAPIToken && c.Principal.Source != domain.SourceModule {
+	src := c.Principal.Source
+	if src != domain.SourceAPIToken && src != domain.SourceModule && src != domain.SourceService {
 		return nil
 	}
 	have := map[string]struct{}{}
@@ -123,7 +129,7 @@ func (c Caller) RequireScopes(need ...string) error {
 	}
 	for _, scope := range need {
 		if _, ok := have[scope]; !ok {
-			return apiCode("scope_denied", "token is missing a scope")
+			return apiCode("scope_denied", "token is missing scope "+scope)
 		}
 	}
 	return nil

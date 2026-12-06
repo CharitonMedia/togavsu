@@ -75,7 +75,7 @@ func TestPublishEndToEnd(t *testing.T) {
 	if err := json.NewDecoder(res.Body).Decode(&listing); err != nil {
 		t.Fatal(err)
 	}
-	if listing.Author != "Pub Author" || listing.PriceNote != "Free sample" {
+	if listing.Author != "Pub Author" || listing.PriceNote != marketplace.WirePriceNote("Free sample", "Pub Author") {
 		t.Fatalf("listing %+v (key %s)", listing, modulekit.KeyID(pub))
 	}
 

@@ -19,6 +19,7 @@ import (
 
 // Service is the practice application service.
 type Service struct {
+	noGo     *NoGoDeps
 	db       Store
 	settings *settings.Registry
 	Policy   domain.Policy
@@ -28,7 +29,10 @@ type Service struct {
 	// ponytail: ceiling: when New is called without a key, each process generates its own AES-256-GCM key. A restart cannot open identifiers sealed by the previous key, and redactContact then returns an empty value. Upgrade path: identity calls NewWithKey with the installer Docker secret. Trigger: a persistent Store is constructed.
 	key []byte
 	// moduleOn is the module runtime's installed-and-enabled check (SetModuleCheck).
-	moduleOn func(ctx context.Context, module string) (bool, error)
+	moduleOn        func(ctx context.Context, module string) (bool, error)
+	paymentReadable func(context.Context, domain.Principal, domain.Event) bool
+	fileSearch      func(context.Context, domain.Principal, string, int) ([]SearchHit, error)
+	mailFiling      func(ctx context.Context, p domain.Principal, matter domain.ID) error
 }
 
 type wallSource struct{ s *Service }
@@ -105,24 +109,18 @@ func actorID(p domain.Principal) domain.ID {
 	return p.UserID
 }
 
-func actorKind(p domain.Principal) string {
-	switch p.Source {
-	case domain.SourceSystem:
-		return "system"
-	case domain.SourceModule:
-		return "module"
-	case domain.SourceAPIToken:
-		return "agent"
-	}
-	if p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
-		return "client"
-	}
-	return "staff"
-}
+func actorKind(p domain.Principal) string { return p.EventActorKind() }
 
 // tokenReason keeps the token id on the row the way audit.provenance does for identity,
 // so the shared audit_log has one convention: source api_token, reason "token=<id> ...".
 func tokenReason(p domain.Principal, reason string) string {
+	if p.Source == domain.SourceService && p.ModuleID != "" {
+		prefix := "module=" + p.ModuleID
+		if reason == "" {
+			return prefix
+		}
+		return prefix + " " + reason
+	}
 	if p.Source != domain.SourceAPIToken || p.TokenID.IsZero() {
 		return reason
 	}
@@ -133,6 +131,11 @@ func tokenReason(p domain.Principal, reason string) string {
 }
 
 func sourceLabel(p domain.Principal) string {
+	// CORE-01 / CORE-30: service-principal writes use source "service"; the module id
+	// stays in the reason via tokenReason / provenance.
+	if p.Source == domain.SourceService {
+		return string(domain.SourceService)
+	}
 	if p.Source == domain.SourceModule && p.ModuleID != "" {
 		return p.ModuleID
 	}
@@ -160,8 +163,8 @@ func (s *Service) gate(ctx context.Context, p domain.Principal, ref domain.Resou
 	switch d.Reason {
 	case domain.ReasonUnauthenticated:
 		return d, domain.Unauthenticated("sign in required")
-	case domain.ReasonMatterWall:
-		return d, domain.NotFound("matter")
+	case domain.ReasonMatterWall, domain.ReasonClientScope:
+		return d, domain.NotFound(string(ref.Resource))
 	default:
 		return d, domain.Forbidden(d.Reason)
 	}
@@ -208,10 +211,26 @@ func (s *Service) clientMatter(ctx context.Context, p domain.Principal, matterID
 	}
 	for _, party := range s.db.Parties(matterID, user.ContactID) {
 		if party.Role == "client" || party.Role == "authorized user" {
-			return true
+			return s.clientAccessOpen(ctx, matterID)
 		}
 	}
 	return false
+}
+
+// clientAccessOpen applies client_access.days_after_close to a closed matter.
+func (s *Service) clientAccessOpen(ctx context.Context, matterID domain.ID) bool {
+	row, err := s.db.Matter(ctx, matterID)
+	if err != nil {
+		return false
+	}
+	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
+	return domain.ClientAccessActive(row.Status, row.ClosedOn, days, s.clock())
+}
+
+// ClientOnly reports a principal whose only firm-facing role is client.
+func ClientOnly(p domain.Principal) bool {
+	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) &&
+		!p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant)
 }
 
 // batchWalls answers WallReader for one principal from one read of every wall and of the
@@ -250,7 +269,10 @@ func (s *Service) batchWallsFor(ctx context.Context, p domain.Principal) (*batch
 	b.walled, b.allows = src.WallMembers(p.UserID)
 	if user, err := s.db.User(ctx, p.UserID); err == nil && !user.ContactID.IsZero() {
 		for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
-			if party.Role == "client" || party.Role == "authorized user" {
+			if party.Role != "client" && party.Role != "authorized user" {
+				continue
+			}
+			if s.clientAccessOpen(ctx, party.MatterID) {
 				b.client[party.MatterID] = true
 			}
 		}
@@ -381,9 +403,18 @@ func (s *Service) record(ctx context.Context, p domain.Principal, rows []change)
 	var audits []storedAudit
 	var events []domain.Event
 	now := s.clock()
+	auditActor := actorID(p)
+	if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
+		auditActor = p.EventActor()
+	}
 	for _, row := range rows {
 		if row.Old == row.New && row.Kind != "create" {
 			continue
+		}
+		// Intake values must remain purgeable. The append-only ledger records the
+		// change, never a second copy of these values.
+		if row.Entity == "matter" && purgedIntakeField(row.Field) {
+			row.Old, row.New = Redacted, Redacted
 		}
 		meta, err := s.meta(p)
 		if err != nil {
@@ -394,7 +425,7 @@ func (s *Service) record(ctx context.Context, p domain.Principal, rows []change)
 		audits = append(audits, storedAudit{
 			Entry: domain.AuditEntry{
 				Meta:     meta,
-				ActorID:  actorID(p),
+				ActorID:  auditActor,
 				Role:     roleLabel(p),
 				Source:   sourceLabel(p),
 				Entity:   row.Entity,
@@ -426,9 +457,9 @@ func (s *Service) record(ctx context.Context, p domain.Principal, rows []change)
 			summary = row.Field + " changed"
 		}
 		events = append(events, domain.Event{
-			Meta:          em,
-			ActorKind:     actorKind(p),
-			ActorID:       actorID(p),
+			Meta:      em,
+			ActorKind: actorKind(p),
+			ActorID:   p.EventActor(), ModuleID: p.ModuleID,
 			Action:        action,
 			RecordType:    row.Entity,
 			RecordID:      row.EntityID,
@@ -508,11 +539,22 @@ func (h *idemHold) abort() {
 	h.owned = false
 }
 
-func (h *idemHold) finish(ctx context.Context, body any) error {
+func (h *idemHold) finish(ctx context.Context, body any) (err error) {
 	if h == nil || h.key == "" {
 		return nil
 	}
+	ctx, done := h.s.unit(ctx)
+	defer func() { err = done(err) }()
 	raw, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+	// Handler-level snapshots can finish after a No-Go commits. Do not put
+	// purged intake back into a replay response in that window.
+	raw, err = purgeIntakeDocument(raw, func(id string) bool {
+		m, err := h.s.db.Matter(ctx, domain.ID(id))
+		return err == nil && m.Status == StatusConflictNoGo
+	})
 	if err != nil {
 		return err
 	}

@@ -114,7 +114,7 @@ type MatterQuery struct {
 // the page it returns. more reports whether readable matters follow the page.
 func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q MatterQuery) (out []MatterView, more bool, err error) {
 	ctx = withSettingsMemo(ctx)
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
+	if err := s.gateMatterList(ctx, p); err != nil {
 		return nil, false, err
 	}
 	all := s.db.Matters()
@@ -126,7 +126,11 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 		}
 		idx = append(idx, i)
 	}
-	sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
+	if ClientOnly(p) {
+		sort.Slice(idx, func(i, j int) bool { return clientMatterOrder(&all[idx[i]], &all[idx[j]]) })
+	} else {
+		sort.Slice(idx, func(i, j int) bool { return matterOrder(&all[idx[i]], &all[idx[j]]) })
+	}
 	skip := q.Offset
 	for _, i := range idx {
 		row := all[i]
@@ -154,7 +158,7 @@ func (s *Service) ListMattersPage(ctx context.Context, p domain.Principal, q Mat
 // CountMatters counts the matters ListMatters would return, without building their views.
 func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status string, area domain.ID) (int, error) {
 	ctx = withSettingsMemo(ctx)
-	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
+	if err := s.gateMatterList(ctx, p); err != nil {
 		return 0, err
 	}
 	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
@@ -166,6 +170,44 @@ func (s *Service) CountMatters(ctx context.Context, p domain.Principal, status s
 	for i := range keys {
 		row := &keys[i]
 		if (status == "" || row.Status == status) && (area.IsZero() || row.PracticeAreaID == area) && visible(row.ID) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// gateMatterList authorizes a collection read. A client-only principal skips the
+// firm-wide matter gate and is filtered per matter by clientMatter (CORE-11).
+func (s *Service) gateMatterList(ctx context.Context, p domain.Principal) error {
+	if ClientOnly(p) {
+		return nil
+	}
+	_, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead})
+	return err
+}
+
+// CountAccessEndedMatters counts closed matters where the client's linked contact is a
+// client party and the access window has ended (CORE-11).
+func (s *Service) CountAccessEndedMatters(ctx context.Context, p domain.Principal) (int, error) {
+	if !ClientOnly(p) {
+		return 0, nil
+	}
+	user, err := s.db.User(ctx, p.UserID)
+	if err != nil || user.ContactID.IsZero() {
+		return 0, nil
+	}
+	days := s.intSetting(ctx, "client_access.days_after_close", domain.ClientAccessDaysAfterClose)
+	now := s.clock()
+	var n int
+	for _, party := range s.db.Parties(domain.ID(""), user.ContactID) {
+		if party.Role != "client" {
+			continue
+		}
+		row, err := s.db.Matter(ctx, party.MatterID)
+		if err != nil {
+			continue
+		}
+		if row.Status == StatusClosed && !domain.ClientAccessActive(row.Status, row.ClosedOn, days, now) {
 			n++
 		}
 	}
@@ -309,7 +351,8 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 	return next, nil
 }
 
-// SetWall replaces the users allowed into a matter. An empty list removes the wall. Admin only.
+// SetWall replaces the users allowed into a matter. An empty list removes the wall.
+// Only an admin allowed through the current wall may change it.
 func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain.ID, users []domain.ID) (err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -318,6 +361,9 @@ func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain
 	}
 	if _, err := s.db.Matter(ctx, matter); err != nil {
 		return missing(err, "matter")
+	}
+	if err := s.gateMatter(ctx, p, matter, domain.ActionRead); err != nil {
+		return err
 	}
 	rows := make([]domain.MatterWall, 0, len(users))
 	seen := map[domain.ID]bool{}
@@ -343,6 +389,45 @@ func (s *Service) SetWall(ctx context.Context, p domain.Principal, matter domain
 		New: fmt.Sprintf("%d", len(rows)), Kind: "update", Action: "matter.wall_set",
 		Summary: "Updated the matter wall",
 	}})
+}
+
+// SetWallMember changes one member of an existing wall. Read, authorization and
+// replacement share the unit so an account form cannot overwrite a concurrent edit.
+// Removing the last member is reserved for SetWall's explicit clear operation.
+func (s *Service) SetWallMember(ctx context.Context, p domain.Principal, matter, user domain.ID, on bool) (err error) {
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResSettings, Action: domain.ActionWrite}); err != nil {
+		return err
+	}
+	ws, err := s.MatterWall(ctx, p, matter)
+	if err != nil {
+		return err
+	}
+	if len(ws) == 0 {
+		return domain.Invalid("matter_id", "this matter has no wall; set one on the matter first")
+	}
+	var ids []domain.ID
+	found := false
+	for _, w := range ws {
+		if w.UserID == user {
+			found = true
+			if !on {
+				continue
+			}
+		}
+		ids = append(ids, w.UserID)
+	}
+	if on == found {
+		return nil
+	}
+	if on {
+		ids = append(ids, user)
+	}
+	if len(ids) == 0 {
+		return domain.Invalid("matter_id", "this is the last person on the wall; remove the wall on the matter instead")
+	}
+	return s.SetWall(ctx, p, matter, ids)
 }
 
 // NeedsCaseNumber lists open matters with a court or a docket-shaped name and no case number.
@@ -550,6 +635,12 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if !area.Active && create {
 		return domain.Matter{}, domain.Invalid("practice_area_id", "practice area is inactive")
 	}
+	if in.Status == StatusConflictNoGo {
+		return domain.Matter{}, domain.Invalid("status", "record Conflict No-Go through the attorney conflict decision")
+	}
+	if prev.Status == StatusConflictNoGo && in.Status != "" && in.Status != prev.Status {
+		return domain.Matter{}, domain.Invalid("status", "a Conflict No-Go matter cannot change status through a generic matter write")
+	}
 	status := in.Status
 	if status == "" {
 		if create {
@@ -564,7 +655,7 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 	if prev.Status == StatusClosed {
 		status = StatusClosed
 	}
-	if status != StatusProspect && status != StatusOpen && status != StatusOnHold && status != StatusClosed {
+	if status != StatusProspect && status != StatusOpen && status != StatusOnHold && status != StatusClosed && status != StatusConflictNoGo {
 		return domain.Matter{}, domain.Invalid("status", "unknown status")
 	}
 	if in.Stage != "" && area.Stages != "" {
@@ -628,14 +719,35 @@ func (s *Service) prepareMatter(ctx context.Context, p domain.Principal, prev do
 			opened = s.clock().Format("2006-01-02")
 		}
 	}
-	return domain.Matter{
+	row := domain.Matter{
 		Meta: meta, Number: prev.Number, Name: name, PracticeAreaID: in.PracticeAreaID, Status: status,
 		Stage: in.Stage, CaseNumber: in.CaseNumber, Court: in.Court, CountyID: in.CountyID,
 		ClientPosition: in.ClientPosition, OpenedOn: opened, ClosedOn: prev.ClosedOn, CloseReason: prev.CloseReason,
 		StatuteOfLimitations: in.StatuteOfLimitations, BillingType: billing, FlatFeeCents: in.FlatFeeCents,
 		MatterRateCents: in.MatterRateCents, ResponsibleAttorneyID: in.ResponsibleAttorneyID,
 		AssignedStaffID: in.AssignedStaffID, ReferralSourceID: in.ReferralSourceID, Archived: prev.Archived,
-	}, nil
+		IntakeDOB: prev.IntakeDOB, OpposingParty: prev.OpposingParty, SituationBrief: prev.SituationBrief,
+		IntakeFlags: append([]string{}, prev.IntakeFlags...), IntakeConflictsResult: prev.IntakeConflictsResult,
+	}
+	if in.IntakeDOB != nil {
+		row.IntakeDOB = *in.IntakeDOB
+	}
+	if in.OpposingParty != nil {
+		row.OpposingParty = *in.OpposingParty
+	}
+	if in.SituationBrief != nil {
+		row.SituationBrief = *in.SituationBrief
+	}
+	if in.IntakeFlags != nil {
+		row.IntakeFlags = append([]string{}, in.IntakeFlags...)
+	}
+	if prev.Status == StatusConflictNoGo && (row.IntakeDOB != nil || row.OpposingParty != nil || row.SituationBrief != nil || len(row.IntakeFlags) != 0) {
+		return domain.Matter{}, domain.Conflict("intake cannot be restored after a Conflict No-Go")
+	}
+	if row.IntakeDOB != nil && !validDate(*row.IntakeDOB) {
+		return domain.Matter{}, domain.Invalid("intake_dob", "use YYYY-MM-DD")
+	}
+	return row, nil
 }
 
 func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
@@ -824,6 +936,11 @@ func matterChanges(prev, next domain.Matter, reason, action, summary string) []c
 		{"practice_area_id", string(prev.PracticeAreaID), string(next.PracticeAreaID)},
 		{"status", prev.Status, next.Status},
 		{"stage", prev.Stage, next.Stage},
+		{"intake_dob", intakeText(prev.IntakeDOB), intakeText(next.IntakeDOB)},
+		{"opposing_party", intakeText(prev.OpposingParty), intakeText(next.OpposingParty)},
+		{"situation_brief", intakeText(prev.SituationBrief), intakeText(next.SituationBrief)},
+		{"intake_flags", intakeList(prev.IntakeFlags), intakeList(next.IntakeFlags)},
+		{"intake_conflicts_result", prev.IntakeConflictsResult, next.IntakeConflictsResult},
 		{"case_number", prev.CaseNumber, next.CaseNumber},
 		{"court", prev.Court, next.Court},
 		{"county_id", string(prev.CountyID), string(next.CountyID)},
@@ -883,6 +1000,17 @@ func matterOrder(a, b *domain.Matter) bool {
 	return a.ID < b.ID
 }
 
+// clientMatterOrder is newest opened_on first for client matter lists (CORE-11).
+func clientMatterOrder(a, b *domain.Matter) bool {
+	if a.OpenedOn != b.OpenedOn {
+		return a.OpenedOn > b.OpenedOn
+	}
+	if a.Number != b.Number {
+		return a.Number > b.Number
+	}
+	return a.ID < b.ID
+}
+
 func openRank(status string) int {
 	if status == StatusClosed {
 		return 1
@@ -902,3 +1030,11 @@ func containsString(list []string, want string) bool {
 func unmarshalList(raw string, dest *[]string) error {
 	return jsonUnmarshal([]byte(raw), dest)
 }
+
+func intakeText(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
+}
+func intakeList(v []string) string { raw, _ := marshalStrings(v); return raw }

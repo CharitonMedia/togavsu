@@ -246,6 +246,10 @@ func (s *Service) settle(inv *Invoice) {
 var nRun = regexp.MustCompile(`N{2,}`)
 
 // nextNumber renders the firm invoice number format for the issue year with the next sequence.
+// Opening imports never advance the high-water mark: only non-imported invoices and
+// billing.invoice_number_start set the floor. The candidate is then walked past any number
+// already taken (imported included) so a default start of 0 cannot reuse an imported
+// historical number (CORE-37 / IMP-01).
 func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, error) {
 	format := strings.TrimSpace(s.setting(ctx, "billing.invoice_number_format"))
 	if format == "" {
@@ -269,8 +273,13 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 	if err != nil {
 		return "", err
 	}
+	taken := map[string]bool{}
 	var high int
 	for _, r := range rows {
+		taken[r.Number] = true
+		if r.Imported {
+			continue
+		}
 		if !strings.HasPrefix(r.Number, prefix) || !strings.HasSuffix(r.Number, suffix) || len(r.Number) < len(prefix)+len(suffix) {
 			continue
 		}
@@ -278,7 +287,15 @@ func (s *Service) nextNumber(ctx context.Context, issuedOn string) (string, erro
 			high = n
 		}
 	}
-	return fmt.Sprintf("%s%0*d%s", prefix, width, high+1, suffix), nil
+	if start := s.settingInt(ctx, "billing.invoice_number_start"); positive(int64(start)) && high < start-1 {
+		high = start - 1
+	}
+	for n := high + 1; ; n++ {
+		candidate := fmt.Sprintf("%s%0*d%s", prefix, width, n, suffix)
+		if !taken[candidate] {
+			return candidate, nil
+		}
+	}
 }
 
 func hours(minutes int64) string { return string(appendHours(nil, minutes)) }
@@ -865,7 +882,18 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 		before = inv
 		if deliver == "email" {
 			if s.d.Mail == nil {
-				return domain.Conflict("system mail is not configured")
+				return domain.MailNotConfigured()
+			}
+			// Core's mail router can exist before either SMTP or a mail module is set
+			// up. Check readiness before writing delivery fields or a sent event.
+			if mail, ok := s.d.Mail.(interface{ Configured(context.Context) error }); ok {
+				if err := mail.Configured(t.ctx); err != nil {
+					var api *domain.APIError
+					if errors.As(err, &api) && api.Code == domain.CodeConflict {
+						return domain.MailNotConfigured()
+					}
+					return err
+				}
 			}
 			to := s.clientEmails(t.ctx, inv.MatterID)
 			if len(to) == 0 {
@@ -909,6 +937,11 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 	}
 	if msg != nil {
 		if mailErr := s.d.Mail.Send(ctx, *msg); mailErr != nil {
+			// A mail module can decline delivery after the preflight, leaving an
+			// unset SMTP fallback. Keep this translation specific to invoice sends.
+			if errors.Is(mailErr, ErrMailNotConfigured) {
+				mailErr = domain.MailNotConfigured()
+			}
 			mailErr = fmt.Errorf("billing: system mail: %w", mailErr)
 			if err := s.undoSend(ctx, p, before, out, mailErr); err != nil {
 				return Invoice{}, errors.Join(mailErr, err)

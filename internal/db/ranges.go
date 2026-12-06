@@ -26,6 +26,17 @@ func MigrationRanges() []MigrationRange {
 		{Task: "modules", Min: 1000, Max: 1099},
 		{Task: "marketplace", Min: 1100, Max: 1199},
 		{Task: "release", Min: 1200, Max: 1299},
+		{Task: "module-core", Min: 1300, Max: 1399},
+		{Task: "core-update-2a", Min: 1400, Max: 1449},
+		{Task: "core-update-2b", Min: 1450, Max: 1499},
+		{Task: "core-update-2c", Min: 1500, Max: 1549},
+		{Task: "core-update-2d", Min: 1550, Max: 1599},
+		{Task: "core-update-2g", Min: 1600, Max: 1649},
+		{Task: "core-update-2h", Min: 1650, Max: 1699},
+		{Task: "core-update-2i", Min: 1700, Max: 1749},
+		{Task: "alpha-setupcode", Min: 1750, Max: 1799},
+		{Task: "alpha-lawpay", Min: 1800, Max: 1849},
+		{Task: "alpha-release", Min: 1850, Max: 1899},
 	}
 }
 

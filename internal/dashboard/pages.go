@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
@@ -49,6 +50,8 @@ type Chrome struct {
 	Scripts []string
 	// WorkInFrame (frame.Page) turns the client idle sign-out off.
 	WorkInFrame bool
+	// Banners is CORE-34 staff banner slot HTML above the page title; empty when none.
+	Banners template.HTML
 }
 
 type view struct {
@@ -57,10 +60,11 @@ type view struct {
 }
 
 var funcs = template.FuncMap{
-	"url":   func(t Target) string { return t.URL() },
-	"join":  strings.Join,
-	"lower": strings.ToLower,
-	"dict":  templateDict,
+	"demoLocked": demo.LockedSetting,
+	"url":        func(t Target) string { return t.URL() },
+	"join":       strings.Join,
+	"lower":      strings.ToLower,
+	"dict":       templateDict,
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return ""
@@ -201,6 +205,11 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 	c.Notice, c.Error = r.URL.Query().Get("notice"), r.URL.Query().Get("error")
 	c.Notice, _ = truncate(c.Notice, fixed.NoticeMax)
 	c.Error, _ = truncate(c.Error, fixed.NoticeMax)
+	if h.Banners != nil {
+		if html, err := h.Banners(ctx); err == nil {
+			c.Banners = html
+		}
+	}
 	return c, nil
 }
 
@@ -783,6 +792,11 @@ func (h *Handler) meSettingsPage(w http.ResponseWriter, r *http.Request, p domai
 	for _, k := range NotificationKinds {
 		labels[k.Kind] = k.Label
 	}
+	for _, row := range prefs {
+		if row.Label != "" {
+			labels[row.Kind] = row.Label
+		}
+	}
 	return "me_settings.html", "My settings", meView{Settings: m, Prefs: prefs, Labels: labels, FirmIdle: h.Svc.FirmIdleSeconds(r.Context()) / 60, Error: r.URL.Query().Get("error")}, nil
 }
 
@@ -828,20 +842,17 @@ func (h *Handler) meSettingsPost(r *http.Request, p domain.Principal) (string, s
 }
 
 func (h *Handler) notifyPrefsPost(r *http.Request, p domain.Principal) (string, string, error) {
-	var rows []NotificationPref
-	for _, k := range NotificationKinds {
-		rows = append(rows, NotificationPref{Kind: k.Kind, InApp: r.FormValue(k.Kind+".in_app") == "on", Email: r.FormValue(k.Kind+".email") == "on"})
-	}
 	current, err := h.Svc.NotificationPrefs(r.Context(), p)
 	if err != nil {
 		return "/me/settings", "", err
 	}
-	for i := range rows {
-		for _, c := range current {
-			if c.Kind == rows[i].Kind && c.EmailRequired {
-				rows[i].Email = true // a disabled checkbox posts nothing
-			}
+	var rows []NotificationPref
+	for _, c := range current {
+		row := NotificationPref{Kind: c.Kind, InApp: r.FormValue(c.Kind+".in_app") == "on", Email: r.FormValue(c.Kind+".email") == "on"}
+		if c.EmailRequired {
+			row.Email = true // a disabled checkbox posts nothing
 		}
+		rows = append(rows, row)
 	}
 	if _, err := h.Svc.PutNotificationPrefs(r.Context(), p, rows); err != nil {
 		return "/me/settings", "", err
@@ -974,12 +985,13 @@ func (h *Handler) topicPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 // adminTabs is the PRD 8.7 tab order. Settings tabs match the registry's tab ids.
 var adminTabs = []struct{ ID, Label string }{
 	{settings.TabFirm, "Firm profile"}, {tabUsers, "Users and roles"}, {settings.TabSecurity, "Security"},
-	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabTrust, "Trust"},
+	{settings.TabPractice, "Practice"}, {settings.TabBilling, "Time and billing"}, {settings.TabPayments, "Payments"}, {settings.TabTrust, "Trust"},
 	{settings.TabCalendar, "Calendar"}, {settings.TabFiles, "Files and storage"}, {settings.TabEditor, "Document editor"},
 	{settings.TabDocTender, "Doc Tender"}, {settings.TabHome, "Home screen"}, {settings.TabSearch, "Lists and search"},
 	{settings.TabMail, "Notifications and mail"}, {settings.TabAppearance, "Appearance"}, {settings.TabAI, "AI and inference"},
 	{"help", "Help"}, {settings.TabModules, "Modules and marketplace"}, {settings.TabUpdates, "Updates"},
-	{settings.TabBackups, "Backups and logs"}, {settings.TabAPI, "Agents and API"}, {"system", "System"},
+	{settings.TabBackups, "Backups and logs"}, {settings.TabAPI, "Agents and API"},
+	{settings.TabMigration, "Migration import"}, {"system", "System"},
 }
 
 // AdminTabIDs lists every admin tab id, for the guide coverage check.
@@ -1000,7 +1012,10 @@ func tabLabel(id string) string {
 	return id
 }
 
+type PaymentProcessorChoice struct{ ID, Label string }
+
 type settingRow struct {
+	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
 	Changed        bool
 	Plain          string
@@ -1025,29 +1040,33 @@ type roleLayoutView struct {
 }
 
 type adminView struct {
-	Tabs         []struct{ ID, Label string }
-	Tab          string
-	Settings     []settingRow
-	Advanced     []settingRow
-	AdvancedOpen bool
-	Error        string
-	Appearance   Appearance
-	Presets      []Preset
-	Fonts        []string
-	Roles        []roleLayoutView
-	Help         []helpSectionView
-	Users        []UserRow
-	Roles5       []domain.Role
-	Tokens       []TokenRow
-	Scopes       []ScopeInfo
-	Issued       *IssuedView
-	Owners       []domain.User
-	Seats        Seats
-	Problems     []ProblemReport
-	Audit        []AuditRow
-	HelpPath     string
-	Modules      any
-	AICalls      any
+	DemoUnavailable  string
+	Tabs             []struct{ ID, Label string }
+	Tab              string
+	LawPayWebhookURL string
+	Settings         []settingRow
+	Advanced         []settingRow
+	AdvancedOpen     bool
+	Error            string
+	Appearance       Appearance
+	Presets          []Preset
+	Fonts            []string
+	Roles            []roleLayoutView
+	Help             []helpSectionView
+	Users            []UserRow
+	Roles5           []domain.Role
+	Tokens           []TokenRow
+	Scopes           []ScopeInfo
+	Issued           *IssuedView
+	Owners           []domain.User
+	Seats            Seats
+	Problems         []ProblemReport
+	Audit            []AuditRow
+	HelpPath         string
+	Modules          any
+	AICalls          any
+	MigrationPreview []MigrationPreviewRow
+	MigrationNotice  string
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -1066,6 +1085,26 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		tab = adminTabs[0].ID
 	}
 	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	if demo.Enabled {
+		switch tab {
+		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
+			v.DemoUnavailable = demo.Unavailable
+		}
+	}
+	if tab == settings.TabPayments {
+		w.Header().Set("Cache-Control", "no-store")
+		token, err := h.Svc.d.Settings.Get(ctx, "lawpay.webhook_token")
+		if err != nil {
+			return "", "", nil, err
+		}
+		if token != "" {
+			scheme := "http"
+			if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+				scheme = "https"
+			}
+			v.LawPayWebhookURL = scheme + "://" + r.Host + "/hooks/lawpay?" + url.Values{"token": {token}}.Encode()
+		}
+	}
 	entries, err := h.Svc.d.Settings.List(ctx)
 	if err != nil {
 		return "", "", nil, err
@@ -1095,6 +1134,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			continue
 		}
 		row := buildSettingRow(e, byKey, presetColors)
+		if e.Key == "payments.processor" && h.PaymentProcessors != nil {
+			var err error
+			row.ProcessorChoices, err = h.PaymentProcessors(ctx)
+			if err != nil {
+				return "", "", nil, err
+			}
+		}
 		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
 			adv := row
 			if settings.HasAdvancedJSON(e.Definition) {
@@ -1128,15 +1174,30 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			return "", "", nil, err
 		}
 	case settings.TabAI:
-		if h.AICalls != nil {
+		if h.AICalls != nil && !demo.Enabled {
 			if v.AICalls, err = h.AICalls(r, p); err != nil {
 				return "", "", nil, err
 			}
 		}
 	case settings.TabModules:
-		if h.Modules != nil {
+		if h.Modules != nil && !demo.Enabled {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
+			}
+		}
+	case settings.TabMigration:
+		if h.Migration != nil {
+			panel, perr := h.Migration.Panel(r, p)
+			if perr != nil {
+				return "", "", nil, perr
+			}
+			if mp, ok := panel.(map[string]any); ok {
+				if notice, _ := mp["notice"].(string); notice != "" {
+					v.MigrationNotice = notice
+				}
+				if rows, ok := mp["preview"].([]MigrationPreviewRow); ok {
+					v.MigrationPreview = rows
+				}
 			}
 		}
 	case settings.TabAPI:

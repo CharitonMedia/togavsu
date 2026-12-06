@@ -14,6 +14,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io/fs"
 	"net/http"
 	"sort"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -30,8 +32,8 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/repository"
-	"github.com/CharitonMedia/togavsu/internal/trust"
 	"github.com/CharitonMedia/togavsu/web"
 	"github.com/CharitonMedia/togavsu/web/static"
 	"github.com/CharitonMedia/togavsu/web/templates/admin"
@@ -81,6 +83,7 @@ type UI struct {
 	Catalog *dashboard.Catalog
 	inner   http.Handler
 	dash    *http.ServeMux
+	dashH   *dashboard.Handler
 	helpMux *http.ServeMux
 	cal     *http.ServeMux
 	shell   frame.Shell
@@ -117,7 +120,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		return nil, errors.New("core: ui: calendar handler is not a ServeMux")
 	}
 	u.cal = calMux
-	cs := dashboard.CoreServices{Practice: app.Practice, Trust: app.Trust, Billing: app.Billing, Calendar: cal, DocTender: opt.DocTender, Settings: app.Settings, Now: now}
+	cs := dashboard.CoreServices{Practice: app.Practice, Files: app.Files, Trust: app.Trust, Billing: app.Billing, Calendar: cal, DocTender: opt.DocTender, Settings: app.Settings, Now: now}
 	staff := func(ctx context.Context) ([]domain.User, error) { return ListUsers(ctx, app) }
 	sources := cs.Sources()
 	for id, src := range opt.Sources {
@@ -127,7 +130,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	ds, err := dashboard.New(dashboard.Deps{
 		Store: dashboard.PG{DB: app.Pool}, Settings: app.Settings, Users: app.Users, Staff: staff,
 		Catalog: u.Catalog, Notifier: cs.Notifier(), Search: cs.Searcher(), Timers: cs,
-		Mailer: trust.SMTP{Settings: app.Settings}, Badges: cs.Badges(), Now: now,
+		Mailer: app.sysMail.AsSender(), Badges: cs.Badges(), Now: now,
 	})
 	if err != nil {
 		return nil, err
@@ -155,6 +158,27 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Audit: app.Audit, WallSvc: app.Practice, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
 	}
 	u.Accounts = dh.Accounts
+	dh.Migration = &migrationAdmin{app: app}
+	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {
+		out := []dashboard.PaymentProcessorChoice{{ID: billing.BuiltinLawPay, Label: "LawPay (built in)"}}
+		if app.Modules == nil {
+			return out, nil
+		}
+		mods, err := app.Modules.Enabled(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range mods {
+			approved, _, ok, err := app.Modules.Processor(ctx, m.Manifest.ID)
+			if err != nil {
+				return nil, err
+			}
+			if ok && approved["payments:write"] {
+				out = append(out, dashboard.PaymentProcessorChoice{ID: m.Manifest.ID, Label: m.Manifest.Name})
+			}
+		}
+		return out, nil
+	}
 	if app.ext != nil {
 		dh.Modules = modulesAdmin{x: app.ext}
 		dh.AICalls = func(r *http.Request, p domain.Principal) (any, error) {
@@ -163,19 +187,35 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 			}
 			return aiCallPanel(r, p, app.ext.Modules, app.Settings)
 		}
+		// Banners are wired in WireStaffBanners after openModules (Modules is nil here).
 	}
 	ledger := audit.NewPostgres(app.Pool)
 	dh.Audit = func(r *http.Request, p domain.Principal, limit int) ([]dashboard.AuditRow, error) {
 		return AuditRows(r.Context(), p, ledger, app, limit)
 	}
+	u.dashH = dh
 	u.dash = dh.Routes()
 	u.shell = dh.Frame
 	u.helpMux = (&help.Handler{Svc: hs, Principal: u.principal}).Routes()
 	if err := u.loadScopes(); err != nil {
 		return nil, err
 	}
-	u.inner = u.route(app.setupGate(app.mux))
+	u.inner = u.route(app.setupGate(app.passwordChangeGate(app.mux)))
 	return u, nil
+}
+
+// WireStaffBanners attaches CORE-34 banner HTML to the shell after the module runtime is open.
+func (u *UI) WireStaffBanners(mods *modules.Service) {
+	if u == nil || u.dashH == nil || mods == nil {
+		return
+	}
+	u.dashH.Banners = func(ctx context.Context) (template.HTML, error) {
+		list, err := mods.ListStaffBanners(ctx)
+		if err != nil {
+			return "", err
+		}
+		return modules.BannerHTML(list), nil
+	}
 }
 
 // Handler is the whole site: the module runtime's domain router and include= reader,
@@ -275,7 +315,8 @@ func (u *UI) authenticate(r *http.Request) (domain.Principal, error) {
 		// are read here only on their own routes, whose handlers capped the body with
 		// http.MaxBytesReader first. Other multipart writes are not parsed before sign-in.
 		multipart := strings.HasPrefix(ct, "multipart/form-data") &&
-			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix))
+			(r.URL.Path == dashboard.PicturePath || strings.HasPrefix(r.URL.Path, dashboard.ModulesActionPrefix) ||
+				strings.HasPrefix(r.URL.Path, dashboard.MigrationActionPrefix))
 		if in.CSRF == "" && (strings.HasPrefix(ct, "application/x-www-form-urlencoded") || multipart) {
 			in.CSRF = r.FormValue("csrf")
 		}

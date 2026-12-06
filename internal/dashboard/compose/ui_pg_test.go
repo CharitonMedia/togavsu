@@ -585,6 +585,8 @@ func TestUIAdminSettings(t *testing.T) {
 			t.Errorf("PRD default %s is not on its tab %s", d.Key, d.Tab)
 			continue
 		}
+		// Hidden CSRF tokens can contain a short raw default by chance.
+		row = regexp.MustCompile(`(<input[^>]*name="csrf"[^>]*value=")[^"]*(")`).ReplaceAllString(row, "${1}${2}")
 		def := settings.DisplayPlain(d, d.Default)
 		if !strings.Contains(html.UnescapeString(row), def) {
 			t.Errorf("%s does not show its plain default %q on %s", d.Key, def, d.Tab)
@@ -679,6 +681,9 @@ func TestUIAdminSettingsLabels(t *testing.T) {
 	keyAt := strings.Index(row, `<p class="setting-key">`+key+`</p>`)
 	if labelAt < 0 || helpAt < 0 || keyAt < 0 || !(labelAt < helpAt && helpAt < keyAt) {
 		t.Fatalf("row order want label, help, muted key; got label=%d help=%d key=%d in %s", labelAt, helpAt, keyAt, row)
+	}
+	if !strings.Contains(row, `<details><summary>Advanced</summary><p class="setting-key">`+key+`</p></details>`) {
+		t.Fatal("raw setting key must stay behind closed Advanced details")
 	}
 	if !strings.Contains(row, `<label class="visually-hidden" for="v-`+key+`">`+label+`</label>`) {
 		t.Fatalf("visually hidden label is not %q: %s", label, row)
@@ -1015,6 +1020,9 @@ func altValue(d settings.Definition) (string, bool) {
 	}
 	if d.Key == "notifications.defaults" {
 		return `{"email":["trust_flag","update_failure"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`, true
+	}
+	if d.Key == "modules.staff_banner_order" {
+		return `["example-banner-mod"]`, true
 	}
 	switch d.Kind {
 	case settings.KindBool:

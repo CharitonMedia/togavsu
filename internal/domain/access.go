@@ -138,7 +138,12 @@ func Decide(p Principal, in AccessInput) Decision {
 	if p.Source == SourceSystem {
 		return Decision{Allow: true, Reason: ReasonSystem}
 	}
-	if p.UserID.IsZero() || len(p.Roles) == 0 {
+	// A module service principal with roles (the books reader, CORE-02) has no user id
+	// and sits outside every wall. Any other caller still needs a user.
+	if len(p.Roles) == 0 {
+		return Decision{Allow: false, Reason: ReasonUnauthenticated}
+	}
+	if p.UserID.IsZero() && !(p.Source == SourceService && p.ModuleID != "") {
 		return Decision{Allow: false, Reason: ReasonUnauthenticated}
 	}
 	if in.MatterID != "" && in.Walled && !in.WallAllows {
@@ -150,7 +155,7 @@ func Decide(p Principal, in AccessInput) Decision {
 		}
 		return Decision{Allow: false, Reason: ReasonRole}
 	}
-	if attorneyOnly(in) && !p.HasRole(RoleAdmin) && !p.HasRole(RoleAttorney) {
+	if attorneyOnly(in) && !p.HasRole(RoleAttorney) && (!p.HasRole(RoleAdmin) || in.Resource == ResConflictReason) {
 		// An attorney-only file is hidden. A client-only principal does not get redacted field access,
 		// but another role that already grants the read keeps that redacted access.
 		if in.Resource == ResFile || in.Action != ActionRead || !redactedFieldRead(p) {
@@ -169,7 +174,7 @@ func attorneyOnly(in AccessInput) bool {
 // RoleClient does not, and it does not cancel a role that does.
 func redactedFieldRead(p Principal) bool {
 	for _, role := range p.Roles {
-		if role == RoleStaff {
+		if role == RoleStaff || role == RoleAdmin {
 			return true
 		}
 	}
@@ -180,7 +185,13 @@ func clientDenied(p Principal, in AccessInput) bool {
 	if !p.HasRole(RoleClient) || p.HasRole(RoleAdmin) || p.HasRole(RoleAttorney) || p.HasRole(RoleStaff) {
 		return false
 	}
-	return in.Action == ActionRead && (!in.ClientMatter || !in.SharedWithClient)
+	if in.Action != ActionRead {
+		return false
+	}
+	if in.Resource == ResTrust {
+		return !in.ClientMatter
+	}
+	return !in.ClientMatter || !in.SharedWithClient
 }
 
 func roleAllows(p Principal, in AccessInput) bool {
@@ -232,14 +243,17 @@ func roleAllowsOne(role Role, in AccessInput) bool {
 			return false
 		}
 	case RoleClient:
-		if in.Action != ActionRead || !in.ClientMatter || !in.SharedWithClient {
+		if in.Action != ActionRead || !in.ClientMatter {
 			return false
 		}
 		switch in.Resource {
-		case ResSettings, ResUser, ResTrust, ResBillingReport, ResConflictReason, ResSensitiveContact:
+		case ResSettings, ResUser, ResBillingReport, ResConflictReason, ResSensitiveContact:
 			return false
-		default:
+		case ResTrust:
+			// CORE-12: a client reads own trust on a readable matter; SharedWithClient is not used.
 			return true
+		default:
+			return in.SharedWithClient
 		}
 	default:
 		return false

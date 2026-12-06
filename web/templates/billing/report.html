@@ -1,10 +1,15 @@
 {{template "subnav" .}}
 <nav class="filters" aria-label="Reports">{{range .Reports}}<a href="/billing/reports/{{.}}">{{index $.ReportTitles .}}</a> {{end}}</nav>
 <form method="get" class="inline">
-  {{if eq .Report.Report "ar-aging"}}<label>As of <input type="date" name="as_of"></label>
-  {{else}}<label>From <input type="date" name="from_date"></label> <label>To <input type="date" name="to_date"></label>{{end}}
+  {{if .ReportFilter.MatterID}}<input type="hidden" name="matter_id" value="{{.ReportFilter.MatterID}}">{{end}}
+  {{if .ReportFilter.UserID}}<input type="hidden" name="user_id" value="{{.ReportFilter.UserID}}">{{end}}
+  {{if eq .Report.Report "ar-aging"}}<label>As of <input type="date" name="as_of" value="{{.ReportFilter.AsOf}}"></label>
+  {{if .ReportFilter.FromDate}}<input type="hidden" name="from_date" value="{{.ReportFilter.FromDate}}">{{end}}
+  {{if .ReportFilter.ToDate}}<input type="hidden" name="to_date" value="{{.ReportFilter.ToDate}}">{{end}}
+  {{else}}<label>From <input type="date" name="from_date" value="{{.ReportFilter.FromDate}}"></label> <label>To <input type="date" name="to_date" value="{{.ReportFilter.ToDate}}"></label>
+  {{if .ReportFilter.AsOf}}<input type="hidden" name="as_of" value="{{.ReportFilter.AsOf}}">{{end}}{{end}}
   <button type="submit">Run</button>
-  <a href="/api/v1/reports/{{.Report.Report}}?format=csv">Export CSV</a>
+  <a href="{{.ReportCSV}}">Export CSV</a>
 </form>
 {{$cols := shown .Report.Columns}}
 <div class="scroll"><table>

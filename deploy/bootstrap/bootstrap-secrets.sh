@@ -106,3 +106,6 @@ chown "root:${core_gid}" /marketsecrets
 chmod 750 /marketsecrets
 chown "root:${core_gid}" /marketsecrets/operator_token
 chmod 640 /marketsecrets/operator_token
+
+# The core creates the one-time credential after it starts, never in installer files.
+echo 'After the core starts, read the setup code with docker compose logs core, or run docker compose exec core /usr/local/bin/core setup-code. Enter it on the setup page.'

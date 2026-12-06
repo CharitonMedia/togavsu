@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -24,6 +27,21 @@ const SupervisorURL = "http://supervisor:8081"
 // ModuleURL is a module container's in-stack address from its id and manifest port: the
 // supervisor names each module container togavsu-mod-{id} on the stack network.
 const ModuleURL = "http://togavsu-mod-%s:%d"
+
+// fileReadableForModule shares the files service's read decision with enqueue.
+// Purged rows retain their placement for pending events; missing and hidden files
+// never deliver. Normal file APIs still refuse purged records.
+func (a *App) fileReadableForModule(ctx context.Context, moduleID string, fileID domain.ID) (bool, error) {
+	if a.Files == nil {
+		return false, nil
+	}
+	err := a.Files.CheckEventVisibility(ctx, domain.Principal{Source: domain.SourceService, ModuleID: moduleID}, fileID)
+	var api *domain.APIError
+	if errors.As(err, &api) && api.Code == domain.CodeNotFound {
+		return false, nil
+	}
+	return err == nil, err
+}
 
 // extensions is the module runtime and the marketplace client side of the running core
 // (PRD 9 and 10): the trust root, signed installs, permissions, module schemas, include=
@@ -80,7 +98,7 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 		}
 	}
 	svc, err := modules.New(modules.Deps{DB: a.Pool, Key: cfg.Key, Audit: a.Audit, Settings: a.Settings, Walls: a.Practice.Policy.Walls,
-		Contacts: a.Practice, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
+		PaymentRecordReadable: a.paymentRecordReadable, PaymentReadable: a.paymentReadableForModule, RecordProcessorPayment: a.recordProcessorReceipt, Phone: a.Practice.GetPhone, Contacts: a.Practice, BooksContactOK: a.booksContactReadableForModule, FileReadable: a.fileReadableForModule, Signing: x.Market, Users: a.Users, Tokens: modules.IdentityTokens{Svc: a.Identity}, Help: ui.Help,
 		Widgets: ui.Catalog, Nav: ui.Dashboard, Runtime: rt, Backups: backups, Now: now})
 	if err != nil {
 		return err
@@ -88,6 +106,13 @@ func (x *extensions) openModules(a *App, cfg Config, ui *UI, now func() time.Tim
 	svc.AIBaseURLs = cfg.ProviderURLs
 	x.Modules = svc
 	x.modH = modules.NewHandler(svc, a.moduleCaller)
+	x.modH.FirmName = func(ctx context.Context) string {
+		v, err := a.Settings.Get(ctx, "firm.name")
+		if err != nil {
+			return ""
+		}
+		return v
+	}
 	return nil
 }
 
@@ -110,12 +135,18 @@ func (x *extensions) port(module string) (port int) {
 
 // start re-registers enabled modules' widgets and sidebar entries.
 func (x *extensions) start(ctx context.Context) error {
+	if demo.Enabled {
+		return nil
+	}
 	return x.Modules.Start(ctx)
 }
 
 // run starts the event pump and webhook delivery every interval and the marketplace
 // alert check. The core calls it once no restore hold keeps users out.
 func (x *extensions) run(every time.Duration) {
+	if demo.Enabled {
+		return
+	}
 	bg, stop := context.WithCancel(context.Background())
 	x.stop, x.done = stop, make(chan struct{})
 	x.Market.Start(bg, log.Printf)
@@ -136,9 +167,15 @@ func (x *extensions) close() {
 // moduleCaller is the module routes' caller: the same memoized authentication as every
 // core route (session with CSRF on writes, or a bearer token held to the route's
 // contract scopes). The module handler applies a context token itself.
+// CORE-32: a public-page step credential is limited to public_operations here too
+// (contract calls, secrets, mail, and other module-handler routes never reach principal).
+// Approved install scopes still apply via Handler.scoped (CU2-01).
 func (a *App) moduleCaller(r *http.Request) (modules.Caller, error) {
 	c, err := a.caller(r)
 	if err != nil {
+		return modules.Caller{}, err
+	}
+	if err := a.refusePublicStepOutsideOps(r, c.Principal); err != nil {
 		return modules.Caller{}, err
 	}
 	return modules.Caller{Principal: c.Principal, Scopes: c.Scopes, Bearer: bearerOf(r) != ""}, nil
@@ -165,11 +202,27 @@ func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, e
 // an include= read adds module rows the caller may see. A replaced domain's request
 // clears the core's own gates before it reaches the module (gateReplaced).
 func (a *App) extend(h http.Handler) http.Handler {
-	if a.ext == nil {
+	if demo.Enabled || a.ext == nil {
 		return h
 	}
 	routed := a.ext.Modules.Router(a.principal, a.ext.modH.Include(h))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/m/") && r.Method == http.MethodGet {
+			if c, err := a.caller(r); err == nil && c.CSRFToken != "" {
+				r = r.WithContext(modules.WithFrameSessionCSRF(r.Context(), a.Identity.FrameCSRF(c.Principal.SessionID, frameModuleID(r.URL.Path))))
+			}
+		}
+		// Cookie-authenticated frame writes must honor the same session-bound
+		// CSRF result as core writes. Opaque frames without cookies keep their
+		// module context credential; the module verifies that credential.
+		if strings.HasPrefix(r.URL.Path, "/m/") && !safeMethod(r.Method) {
+			if _, err := r.Cookie(sessionCookie); err == nil {
+				if _, err := a.caller(r); err != nil {
+					writeErr(w, err)
+					return
+				}
+			}
+		}
 		if d := modules.DomainOf(r.URL.Path); d != "" {
 			if module, err := a.ext.Modules.Replacement(r.Context(), d); err == nil && module != "" {
 				r = memoCaller(r)
@@ -257,8 +310,20 @@ func (a *App) matterPanels(r *http.Request, p domain.Principal, matter domain.ID
 		}
 		var items []practice.ModuleItem
 		for _, it := range in.Manifest.MatterItems {
-			items = append(items, practice.ModuleItem{ID: it.ID, Kind: it.Kind, Title: it.Title,
-				Path: modules.MatterItemPage(url.PathEscape(in.ID), url.PathEscape(it.ID)) + "?matter_id=" + url.QueryEscape(string(matter))})
+			corePath := modules.MatterItemPage(url.PathEscape(in.ID), url.PathEscape(it.ID)) + "?matter_id=" + url.QueryEscape(string(matter))
+			item := practice.ModuleItem{ID: it.ID, Kind: it.Kind, Title: it.Title, Path: corePath}
+			// Panels are framed on the matter page itself (CORE-09): module /m/ URL inside
+			// the staff sandbox, with module-bridge.js on the matter page so refresh/navigate
+			// keep the session cookie and can assign top.location.
+			if it.Kind == "panel" {
+				tok, err := a.ext.Modules.IssueContext(r.Context(), p, in.ID, matter)
+				if err != nil {
+					return nil, err
+				}
+				item.Path = modules.FramePath(in.ID, it.Path, tok.Token, url.Values{"matter_id": {string(matter)}})
+				item.ContextTokenURL = modules.MatterItemPage(url.PathEscape(in.ID), url.PathEscape(it.ID)) + "/context-token?matter_id=" + url.QueryEscape(string(matter))
+			}
+			items = append(items, item)
 		}
 		if len(rows) == 0 && len(tabs) == 0 && len(items) == 0 {
 			continue
@@ -279,4 +344,36 @@ func moduleRow(name string, row modules.Row) practice.ModuleRow {
 		out.Fields = append(out.Fields, practice.ModuleField{Name: k, Value: row[k]})
 	}
 	return out
+}
+
+// recordProcessorReceipt receives only a locked, approved broker receipt. Reuse
+// practice visibility before the trusted billing sink; service callers stay
+// outside walls. The receipt binding and billing/audit/event rows commit together.
+func (a *App) recordProcessorReceipt(ctx context.Context, p domain.Principal, in modules.ProcessorPaymentRecord, provider string, result modules.ProcessorPaymentResult, existing json.RawMessage) (json.RawMessage, error) {
+	p.Roles = []domain.Role{domain.RoleStaff}
+	if !in.MatterID.IsZero() {
+		if _, err := a.Practice.GetMatter(ctx, p, in.MatterID); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := a.Practice.GetContact(ctx, p, in.ContactID); err != nil {
+		return nil, err
+	}
+	if len(existing) > 0 {
+		return existing, nil
+	}
+	return a.Billing.RecordApprovedOperatingPayment(ctx, p, billing.PaymentInput{MatterID: in.MatterID, ContactID: in.ContactID, AmountCents: result.AmountCents, Destination: result.Destination, Method: "card", Status: billing.PayCompleted, ReferenceNumber: result.ReferenceNumber, Source: provider})
+}
+
+func (a *App) paymentRecordReadable(ctx context.Context, p domain.Principal, id domain.ID) (bool, error) {
+	return a.Billing.PaymentEventReadable(ctx, p, domain.Event{RecordType: "payment", RecordID: id})
+}
+
+func (a *App) paymentReadableForModule(ctx context.Context, module string, ev domain.Event) (bool, error) {
+	return a.Billing.PaymentEventReadable(ctx, domain.Principal{ModuleID: module, Source: domain.SourceService, Roles: []domain.Role{domain.RoleAccountant}}, ev)
+}
+
+func frameModuleID(path string) string {
+	id, _, _ := strings.Cut(strings.TrimPrefix(path, "/m/"), "/")
+	return id
 }

@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // Client errors. A caller maps them to API errors; none of them means a module is unsafe.
@@ -101,6 +103,9 @@ func (c *Client) do(ctx context.Context, path string, q url.Values, dst any) err
 }
 
 func (c *Client) read(ctx context.Context, path string, q url.Values, limit int64, dst any) error {
+	if demo.Enabled {
+		return errors.New(demo.Unavailable)
+	}
 	if c == nil || c.Address == nil {
 		return ErrNotConfigured
 	}
@@ -166,6 +171,9 @@ func (c *Client) Listings(ctx context.Context, query string) ([]Listing, error) 
 
 // Listing reads one listing, pulled or not, so a firm can still see why it was pulled.
 func (c *Client) Listing(ctx context.Context, id string) (Listing, error) {
+	if ReservedModuleID(id) {
+		return Listing{}, ErrReservedModuleID
+	}
 	if !ValidModuleID(id) {
 		return Listing{}, ErrNotFound
 	}
@@ -181,6 +189,9 @@ func (c *Client) Listing(ctx context.Context, id string) (Listing, error) {
 
 // Package reads one signed version. The caller must verify it before use.
 func (c *Client) Package(ctx context.Context, id, version string) (SignedPackage, error) {
+	if ReservedModuleID(id) {
+		return SignedPackage{}, ErrReservedModuleID
+	}
 	if !ValidModuleID(id) || !ValidVersion(version) {
 		return SignedPackage{}, ErrNotFound
 	}

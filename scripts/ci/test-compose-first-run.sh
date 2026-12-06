@@ -28,6 +28,7 @@ trap cleanup EXIT INT TERM
 compose down -v --remove-orphans >/dev/null 2>&1 || true
 # Include the marketplace profile so a permissions mistake on marketsecrets fails CI.
 compose --profile marketplace up -d --build --wait --wait-timeout 300
+compose exec -T core /usr/local/bin/core setup-link
 
 # Startup check: GET /v1/listings answers 200 from inside the network (no published port).
 # caddy is alpine and already on the compose network.
@@ -54,8 +55,11 @@ wait_health() {
   done
 }
 wait_health
+core_release_container=$(compose ps -q core)
+core_release_image=$("$docker" inspect --format '{{.Image}}' "$core_release_container")
+sh "$root/scripts/release/check-non-demo.sh" "$base" "$core_release_image"
 cd "$root"
-python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
+compose exec -T core /usr/local/bin/core setup-code | python3 -m tests.e2e.first_run setup "$base" "$work/state.json"
 
 psql_as() {
   compose exec -T postgres psql -v ON_ERROR_STOP=1 -U togavsu -d togavsu -Atc "$1"

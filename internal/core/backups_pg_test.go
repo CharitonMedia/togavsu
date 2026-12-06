@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 const supSecret = "synthetic-supervisor-secret"
@@ -171,6 +172,147 @@ func auditFields(t *testing.T, admin *client, entity, id string) string {
 	return admin.must(http.StatusOK, "GET", "/api/v1/audit-log?entity_type="+entity+"&entity_id="+id, nil).body
 }
 
+// Every backup operation must preserve a 403 in its MCP problem body, whether
+// authentication fails the bearer scope check or authorization fails the role check.
+// The recording supervisor proves denied calls neither read archives nor write state.
+func TestBackupMCPDenialsPreserveRESTStatus(t *testing.T) {
+	sup := &fakeSupervisor{dests: map[string]map[string]any{}}
+	var mu sync.Mutex
+	var calls []string
+	handler := sup.handler(t)
+	supSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/restores/hold" {
+			mu.Lock()
+			calls = append(calls, r.Method+" "+r.URL.Path)
+			mu.Unlock()
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer supSrv.Close()
+	dsn := testDSN(t)
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	defer func() { srv.Close(); _ = app.Close() }()
+	admin := firstRun(t, srv.URL)
+	staff, staffID := enrollUser(t, app, srv.URL, admin, "Sam", "sam@firm.example", domain.RoleStaff)
+	token := newClient(t, srv.URL)
+	token.bearer = str(t, admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "staff matters", "owner_user_id": staffID, "scopes": []string{"matters:read"},
+	}).json, "secret")
+
+	var tested int
+	for _, op := range app.tools {
+		if len(op.Scopes) != 1 || op.Scopes[0] != "backups:admin" {
+			continue
+		}
+		tested++
+		args := map[string]any{"path": map[string]any{
+			"backup_id": "20261112T090000Z-0123456789abcdef", "destination_id": "synthetic-destination",
+			"restore_id": "restore-20261112T090200Z-00000000000000bb",
+		}}
+		for _, who := range []struct {
+			name string
+			c    *client
+			code string
+		}{{"staff token", token, "scope_denied"}, {"staff session", staff, "forbidden"}} {
+			t.Run(op.Name+"/"+who.name, func(t *testing.T) {
+				call := mcpCall(who.c, op.Name, args)
+				result, _ := call.json["result"].(map[string]any)
+				problem, _ := result["structuredContent"].(map[string]any)
+				if call.code != http.StatusOK || call.json["error"] != nil || result["isError"] != true ||
+					problem["status"] != float64(http.StatusForbidden) || problem["code"] != who.code {
+					t.Fatalf("want MCP %s/403, got %d %s", who.code, call.code, call.body)
+				}
+				content, _ := result["content"].([]any)
+				if len(content) != 1 {
+					t.Fatalf("missing text problem: %s", call.body)
+				}
+				part, _ := content[0].(map[string]any)
+				var textProblem map[string]any
+				text, _ := part["text"].(string)
+				if json.Unmarshal([]byte(text), &textProblem) != nil || textProblem["status"] != problem["status"] || textProblem["code"] != who.code {
+					t.Fatalf("text and structured problems differ: %s", call.body)
+				}
+			})
+		}
+	}
+	if tested != 15 {
+		t.Fatalf("tested %d backup tools, want all 15", tested)
+	}
+	mu.Lock()
+	deniedCalls := append([]string(nil), calls...)
+	mu.Unlock()
+	if len(deniedCalls) != 0 {
+		t.Fatalf("denied calls reached the supervisor: %v", deniedCalls)
+	}
+	for _, name := range []string{"listBackup", "createBackup"} {
+		call := mcpCall(admin, name, map[string]any{})
+		result, _ := call.json["result"].(map[string]any)
+		if call.code != http.StatusOK || call.json["error"] != nil || result["isError"] != false {
+			t.Fatalf("admin %s failed: %d %s", name, call.code, call.body)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(calls) != 2 || calls[0] != "GET /v1/backups" || calls[1] != "POST /v1/backups" {
+		t.Fatalf("admin calls did not reach the supervisor: %v", calls)
+	}
+}
+
+// Backup failures that are not denials keep their REST status in the MCP
+// problem body too: a supervisor failure (502) and a validation refusal (422).
+func TestBackupMCPFailuresPreserveRESTStatus(t *testing.T) {
+	sup := (&fakeSupervisor{dests: map[string]map[string]any{}}).handler(t)
+	supSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/restores/hold" {
+			sup.ServeHTTP(w, r)
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "boom", "message": "synthetic supervisor failure"})
+	}))
+	defer supSrv.Close()
+	dsn := testDSN(t)
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, NoBackground: true, MailEvery: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.Handler())
+	defer func() { srv.Close(); _ = app.Close() }()
+	admin := firstRun(t, srv.URL)
+
+	for _, tc := range []struct {
+		tool, method, path string
+		args               map[string]any
+		status             int
+		code               string
+	}{
+		{"listBackup", "GET", "/api/v1/backups", map[string]any{}, http.StatusBadGateway, ""},
+		{"createRestore", "POST", "/api/v1/restores", map[string]any{"body": map[string]any{}}, http.StatusUnprocessableEntity, "validation_failed"},
+	} {
+		t.Run(tc.tool, func(t *testing.T) {
+			var body any
+			if b, ok := tc.args["body"]; ok {
+				body = b
+			}
+			rest := admin.do(tc.method, tc.path, body)
+			if rest.code != tc.status || rest.json["status"] != float64(tc.status) || (tc.code != "" && rest.json["code"] != tc.code) {
+				t.Fatalf("REST: want %d %s with status in body, got %d %s", tc.status, tc.code, rest.code, rest.body)
+			}
+			call := mcpCall(admin, tc.tool, tc.args)
+			result, _ := call.json["result"].(map[string]any)
+			problem, _ := result["structuredContent"].(map[string]any)
+			if call.code != http.StatusOK || result["isError"] != true || problem["status"] != float64(tc.status) || problem["code"] != rest.json["code"] {
+				t.Fatalf("MCP: want %d %v, got %d %s", tc.status, rest.json["code"], call.code, call.body)
+			}
+		})
+	}
+}
+
 // TestBackupsAreAdminOnlyAuditedAndOnMCP covers the core's front of the
 // supervisor's backup API (AC-018) and the supervisor's file-bytes route
 // (AC-040, AC-050).
@@ -183,7 +325,7 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	if err := os.WriteFile(passFile, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(context.Background(), Config{DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
+	app, err := Open(context.Background(), Config{SetupLog: testkit.SetupLog(t), DatabaseURL: dsn, Key: testKey, Domain: "firm.example", DataDir: dataDir(t, dsn),
 		SupervisorURL: supSrv.URL, SupervisorSecret: supSecret, BackupPassphraseFile: passFile, NoBackground: true, MailEvery: -1})
 	if err != nil {
 		t.Fatal(err)

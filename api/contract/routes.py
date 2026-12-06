@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contract.model import Contract, _batch
-from contract.metadata import FILE_DOWNLOAD, MODULE_GUIDE, finalize, version_publication
+from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
 ATTORNEY = ["admin", "attorney"]
@@ -11,6 +11,10 @@ STAFF = ["admin", "attorney", "staff"]
 BILLING = ["admin", "attorney", "staff", "accountant"]
 FIRM = ["admin", "attorney", "staff", "accountant"]
 ANY = ["admin", "attorney", "staff", "accountant", "client"]
+DIRECTORY = ["admin", "attorney", "staff", "client"]
+CLIENT = ["client"]
+VIEWER = {"module_delegation": "delegated_viewer"}
+BOOKS_SERVICE = {"module_delegation": "service_principal"}
 
 WALL = {"matter_wall": True, "access_inherits": "matter"}
 FILE_ACCESS_CASES = [
@@ -81,6 +85,7 @@ MODULE_HELP = {
 }
 MODULE_MARKER = {
     "client": "deny",
+    "module_delegation": "service_principal",
     "module_principal": {
         "actor_kind": "module",
         "scope": "markers:write",
@@ -92,6 +97,48 @@ MODULE_MARKER = {
         "other_module": "forbidden",
         "caller_supplied_owner": "ignored",
     },
+}
+MODULE_SECRET = {
+    "client": "deny",
+    "module_principal": {
+        "actor_kind": "module",
+        "scope": "module_secrets:write",
+        "module_id_param": "module_id",
+        "own_secrets_only": True,
+        "grants_admin": False,
+        "other_module": "forbidden",
+        "human_session": "forbidden",
+    },
+    # Module bearer only; no viewer. A context token is ignored at the handler.
+    "module_delegation": "service_principal",
+}
+MODULE_DEVICE_EXCHANGE = {
+    "client": "deny",
+    "module_principal": {
+        "actor_kind": "module",
+        "scope": "modules:read",
+        "module_id_param": "module_id",
+        "own_namespace_only": True,
+        "grants_admin": False,
+        "other_module": "forbidden",
+        "human_session": "forbidden",
+    },
+    "module_delegation": "service_principal",
+    "matter_wall": True,
+}
+DEVICE_GRANT_OWNERSHIP = {
+    "client": "deny",
+    "owner": "self_or_admin",
+    "secret_on_read": False,
+    "access_cases": [
+        {"action": "list", "role": "staff", "owner": "self", "result": "allowed"},
+        {"action": "list", "role": "staff", "owner": "other_user", "result": "omitted"},
+        {"action": "revoke", "role": "staff", "owner": "self", "result": "allowed"},
+        {"action": "revoke", "role": "staff", "owner": "other_user", "result": "not_found"},
+        {"action": "revoke", "role": "admin", "owner": "other_user", "result": "allowed"},
+        {"action": "create", "role": "client", "result": "forbidden"},
+        {"action": "create", "credential": "bearer", "result": "forbidden"},
+    ],
 }
 OWN = {"client": "own"}
 NOTIFICATION_RECIPIENT = {
@@ -187,6 +234,7 @@ def add_routes(api: Contract) -> None:
     _shell(api)
     _admin(api)
     _modules(api)
+    _payments(api)
     finalize(api.spec)
 
 
@@ -309,7 +357,7 @@ def _platform(api: Contract) -> None:
         "/api/v1/setup",
         operation_id="getSetup",
         summary="First-run status",
-        description="Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored.",
+        description="Public. ready is false until the first admin, firm name, time zone, and backup passphrase are stored. setup_code_required is true while setup is open. This status never returns the code or its hash.",
         tag="Platform",
         features=["setup"],
         roles=None,
@@ -324,7 +372,8 @@ def _platform(api: Contract) -> None:
         operation_id="createSetup",
         summary="Run first-run setup",
         description=(
-            "Creates the firm and the first admin, then returns an enrollment challenge with otpauth_uri and the TOTP secret. "
+            "Requires the current one-time setup_code from the core log or core setup-code command. A missing or wrong code returns 403 setup_code_invalid before any firm or account write. Five wrong guesses across all clients replace the code and print the new one in the core log. "
+            "Creates the firm and the first admin, deletes the stored code hash, then returns an enrollment challenge with otpauth_uri and the TOTP secret. "
             "No session cookie is set. Setup is complete at this point. Two-factor is optional unless security.totp_required.admin is on: "
             "the next call is confirmTotpEnrollment to turn it on, or login to skip it. A later setup call returns already_set_up."
         ),
@@ -336,7 +385,8 @@ def _platform(api: Contract) -> None:
         body="SetupRequest",
         response="EnrollmentChallenge",
         success="201",
-        error_codes=["already_set_up"],
+        error_codes=["already_set_up", "setup_code_invalid"],
+        extra_responses={"403": {"$ref": "#/components/responses/Forbidden"}},
         events=["user.created"],
     )
     api.spec["paths"]["/api/v1/setup"]["post"]["x-togavsu-next"] = "confirmTotpEnrollment"
@@ -481,7 +531,10 @@ def _identity(api: Contract) -> None:
         "/api/v1/me",
         operation_id="getMe",
         summary="Current user",
-        description="The signed-in profile. Password and TOTP material are not included.",
+        description=(
+            "The signed-in profile. Password and TOTP material are not included. "
+            "A client also receives access_ended_matters, the count of closed matters whose access window has ended."
+        ),
         tag="Identity",
         features=["profile"],
         roles=ANY,
@@ -515,6 +568,114 @@ def _identity(api: Contract) -> None:
                 "bar_state",
             ],
         },
+    )
+    api.add(
+        "get",
+        "/api/v1/me/appointments",
+        operation_id="listMeAppointments",
+        summary="List upcoming client appointments",
+        description=(
+            "Returns upcoming client_meeting and court_date events on matters the client can read. "
+            "Each row carries title, kind, start, end, all_day, location and matter_id only. "
+            "The firm calendar-events collection stays staff-only."
+        ),
+        tag="Calendar",
+        features=["calendar"],
+        roles=CLIENT,
+        scopes=["calendar:read"],
+        response_schema=_page("ClientAppointment"),
+        paginate=True,
+        writes=False,
+        extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/me/trust",
+        operation_id="getMeTrust",
+        summary="List the client's trust balances and active replenishment requests",
+        description=(
+            "For each matter the client can read, returns the client's own trust balance in cents "
+            "and the active replenishment requests naming the client's linked contact. "
+            "No other client's figures and no account numbers."
+        ),
+        tag="Trust",
+        features=["trust-replenishment"],
+        roles=CLIENT,
+        scopes=["trust:read"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["data"],
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/MeTrustMatter"},
+                }
+            },
+        },
+        writes=False,
+        extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/me/trust-ledger",
+        operation_id="getMeTrustLedger",
+        summary="List the client's trust ledger entries for one matter",
+        description=(
+            "Returns ledger entries naming the client's linked contact on the given matter "
+            "(date, type, amount, description). No other client's figures and no account numbers. "
+            "matter_id is required."
+        ),
+        tag="Trust",
+        features=["trust-ledger"],
+        roles=CLIENT,
+        scopes=["trust:read"],
+        query=["matter_id"],
+        response_schema=_page("ClientTrustLedgerEntry"),
+        paginate=True,
+        writes=False,
+        extra_access={**VIEWER, "client": "own", "matter_wall": True},
+    )
+    api.add(
+        "get",
+        "/api/v1/me/contact",
+        operation_id="getMeContact",
+        summary="Get linked contact details",
+        description=(
+            "Returns the client caller's linked contact primary email, primary phone and mailing address. "
+            "Sign-in email stays on getMe and requestEmailChange."
+        ),
+        tag="Identity",
+        features=["profile"],
+        roles=CLIENT,
+        scopes=["profile:read"],
+        response="MeContact",
+        writes=False,
+        extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "patch",
+        "/api/v1/me/contact",
+        operation_id="updateMeContact",
+        summary="Update linked contact details",
+        description=(
+            "Changes the client caller's linked contact primary email, primary phone and/or mailing address. "
+            "A replacement sets effective_to on the old row and adds a new primary row. "
+            "For phone, an explicit empty string removes the current effective primary phone: "
+            "the old row is end-dated and made non-primary, no replacement is inserted, and the response phone is null. "
+            "Whitespace is trimmed before validation or removal. Omitted or null phone leaves it unchanged. "
+            "Clearing without a current primary phone succeeds without an event. "
+            "Audited with the client as actor; emits contact.updated with a client-visible timeline row. "
+            "Sign-in email stays on requestEmailChange."
+        ),
+        tag="Identity",
+        features=["profile"],
+        roles=CLIENT,
+        scopes=["profile:write"],
+        body="MeContactWrite",
+        response="MeContact",
+        events=["contact.updated"],
+        extra_access={**VIEWER, "client": "own"},
     )
     api.add(
         "post",
@@ -772,6 +933,193 @@ def _identity(api: Contract) -> None:
         response="User",
         events=["user.updated"],
     )
+    api.add(
+        "get",
+        "/api/v1/firm-profile",
+        operation_id="getFirmProfile",
+        summary="Get the firm profile",
+        description=(
+            "Returns name, short_name, address, phone, email, website, logo_file_id and time_zone from the firm.* "
+            "settings, plus client_portal (client portal colors and label from Appearance). Read only; writes stay "
+            "on the admin settings. Every role, including client, may read."
+        ),
+        tag="Settings",
+        features=["firm-profile"],
+        roles=ANY,
+        scopes=["firm:read"],
+        response="FirmProfile",
+        writes=False,
+        extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/books/profile",
+        operation_id="getBooksProfile",
+        summary="Get the books profile",
+        description=(
+            "Firm name, time zone and currency for a module's books reader (CORE-02). "
+            "Currency is always USD. Module token with books:read; service call only."
+        ),
+        tag="Billing",
+        features=["books"],
+        roles=BILLING,
+        scopes=["books:read"],
+        response="BooksProfile",
+        writes=False,
+        extra_access=BOOKS_SERVICE,
+    )
+    api.add(
+        "get",
+        "/api/v1/books/matters/{matter_id}",
+        operation_id="getBooksMatter",
+        summary="Get a matter for books sync",
+        description=(
+            "Matter id, number, name, status, primary client_contact_id and responsible_attorney_user_id "
+            "for a module's books reader (CORE-02). A walled matter is not_found. "
+            "Module token with books:read; service call only."
+        ),
+        tag="Billing",
+        features=["books"],
+        roles=BILLING,
+        scopes=["books:read"],
+        response="BooksMatter",
+        writes=False,
+        extra_access={**BOOKS_SERVICE, **WALL},
+    )
+    api.add(
+        "get",
+        "/api/v1/books/contacts/{contact_id}",
+        operation_id="getBooksContact",
+        summary="Get a billed contact for books sync",
+        description=(
+            "Billing details of a contact the books reader may see (CORE-02): kind, display name, given and family "
+            "name, organization name, primary email, phone and billing address, and archived. "
+            "No date of birth, identifier, tags or custom fields. "
+            "Only a contact that is the client of an unwalled matter, or the contact on a payment or trust entry "
+            "the books reader can read, is returned; any other is not_found. "
+            "Module token with books:read; service call only."
+        ),
+        tag="Billing",
+        features=["books"],
+        roles=BILLING,
+        scopes=["books:read"],
+        response="BooksContact",
+        writes=False,
+        extra_access=BOOKS_SERVICE,
+    )
+    api.add("get", "/api/v1/modules/contact-phone-items", operation_id="listContactPhoneItems",
+        summary="List module actions for a contact phone", description="Viewer-only click-to-call items for enabled modules with approved contacts:read. Phone and contact wall access are checked before items are returned.",
+        tag="Modules", features=["modules"], roles=STAFF, scopes=["contacts:read"], query=["phone_id"], paginate=True,
+        response_schema={"type":"object","properties":{"data":{"type":"array","items":{"type":"object"}},"page":{"$ref":"#/components/schemas/Page"}},"required":["data","page"]}, writes=False, extra_access=VIEWER)
+    api.add(
+        "get",
+        "/api/v1/user-directory",
+        operation_id="listUserDirectory",
+        summary="List the user directory",
+        description=(
+            "Cursor-paginated directory rows: id, name, roles and active. Work email is returned to staff and modules; no auth or rate fields. "
+            "Filters: ids (up to 100), role, active, matter_id (only users allowed by the matter wall). A client caller receives only id and name for active users "
+            "who hold a staff, attorney or admin role."
+        ),
+        tag="Identity",
+        features=["user-directory"],
+        roles=DIRECTORY,
+        scopes=["users:directory"],
+        response_schema=_page("UserDirectoryEntry"),
+        paginate=True,
+        query=["ids", "role", "active", "matter_id"],
+        writes=False,
+        extra_access={**VIEWER, "client": "own", "client_schema": "UserDirectoryClient"},
+    )
+    api.add(
+        "get",
+        "/api/v1/client-access",
+        operation_id="getClientAccess",
+        summary="Get client portal access for a contact",
+        description=(
+            "Returns portal access status for the client user linked to contact_id: user_id, email, active, "
+            "must_change_password, last_sign_in_at and granted_at. 404 when no client user exists or the contact "
+            "is not a client party on a matter the caller can read. Refuses a user holding any role besides client (409)."
+        ),
+        tag="Identity",
+        features=["client-access"],
+        roles=STAFF,
+        scopes=["client_access:read"],
+        response="ClientAccess",
+        query=["contact_id"],
+        writes=False,
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied", "validation_failed"],
+        extra_access=VIEWER,
+    )
+    api.add(
+        "post",
+        "/api/v1/client-access",
+        operation_id="grantClientAccess",
+        summary="Grant or refresh client portal access",
+        description=(
+            "Creates or finds the client user linked to contact_id, sets a temporary password with "
+            "must_change_password, mails the sign-in address by system mail, and returns "
+            "{user_id, created, email, mail_status}. Never returns the password. Email defaults to the "
+            "contact's primary email (400 when there is none)."
+        ),
+        tag="Identity",
+        features=["client-access"],
+        roles=STAFF,
+        scopes=["client_access:write"],
+        body="ClientAccessGrant",
+        response="ClientAccessGrantResult",
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied", "validation_failed"],
+        events=["client_access.granted"],
+        extra_access=VIEWER,
+    )
+    api.add(
+        "post",
+        "/api/v1/client-access/{user_id}/temporary-password",
+        operation_id="resetClientAccessPassword",
+        summary="Set a temporary client portal password",
+        description=(
+            "Sets a new temporary password with must_change_password, revokes the user's sessions, and "
+            "returns {temporary_password} once. Temporary passwords never reach logs, the audit log or events."
+        ),
+        tag="Identity",
+        features=["client-access"],
+        roles=STAFF,
+        scopes=["client_access:write"],
+        response="ClientAccessTemporaryPassword",
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied"],
+        events=["client_access.password_reset"],
+        extra_access=VIEWER,
+    )
+    api.add(
+        "post",
+        "/api/v1/client-access/{user_id}/deactivate",
+        operation_id="deactivateClientAccess",
+        summary="Deactivate client portal access",
+        description="Deactivates a client-only portal user so they can no longer sign in.",
+        tag="Identity",
+        features=["client-access"],
+        roles=STAFF,
+        scopes=["client_access:write"],
+        response="ClientAccessStatus",
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied"],
+        events=["client_access.deactivated"],
+        extra_access=VIEWER,
+    )
+    api.add(
+        "post",
+        "/api/v1/client-access/{user_id}/reactivate",
+        operation_id="reactivateClientAccess",
+        summary="Reactivate client portal access",
+        description="Reactivates a previously deactivated client-only portal user.",
+        tag="Identity",
+        features=["client-access"],
+        roles=STAFF,
+        scopes=["client_access:write"],
+        response="ClientAccessStatus",
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied"],
+        events=["client_access.reactivated"],
+        extra_access=VIEWER,
+    )
     api.resource(
         collection="/api/v1/api-tokens",
         schema="ApiToken",
@@ -844,7 +1192,7 @@ def _practice(api: Contract) -> None:
         archive=True,
         include=True,
         csv=True,
-        filters=["q", "archived", "tag", "kind", "custom"],
+        filters=["q", "archived", "tag", "kind", "custom", "email", "phone"],
         events={"created": "contact.created", "updated": "contact.updated", "archived": "contact.archived"},
         extra_access={"attorney_only": ["identifier"]},
     )
@@ -893,7 +1241,7 @@ def _practice(api: Contract) -> None:
         tag="Matters",
         feature="matters",
         singular="matter",
-        read_roles=STAFF,
+        read_roles=STAFF + ["client"],
         write_roles=STAFF,
         read_scope="matters:read",
         write_scope="matters:write",
@@ -904,8 +1252,19 @@ def _practice(api: Contract) -> None:
         filters=["q", "status", "practice_area_id", "responsible_user_id", "billing_type", "archived", "custom"],
         archive=True,
         events={"created": "matter.created", "updated": "matter.updated", "archived": "matter.archived"},
-        extra_access=WALL,
+        extra_access={**WALL, "client": "own", "client_schema": "MatterClient"},
         extra_features=["matter-glance", "include-extensions"],
+    )
+    _project_client_matters(api)
+    api.spec["paths"]["/api/v1/matters"]["get"]["description"] = (
+        "Lists matters the caller can see. A client (mode own) sees only matters where their linked contact "
+        "is a client party, newest opened_on first, projected to MatterClient. "
+        "A closed matter stays readable for client_access.days_after_close days after closed_on; then it is omitted. "
+        "Walled matters are omitted for a caller who is not on the wall."
+    )
+    api.spec["paths"]["/api/v1/matters/{matter_id}"]["get"]["description"] = (
+        "One matter. A client receives MatterClient fields only for a matter where their linked contact is a "
+        "client party and the access window is still open. Otherwise not_found."
     )
     api.spec["paths"]["/api/v1/matters/{matter_id}"]["patch"]["description"] = (
         "Patches ordinary fields. status may move among prospect, open, and on_hold. "
@@ -1237,16 +1596,18 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/conflict-checks",
         operation_id="runConflictCheck",
         summary="Run a conflict check",
-        description="Searches contacts, matter parties, and conflict records by name, alias, and date of birth. Hits below the score floor are omitted.",
+        description="Searches contacts, matter parties, and conflict records by name, alias, and date of birth. Hits below the score floor are omitted. Additional names are bounded by live practice.conflict_additional_names_max (default 20) and practice.conflict_name_max_chars (default 200 Unicode characters per name). Exceeding either limit returns validation on names before any check is stored.",
         tag="Conflicts",
         features=["conflicts"],
         roles=STAFF,
         scopes=["conflicts:read"],
+        body_schema={"type": "object", "additionalProperties": False, "properties": {"names": {"type": "array", "items": {"type": "string", "minLength": 1}}}},
         response="ConflictCheck",
         success="201",
         events=["conflict_check.created"],
         extra_access=WALL,
     )
+    api.spec["paths"]["/api/v1/matters/{matter_id}/conflict-checks"]["post"]["requestBody"]["required"] = False
     api.add(
         "get",
         "/api/v1/conflict-checks",
@@ -1287,7 +1648,7 @@ def _practice(api: Contract) -> None:
         description="An attorney records clear, escalate, or no go for one hit. Staff cannot call this.",
         tag="Conflicts",
         features=["conflicts"],
-        roles=ATTORNEY,
+        roles=["attorney"],
         scopes=["conflicts:decide"],
         body="ConflictDecision",
         response="ConflictCheck",
@@ -1450,6 +1811,19 @@ def _admin_lists(api: Contract) -> None:
             filters=["active"] if schema != "CustomFieldDefinition" else ["record_type", "practice_area_id"],
             events={"created": "setting.updated", "updated": "setting.updated"},
         )
+    # CORE-20: settings catalog reads are viewer-delegable; writes stay undelegated.
+    for operation_id in (
+        "listCounty",
+        "getCounty",
+        "listPracticeArea",
+        "getPracticeArea",
+        "listPartyRole",
+        "getPartyRole",
+        "listCustomFieldDefinition",
+        "getCustomFieldDefinition",
+    ):
+        method, path = api.operation_ids[operation_id].split(" ", 1)
+        api.spec["paths"][path][method]["x-togavsu-access"]["module_delegation"] = ("delegated_viewer_or_service_principal" if operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition") else "delegated_viewer")
     api.add(
         "post",
         "/api/v1/custom-field-definitions/{definition_id}/retire",
@@ -1649,18 +2023,77 @@ def _billing(api: Contract) -> None:
             "A repeated Idempotency-Key with the same body returns the original invoices and emits nothing. "
             "A different body with that key is idempotency_conflict and writes nothing. "
             "A committed batch emits invoice.created once per item. HTTP and MCP use this same operation. "
-            "A client projection keeps only InvoiceClient fields, on JSON and on a later read. Staff fields are not returned."
+            "A client projection keeps only InvoiceClient fields, on JSON and on a later read. Staff fields are not returned. "
+            "Opening imports (source form/csv/api) also emit invoice.imported, set imported true, and may skip rows already present by external_ref. "
+            "Preview executes the commit path in a transaction and rolls it back. Both modes return every row result; one refusal rolls back the batch. A duplicate external_ref within the file is an error, even when a previous run imported that ref."
         ),
         tag="Billing",
         features=["invoices", "bulk"],
         roles=STAFF,
         scopes=["invoices:write"],
-        body_schema=_batch("InvoiceWrite"),
-        response_schema=_batch_result("Invoice"),
+        body_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["items"],
+            "properties": {
+                "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"$ref": "#/components/schemas/InvoiceWrite"},
+                },
+                "preview": {
+                    "type": "boolean",
+                    "description": "When true, validate only and return per-row results (CORE-37 CSV preview).",
+                },
+            },
+        },
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["data", "results"],
+            "properties": {
+                "data": {"type": "array", "items": {"$ref": "#/components/schemas/Invoice"}},
+                "results": {"type": "array", "items": {"$ref": "#/components/schemas/BulkInvoiceResult"}},
+                "skipped": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "Already-imported external_ref rows (response only).",
+                },
+            },
+        },
         success="201",
-        events=["invoice.created"],
+        events=["invoice.created", "invoice.imported"],
         error_codes=["batch_rejected", "validation_failed", "not_found", "idempotency_conflict", "forbidden", "scope_denied"],
         replaceable="time",
+        extra_responses={
+            "422": {
+                "description": "Batch rejected; results report every row and nothing is written.",
+                "content": {"application/json": {"schema": {
+                    "type": "object", "required": ["code", "message", "results"],
+                    "properties": {"code": {"type": "string"}, "message": {"type": "string"},
+                        "field": {"type": "string"}, "results": {"type": "array", "items": {"$ref": "#/components/schemas/BulkInvoiceResult"}}},
+                }}},
+            },
+            "200": {
+                "description": "Preview only: per-row validation results; nothing written (preview=true).",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["preview", "results"],
+                            "properties": {
+                                "preview": {"type": "boolean", "const": True},
+                                "results": {
+                                    "type": "array",
+                                    "items": {"$ref": "#/components/schemas/BulkInvoiceResult"},
+                                },
+                            },
+                        }
+                    }
+                },
+            }
+        },
         extra_access={
             **WALL,
             "admin_bypasses_wall": False,
@@ -1715,7 +2148,9 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/send",
         operation_id="sendInvoice",
         summary="Send an invoice",
-        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent.",
+        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent. If outgoing email is not configured, email delivery returns 409 mail_not_configured with: Email isn't set up yet. An administrator can set it up under Settings. The invoice stays unchanged.",
+        error_codes=["conflict", "mail_not_configured"],
+        extra_responses={"409": {"description": "Invoice cannot be sent in its current state, or outgoing email is not configured (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
         roles=ATTORNEY,
@@ -1731,7 +2166,9 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/pdf",
         operation_id="getInvoicePdf",
         summary="Download an invoice PDF",
-        description="Renders the PDF from the firm logo and settings. Does not change status.",
+        description="Renders the PDF from the firm logo and settings. Imported invoices with a document of record redirect to the pinned version (303). Accept: application/pdf streams that original version instead; MCP uses this negotiation. Does not change status.",
+        extra_responses={"303": {"description": "Imported invoice: see its immutable document of record version.",
+            "headers": {"Location": {"required": True, "schema": {"type": "string"}, "description": "Download path for the file version pinned at import."}}}},
         tag="Billing",
         features=["invoices"],
         roles=BILLING + ["client"],
@@ -1861,7 +2298,7 @@ def _billing(api: Contract) -> None:
         operation_id="initiateProcessorPayment",
         summary="Authorize a registered payment processor",
         description=(
-            "A staff session asks the core to authorize one installed processor for this matter, contact, amount, and destination. "
+            "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact and the selected processor: trust deposits use the configured trust account and deposit limits; operating consultation fees use fee_type and the current server fee. Direct client invoice payment is refused. "
             "The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. "
             "This call does not create a payment and does not post trust. "
             "The initiation response does not contain the grant. "
@@ -1873,7 +2310,7 @@ def _billing(api: Contract) -> None:
         ),
         tag="Billing",
         features=["payments"],
-        roles=STAFF,
+        roles=DIRECTORY,
         scopes=["payments:write"],
         body="ProcessorInitializationWrite",
         response="ProcessorInitialization",
@@ -1881,7 +2318,7 @@ def _billing(api: Contract) -> None:
         events=["payment.processor_authorized"],
         error_codes=["forbidden", "scope_denied"],
         replaceable="time",
-        extra_access={**WALL, "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
+        extra_access={**WALL, "client":"own_matter", "processor_issuance": "payment_processor", "event_read_scopes": ["payments:write"]},
     )
     api.add(
         "post",
@@ -1955,6 +2392,92 @@ def _billing(api: Contract) -> None:
                 "replay": "no_event",
                 "completed_when": "status_becomes_completed",
                 "updated_when": "status_changes_without_completion",
+            },
+        },
+    )
+    api.add(
+        "get",
+        "/api/v1/payments/{payment_id}/refunds",
+        operation_id="listPaymentRefunds",
+        summary="List refunds on a payment",
+        description="Lists refunds for a payment the caller may read.",
+        tag="Billing",
+        features=["payments"],
+        roles=BILLING,
+        scopes=["payments:read"],
+        response_schema=_page("PaymentRefund"),
+        paginate=True,
+        include=True,
+        writes=False,
+        replaceable="time",
+        extra_access={**WALL, "include_scope_pattern": "views:{module_id}.{view}:read"},
+    )
+    api.add(
+        "post",
+        "/api/v1/payments/{payment_id}/refunds",
+        operation_id="createPaymentRefund",
+        summary="Create a payment refund",
+        description=(
+            "Records a refund on a completed payment. Admin and attorney only. "
+            "payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. "
+            "Viewer call; Idempotency-Key. Built-in LawPay rows refuse generic status changes, reversals and refunds; staff use the LawPay console. "
+            "Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. "
+            "A non-completed payment is conflict. "
+            "status may be pending or completed (default pending). "
+            "Completing a trust refund posts one trust ledger entry of type refund in the same transaction; "
+            "an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. "
+            "A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=ATTORNEY,
+        scopes=["payments:write"],
+        body="PaymentRefundWrite",
+        response="PaymentRefund",
+        success="201",
+        events=["payment.refund_created", "payment.refund_authorized", "payment.refunded", "trust.entry_posted", "trust.flag_raised"],
+        error_codes=["forbidden", "scope_denied", "refund_exceeds_payment"],
+        replaceable="time",
+        domain_dispatch=REVERSAL_DISPATCH,
+        extra_access={
+            **WALL,
+            "event_read_scopes": ["payments:read"],
+            "payment_events": {
+                "selection": "resulting_state",
+                "created_when": "row_inserted",
+                "completed_when": "status_becomes_completed",
+                "replay": "no_event",
+            },
+        },
+    )
+    api.add(
+        "post",
+        "/api/v1/payments/{payment_id}/refunds/{refund_id}/status",
+        operation_id="updatePaymentRefundStatus",
+        summary="Update a payment refund status",
+        description=(
+            "Pending may become completed or failed. The same status is idempotent and does not write. "
+            "Viewer call, or a refund_authorization grant from payment.refund_authorized with no viewer. "
+            "Completing a trust refund needs trust:withdraw before the ledger write. "
+            "payment.refunded or payment.refund_failed is emitted on a real change; a replay emits nothing."
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=ATTORNEY,
+        scopes=["payments:write"],
+        body="PaymentRefundStatusWrite",
+        response="PaymentRefund",
+        events=["payment.refunded", "payment.refund_failed", "trust.entry_posted", "trust.flag_raised"],
+        error_codes=["forbidden", "scope_denied"],
+        replaceable="time",
+        domain_dispatch=REVERSAL_DISPATCH,
+        extra_access={
+            **WALL,
+            "event_read_scopes": ["payments:read"],
+            "payment_events": {
+                "selection": "resulting_state",
+                "completed_when": "status_becomes_completed",
+                "replay": "no_event",
             },
         },
     )
@@ -2213,7 +2736,7 @@ def _trust(api: Contract) -> None:
         tag="Trust",
         feature="trust-replenishment",
         singular="replenishment request",
-        read_roles=BILLING,
+        read_roles=BILLING + CLIENT,
         write_roles=STAFF,
         read_scope="trust:read",
         write_scope="trust:write",
@@ -2223,8 +2746,9 @@ def _trust(api: Contract) -> None:
         filters=["matter_id", "status"],
         events={"created": "trust.replenishment_requested"},
         replaceable="trust",
-        extra_access=WALL,
+        extra_access={**WALL, "client": "own", "client_schema": "TrustReplenishmentClient"},
     )
+    _project_client_replenishment(api)
     api.add(
         "post",
         "/api/v1/trust-replenishment-requests/{replenishment_id}/cancel",
@@ -2297,6 +2821,14 @@ def _calendar(api: Contract) -> None:
         replaceable="calendar",
         extra_access=WALL,
     )
+    for calendar_path, calendar_method in (("/api/v1/calendar-events", "post"), ("/api/v1/calendar-events/{calendar_event_id}", "get"), ("/api/v1/calendar-events/{calendar_event_id}", "patch")):
+        calendar_op = api.spec["paths"][calendar_path][calendar_method]
+        calendar_op["description"] += " Optional video metadata identifies video bookings: requested (boolean, required on create), provider (manifest module id, 2 to 42 lowercase slug characters, or null), host_user_id (new or changed hosts must be active core users; null clears), provider_meeting_id (opaque string up to 200 characters or null). location carries the join link. Omitted video on PATCH is preserved; null clears it; an object merges only supplied fields against the current row, including concurrent writers. Requested is optional on PATCH. A null field clears it (requested resets to false); absent video starts with requested false and null fields. An unchanged host may remain after deactivation. Invalid video fields return validation with the affected field, like other calendar fields. Updating the meeting id does not infer requested. Existing staff/service write rules and walls apply. Calendar event notifications retain record IDs; recipients fetch video with the other event fields through getCalendarEvent."
+        calendar_op["x-togavsu-mcp"]["description"] = calendar_op["description"]
+    busy_read = api.spec["paths"]["/api/v1/calendar-events"]["get"]
+    busy_read["description"] += " view=busy requires active user_id and an ordered from_time/to_time interval within the available-dates maximum range. It returns only events where the requested active user is an attendee, across walls using only starts_at, ends_at and all_day, with normal pagination. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is service-principal only under calendar:read and returns only starts_at, ends_at and all_day for visible assigned or unassigned events. Events on walled matters are also included when they have no assigned attendee user (no active attendee users; inactive users do not count). Reactivating an attendee excludes that walled interval on the next read. all_day is the only widening of the times-only shape; no event id, title, matter, kind, attendee, video or wall metadata is disclosed. These bare intervals use the same ordering and pagination with no separate counts. Removing a wall leaves unassigned occupancy unchanged and returns assigned events on the next read. It uses the same interval bound and pagination and refuses user_id/matter_id/kind filters. Ordinary event gets/lists retain their existing walls and include optional video metadata where the event is readable."
+    busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
+    busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
     api.resource(
         collection="/api/v1/deadlines",
         schema="Deadline",
@@ -2423,7 +2955,7 @@ def _files(api: Contract) -> None:
         update=False,
         include=True,
         csv=True,
-        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id"],
+        filters=["matter_id", "contact_id", "folder_id", "q", "trashed", "attorney_only", "category_id", "library"],
         extra_access=SHARED,
     )
     api.add(
@@ -2517,7 +3049,7 @@ def _files(api: Contract) -> None:
     for method, path, op, summary, body, event, desc in (
         ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the only name. The extension stays, except when an editor save converts the file to DOCX. A person may rename a locked file. Doc Tender still cannot replace that name."),
         ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. Bytes stay on the same key."),
-        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, or filed. Received is how client and outside files arrive."),
+        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, or filed. Received is how client and outside files arrive. An approved files:write service may mark its own published files on accessible matters. CORE-25 additionally permits executed on its signed fee-agreement file."),
         ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable."),
         ("post", "/api/v1/files/{file_id}/restore", "restoreFile", "Restore a file from trash", None, "file.updated", "Clears trashed_at."),
     ):
@@ -2925,10 +3457,13 @@ def _files(api: Contract) -> None:
         operation_id="createFileArchive",
         summary="Download a zip of files",
         description=(
-            "A folder or a selection. Each included file is written to the audit log and the case timeline as file.downloaded. "
+            "A folder, a file_ids selection, or entries (version or rendition plus a checked relative path). "
+            "Each included file is written to the audit log and the case timeline as file.downloaded. "
             "A client download is highlighted. "
             "If any selected version is quarantined and confirm_quarantine is false or omitted, the response is quarantine_confirmation_required and no zip is returned. "
-            "confirm_quarantine true includes those versions after the same confirmation a single download requires."
+            "confirm_quarantine true includes those versions after the same confirmation a single download requires. "
+            "Every entry is checked as the viewer before the first byte; a hidden one is not_found for the whole archive. "
+            "Credentials, the context token included, are checked once when the request starts, and that one response streams to completion after the token's expiry."
         ),
         tag="Files",
         features=["files"],
@@ -3405,7 +3940,11 @@ def _shell(api: Contract) -> None:
         description=(
             "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. "
             "q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. "
-            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden."
+            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden. "
+            "Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service, offered only to staff roles. "
+            "Matter file hits target /practice/matters/{matter_id}/files?q= followed by the URL query-escaped file name. "
+            "Files without a matter target the current version's /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline. "
+            "For files without a matter, a missing or quarantined current version causes the hit to be omitted. Search continues through accessible matches until the scope hit limit is filled or matches run out. Following a file hit takes no edit lock."
         ),
         tag="Shell",
         features=["search"],
@@ -3416,6 +3955,23 @@ def _shell(api: Contract) -> None:
         response="SearchResponse",
         writes=False,
         extra_access={**WALL, "client": "deny"},
+    )
+    api.add(
+        "get",
+        "/api/v1/nav/client-context",
+        operation_id="getClientNavContext",
+        summary="Client portal navigation",
+        description=(
+            "Lists {module_id, tab_id, title} for every enabled module's client tabs with nav true. "
+            "Client role only; staff, attorney, accountant and admin callers are forbidden."
+        ),
+        tag="Shell",
+        features=["nav", "client-portal"],
+        roles=["client"],
+        scopes=["profile:read"],
+        response="ClientNavContext",
+        writes=False,
+        extra_access={**VIEWER, "client": "own"},
     )
     api.add(
         "get",
@@ -3471,6 +4027,13 @@ def _shell(api: Contract) -> None:
         created["x-togavsu-access"].pop(key, None)
     created["x-togavsu-access"]["creation_separate"] = True
     created["x-togavsu-access"]["recipient"] = "named_on_create"
+    created["summary"] = "Create notifications for resolved recipients"
+    created["description"] = (
+        "Resolves recipients from user_id, audience, or recipient_roles (service call only), drops wall-excluded "
+        "users, creates one notification per recipient, and emails when the preference has email on. "
+        "Answer: {created, notification_ids}."
+    )
+    created["responses"]["201"]["content"]["application/json"]["schema"] = {"$ref": "#/components/schemas/CreateNotificationResult"}
     api.add(
         "post",
         "/api/v1/notifications/{notification_id}/read",
@@ -3837,7 +4400,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events",
         operation_id="listEvents",
         summary="Activities feed",
-        description="The event stream for the firm, newest first. The default window is activity.window_days and the default page size is activity.page_size. Matter walls apply.",
+        description="The event stream for the firm, newest first. The default window is activity.window_days and the default page size is activity.page_size. Matter walls apply. actor_kind=module includes delegated staff/client writes with module_id; person filters keep them too.",
         tag="Shell",
         features=["activity", "events"],
         roles=STAFF,
@@ -3929,7 +4492,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings",
         operation_id="listSettings",
         summary="List settings",
-        description="Every registry setting with its key, label, type, tab, value, default, configured, locked, help, and optional allowed. Secret values are not returned; configured is.",
+        description="Every registry setting with its key, label, type, tab, value, default, configured, locked, help, and optional allowed. Admins see every setting. A module with settings:read and approved contracts:call or contracts:provide sees only its contract runtime settings, including modules.contract_call_max_bytes. Secrets are never returned; configured is.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -3943,7 +4506,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}",
         operation_id="getSetting",
         summary="Get one setting",
-        description="One registry row.",
+        description="One registry row for admins; module service principals may read modules.contract_call_max_bytes only with settings:read and an approved contract permission.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4122,6 +4685,81 @@ def _admin(api: Contract) -> None:
         body="MailTest",
         success="202",
         response_schema={"type": "object", "additionalProperties": False, "required": ["accepted"], "properties": {"accepted": {"type": "boolean"}}},
+    )
+    
+    api.add(
+        "post",
+        "/api/v1/mail/messages",
+        operation_id="sendModuleMail",
+        summary="Send module mail",
+        description=(
+            "A module token with mail:send sends firm mail to users or matter parties. "
+            "The core resolves addresses and never returns them. Each recipient is sent, failed, or skipped. "
+            "With matter_id and at least one sent recipient, a mail.sent timeline event is appended "
+            "(summary Email sent: {subject}, client_visible false). "
+            "Until CORE-05 routes through the email module, delivery uses the SMTP/outbox path. "
+            "A repeated Idempotency-Key with the same body returns the original result."
+        ),
+        tag="Mail",
+        features=["mail"],
+        roles=[],
+        scopes=["mail:send"],
+        body="ModuleMailWrite",
+        response="ModuleMailResult",
+        error_codes=["forbidden", "scope_denied", "not_found", "validation_failed", "idempotency_conflict"],
+        events=["mail.sent"],
+        extra_access={
+            **WALL,
+            "module_delegation": "delegated_viewer_or_service_principal",
+        },
+    )
+    api.add(
+        "post",
+        "/api/v1/mail/matches",
+        operation_id="matchMail",
+        summary="Match mail to contacts and matters",
+        description=(
+            "A module token with matters:read and contacts:read matches addresses, matter numbers, "
+            "case numbers, name tokens and known matter ids. Each list is at most 50. "
+            "Returns contacts_by_address and at most 50 matters with via. "
+            "A service call omits walled matters and returns match_token (15 minutes). "
+            "A viewer call applies that viewer's walls."
+        ),
+        tag="Mail",
+        features=["mail"],
+        roles=STAFF,
+        scopes=["matters:read", "contacts:read"],
+        body="MailMatchRequest",
+        response="MailMatchResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation_failed"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "post",
+        "/api/v1/mail/filing-grants",
+        operation_id="issueMailFilingGrant",
+        summary="Issue a mail filing grant",
+        description=(
+            "A module service principal with notes:write and files:write presents a match_token, "
+            "matter_id (must be in the token and unwalled) and message_key. "
+            "Returns a mail_filing task authorization valid 15 minutes and emits mail.filing_authorized."
+        ),
+        tag="Mail",
+        features=["mail"],
+        roles=[],
+        scopes=["notes:write", "files:write"],
+        body="MailFilingGrantRequest",
+        response="MailFilingAuthorization",
+        success="201",
+        events=["mail.filing_authorized"],
+        error_codes=["forbidden", "scope_denied", "not_found", "validation_failed"],
+        extra_access={
+            "module_delegation": "service_principal",
+            "matter_wall": True,
+            "admin_bypasses_wall": False,
+            "client": "deny",
+        },
     )
     api.resource(
         collection="/api/v1/problem-reports",
@@ -4315,6 +4953,13 @@ def _admin(api: Contract) -> None:
 
 
 def _modules(api: Contract) -> None:
+    api.spec["x-togavsu-frame-session-csrf"] = {
+        "request_header": "X-Togavsu-Session-CSRF",
+        "form_field": "csrf",
+        "path": "/m/{module_id}/…",
+        "method": "GET",
+        "description": "Only after successful browser-session authentication: core supplies that session-bound CSRF token to the module, strips caller-supplied CSRF headers, cookies and Authorization, and marks frame responses Cache-Control: no-store. Never in a URL or shared cache; bearer-only and unauthenticated requests get no session CSRF. Render an HTML-escaped hidden csrf field for urlencoded POST. POST cookie CSRF remains strict: missing/other-session tokens are refused before proxying. This does not replace module context or public-page CSRF.",
+    }
     api.add(
         "get",
         "/api/v1/modules",
@@ -4469,7 +5114,7 @@ def _modules(api: Contract) -> None:
         features=["modules"],
         roles=ADMIN,
         scopes=["modules:read"],
-        response_schema={"type": "object", "additionalProperties": True},
+        response_schema={"type":"array","items":{"type":"object","additionalProperties":True}},
         writes=False,
     )
     api.add(
@@ -4477,7 +5122,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/settings",
         operation_id="putModuleSettings",
         summary="Update module settings",
-        description="Validates the body against the manifest settings schema and applies it without a restart.",
+        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -4485,6 +5130,169 @@ def _modules(api: Contract) -> None:
         body_schema={"type": "object", "additionalProperties": True},
         response_schema={"type": "object", "additionalProperties": True},
         events=["setting.updated"],
+    )
+    api.add(
+        "put",
+        "/api/v1/modules/{module_id}/own-settings",
+        operation_id="putOwnModuleSettings",
+        summary="Update module settings",
+        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["module_settings:write"],
+        body_schema={"type": "object", "additionalProperties": True},
+        response_schema={"type": "object", "additionalProperties": True},
+        events=["setting.updated"],
+        extra_access={"module_delegation":"delegated_viewer"},
+    )
+    api.add(
+        "post",
+        "/api/v1/me/module-devices",
+        operation_id="createModuleDeviceGrant",
+        summary="Connect a device to a module",
+        description=(
+            "Session only. Creates a device grant for the signed-in firm staff user and the named module, "
+            "which must declare device_connect. Returns the grant including the secret once. "
+            "The device-connect page uses this after the user approves. "
+            "A bearer token is refused. Grants lapse after 90 days unused or when the user is deactivated."
+        ),
+        tag="Modules",
+        features=["modules", "profile"],
+        roles=STAFF,
+        scopes=[],
+        body="ModuleDeviceWrite",
+        response="ModuleDevice",
+        success="201",
+        events=["module_device.created"],
+        error_codes=["forbidden", "not_found", "validation_failed"],
+        extra_access=DEVICE_GRANT_OWNERSHIP,
+    )
+    api.add(
+        "get",
+        "/api/v1/me/module-devices",
+        operation_id="listModuleDeviceGrants",
+        summary="List my module device grants",
+        description=(
+            "Returns the caller's active device grants that have not lapsed. The secret is never included."
+        ),
+        tag="Modules",
+        features=["modules", "profile"],
+        roles=STAFF,
+        scopes=["profile:read"],
+        response_schema=_page("ModuleDevice"),
+        paginate=True,
+        writes=False,
+        extra_access=DEVICE_GRANT_OWNERSHIP,
+    )
+    api.add(
+        "delete",
+        "/api/v1/me/module-devices/{device_id}",
+        operation_id="revokeModuleDeviceGrant",
+        summary="Revoke a module device grant",
+        description=(
+            "Revokes one device grant. The owner may revoke their own. An admin may revoke anyone's. "
+            "Emits module_device.revoked."
+        ),
+        tag="Modules",
+        features=["modules", "profile"],
+        roles=STAFF,
+        scopes=["profile:write"],
+        success="204",
+        response_content={},
+        events=["module_device.revoked"],
+        error_codes=["forbidden", "not_found", "scope_denied"],
+        extra_access=DEVICE_GRANT_OWNERSHIP,
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/{module_id}/device-context-tokens",
+        operation_id="exchangeModuleDeviceGrant",
+        summary="Exchange a device grant for a context token",
+        description=(
+            "The module's own bearer, with modules:read, presents a device secret and receives a context token "
+            "for that user, valid 10 minutes, like createModuleContextToken. "
+            "Optional matter_id is checked against the wall before the token is signed. "
+            "A context token on the request is ignored. "
+            "A revoked, unused-for-90-days, or deactivated-user grant returns unauthenticated."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["modules:read"],
+        body="DeviceContextRequest",
+        response="ContextToken",
+        success="201",
+        error_codes=["forbidden", "scope_denied", "not_found", "unauthenticated"],
+        extra_access=MODULE_DEVICE_EXCHANGE,
+    )
+    api.add(
+        "put",
+        "/api/v1/modules/{module_id}/secrets/{name}",
+        operation_id="putModuleSecret",
+        summary="Store a module secret",
+        description=(
+            "The calling module's own bearer stores one sealed secret under name. "
+            "The path module_id must match the token's module. A context token is ignored. "
+            "At most 512 secrets per module, 16 KiB each; names match ^[a-z0-9/_-]{1,128}$. "
+            "The audit log records the name only. Uninstall with keep-data keeps secrets; delete removes them. "
+            "If-None-Match: * creates only when absent (409 conflict when the name exists) so "
+            "concurrent EnsureKey creators cannot overwrite a sealed AES key (CORE-33)."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["module_secrets:write"],
+        body="ModuleSecretWrite",
+        success="204",
+        response_content={},
+        error_codes=["forbidden", "scope_denied", "not_found", "conflict"],
+        extra_parameters=[
+            {
+                "name": "If-None-Match",
+                "in": "header",
+                "required": False,
+                "schema": {"type": "string", "enum": ["*"]},
+                "description": "When *, create only if the secret name is absent; existing names answer 409 conflict.",
+            }
+        ],
+        extra_access=MODULE_SECRET,
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/{module_id}/secrets/{name}",
+        operation_id="getModuleSecret",
+        summary="Read a module secret",
+        description=(
+            "Returns the clear value of one sealed secret for the calling module. "
+            "A missing name is not_found. A context token is ignored."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["module_secrets:write"],
+        response="ModuleSecret",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "not_found"],
+        extra_access=MODULE_SECRET,
+    )
+    api.add(
+        "delete",
+        "/api/v1/modules/{module_id}/secrets/{name}",
+        operation_id="deleteModuleSecret",
+        summary="Delete a module secret",
+        description=(
+            "Removes one sealed secret for the calling module. "
+            "A missing name is not_found. A context token is ignored."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["module_secrets:write"],
+        success="204",
+        response_content={},
+        error_codes=["forbidden", "scope_denied", "not_found"],
+        extra_access=MODULE_SECRET,
     )
     api.add(
         "post",
@@ -4540,6 +5348,185 @@ def _modules(api: Contract) -> None:
                 ],
             },
         },
+    )
+    # CORE-31 module service contracts.
+    api.add(
+        "get",
+        "/api/v1/modules/contract-links",
+        operation_id="listModuleContractLinks",
+        summary="List approved module contract links",
+        description="Admin view of consumer↔provider links for named contracts (CORE-31).",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response="ModuleContractLink",
+        paginate=True,
+        writes=False,
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/contract-links",
+        operation_id="createModuleContractLink",
+        summary="Approve a module contract link",
+        description=(
+            "Admin links a consumer module to a provider for one named contract. "
+            "Emits module.contract_linked. One provider per contract per firm unless the provider declares many (CORE-31)."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        body_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["contract", "consumer_id", "provider_id"],
+            "properties": {
+                "contract": {"type": "string"},
+                "consumer_id": {"type": "string"},
+                "provider_id": {"type": "string"},
+            },
+        },
+        response="ModuleContractLink",
+        success="201",
+        events=["module.contract_linked"],
+        error_codes=["conflict", "not_found", "validation"],
+    )
+    api.add(
+        "delete",
+        "/api/v1/modules/contract-links/{link_id}",
+        operation_id="deleteModuleContractLink",
+        summary="Remove a module contract link",
+        description="Admin unlinks a contract; further calls answer contract_unlinked at once (CORE-31). Emits module.contract_unlinked.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        success="204",
+        response_content={},
+        events=["module.contract_unlinked"],
+        error_codes=["not_found"],
+    )
+    api.add(
+        "get",
+        "/api/v1/modules/contracts/{contract}/providers",
+        operation_id="listModuleContractProviders",
+        summary="List linked providers for a contract",
+        description=(
+            "Returns provider module ids the calling consumer is linked to for the contract. "
+            "Ids only; never addresses (CORE-31)."
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["contracts:call"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["data", "page"],
+            "properties": {
+                "data": {"type": "array", "items": {"type": "string"}},
+                "page": {"$ref": "#/components/schemas/Page"},
+            },
+        },
+        paginate=True,
+        writes=False,
+        error_codes=["scope_denied", "not_found", "forbidden"],
+        extra_access={"module_delegation": "service_principal"},
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/contracts/{contract}/{operation}",
+        operation_id="callModuleContract",
+        summary="Call a linked module contract operation",
+        description=(
+            "The consumer module's bearer with contracts:call posts a body; the core proxies it to the "
+            "admin-linked provider's declared path, HMAC-signed like events, carrying the caller's "
+            "context token when present. On a many-provider contract, X-Togavsu-Contract-Provider selects "
+            "a linked provider module id (never an address); omit it to use the earliest link. "
+            "Neither module learns the other's address. Unlinked contracts answer contract_unlinked (CORE-31). "
+            "For processor.payment.v1, authorize takes ProcessorPaymentWrite and recover takes ProcessorPaymentRecover, with ProcessorPaymentResult (200 terminal; 202 pending). Both require consumer bearer payments:write and current payments:write approvals on both modules. A durable pending receipt precedes any provider attempt; replay recovers without authorizing twice. A changed authorize body for an existing intent conflicts. On this contract, intent_id owns durable idempotency; Idempotency-Key retains its length validation but does not cache HTTP responses. Every repeat rechecks current scopes and links and reads the current recovered result. Authorize/recover write no core matter/contact/payment; only approved permits intake continuation. The core-handled record operation takes ProcessorPaymentRecord and returns Payment (200). It binds the approved receipt once to a matter/contact created by this consumer after the intent, using only stored amount, operating destination, provider and reference. Current consumer bearer contracts:call and payments:write, both modules approvals and the link are required. No viewer or provider call; retries return the same payment, changed targets conflict, unknown or other-module intents are not_found, pending/declined/trust receipts are refused. Money fields cannot be supplied. Binding/payment/audit/events commit atomically. "
+            + MODULE_SENDER_DESCRIPTION
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["contracts:call"],
+        body_schema={"type": "object", "additionalProperties": True},
+        response_schema={"type": "object", "additionalProperties": True},
+        extra_parameters=[
+            {
+                "name": "X-Togavsu-Contract-Provider",
+                "in": "header",
+                "required": False,
+                "schema": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 63,
+                    "pattern": "^[a-z][a-z0-9-]{0,62}$",
+                },
+                "description": "Linked provider module id on a many-provider contract (CORE-31). Module id only; never an address.",
+            }
+        ],
+        error_codes=["scope_denied", "contract_unlinked", "not_found", "payload_too_large", "too_large", "forbidden"],
+        extra_access={"module_delegation": "service_principal"},
+    )
+    api.add(
+        "post",
+        "/api/v1/modules/contracts/{contract}/events",
+        operation_id="pushModuleContractEvent",
+        summary="Push a contract event to linked consumers",
+        description=(
+            "The provider module's bearer with contracts:provide queues a contract event for the named "
+            "linked consumers, delivered like core events (CORE-31). The binding batch 2 envelope is contract, event, event_id (UUID), occurred_at (RFC3339), data (object). Contract matches the route; event is nonempty and cannot use any core event namespace (file.*, matter.*, contact.*, calendar.*, payment.* or any other core-emitted namespace). Every enabled consumer declaring the contract, holding approved contracts:call and linked to this provider receives the original fields unchanged. Permanent per-recipient/event_id deduplication in a contract-only queue namespace and durable signed retries apply; a core event with the same wire ID still delivers. Duplicate top-level keys return 400. Replay audits count only newly queued recipients. Also accepted: the unchanged targeted id, contract, consumer_id, occurred_at, action, payload envelope; its action uses the contract prefix or document.generated for documents.generate.v1, stays outside core event namespaces, and goes only to the named linked consumer. "
+            + MODULE_SENDER_DESCRIPTION
+        ),
+        tag="Modules",
+        features=["modules"],
+        roles=[],
+        scopes=["contracts:provide"],
+        body_schema={"oneOf": [
+            {"$ref": "#/components/schemas/BindingContractEvent"},
+            {"$ref": "#/components/schemas/TargetedContractEvent"},
+        ]},
+        success="204",
+        response_content={},
+        error_codes=["scope_denied", "not_found", "forbidden", "validation"],
+        extra_access={"module_delegation": "service_principal"},
+    )
+    # CORE-34 staff banners.
+    api.add(
+        "get",
+        "/api/v1/modules/banners",
+        operation_id="listModuleBanners",
+        summary="List staff banner slots",
+        description="Enabled modules with staff_banner, in modules.staff_banner_order (CORE-34).",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:read"],
+        response="ModuleStaffBanner",
+        paginate=True,
+        writes=False,
+    )
+    api.add(
+        "put",
+        "/api/v1/modules/banner-order",
+        operation_id="putModuleBannerOrder",
+        summary="Set staff banner order",
+        description="Admin order of module ids for the staff banner slot (CORE-34).",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        body_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["order"],
+            "properties": {"order": {"type": "array", "items": {"type": "string"}}},
+        },
+        success="204",
+        response_content={},
     )
     api.add(
         "get",
@@ -4601,6 +5588,24 @@ def _modules(api: Contract) -> None:
         events={"created": "signing_key.added", "deleted": "signing_key.removed"},
     )
     api.add(
+        "post",
+        "/api/v1/trusted-signing-keys/{key_id}/restore",
+        operation_id="restoreTrustedKey",
+        summary="Restore the built-in signing key",
+        description="Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found.",
+        tag="Modules",
+        features=["modules"],
+        roles=ADMIN,
+        scopes=["modules:write"],
+        response="TrustedKey",
+        events=["signing_key.restored"],
+    )
+    for path in ("/api/v1/trusted-signing-keys", "/api/v1/trusted-signing-keys/{key_id}",
+                 "/api/v1/trusted-signing-keys/{key_id}/restore"):
+        for operation in api.spec["paths"][path].values():
+            operation["description"] += " " + TRUSTED_KEY_DESCRIPTION
+            operation["x-togavsu-mcp"]["description"] = operation["description"]
+    api.add(
         "get",
         "/api/v1/domain-handlers",
         operation_id="listDomainHandlers",
@@ -4640,6 +5645,95 @@ def _modules(api: Contract) -> None:
             }
         },
     )
+    api.add(
+        "post",
+        "/hooks/{module_id}/{hook_id}",
+        operation_id="postInboundWebhook",
+        summary="Forward an inbound provider webhook",
+        description=(
+            "Public. POST only. The core forwards the raw body, query string and headers to the "
+            "module's declared inbound_webhooks path, minus Cookie, Authorization, "
+            "X-Togavsu-Context-Token and X-CSRF-Token, and adds X-Togavsu-Module and "
+            "X-Togavsu-Inbound-Hook. A module that is not installed or disabled, or a hook it "
+            "does not declare, is not_found and forwards nothing. Bodies over "
+            "modules.inbound_webhook_max_bytes (default 1048576) are payload_too_large (413). "
+            "More than modules.inbound_webhook_rate_per_minute (default 120) per hook per minute "
+            "is rate_limited (429) with Retry-After. The response is the module's status and body. "
+            "The audit log records delivery counts, not bodies."
+        ),
+        tag="Modules",
+        features=["modules", "inbound-webhooks"],
+        roles=None,
+        scopes=[],
+        public=True,
+        writes=False,
+        request_content={
+            "*/*": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}
+        },
+        response_content={
+            "*/*": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}
+        },
+        error_codes=["not_found", "payload_too_large", "rate_limited"],
+        extra_responses={
+            "413": {
+                "description": "Body larger than modules.inbound_webhook_max_bytes.",
+                "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}},
+            },
+        },
+    )
+
+
+
+
+def _project_client_replenishment(api: Contract) -> None:
+    staff_item = {"$ref": "#/components/schemas/TrustReplenishment"}
+    client_item = {"$ref": "#/components/schemas/TrustReplenishmentClient"}
+    mixed = {"oneOf": [staff_item, client_item]}
+    page = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["data", "page"],
+        "properties": {
+            "data": {"type": "array", "items": mixed},
+            "page": {"$ref": "#/components/schemas/Page"},
+        },
+    }
+    list_op = api.spec["paths"]["/api/v1/trust-replenishment-requests"]["get"]
+    get_op = api.spec["paths"]["/api/v1/trust-replenishment-requests/{replenishment_id}"]["get"]
+    list_op["responses"]["200"]["content"]["application/json"]["schema"] = page
+    get_op["responses"]["200"]["content"]["application/json"]["schema"] = mixed
+    for operation in (list_op, get_op):
+        operation["x-togavsu-access"]["client"] = "own"
+        operation["x-togavsu-access"]["client_schema"] = "TrustReplenishmentClient"
+        operation["x-togavsu-access"]["staff_schema"] = "TrustReplenishment"
+        operation["x-togavsu-access"]["client_projection"] = "allowlist"
+    # Writes stay staff-only.
+    for method in ("post",):
+        if method in api.spec["paths"]["/api/v1/trust-replenishment-requests"]:
+            api.spec["paths"]["/api/v1/trust-replenishment-requests"][method]["x-togavsu-access"]["client"] = "deny"
+
+def _project_client_matters(api: Contract) -> None:
+    staff_item = {"$ref": "#/components/schemas/Matter"}
+    client_item = {"$ref": "#/components/schemas/MatterClient"}
+    mixed = {"oneOf": [staff_item, client_item]}
+    page = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["data", "page"],
+        "properties": {
+            "data": {"type": "array", "items": mixed},
+            "page": {"$ref": "#/components/schemas/Page"},
+        },
+    }
+    list_op = api.spec["paths"]["/api/v1/matters"]["get"]
+    get_op = api.spec["paths"]["/api/v1/matters/{matter_id}"]["get"]
+    list_op["responses"]["200"]["content"]["application/json"]["schema"] = page
+    get_op["responses"]["200"]["content"]["application/json"]["schema"] = mixed
+    for operation in (list_op, get_op):
+        operation["x-togavsu-access"]["client"] = "own"
+        operation["x-togavsu-access"]["client_schema"] = "MatterClient"
+        operation["x-togavsu-access"]["staff_schema"] = "Matter"
+        operation["x-togavsu-access"]["client_projection"] = "allowlist"
 
 
 def _project_client_invoices(api: Contract) -> None:
@@ -4728,3 +5822,38 @@ def _report_description(report_id: str) -> str:
         "doc-tender-spend": " Doc Tender spend by day, matter, and file type.",
     }
     return "Report rows. format=csv returns text/csv." + notes.get(report_id, "")
+
+
+def _payments(api: Contract) -> None:
+    ident = {"type": "string"}
+    def obj(properties, required=()):
+        return {"type": "object", "properties": properties, "required": list(required), "additionalProperties": False}
+    result = {"type": "object", "additionalProperties": True}
+    amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
+    init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
+                "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
+    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
+    operations = [
+        ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
+        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it atomically", CLIENT, ["payments:write","trust:write"], pay, "200"),
+        ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
+        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the server-authoritative consultation fee", DIRECTORY, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored; the current consultation fee setting supplies the charge amount."},"token_id":{**ident,"description":"Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident,"intake_reference":ident},["fee_type"]), "200"),
+        ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
+        ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
+        ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
+    ]
+    for method, path, op, summary, roles, scopes, body, success in operations:
+        api.add(method, path, operation_id=op, summary=summary,
+                description="PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields public_key is returned only by GET /api/v1/payments/hosted-fields to payments:read callers, never by init or pay pages. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
+                body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
+                extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,
+                events=["payment.created","payment.completed"] if op=="chargePortalPay" else [],
+                extra_access={**WALL,"client":"own","module_delegation":"delegated_viewer_or_service_principal" if op=="chargeOperatingFee" else "delegated_viewer"})
+    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys receive conflict_reason; every other role receives [redacted]. Staff can read refund outcomes and errors. Sealed records cannot be changed except to append rejected logins by the deactivated No-Go Client account.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
+    for method, path, op, scopes in [
+        ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
+        ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),
+    ]:
+        api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module can access the core receipt. Core stores a pre-matter operating payment bound to contact_id or the module's intake_reference. Reports use core's amount and transaction id, log PAY-DB-POST and send the LAW-06 missed-charge email to admins and extra Payments recipients. A failure report returns 500 with post_charge_write_failed and the contact-the-firm message and transaction id. It neither charges nor retries nor changes the durable payment receipt.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
+    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Requires the admin-entered URL token. Unset, missing or wrong tokens receive 401 with no storage or changes. Only application/json is accepted (415 otherwise); bodies over 1 MiB receive 413. Accepted deliveries return 200. Saves the raw payload first; only known pending LawPay payments can become completed or failed. Completed, failed and reversed payments remain untouched. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing or wrong; no storage or changes."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])

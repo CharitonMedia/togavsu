@@ -105,7 +105,17 @@ type Trust interface {
 	// Reversal returns the entry that reverses entryID on the matter, or zero when none does.
 	Reversal(ctx context.Context, matterID, entryID domain.ID) (domain.ID, error)
 	RequestReplenishment(ctx context.Context, p domain.Principal, in ReplenishmentInput) (TrustPosted, error)
+	Replenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustReplenishment, error)
+	SatisfyReplenishment(ctx context.Context, p domain.Principal, id domain.ID) (TrustPosted, error)
 	Committed(ctx context.Context, posted ...TrustPosted)
+}
+
+// TrustReplenishment is the active replenishment fields billing checks on a processor payment.
+type TrustReplenishment struct {
+	ID       domain.ID
+	MatterID domain.ID
+	ClientID domain.ID
+	Status   string
 }
 
 // Attachment is one mail attachment.
@@ -122,6 +132,10 @@ type Message struct {
 	Text        string
 	Attachments []Attachment
 }
+
+// ErrMailNotConfigured is returned by a mailer when it has no outgoing route.
+// Invoice sending turns it into setup guidance; other callers retain its detail.
+var ErrMailNotConfigured = errors.New("system mail is not configured (mail.smtp_host, mail.smtp_port and mail.smtp_from)")
 
 // Mailer sends system mail (PRD 8.8).
 type Mailer interface {
@@ -152,6 +166,22 @@ type ReceiptFile struct {
 // gone, and returns the file id. by is the person whose send or download stored it.
 type InvoiceFiles interface {
 	SaveInvoicePDF(ctx context.Context, by domain.ID, inv Invoice, fileID domain.ID, pdf []byte) (domain.ID, error)
+}
+
+// DocumentOfRecordFiles validates, shares and resolves original invoice PDFs for opening
+// import (CORE-37). FileLink provides it over the files service.
+type DocumentOfRecordFiles interface {
+	// CheckDocumentOfRecord refuses a missing, trashed, wrong-matter, unreadable or
+	// attorney-only file with a named reason.
+	CheckDocumentOfRecord(ctx context.Context, p domain.Principal, matter, fileID domain.ID) (domain.ID, error)
+	// ShareDocumentOfRecord marks the file shared with the client so the portal can read it.
+	ShareDocumentOfRecord(ctx context.Context, p domain.Principal, fileID domain.ID) error
+	// DocumentDownloadPath is the versioned download URL the client and staff follow.
+	DocumentDownloadPath(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (string, error)
+	// ReadDocumentBytes returns the pinned version bytes of the document of record.
+	ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) ([]byte, string, error)
+	// ResolveMatterFileName finds the unique untrashed file on matter with that name.
+	ResolveMatterFileName(ctx context.Context, p domain.Principal, matter domain.ID, name string) (domain.ID, error)
 }
 
 // Deps wires a Service. Store, Practice, Walls and Audit are required.
@@ -187,6 +217,7 @@ type Service struct {
 	mu   sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
+	lawpay     LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
 }
@@ -312,6 +343,9 @@ func actor(p domain.Principal) domain.ID {
 
 // allow checks one action on a resource of a matter. A wall answers not_found.
 func (s *Service) allow(ctx context.Context, p domain.Principal, res domain.Resource, act domain.Action, matter domain.ID) error {
+	if res == domain.ResPayment && act != domain.ActionRead && p.Source != domain.SourceSystem && ClientOnly(p) {
+		return domain.Forbidden("client payment writes require a pay route")
+	}
 	return s.gate.Allow(ctx, p, domain.ResourceRef{Resource: res, Action: act, MatterID: matter})
 }
 
@@ -580,33 +614,20 @@ func (t *txn) event(action, recordType string, recordID, matter domain.ID, summa
 		return err
 	}
 	t.events = append(t.events, domain.Event{
-		Meta: meta, ActorKind: actorKind(t.p), ActorID: actor(t.p), Action: action,
+		Meta: meta, ActorKind: actorKind(t.p), ActorID: t.p.EventActor(), ModuleID: t.p.ModuleID, Action: action,
 		RecordType: recordType, RecordID: recordID, MatterID: matter, Summary: summary, ClientVisible: clientVisible,
 	})
 	return nil
 }
 
-func actorKind(p domain.Principal) string {
-	switch p.Source {
-	case domain.SourceSystem:
-		return "system"
-	case domain.SourceModule:
-		return "module"
-	case domain.SourceAPIToken:
-		return "agent"
-	}
-	if p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
-		return "client"
-	}
-	return "staff"
-}
+func actorKind(p domain.Principal) string { return p.EventActorKind() }
 
 func sourceOf(p domain.Principal, given string) string {
 	if given != "" {
 		return given
 	}
 	switch p.Source {
-	case domain.SourceModule:
+	case domain.SourceModule, domain.SourceService:
 		if p.ModuleID != "" {
 			return p.ModuleID
 		}

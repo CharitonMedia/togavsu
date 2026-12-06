@@ -9,6 +9,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -21,6 +22,7 @@ import (
 // Documents > Doc Tender count (PRD 8.21).
 type CoreServices struct {
 	Practice  *practice.Service
+	Files     *files.Service
 	Trust     *trust.Service
 	Billing   *billing.Service
 	Calendar  *calendar.Service
@@ -417,6 +419,11 @@ func (c CoreServices) Searcher() Searcher {
 	if c.Practice == nil {
 		return nil
 	}
+	// Mount once during composition, so the header, full search and practice API
+	// all use the same file access checks and scope limits.
+	if c.Files != nil {
+		c.Practice.SetFileSearch(c.fileSearch)
+	}
 	return practiceSearch{c.Practice}
 }
 
@@ -434,4 +441,43 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 		out = append(out, sg)
 	}
 	return out, nil
+}
+
+// fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
+// the matter's Files page or the current version inline, without taking an edit lock.
+func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
+	hits := make([]practice.SearchHit, 0, limit)
+	query := files.ListQuery{Text: q}
+	for {
+		query.Limit = limit - len(hits)
+		rows, next, err := c.Files.List(ctx, p, query)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range rows {
+			var target string
+			if f.MatterID != nil {
+				target = Target{Path: "/practice/matters/" + string(*f.MatterID) + "/files", Query: map[string]string{"q": f.Name}}.URL()
+			} else {
+				if f.CurrentVersionID == nil {
+					continue
+				}
+				v, err := c.Files.Version(ctx, p, f.ID, *f.CurrentVersionID)
+				if err != nil {
+					return nil, err
+				}
+				// Search cannot confirm a quarantined download on the viewer's behalf.
+				if v.Quarantined {
+					continue
+				}
+				target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
+			}
+			hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
+		}
+		if len(hits) == limit || next == "" {
+			return hits, nil
+		}
+		// Unusable download targets do not consume the scope's hit allowance.
+		query.Cursor = next
+	}
 }

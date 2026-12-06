@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
-from contract.model import MALWARE_DELIVERY, PAYMENT_PROCESSOR, Contract
-from contract.metadata import BACKGROUND_FILE_PUBLICATION, WEBHOOK_DELIVERY
+from contract.model import MALWARE_DELIVERY, PAYMENT_PROCESSOR, PAYMENT_REFUND, Contract
+from contract.metadata import BACKGROUND_FILE_PUBLICATION, WEBHOOK_DELIVERY, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION
 from contract.routes import add_routes
 from contract.scopes import SCOPE_PATTERNS, SCOPES
 from contract.seeds import DOC_CATEGORIES, LAWCRAFT_COMMIT, NAMING_TOKENS, PARTY_ROLES
@@ -17,6 +18,33 @@ OPENAPI_PATH = ROOT / "api" / "openapi" / "v1" / "openapi.json"
 MCP_PATH = ROOT / "api" / "openapi" / "v1" / "mcp-tools.json"
 COVERAGE_PATH = ROOT / "docs" / "api" / "coverage.md"
 MARKETPLACE_PATH = ROOT / "api" / "openapi" / "marketplace" / "openapi.json"
+
+
+def emitted_actions(source: str) -> set[str]:
+    """Collect direct emits, action assignments/helpers and event constants.
+
+    Constant values cover indirect emits. Historical adapter actions remain in
+    build_spec's protocol aliases even if no current writer emits them.
+    """
+    action = r'"([a-z_]+(?:\.[a-z_]+)+)"'
+    names = set(re.findall(r'\bAction:\s*' + action, source))
+    # Trust's Event uses Name; settings and other named structs do not emit events.
+    event_literals = re.findall(r'\bEvent\s*\{\s*\{?([^{}]*)', source)
+    for literal in event_literals:
+        names.update(re.findall(r'\bName:\s*' + action, literal))
+    names.update(re.findall(r'\b(?:Action|action)\s*(?::=|=)\s*' + action, source))
+    references = set()
+    for call in re.findall(r'(?:\.(?:event|emit)|\bchangedFields)\([^;{}]*', source):
+        names.update(re.findall(action, call))
+        references.update(re.findall(r"\b[A-Za-z_]\w*\b", call))
+    references.update(re.findall(r"\b(?:Action|action)\s*(?::|=)\s*([A-Za-z_]\w*)", source))
+    for literal in event_literals:
+        references.update(re.findall(r"\bName:\s*([A-Za-z_]\w*)", literal))
+    for declaration in re.findall(r'\bconst\s+(?:\([^)]*\)|[^\n]+)', source):
+        for name, value in re.findall(r'\b([A-Za-z_]\w*)(?:\s+string)?\s*=\s*' + action, declaration):
+            if name in references:
+                names.add(value)
+    return names
 
 
 def build_spec() -> dict:
@@ -37,6 +65,20 @@ def build_spec() -> dict:
     spec["x-togavsu-scope-catalog"] = [{"scope": key, "description": value} for key, value in sorted(SCOPES.items())]
     spec["x-togavsu-scope-patterns"] = SCOPE_PATTERNS
     spec["webhooks"] = _webhooks()
+    # One shared registry drives both core append refusal and contract namespaces.
+    # Include emit sites, assignments, helpers and constants as well as operations (some internal
+    # events, such as conflict.checked, have no operation event annotation).
+    # Historical protocol aliases stay reserved even though current emits use
+    # calendar_event.* and individual domain roots. Keep them in this one registry.
+    names = {"core.*", "calendar.*", "trust.entry_reversed"} | set(spec["x-togavsu-event-scopes"])
+    for item in spec["paths"].values():
+        for op in item.values():
+            if isinstance(op, dict):
+                names.update(op.get("x-togavsu-events", []))
+    for path in sorted((ROOT / "internal").rglob("*.go")):
+        if not path.name.endswith("_test.go"):
+            names.update(emitted_actions(path.read_text()))
+    spec["x-togavsu-core-events"] = sorted(names)
     _check(spec)
     return spec
 
@@ -256,6 +298,8 @@ def render_coverage(spec: dict) -> str:
             access = operation["x-togavsu-access"]
             roles = ", ".join(access["roles"]) or "public"
             scopes = ", ".join(access["scopes"]) or "none"
+            for view, extra in sorted(access.get("view_scopes", {}).items()):
+                scopes += " (view=" + view + ": " + ", ".join(extra) + ")"
             features = ", ".join(operation["x-togavsu-features"])
             lines.append(
                 f"| {features} | `{method.upper()}` | `{path}` | `{operation['operationId']}` | {parity}:{tool} | {roles} | {scopes} |"
@@ -275,19 +319,26 @@ def render_mcp(spec: dict) -> dict:
             mcp = operation["x-togavsu-mcp"]
             if mcp["parity"] != "required":
                 continue
+            access = operation["x-togavsu-access"]
             tool = {
                 "name": operation["operationId"],
                 "method": method.upper(),
                 "path": path,
                 "features": operation["x-togavsu-features"],
-                "scopes": operation["x-togavsu-access"]["scopes"],
-                "roles": operation["x-togavsu-access"]["roles"],
+                "scopes": access["scopes"],
+                "roles": access["roles"],
             }
+            if access.get("view_scopes"):
+                tool["view_scopes"] = access["view_scopes"]
+            if access.get("module_delegation"):
+                tool["module_delegation"] = access["module_delegation"]
             limit = next((parameter for parameter in operation.get("parameters") or [] if parameter.get("name") == "limit"), None)
             if limit and isinstance(limit.get("schema"), dict):
                 tool["limit"] = dict(limit["schema"])
             if "transfer" in mcp:
                 tool["transfer"] = mcp["transfer"]
+            if "description" in mcp:
+                tool["description"] = mcp["description"]
             payment_status = operation["x-togavsu-access"].get("payment_status")
             if payment_status:
                 tool["payment_status"] = payment_status
@@ -324,8 +375,9 @@ def _webhooks() -> dict:
                     "An attorney-only conflict record is not serialized. "
                     "A module that fails any check receives no POST and no record id or summary. "
                     "The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. "
-                    "X-Togavsu-Signature is sha256= plus the lowercase hex HMAC-SHA256 of the raw body bytes, keyed with the module webhook secret. A plain SHA-256 of the body is not accepted. "
-                    "X-Togavsu-Timestamp is unix seconds. Retries follow webhooks.retry_attempts "
+                    "X-Togavsu-Signature is t=<unix>,v1=<hex>, HMAC-SHA256 of decimal timestamp + dot + raw body, keyed with a nonempty module webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes using constant-time comparison. The kit also accepts batch 2 sha256=<hex> raw-body HMAC, checking its unsigned X-Togavsu-Timestamp when present; that form has no timestamp replay protection. Deduplicate event ids for both forms. A plain SHA-256 of the body is not accepted. "
+                    + MODULE_SENDER_DESCRIPTION
+                    + "X-Togavsu-Timestamp contains decimal Unix seconds. Walled records require an inside-wall delegated viewer. Retries follow webhooks.retry_attempts "
                     "across webhooks.retry_window_hours. The starting values are 8 attempts and 24 hours. "
                     "For file.version_created the core also sends X-Togavsu-Task-Authorization and task_authorization in the body. "
                     "That grant is issued by the core for this delivery's module id, event, file, and version. "
@@ -343,13 +395,14 @@ def _webhooks() -> dict:
                     "payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. "
                     "That grant binds the initialization, payment, matter, contact, amount, and destination. "
                     "createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. "
-                    "An unregistered processor receives no grant. A missing, expired, or revoked grant is forbidden and writes no payment."
+                    "An unregistered processor receives no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment source module the same way for updatePaymentRefundStatus."
                 ),
                 "x-togavsu-task-delivery": MALWARE_DELIVERY,
                 "x-togavsu-processor-delivery": PAYMENT_PROCESSOR,
                 "x-togavsu-task-deliveries": {
                     "malware_scan": MALWARE_DELIVERY,
                     "payment_processor": PAYMENT_PROCESSOR,
+                    "payment_refund": PAYMENT_REFUND,
                     "background_file_publication": BACKGROUND_FILE_PUBLICATION,
                 },
                 "x-togavsu-delivery-authorization": WEBHOOK_DELIVERY,
@@ -358,14 +411,28 @@ def _webhooks() -> dict:
                         "name": "X-Togavsu-Signature",
                         "in": "header",
                         "required": True,
-                        "description": "sha256= plus lowercase hex HMAC-SHA256 of the raw body bytes, keyed with the module webhook secret.",
-                        "schema": {"type": "string", "pattern": "^sha256=[a-f0-9]{64}$"},
+                        "description": "Core sends t=<unix>,v1=<hex> HMAC-SHA256 of timestamp + dot + raw body; five-minute window, constant-time comparison and nonempty secret. Kit also accepts sha256=<hex> raw-body HMAC with optional unsigned timestamp.",
+                        "schema": {"type": "string", "pattern": "^t=-?[0-9]+,v1=[a-f0-9]{64}$"},
                     },
                     {
                         "name": "X-Togavsu-Timestamp",
                         "in": "header",
                         "required": True,
                         "schema": {"type": "string"},
+                    },
+                    {
+                        "name": "X-Togavsu-Sender",
+                        "in": "header",
+                        "required": True,
+                        "description": MODULE_SENDER_DESCRIPTION,
+                        "schema": {"type": "string", "pattern": MODULE_ID_PATTERN},
+                    },
+                    {
+                        "name": "X-Togavsu-Sender-Signature",
+                        "in": "header",
+                        "required": True,
+                        "description": "Lowercase hex HMAC-SHA256 of v2.<unix>.<sender>.<raw body>, using the recipient webhook secret. Timestamp matches v1 and X-Togavsu-Timestamp.",
+                        "schema": {"type": "string", "pattern": "^t=-?[0-9]+,v2=[a-f0-9]{64}$"},
                     },
                     {
                         "name": "X-Togavsu-Task-Authorization",
@@ -413,7 +480,9 @@ def _check(spec: dict) -> None:
         for method, operation in item.items():
             if method.startswith("x-"):
                 continue
-            for scope in operation["x-togavsu-access"]["scopes"]:
+            access = operation["x-togavsu-access"]
+            conditional = [scope for scopes in access.get("view_scopes", {}).values() for scope in scopes]
+            for scope in access["scopes"] + conditional:
                 used.add(scope)
                 if scope not in SCOPES:
                     raise SystemExit(f"scope {scope} is not in the catalog")
@@ -425,6 +494,9 @@ def _check(spec: dict) -> None:
                 if canonical not in _operation_ids(spec):
                     raise SystemExit(f"alias {operation['operationId']} missing {canonical}")
     unused = sorted(set(SCOPES) - used)
+    # Module-token install scopes with no dedicated HTTP operation yet (CORE-05, CORE-32, CORE-34).
+    # public_pages:serve gates /p/{id}/; banner:show gates the staff banner slot.
+    unused = [s for s in unused if s not in {"mail:system", "public_pages:serve", "banner:show", "webhooks:authorization"}]
     if unused:
         raise SystemExit(f"unused scopes: {unused}")
 

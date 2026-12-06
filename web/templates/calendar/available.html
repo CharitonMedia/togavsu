@@ -38,12 +38,14 @@
   </p>
   <label>Court <input name="court" value="{{index .Form "court"}}"></label>
   <label>Caption <input name="caption" value="{{index .Form "caption"}}"></label>
-  <label>Party labels
+  <label>First party label
     <select name="left_label">
       <option value="">Matter default</option>
       <option{{if eq (index .Form "left_label") "Plaintiff"}} selected{{end}}>Plaintiff</option>
       <option{{if eq (index .Form "left_label") "Petitioner"}} selected{{end}}>Petitioner</option>
     </select>
+  </label>
+  <label>Second party label
     <select name="right_label">
       <option value="">Matter default</option>
       <option{{if eq (index .Form "right_label") "Defendant"}} selected{{end}}>Defendant</option>

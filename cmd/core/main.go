@@ -8,6 +8,8 @@
 //	                  core.MigrateSealed), verify the seal,
 //	                  print migrated=true|false, and exit; Compose's migrate one-shot and the
 //	                  supervisor's update migrator run it
+//	core setup-link   print the first-run URL with its current code; refuse a finished install
+//	core setup-code   replace the first-run code and print it; refuse a finished install
 //	core healthcheck  exit 0 when this container's /api/v1/health answers 200 (image HEALTHCHECK)
 package main
 
@@ -40,11 +42,18 @@ func main() {
 			os.Exit(bootstrap.Run(os.Args, os.Stdout, os.Stderr))
 		case "healthcheck":
 			os.Exit(healthcheck(healthURL, os.Stderr))
+		case "setup-link":
+			os.Exit(setupLink(context.Background(), os.Stdout, os.Stderr))
+		case "setup-code":
+			os.Exit(setupCode(context.Background(), os.Stdout, os.Stderr))
 		case "migrate":
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			os.Exit(migrate(ctx, os.Stdout, os.Stderr))
 		default:
+			if code, ok := demoCommand(os.Args[1], os.Args[2:]); ok {
+				os.Exit(code)
+			}
 			fmt.Fprintf(os.Stderr, "core: unknown command %q\n", os.Args[1])
 			os.Exit(2)
 		}
@@ -119,6 +128,33 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	defer cancel()
 	if err := srv.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	return 0
+}
+
+// setupCode shares the serving core's database without opening another core process.
+func setupCode(ctx context.Context, stdout, stderr io.Writer) int {
+	cfg, err := bootstrap.Load()
+	if err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 2
+	}
+	if err := core.RegenerateSetupCode(ctx, cfg.DatabaseURL, cfg.EncryptionKey, stdout); err != nil {
+		fmt.Fprintln(stderr, err.Error())
+		return 1
+	}
+	return 0
+}
+
+func setupLink(ctx context.Context, stdout, stderr io.Writer) int {
+	cfg, err := bootstrap.Load()
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := core.PrintSetupLink(ctx, cfg.DatabaseURL, cfg.EncryptionKey, cfg.Domain, stdout); err != nil {
+		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	return 0

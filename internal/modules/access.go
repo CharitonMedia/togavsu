@@ -30,6 +30,8 @@ const ContextHeader = "X-Togavsu-Context-Token"
 // at which matter, through which module (PRD 9.4).
 type ContextClaims struct {
 	Module    string        `json:"mod"`
+	Provider  string        `json:"provider,omitempty"`
+	Contract  string        `json:"contract,omitempty"`
 	UserID    domain.ID     `json:"sub"`
 	Roles     []domain.Role `json:"roles"`
 	MatterID  domain.ID     `json:"matter,omitempty"`
@@ -59,6 +61,15 @@ func (s *Service) canReadMatter(ctx context.Context, p domain.Principal, matter 
 // (optional) to p. The module never sees the core session cookie; it gets this instead.
 // A matter p can't read is not_found, before anything is signed.
 func (s *Service) IssueContext(ctx context.Context, p domain.Principal, module string, matter domain.ID) (ContextToken, error) {
+	ttl, err := time.ParseDuration(strconv.Itoa(int(limits().ContextTTLSecond)) + "s")
+	if err != nil {
+		return ContextToken{}, err
+	}
+	return s.issueContext(ctx, p, module, matter, ttl)
+}
+
+// issueContext signs a context token with an explicit TTL (device exchange uses 10 minutes).
+func (s *Service) issueContext(ctx context.Context, p domain.Principal, module string, matter domain.ID, ttl time.Duration) (ContextToken, error) {
 	if p.UserID.IsZero() || p.ModuleID != "" || p.Source == domain.SourceModule || p.Source == domain.SourceSystem {
 		return ContextToken{}, domain.Forbidden("a context token is issued to a signed-in user")
 	}
@@ -83,10 +94,6 @@ func (s *Service) IssueContext(ctx context.Context, p domain.Principal, module s
 		return ContextToken{}, err
 	}
 	now := s.now()
-	ttl, err := time.ParseDuration(strconv.Itoa(int(limits().ContextTTLSecond)) + "s")
-	if err != nil {
-		return ContextToken{}, err
-	}
 	exp := now.Add(ttl)
 	claims := ContextClaims{Module: module, UserID: p.UserID, Roles: append([]domain.Role(nil), p.Roles...), MatterID: matter,
 		ExpiresAt: exp.Unix(), IssuedAt: now.Unix(), Nonce: hex.EncodeToString(nonce)}
@@ -181,11 +188,26 @@ func (s *Service) Delegate(ctx context.Context, caller domain.Principal, context
 		return domain.Principal{}, err
 	}
 	if c.Module != caller.ModuleID {
-		return domain.Principal{}, domain.Forbidden("the context token was issued for another module")
+		if c.Provider != caller.ModuleID || c.Contract == "" {
+			return domain.Principal{}, domain.Forbidden("the context token was issued for another module")
+		}
+		provider, err := s.linkedProvider(ctx, c.Contract, c.Module, caller.ModuleID)
+		if err != nil || provider != caller.ModuleID {
+			return domain.Principal{}, domain.Forbidden("forwarded context contract is no longer linked")
+		}
+		consumer, err := s.Installed(ctx, c.Module)
+		if err != nil || !consumer.Enabled || !consumer.Approved["contracts:call"] {
+			return domain.Principal{}, domain.Forbidden("consumer is unavailable")
+		}
+	} else if c.Provider != "" {
+		return domain.Principal{}, domain.Forbidden("forwarded context is for the provider only")
 	}
 	in, err := s.Installed(ctx, caller.ModuleID)
 	if err != nil || !in.Enabled {
 		return domain.Principal{}, domain.Forbidden("the module isn't enabled")
+	}
+	if c.Module != caller.ModuleID && !in.Approved["contracts:provide"] {
+		return domain.Principal{}, scopeDenied("contracts:provide")
 	}
 	return domain.Principal{UserID: c.UserID, Roles: c.Roles, Source: domain.SourceModule, ModuleID: caller.ModuleID, TokenID: caller.TokenID}, nil
 }
@@ -264,6 +286,20 @@ func (s *Service) allowed(ctx context.Context, p domain.Principal, record string
 		dec, err := s.policy().Authorize(ctx, p, domain.ResourceRef{Resource: rr.res, Action: domain.ActionRead, ID: id, MatterID: matters[id], SharedWithClient: true})
 		if err != nil {
 			return nil, err
+		}
+		if dec.Allow && record == "payment" && matters[id].IsZero() {
+			if s.d.PaymentRecordReadable == nil {
+				continue
+			}
+			// The billing service owns the contact-party wall rule. Never infer
+			// visibility from an empty matter on a contact-only receipt payment.
+			visible, err := s.d.PaymentRecordReadable(ctx, p, id)
+			if err != nil {
+				return nil, err
+			}
+			if !visible {
+				continue
+			}
 		}
 		if dec.Allow {
 			out[id] = dec

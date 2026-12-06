@@ -1,0 +1,161 @@
+package core
+
+import (
+	"bytes"
+	"html/template"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/help"
+)
+
+var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1><p>Enter your card details manually.</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label><p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p>Payments processed securely by LawPay. Your card details never reach our servers.</p><p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>`))
+
+type payScreenView struct {
+	CSRF, Public, Hosted, Matter, Contact, Replenishment, Return string
+	Staff                                                        bool
+}
+
+func payReturn(raw string) string {
+	u, err := url.Parse(raw)
+	if err == nil && u.Scheme == "" && u.Host == "" && strings.HasPrefix(u.Path, "/portal/client-portal/") && !strings.ContainsAny(raw, "\\\r\n") {
+		return raw
+	}
+	return "/portal"
+}
+func (a *App) payPageRoutes(m *http.ServeMux) {
+	m.HandleFunc("GET /portal/pay", a.payPage)
+	m.HandleFunc("GET /billing/take-payment", a.staffPayPage)
+	m.HandleFunc("GET /portal/pay/hostedfields.css", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/css")
+		_, _ = w.Write([]byte(payStyles))
+	})
+	m.HandleFunc("GET /portal/pay/hostedfields.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		if demo.Enabled {
+			_, _ = w.Write([]byte(demoPaymentJS))
+			return
+		}
+		_, _ = w.Write([]byte(payHostedFields))
+	})
+	m.HandleFunc("GET /portal/pay/help", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := a.principal(r); err != nil {
+			writeErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<h1>Payments</h1><p>Use Deposit to trust in your client account. Enter your card, address, ZIP and expiry yourself. The firm sets the minimum and maximum deposit in Administrative > Payments. If your card was charged but the deposit could not be recorded, contact the firm with the transaction number shown. Staff handle refunds in the LawPay console.</p><a href="/portal">Return to portal</a>`))
+	})
+}
+func (a *App) payPage(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "matters:read")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !billing.ClientOnly(p) {
+		http.NotFound(w, r)
+		return
+	}
+	if _, err = a.Billing.MatterPayability(r.Context(), p, domain.ID(r.URL.Query().Get("matter_id"))); err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.renderPaymentScreen(w, r, false)
+}
+func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "payments:write")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleAdmin) {
+		writeErr(w, domain.Forbidden("staff payment access required"))
+		return
+	}
+	if r.URL.Query().Get("matter_id") == "" || r.URL.Query().Get("contact_id") == "" {
+		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: template.HTML(`<form method="get"><label>Matter <input name="matter_id" required></label><label>Client <input name="contact_id" required></label><button>Continue to secure card fields</button></form>`)})
+		return
+	}
+	if err = a.Billing.ValidateConsultPayment(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")), domain.ID(r.URL.Query().Get("matter_id"))); err != nil {
+		writeErr(w, err)
+		return
+	}
+	a.renderPaymentScreen(w, r, true)
+}
+func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
+	if demo.Enabled {
+		a.renderDemoPaymentScreen(w, r, staff)
+		return
+	}
+	hosted, _ := a.Settings.Get(r.Context(), "lawpay.hosted_fields_url")
+	u, err := url.Parse(hosted)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.ContainsAny(u.Host, "* ;'\"\\\r\n\t") {
+		writeErr(w, domain.Invalid("lawpay.hosted_fields_url", "must be an HTTPS script URL"))
+		return
+	}
+	sources := "'self' " + u.Scheme + "://" + u.Host
+	policy := strings.ReplaceAll(help.CSP, "script-src 'self'", "script-src "+sources)
+	// AffiniPay mounts its card and CVV frames from the hosted fields CDN.
+	w.Header().Set("Content-Security-Policy", policy+"; frame-src "+sources)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	v := payScreenView{CSRF: csrfOf(r), Hosted: hosted, Matter: r.URL.Query().Get("matter_id"), Contact: r.URL.Query().Get("contact_id"), Replenishment: r.URL.Query().Get("replenishment_request_id"), Return: payReturn(r.URL.Query().Get("return_to")), Staff: staff}
+	if staff {
+		v.Return = "/billing/payments"
+	}
+	var buf bytes.Buffer
+	if err = payScreen.Execute(&buf, v); err != nil {
+		writeErr(w, err)
+		return
+	}
+	page := frame.Page{Title: "LawPay", Area: "billing", Body: template.HTML(buf.String()), Scripts: []string{"/portal/pay/hostedfields.js"}}
+	if staff {
+		frame.Write(w, r, page)
+	} else {
+		frame.Bare(w, page)
+	}
+}
+
+// Both screens initialize only card-number and CVV iframe slots. Plain billing
+// fields start empty and are read only when the person submits the form.
+const payHostedFields = `(function () {
+ var form=document.getElementById('pay-form'); if(!form)return;
+ var out=document.getElementById('pay-error'),button=document.getElementById('pay-submit');
+ var staff=form.getAttribute('data-staff')==='true',fields,ready=false,busy=false,session='',attemptLocked=false;
+ function value(id){return document.getElementById(id).value;}
+ function report(code,detail){out.textContent=detail;fetch('/api/v1/portal/pay/client-error',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value},body:JSON.stringify({matter_id:form.getAttribute('data-matter'),error_code:code,error_message:detail,page_url:window.location.href})}).catch(function(){});}
+ function post(path,body,key){var headers={'Content-Type':'application/json','X-CSRF-Token':form.elements.csrf.value};if(key)headers['Idempotency-Key']=key;return fetch(path,{method:'POST',headers:headers,body:JSON.stringify(body)}).then(async function(res){var data=await res.json();if(!res.ok)throw new Error(data.error||data.message||'Payment failed');return data;});}
+ async function start(){
+  if(!staff){var init=await post('/api/v1/portal/pay/init',{purpose:'trust_deposit',matter_id:form.getAttribute('data-matter'),replenishment_request_id:form.getAttribute('data-replenishment')});if(init.processor!=='lawpay'){out.textContent='The selected payment processor module is handling this payment.';return;}session=init.session_token;document.getElementById('pay-amount').value=init.amount_cents?(init.amount_cents/100).toFixed(2):'';}
+  var config=await fetch('/api/v1/payments/hosted-fields').then(async function(r){var data=await r.json();if(!r.ok)throw new Error(data.error||data.message||'Payment configuration unavailable');return data;});
+  if(config.processor!=='lawpay'){out.textContent='This payment is handled by the selected payment module.';return;}
+  if(staff){var fee=document.getElementById('fee-type');function showFee(){document.getElementById('fee-amount').textContent='$'+(config.fees[fee.value]/100).toFixed(2);}fee.addEventListener('change',showFee);showFee();}
+  var script=document.createElement('script');script.src=config.hosted_fields_url;
+  script.onload=function(){try{fields=window.AffiniPay.HostedFields.initializeFields({publicKey:config.public_key,fields:[{selector:'#card-number',input:{type:'credit_card_number'}},{selector:'#card-cvv',input:{type:'cvv'}}]},function(state){ready=state.isReady;button.disabled=!ready||busy||attemptLocked;});}catch(err){report('PAY-104',err.message);}};
+  script.onerror=function(){report('PAY-101','Payment SDK failed to load.');};document.head.appendChild(script);
+ }
+ form.addEventListener('submit',async function(event){event.preventDefault();if(busy||attemptLocked||!ready||!fields)return;busy=true;button.disabled=true;
+  try{var token=await fields.getPaymentToken({name:value('billing-name'),email:value('billing-email'),address1:value('billing-address'),postal_code:value('billing-postal'),exp_month:value('exp-month'),exp_year:value('exp-year')});
+   var body,path;
+   if(staff){path='/api/v1/operating/pay';body={token_id:token.id,fee_type:value('fee-type'),matter_id:form.getAttribute('data-matter'),contact_id:form.getAttribute('data-contact')};}
+   else {path='/api/v1/portal/pay';body={token_id:token.id,session_token:session,amount_cents:Math.round(Number(value('pay-amount'))*100)};}
+   var key=window.crypto.randomUUID();
+   // A lost response can hide a successful charge. Never tokenize or charge again
+   // from this attempt, including after subsequent SDK readiness callbacks.
+   attemptLocked=true;
+   var result=await post(path,body,key);
+   if(result.processor&&result.processor!=='lawpay'){ready=false;out.textContent='This payment is handled by the selected payment module.';return;}
+   if(result.ok!==true||!result.payment_id||!result.lawpay_transaction_id||!['COMPLETED','AUTHORIZED','completed'].includes(result.status)){ready=false;throw new Error('Payment was not confirmed. Please contact the firm before attempting another payment.');}
+   window.location.href=form.getAttribute('data-return');
+  }catch(err){report('PAY-105',err.message+(attemptLocked?' Please contact the firm before attempting another payment.':''));}finally{busy=false;button.disabled=!ready||attemptLocked;}
+ });
+ start().catch(function(err){report('PAY-INIT',err.message);});
+})();`
+
+const payStyles = `.lawpay-overlay{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:#0006;padding:1rem}.lawpay-dialog{width:min(560px,92vw);max-height:92vh;overflow:auto;background:white;padding:1rem;border-radius:8px}.lawpay-dialog label{display:block;margin:.6rem 0}.lawpay-dialog input,.lawpay-dialog select{display:block;box-sizing:border-box;max-width:100%}.lawpay-field{height:42px;border:1px solid #888;border-radius:4px;overflow:hidden}.lawpay-dialog [role=alert]{color:#9b2222}`

@@ -2,6 +2,7 @@ package practice
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -26,7 +27,8 @@ type Handler struct {
 	// Panels adds the matter screen's module items (PRD 9.4, 9.9): enabled modules' matter
 	// tabs as framed pages and their extension rows for this matter, read as the viewer.
 	// The core sets it when it wires the module runtime; nil shows none.
-	Panels func(r *http.Request, p domain.Principal, matter domain.ID) ([]ModulePanel, error)
+	PhoneItems func(*http.Request, domain.Principal, domain.ID) ([]PhoneRow, error)
+	Panels     func(r *http.Request, p domain.Principal, matter domain.ID) ([]ModulePanel, error)
 	// Relink moves module rows onto a merge's survivor inside the merge's transaction
 	// (PRD 9.9). The core sets it to the module runtime's Schemas.Relink; nil moves none.
 	Relink Relinker
@@ -43,12 +45,16 @@ type ModulePanel struct {
 
 // ModuleItem is a matter-screen panel or action a module declares (manifest
 // matter_items). Kind is "panel" (shown inline in a sandboxed frame) or "action" (a
-// button that opens the framed page); Path is the core page that frames it.
+// button that opens the framed page). For panels, Path is the module /m/ frame URL and
+// ContextTokenURL is the session refresh route the matter page's module-bridge.js uses
+// (CORE-09; staff sandbox without allow-same-origin). For actions, Path is the core
+// page that frames the module.
 type ModuleItem struct {
-	ID    string
-	Kind  string
-	Title string
-	Path  string
+	ID              string
+	Kind            string
+	Title           string
+	Path            string
+	ContextTokenURL string
 }
 
 // ModuleTab is a matter tab a module serves; Path is the core page that frames it.
@@ -177,9 +183,11 @@ type page struct {
 	NoteTo        string
 	Contacts      []domain.Contact
 	Contact       domain.Contact
+	PhoneRows     []PhoneRow
 	Activity      []ActivityGroup
 	Feed          ActivityView
 	Needs         []domain.Matter
+	CanFiles      bool
 	CanReopen     bool
 	MarkerChoices []string
 	Areas         []domain.PracticeArea
@@ -193,6 +201,19 @@ type page struct {
 
 // render draws the named practice screen inside the app shell.
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, data page) {
+	h.renderWithScripts(w, r, name, data, nil)
+}
+
+// renderMatter draws the matter screen; withBridge loads module-bridge.js for CORE-09 panels.
+func (h *Handler) renderMatter(w http.ResponseWriter, r *http.Request, data page, withBridge bool) {
+	var scripts []string
+	if withBridge {
+		scripts = []string{"/ui/static/module-bridge.js"}
+	}
+	h.renderWithScripts(w, r, "matter.html", data, scripts)
+}
+
+func (h *Handler) renderWithScripts(w http.ResponseWriter, r *http.Request, name string, data page, scripts []string) {
 	if h.Templates == nil {
 		http.Error(w, "templates are not loaded", http.StatusInternalServerError)
 		return
@@ -202,7 +223,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice})
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Scripts: scripts, WorkInFrame: len(scripts) > 0})
 }
 
 func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
@@ -292,6 +313,9 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	_, filesErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
+		Resource: domain.ResFile, Action: domain.ActionRead, MatterID: id,
+	})
 	_, reopenErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
 		Resource: domain.ResMatter, Action: domain.ActionConflictDecide, MatterID: id,
 	})
@@ -316,15 +340,32 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	h.render(w, r, "matter.html", page{
+	needBridge := false
+	for _, panel := range panels {
+		for _, it := range panel.Items {
+			if it.Kind == "panel" && it.ContextTokenURL != "" {
+				needBridge = true
+				break
+			}
+		}
+		if needBridge {
+			break
+		}
+	}
+	if needBridge {
+		// External module-bridge.js (script-src 'self') plus connect-src for context.refresh.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'")
+	}
+	h.renderMatter(w, r, page{
 		Title: view.Matter.Number + " " + view.Matter.Name, CSRF: h.csrf(w, r),
 		Matter: view, History: history, Timeline: timeline, MatterNotes: notes, Checks: checks,
+		CanFiles:      filesErr == nil,
 		CanReopen:     reopenErr == nil && view.Matter.Status == StatusClosed,
 		MarkerChoices: h.Svc.markerChoices(r.Context()),
 		PartyRoles:    h.Svc.listSetting(r.Context(), "practice.party_roles", domain.DefaultPartyRoles()),
 		AttorneyName:  attorney,
 		Panels:        panels,
-	})
+	}, needBridge)
 }
 
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +590,15 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "contact.html", page{Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields})
+	var phones []PhoneRow
+	if h.PhoneItems != nil {
+		phones, err = h.PhoneItems(r, p, id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+	}
+	h.render(w, r, "contact.html", page{Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields, PhoneRows: phones})
 }
 
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
@@ -595,6 +644,10 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("format") == "csv" {
+		if ClientOnly(p) {
+			writeErr(w, domain.Forbidden("csv export is not available to clients"))
+			return
+		}
 		csv, err := h.Svc.exportMattersCSV(r.Context(), p, keep)
 		if err != nil {
 			writeErr(w, err)
@@ -620,7 +673,7 @@ func (h *Handler) mattersJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": matterItems(rows), "page": pageInfo(limit, from+len(rows), more)})
+	writeJSON(w, http.StatusOK, map[string]any{"data": h.matterItemsFor(r.Context(), p, rows), "page": pageInfo(limit, from+len(rows), more)})
 }
 
 func (h *Handler) matterJSON(w http.ResponseWriter, r *http.Request) {
@@ -634,7 +687,7 @@ func (h *Handler) matterJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, matterItem(view))
+	writeJSON(w, http.StatusOK, h.matterItemFor(r.Context(), p, view))
 }
 
 func (h *Handler) historyJSON(w http.ResponseWriter, r *http.Request) {
@@ -911,6 +964,45 @@ func matterItems(rows []MatterView) []map[string]any {
 	return out
 }
 
+func (h *Handler) matterItemsFor(ctx context.Context, p domain.Principal, rows []MatterView) []map[string]any {
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, h.matterItemFor(ctx, p, row))
+	}
+	return out
+}
+
+func (h *Handler) matterItemFor(ctx context.Context, p domain.Principal, view MatterView) map[string]any {
+	if ClientOnly(p) {
+		return h.matterClientItem(ctx, view)
+	}
+	return matterItem(view)
+}
+
+// matterClientItem is the MatterClient allowlist (CORE-11).
+func (h *Handler) matterClientItem(ctx context.Context, view MatterView) map[string]any {
+	row := view.Matter
+	areaName := ""
+	if area, err := h.Svc.db.Area(ctx, row.PracticeAreaID); err == nil {
+		areaName = area.Name
+	}
+	attorneyName := ""
+	if !row.ResponsibleAttorneyID.IsZero() {
+		if u, err := h.Svc.db.User(ctx, row.ResponsibleAttorneyID); err == nil {
+			attorneyName = u.Name
+		}
+	}
+	var closed any
+	if row.ClosedOn != "" {
+		closed = row.ClosedOn
+	}
+	return map[string]any{
+		"id": row.ID, "number": row.Number, "name": row.Name, "status": row.Status,
+		"practice_area_name": areaName, "opened_on": row.OpenedOn, "closed_on": closed,
+		"responsible_attorney_name": attorneyName,
+	}
+}
+
 func matterItem(view MatterView) map[string]any {
 	fields := make([]map[string]string, 0, len(view.CustomFields))
 	for _, field := range view.CustomFields {
@@ -938,6 +1030,8 @@ func matterItem(view MatterView) map[string]any {
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"number": row.Number, "name": row.Name, "practice_area_id": row.PracticeAreaID, "status": row.Status,
+		"intake_dob": row.IntakeDOB, "opposing_party": row.OpposingParty, "situation_brief": row.SituationBrief,
+		"intake_flags": append([]string{}, row.IntakeFlags...), "intake_conflicts_result": row.IntakeConflictsResult,
 		"stage": row.Stage, "case_number": row.CaseNumber, "court": row.Court, "county_id": idOrNil(row.CountyID),
 		"client_position": row.ClientPosition, "opened_on": row.OpenedOn, "closed_on": row.ClosedOn,
 		"close_reason": row.CloseReason, "statute_of_limitations_on": row.StatuteOfLimitations,

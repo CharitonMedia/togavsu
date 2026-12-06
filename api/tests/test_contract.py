@@ -417,6 +417,9 @@ class ContractTest(unittest.TestCase):
             "getOpenAPI",
             "getSetup",
             "login",
+            # Client payment diagnostics require authentication and payments:write.
+            "postInboundWebhook",
+            "receiveLawPayWebhook",
             "requestPasswordReset",
             "startTotpEnrollment",
             "verifyRecoveryCode",
@@ -1052,7 +1055,7 @@ class ContractTest(unittest.TestCase):
 
     def test_conflict_decisions_are_attorney_only(self):
         operation = self.spec["paths"]["/api/v1/conflict-checks/{conflict_check_id}/decisions"]["post"]
-        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"admin", "attorney"})
+        self.assertEqual(set(operation["x-togavsu-access"]["roles"]), {"attorney"})
         self.assertIn("conflicts:decide", operation["x-togavsu-access"]["scopes"])
 
     def test_search_is_staff_only_and_walled(self):
@@ -1968,9 +1971,10 @@ class ContractTest(unittest.TestCase):
             include_views_decision(matter, {"role": "staff", "approved_scopes": granted["token_scopes"], "include": ["other.secret"]}),
             "forbidden",
         )
+        # CORE-11: a client may read matters they are party to, so include= follows the same gate.
         self.assertEqual(
             include_views_decision(matter, {"role": "client", "approved_scopes": granted["token_scopes"], "include": ["matter-clock.targets"]}),
-            "forbidden",
+            "allowed",
         )
         self.assertEqual(
             include_views_decision(
@@ -2189,7 +2193,7 @@ class ContractTest(unittest.TestCase):
         operation = _operation(self.spec, "bulkInvoice")
         self.assertEqual(operation["x-togavsu-mcp"]["parity"], "required")
         self.assertEqual(operation["x-togavsu-mcp"]["tool"], "bulkInvoice")
-        self.assertEqual(operation["x-togavsu-events"], ["invoice.created"])
+        self.assertEqual(operation["x-togavsu-events"], ["invoice.created", "invoice.imported"])
         self.assertEqual(operation["x-togavsu-access"]["reconciliation"], "exact_cents")
         self.assertEqual(operation["x-togavsu-access"]["batch_authorization"], "all_or_nothing")
         matter = "018f1a00-7b3c-7d4e-8a11-111111111111"
@@ -2339,6 +2343,7 @@ class ContractTest(unittest.TestCase):
 
         matter = _operation(self.spec, "getMatter")["x-togavsu-mcp"]["transfer"]
         self.assertEqual(matter["arguments"], ["path", "query", "context_token"])
+        self.assertNotIn("X-Togavsu-Event-Authorization", matter.get("headers", []))
         self.assertNotIn("matter_id", matter["arguments"])
         self.assertEqual(matter["credentials"]["context_token"]["header"], "X-Togavsu-Context-Token")
         self.assertFalse(matter["credentials"]["context_token"]["roles_from_arguments"])
@@ -2538,7 +2543,10 @@ class ContractTest(unittest.TestCase):
 
     def test_archive_quarantine_requires_confirmation(self):
         operation = _operation(self.spec, "createFileArchive")
-        self.assertIn("confirm_quarantine", self.spec["components"]["schemas"]["FileArchiveRequest"]["properties"])
+        archive_schema = self.spec["components"]["schemas"]["FileArchiveRequest"]
+        self.assertIn("oneOf", archive_schema)
+        self.assertTrue(all("confirm_quarantine" in branch["properties"] for branch in archive_schema["oneOf"]))
+        self.assertIn("FileArchiveEntry", self.spec["components"]["schemas"])
         self.assertIn("quarantine_confirmation_required", operation["x-togavsu-error-codes"])
         cases = {(case["confirm_quarantine"], case["result"]) for case in operation["x-togavsu-access"]["archive_cases"]}
         self.assertIn((False, "quarantine_confirmation_required"), cases)
@@ -2650,11 +2658,15 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(policy["scope_bypasses_viewer_role"])
         self.assertFalse(policy["grants_admin"])
         self.assertEqual(policy["context_header"], "X-Togavsu-Context-Token")
+        # CORE-30 widens getMatter/listMatter to service principal; other viewer ops stay viewer-only.
+        for operation_id in ("getMatter", "listMatter"):
+            self.assertEqual(
+                _operation(self.spec, operation_id)["x-togavsu-access"]["module_delegation"],
+                "delegated_viewer_or_service_principal",
+                operation_id,
+            )
         for operation_id in (
-            "getMatter",
-            "listMatter",
             "updateFileMetadata",
-            "createNote",
             "createTimeEntry",
             "runEditor",
             "postTrustEntry",
@@ -2670,9 +2682,12 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(policy["noninteractive"]["firmwide_bypass"])
         self.assertTrue(policy["noninteractive"]["attorney_only_redaction"])
         for operation_id in background:
+            # CORE-30: createNote is also a service-principal op; a mail filing grant still
+            # lists it, but module_delegation is delegated_viewer_or_service_principal.
+            want = "delegated_viewer_or_service_principal" if operation_id == "createNote" else "delegated_viewer_or_noninteractive"
             self.assertEqual(
                 _operation(self.spec, operation_id)["x-togavsu-access"]["module_delegation"],
-                "delegated_viewer_or_noninteractive",
+                want,
                 operation_id,
             )
         for case in policy["noninteractive_cases"]:
@@ -2816,6 +2831,7 @@ class ContractTest(unittest.TestCase):
                 "locked_fields": [],
                 "warnings": [],
                 "financial_classification": classification,
+                "library": False,
                 "matter_id": matter,
                 "matter_walled": False,
             }
@@ -4460,15 +4476,27 @@ class ContractTest(unittest.TestCase):
         secret = b"top-secret"
         payload = b'{"type":"matter.created"}'
         signature = webhook_signature(secret, payload)
-        self.assertEqual(signature, "sha256=e9464e954a1b5f9acf9da3a55d8f0a31d00090a745fa83e3591fe7d2afcbae88")
+        self.assertEqual(signature, "t=1800000000,v1=a4c62ca1c0c64efe8564cb0f7413c1d5cb952cd733635121d4cd6a6a8990c4e8")
+        legacy = "sha256=e9464e954a1b5f9acf9da3a55d8f0a31d00090a745fa83e3591fe7d2afcbae88"
+        self.assertTrue(webhook_signature_matches(secret, payload, legacy))
+        self.assertTrue(webhook_signature_matches(secret, payload, legacy, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload, legacy, now=1800000301, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload + b" ", legacy))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, timestamp=1800000001))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature.replace("1800000000", "1800000301"), now=1800000301))
+        self.assertTrue(webhook_signature_matches(secret, payload, signature, timestamp=1800000000))
         self.assertTrue(webhook_signature_matches(secret, payload, signature))
-        self.assertFalse(webhook_signature_matches(secret, payload + b" ", signature))
-        self.assertFalse(webhook_signature_matches(b"other-secret", payload, signature))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1800000301, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(secret, payload, signature, now=1799999699, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(b"", payload, signature, timestamp=1800000000))
+        self.assertEqual(webhook_signature(b"", payload), "")
+        self.assertFalse(webhook_signature_matches(secret, payload + b" ", signature, timestamp=1800000000))
+        self.assertFalse(webhook_signature_matches(b"other-secret", payload, signature, timestamp=1800000000))
         import hashlib
 
         plain = "sha256=" + hashlib.sha256(payload).hexdigest()
         self.assertNotEqual(plain, signature)
-        self.assertFalse(webhook_signature_matches(secret, payload, plain))
+        self.assertFalse(webhook_signature_matches(secret, payload, plain, timestamp=1800000000))
         self.assertIn("HMAC-SHA256", self.spec["components"]["schemas"]["WebhookEvent"]["description"])
         self.assertIn("keyed", self.spec["webhooks"]["moduleEvent"]["post"]["description"])
 
@@ -4493,6 +4521,7 @@ class ContractTest(unittest.TestCase):
             ("expense", "Expense", "expenses:read", ("listExpense", "getExpense")),
             ("invoice", "Invoice", "invoices:read", ("listInvoice", "getInvoice")),
             ("payment", "Payment", "payments:read", ("listPayment", "getPayment")),
+            ("payment_refund", "PaymentRefund", "payments:read", ("listPaymentRefunds",)),
             ("calendar_event", "CalendarEvent", "calendar:read", ("listCalendarEvent", "getCalendarEvent")),
             ("deadline", "Deadline", "deadlines:read", ("listDeadline", "getDeadline")),
             ("file", "File", "files:read", ("listFile", "getFile")),
@@ -4864,7 +4893,12 @@ class ContractTest(unittest.TestCase):
                 if "client" in roles:
                     shared = call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted())
                     self.assertEqual(shared["result"], "allowed", label)
-                    denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False)), "not_found", label)
+                    # CORE-12: client trust reads use ClientMatter, not SharedWithClient.
+                    if key.startswith("trust_"):
+                        still = call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False))
+                        self.assertEqual(still["result"], "allowed", label)
+                    else:
+                        denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted(shared=False)), "not_found", label)
                 else:
                     denied(call(operation_id, "client", granted, granted, view, client_matter_ids=[matter], **trusted()), "forbidden", label)
                 if "staff" not in roles:
@@ -5278,6 +5312,10 @@ class ContractTest(unittest.TestCase):
                     "createModuleMarker",
                     "updateModuleMarker",
                     "revokeModuleMarker",
+                    "putModuleSecret",
+                    "getModuleSecret",
+                    "deleteModuleSecret",
+                    "exchangeModuleDeviceGrant",
                 },
                 "issuance": {"createApiToken"},
                 "trust_debit": {"applyTrustToInvoice", "applyFlatFee"},
@@ -5353,6 +5391,10 @@ class ContractTest(unittest.TestCase):
             arguments = {"path": {"module_id": module_id}}
             if scope == "help:write":
                 arguments["body"] = {"heading": module_id}
+            elif scope == "module_secrets:write":
+                arguments["path"]["name"] = "qbo/access_token"
+                if operation_id == "putModuleSecret":
+                    arguments["body"] = {"value": "synthetic-secret"}
             else:
                 arguments["body"] = {"marker_id": "018f1a00-7b3c-7d4e-8a11-111111111111", "label": "After hours", "color": "#336699"}
                 arguments["path"]["marker_id"] = "018f1a00-7b3c-7d4e-8a11-111111111111"
@@ -5799,7 +5841,7 @@ class ContractTest(unittest.TestCase):
             for method, _path, operation in _ops(self.spec)
             if method == "get" and any(scope.endswith(":write") for scope in operation["x-togavsu-access"]["scopes"])
         ]
-        self.assertEqual(write_gets, ["getFileUpload", "listStorageBackend", "getStorageBackend"])
+        self.assertEqual(write_gets, ["getFileUpload", "listStorageBackend", "getStorageBackend", "getModuleSecret"])
         for event_type in ("storage_backend.created", "storage_backend.updated", "storage_backend.tested"):
             self.assertEqual(event_read_scopes(event_type), ["files:write"], event_type)
         secret = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa9"
@@ -7033,7 +7075,19 @@ class ContractTest(unittest.TestCase):
             if not operation["x-togavsu-events"]:
                 uncovered.append(operation["operationId"])
         self.assertEqual(uncovered, [])
-        self.assertEqual(exempt, ["putFileChunk"])
+        self.assertEqual(
+            exempt,
+            [
+                "putFileChunk",
+                "exchangeModuleDeviceGrant",
+                "putModuleSecret",
+                "deleteModuleSecret",
+                "callModuleContract",
+                "pushModuleContractEvent",
+                "putModuleBannerOrder",
+                "initPortalPay", "logPaymentClientError", "chargeOperatingFee", "reportOperatingIntakeWriteFailure", "receiveLawPayWebhook",
+            ],
+        )
         self.assertEqual(_operation(self.spec, "cancelTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_cancelled"])
         self.assertEqual(_operation(self.spec, "satisfyTrustReplenishment")["x-togavsu-events"], ["trust.replenishment_satisfied"])
         self.assertEqual(_operation(self.spec, "bulkCustomFieldValue")["x-togavsu-events"], ["custom_field.updated"])
@@ -7436,12 +7490,27 @@ class ContractTest(unittest.TestCase):
                 arguments["path"]["marker_id"] = "018f1a00-7b3c-7d4e-8a11-111111111111"
             if "{page_id}" in path:
                 arguments["path"]["page_id"] = "start"
+            if "{name}" in path:
+                arguments["path"]["name"] = "qbo/access_token"
+            if operation_id == "putModuleSecret":
+                arguments["body"] = {"value": "synthetic-secret"}
             held = {"viewer_present": False, "module_id": module_id, "installed": True, "approved_scopes": [scope], "module_scopes": [scope]}
             cases.append({"family": "module_principal", "name": operation_id + " empty token", "result": "scope_denied", "call": {**bearer(**held, token_scopes=[]), "tool": operation_id, "arguments": arguments}})
             cases.append({"family": "module_principal", "name": operation_id + " empty current approval", "result": "scope_denied", "call": {**bearer(**held, token_scopes=[scope], current_approved_scopes=[]), "tool": operation_id, "arguments": arguments}})
         self.assertEqual(
             set(principal_ids),
-            {"createModuleHelpPage", "replaceModuleHelpPages", "deleteModuleHelpPage", "createModuleMarker", "updateModuleMarker", "revokeModuleMarker"},
+            {
+                "createModuleHelpPage",
+                "replaceModuleHelpPages",
+                "deleteModuleHelpPage",
+                "createModuleMarker",
+                "updateModuleMarker",
+                "revokeModuleMarker",
+                "putModuleSecret",
+                "getModuleSecret",
+                "deleteModuleSecret",
+                "exchangeModuleDeviceGrant",
+            },
         )
         cases.append({"family": "module_principal", "name": "help bearer matches current approval", "result": "allowed", "call": {**bearer(viewer_present=False, module_id="matter-clock", installed=True, approved_scopes=["help:write"], token_scopes=["help:write"], current_approved_scopes=["help:write"]), "tool": "createModuleHelpPage", "arguments": {"path": {"module_id": "matter-clock"}, "body": help_body}}})
         grant_body = {"assignment": "matter", "matter_id": visible, "source": "email"}
@@ -8716,6 +8785,18 @@ class ContractTest(unittest.TestCase):
         _component_validator(self.spec, "FileLinkWrite").validate(link_body)
         _component_validator(self.spec, "FileArchiveRequest").validate({"file_ids": [file_id, other_file]})
         _component_validator(self.spec, "FileArchiveRequest").validate({"folder_id": folder_id})
+        version_id = "018f1a00-7b3c-7d4e-8a11-ccccccccccc1"
+        rendition_id = "018f1a00-7b3c-7d4e-8a11-ddddddddddd1"
+        _component_validator(self.spec, "FileArchiveRequest").validate(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "docs/a.pdf"}]}
+        )
+        _component_validator(self.spec, "FileArchiveRequest").validate(
+            {"entries": [{"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.md"}]}
+        )
+        with self.assertRaises(Exception):
+            _component_validator(self.spec, "FileArchiveRequest").validate(
+                {"file_ids": [file_id], "entries": [{"file_id": file_id, "version_id": version_id, "path": "a.pdf"}]}
+            )
         _component_validator(self.spec, "MatterWritePatch").validate({"status": "open"})
         self.assertIn({"from_visible": False, "to_visible": False, "result": "not_found"}, _operation(self.spec, "createFileLink")["x-togavsu-access"]["access_cases"])
 
@@ -8869,6 +8950,65 @@ class ContractTest(unittest.TestCase):
         bad_ids = archive({"file_ids": [{"id": file_id}]}, [row(file_id)])
         self.assertEqual(bad_ids["result"], "validation_failed")
         self.assertFalse(bad_ids["effects"])
+        version_id = "018f1a00-7b3c-7d4e-8a11-ccccccccccc1"
+        rendition_id = "018f1a00-7b3c-7d4e-8a11-ddddddddddd1"
+        entries_ok = archive(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "docs/a.pdf"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(entries_ok["result"], "allowed")
+        self.assertTrue(entries_ok["effects"])
+        entries_rendition = archive(
+            {"entries": [{"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.md"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(entries_rendition["result"], "allowed")
+        hidden_entry = quiet(
+            archive(
+                {
+                    "entries": [
+                        {"file_id": file_id, "version_id": version_id, "path": "ok.pdf"},
+                        {"file_id": other_file, "version_id": version_id, "path": "secret.pdf"},
+                    ]
+                },
+                [row(file_id), row(other_file, matter_walled=True)],
+                matter_membership={matter: False},
+            )
+        )
+        self.assertEqual(hidden_entry["result"], "not_found")
+        bad_entry_path = archive(
+            {"entries": [{"file_id": file_id, "version_id": version_id, "path": "../x.pdf"}]},
+            [row(file_id)],
+        )
+        self.assertEqual(bad_entry_path["result"], "validation_failed")
+        self.assertFalse(bad_entry_path["effects"])
+        dup_entry_path = archive(
+            {
+                "entries": [
+                    {"file_id": file_id, "version_id": version_id, "path": "Docs/A.pdf"},
+                    {"file_id": file_id, "rendition_id": rendition_id, "path": "docs/a.pdf"},
+                ]
+            },
+            [row(file_id)],
+        )
+        self.assertEqual(dup_entry_path["result"], "validation_failed")
+        self.assertFalse(dup_entry_path["effects"])
+        files_and_entries = archive(
+            {
+                "file_ids": [file_id],
+                "entries": [{"file_id": file_id, "version_id": version_id, "path": "a.pdf"}],
+            },
+            [row(file_id)],
+        )
+        self.assertEqual(files_and_entries["result"], "validation_failed")
+        self.assertFalse(files_and_entries["effects"])
+        quarantined_entry = quiet(
+            archive(
+                {"entries": [{"file_id": file_id, "version_id": version_id, "path": "q.pdf"}]},
+                [row(file_id, quarantined=True)],
+            )
+        )
+        self.assertEqual(quarantined_entry["result"], "quarantine_confirmation_required")
 
     def test_record_owner_and_client_file_access(self):
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"

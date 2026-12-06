@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"html/template"
 	"io/fs"
 	"net/http"
@@ -14,8 +15,9 @@ import (
 // Handler serves the dashboard JSON API and the shell screens: home, search,
 // notifications, timers, My settings, My profile, Help & Training and the admin page.
 type Handler struct {
-	Svc  *Service
-	Help *help.Service
+	PaymentProcessors func(context.Context) ([]PaymentProcessorChoice, error)
+	Svc               *Service
+	Help              *help.Service
 	// Principal authenticates the request (session cookie with CSRF on writes, or a
 	// bearer token with the route's scopes). The core supplies it.
 	Principal func(*http.Request) (domain.Principal, error)
@@ -29,6 +31,10 @@ type Handler struct {
 	Audit func(r *http.Request, p domain.Principal, limit int) ([]AuditRow, error)
 	// Modules backs the Modules and marketplace tab; nil shows its settings only.
 	Modules ModulesAdmin
+	// Migration backs the Migration import tab (CORE-37); nil hides the forms.
+	Migration MigrationAdmin
+	// Banners returns CORE-34 staff banner HTML for the shell; nil skips the slot.
+	Banners func(ctx context.Context) (template.HTML, error)
 	// AICalls returns the AI call log panel on the AI and inference tab for p (rendered
 	// by admin.html under .AICalls); the core's module runtime checks the admin role and
 	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
@@ -108,6 +114,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("GET /api/v1/problem-reports/{problem_report_id}", h.problemJSON)
 	h.pageRoutes(m)
 	h.modulesRoutes(m)
+	h.migrationRoutes(m)
 	return m
 }
 

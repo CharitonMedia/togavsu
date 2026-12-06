@@ -17,7 +17,7 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	svc, db := newSvc(t)
 	ctx := context.Background()
 	admin := person(tid(1), domain.RoleAdmin)
-	attorney := person(tid(2), domain.RoleAttorney)
+	attorney := person(tid(2), domain.RoleAttorney, domain.RoleAdmin)
 	staff := person(tid(3), domain.RoleStaff)
 	client := person(tid(4), domain.RoleClient)
 	// A staff user who is also a client party: the batch reads their contact's parties.
@@ -56,7 +56,7 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 
 	// each is CountMatters before batching: the list gate, then visibleMatter per matter.
 	each := func(p domain.Principal, status string, area domain.ID) int {
-		if _, err := svc.gate(ctx, p, domain.ResourceRef{Resource: domain.ResMatter, Action: domain.ActionRead}); err != nil {
+		if err := svc.gateMatterList(ctx, p); err != nil {
 			return -1
 		}
 		n := 0
@@ -98,8 +98,8 @@ func TestCountMattersBatchMatchesEachMatter(t *testing.T) {
 	// attorney sees all three open matters.
 	check("walled", map[string]int{"staff": 2, "attorney": 3, "staff+client": 2})
 
-	// The wall now names staff instead: the next count follows it.
-	if err := svc.SetWall(ctx, admin, open1.ID, []domain.ID{staff.UserID}); err != nil {
+	// The on-wall admin changes the wall to staff: the next count follows it.
+	if err := svc.SetWall(ctx, attorney, open1.ID, []domain.ID{staff.UserID}); err != nil {
 		t.Fatal(err)
 	}
 	check("wall moved", map[string]int{"staff": 3, "attorney": 2})

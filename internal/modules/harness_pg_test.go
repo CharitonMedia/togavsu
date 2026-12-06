@@ -276,7 +276,7 @@ func (e *env) compose() http.Handler {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
+	cs, err := calendar.New(calendar.Deps{Store: calendar.NewMemory(calendar.UsersFunc(e.app.Users.Get)), Policy: e.app.Practice.Policy, Matters: calendar.PracticeMatters{Svc: e.app.Practice},
 		Users: calendar.UsersFunc(e.app.Users.Get), Settings: e.app.Settings, Audit: e.app.Audit})
 	if err != nil {
 		e.t.Fatal(err)
@@ -314,6 +314,7 @@ type resp struct {
 	code int
 	body string
 	json map[string]any
+	csp  string
 }
 
 func (e *env) do(method, path string, body any, hdr ...string) resp {
@@ -349,7 +350,7 @@ func (e *env) do(method, path string, body any, hdr ...string) resp {
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(res.Body)
-	out := resp{code: res.StatusCode, body: string(raw)}
+	out := resp{code: res.StatusCode, body: string(raw), csp: res.Header.Get("Content-Security-Policy")}
 	_ = json.Unmarshal(raw, &out.json)
 	return out
 }

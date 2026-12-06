@@ -8,13 +8,14 @@ import (
 
 // API error codes are the stable contract for HTTP and MCP handlers.
 const (
-	CodeUnauthenticated = "unauthenticated"
-	CodeForbidden       = "forbidden"
-	CodeNotFound        = "not_found"
-	CodeValidation      = "validation"
-	CodeConflict        = "conflict"
-	CodeAppendOnly      = "append_only"
-	CodeRateLimited     = "rate_limited"
+	CodeUnauthenticated   = "unauthenticated"
+	CodeForbidden         = "forbidden"
+	CodeNotFound          = "not_found"
+	CodeValidation        = "validation"
+	CodeConflict          = "conflict"
+	CodeMailNotConfigured = "mail_not_configured"
+	CodeAppendOnly        = "append_only"
+	CodeRateLimited       = "rate_limited"
 	// CodeIdempotencyConflict is an Idempotency-Key reused with a different body.
 	CodeIdempotencyConflict = "idempotency_conflict"
 	// CodeDuplicateEmail is an email address another user already has.
@@ -24,6 +25,9 @@ const (
 	// CodeBatchRejected is a bulk item that rejected its all-or-nothing batch; the
 	// batch wrote nothing.
 	CodeBatchRejected = "batch_rejected"
+	// CodeRefundExceeds is a refund amount of zero or more than the payment's
+	// remaining refundable balance (CORE-24).
+	CodeRefundExceeds = "refund_exceeds_payment"
 )
 
 // APIError is the JSON body the API wave should return.
@@ -51,14 +55,16 @@ func (e *APIError) HTTPStatus() int {
 	switch e.Code {
 	case CodeUnauthenticated:
 		return http.StatusUnauthorized
-	case CodeForbidden, CodeFieldLocked:
+	case CodeForbidden, CodeFieldLocked, "scope_denied", "password_change_required", "csrf_required":
 		return http.StatusForbidden
 	case CodeNotFound:
 		return http.StatusNotFound
-	case CodeValidation:
+	case CodeValidation, CodeRefundExceeds:
 		return http.StatusBadRequest
-	case CodeConflict, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail:
+	case CodeConflict, CodeMailNotConfigured, CodeAppendOnly, CodeIdempotencyConflict, CodeDuplicateEmail:
 		return http.StatusConflict
+	case "too_large", "payload_too_large":
+		return http.StatusRequestEntityTooLarge
 	case CodeRateLimited:
 		return http.StatusTooManyRequests
 	case CodeBatchRejected:
@@ -124,4 +130,14 @@ func AppendOnly(entity string) *APIError {
 // RateLimited constructs a 429 error.
 func RateLimited() *APIError {
 	return &APIError{Code: CodeRateLimited, Message: "rate limit exceeded"}
+}
+
+// RefundExceeds constructs a 400 for a refund that exceeds the payment.
+func RefundExceeds(message string) *APIError {
+	return &APIError{Code: CodeRefundExceeds, Message: message, Field: "amount_cents"}
+}
+
+// MailNotConfigured tells a sender how an administrator can enable system email.
+func MailNotConfigured() *APIError {
+	return &APIError{Code: CodeMailNotConfigured, Message: "Email isn't set up yet. An administrator can set it up under Settings."}
 }

@@ -1,0 +1,1 @@
+Togavsu is early alpha software. Expect bugs, missing features and changes between releases that can break an install. Back up before every update, and keep a copy off the machine running Togavsu. Test it with sample data before you trust it with live client work. It's provided as is, with no warranty.

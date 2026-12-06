@@ -3,6 +3,7 @@ package modules
 import (
 	"bytes"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules/yamlsubset"
 )
+
+//go:embed core_items.txt
+var coreItemsFile string
 
 // Refusal kinds: which part of a package a refusal is about.
 const (
@@ -174,7 +178,7 @@ func CheckAll(raw []byte) (*Package, []db.Migration, Refusals) {
 	}
 	refs = append(refs, scopeRefusals(m)...)
 	pkg := &Package{Files: files, Manifest: m, Digest: marketplace.Digest(raw)}
-	if !moduleID.MatchString(m.ID) {
+	if !domain.ValidModuleID(m.ID) {
 		return pkg, nil, refs
 	}
 	ms, err := pkg.Migrations()
@@ -394,6 +398,9 @@ type Accepted struct {
 	// DELETE RESTRICT).
 	CoreRecords   []string `json:"core_records"`
 	CoreRelations []string `json:"core_relations"`
+	// CoreItems are the CORE-NN items this binary has built (CORE-36).
+	CoreItems       []string `json:"core_items"`
+	RuntimeCriteria []string `json:"runtime_criteria"`
 }
 
 // Accepts reports what this core accepts, from the same tables its checks use.
@@ -414,8 +421,22 @@ func Accepts() Accepted {
 	return Accepted{
 		ManifestSchema: "sha256:" + hex.EncodeToString(sum[:]), ManifestFields: fields,
 		Scopes: identity.Scopes(), ScopePatterns: []string{ViewScope("<module>", "<view>")}, ForbiddenScopes: forbidden,
-		CoreRecords: records, CoreRelations: relations,
+		CoreRecords: records, CoreRelations: relations, CoreItems: CoreItems(), RuntimeCriteria: RuntimeCriteria(),
 	}
+}
+
+// CoreItems returns the built CORE-NN list shipped with this core (one per line in
+// core_items.txt). Blank lines and # comments are ignored.
+func CoreItems() []string {
+	var out []string
+	for _, line := range strings.Split(coreItemsFile, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // ManifestFields lists every field path the manifest decoder reads, sorted, with [*]

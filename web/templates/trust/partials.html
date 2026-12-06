@@ -30,3 +30,10 @@
 </tbody>
 </table>
 {{end}}
+{{define "report-filter"}}
+<form method="get" class="inline">
+  <label>Account <select name="trust_account_id"><option value="">All accounts</option>{{range .Accounts}}<option value="{{.ID}}"{{if eq .ID $.ReportAccount}} selected{{end}}>{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
+  <button type="submit">Run</button>
+  <a href="{{.ReportCSV}}">Download CSV</a>
+</form>
+{{end}}

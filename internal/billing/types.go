@@ -150,6 +150,16 @@ type Invoice struct {
 	// immutable version per distinct rendering; PDFSHA256 is the newest stored version's hash.
 	PDFFileID domain.ID `json:"pdf_file_id,omitempty"`
 	PDFSHA256 string    `json:"pdf_sha256,omitempty"`
+	// Imported marks an opening-balance invoice from migration import (CORE-37).
+	Imported bool `json:"imported,omitempty"`
+	// ImportSource is form, csv or api when Imported is set.
+	ImportSource string `json:"import_source,omitempty"`
+	// ExternalRef is unique per firm for CSV/API re-runs (CORE-37).
+	ExternalRef string `json:"external_ref,omitempty"`
+	// DocumentOfRecordFileID is the original invoice PDF shown in place of a render.
+	DocumentOfRecordFileID domain.ID `json:"document_of_record_file_id,omitempty"`
+	// DocumentOfRecordVersionID pins the original bytes at import time.
+	DocumentOfRecordVersionID domain.ID `json:"document_of_record_version_id,omitempty"`
 }
 
 // Open reports whether the invoice is sent or viewed and still owes money.
@@ -183,17 +193,29 @@ func (i Invoice) matterFeeCents() domain.Cents {
 // Payment is money received. TrustAccountID is set for a trust deposit and for the account a
 // trust transfer drew on. ReceivedOn is the firm-date the money arrived.
 type Payment struct {
+	OperatingModuleID    string     `json:"operating_module_id,omitempty"`
+	FeeType              string     `json:"fee_type,omitempty"`
+	IsProBono            bool       `json:"is_pro_bono,omitempty"`
+	ProcessedAt          *time.Time `json:"processed_at,omitempty"`
+	RefundStartedAt      *time.Time `json:"refund_started_at,omitempty"`
+	RefundedAt           *time.Time `json:"refunded_at,omitempty"`
+	RefundConfirmationID string     `json:"refund_confirmation_id,omitempty"`
+	WebhookPayload       string     `json:"webhook_payload,omitempty"`
+	FailureReason        string     `json:"failure_reason,omitempty"`
 	domain.Payment
-	TrustAccountID domain.ID  `json:"trust_account_id,omitempty"`
-	ReceivedOn     string     `json:"received_on"`
-	ReversedAt     *time.Time `json:"reversed_at,omitempty"`
-	ReverseReason  string     `json:"reverse_reason,omitempty"`
-	ReversalEntry  domain.ID  `json:"reversal_entry_id,omitempty"`
+	TrustAccountID         domain.ID  `json:"trust_account_id,omitempty"`
+	ReceivedOn             string     `json:"received_on"`
+	ReversedAt             *time.Time `json:"reversed_at,omitempty"`
+	ReverseReason          string     `json:"reverse_reason,omitempty"`
+	ReversalEntry          domain.ID  `json:"reversal_entry_id,omitempty"`
+	ReplenishmentRequestID domain.ID  `json:"replenishment_request_id,omitempty"`
 	// MatterFee marks the trust transfer Apply flat fee posted for the matter's own fee.
 	MatterFee bool `json:"matter_fee,omitempty"`
 	// TrustSynced marks a fee payment that credits a flat-fee application made on the trust
 	// page. It has no trust entry of its own and is reversed only from the trust page.
 	TrustSynced bool `json:"trust_synced,omitempty"`
+	// Imported marks an amount-paid-to-date payment from opening invoice import (CORE-37).
+	Imported bool `json:"imported,omitempty"`
 }
 
 // FeeItem is a catalog flat-fee item.

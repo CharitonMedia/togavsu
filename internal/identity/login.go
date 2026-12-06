@@ -80,6 +80,11 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 				result, ferr = s.failPassword(ctx, user)
 				return ferr
 			}
+			if lookupErr == nil && !user.Active && s.inactiveLogin != nil {
+				if err := s.inactiveLogin(ctx, user, s.now().UTC()); err != nil {
+					return err
+				}
+			}
 			// Unknown and inactive emails share one counter and the same responses.
 			var ferr error
 			result, ferr = s.failUnknown(ctx, email)

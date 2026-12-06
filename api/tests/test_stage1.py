@@ -334,6 +334,7 @@ class Stage1InventoryTest(unittest.TestCase):
         self.assertEqual(
             delta_ids,
             {
+                "lawlab-second-round-search-mail",
                 "merge-matter-both-walls",
                 "matter-patch-cannot-reopen",
                 "stopped-timer-response",
@@ -348,6 +349,9 @@ class Stage1InventoryTest(unittest.TestCase):
                 "extension-section5-records",
                 "doc-tender-status-reprocess-model-choices",
                 "ai-call-log-filters",
+                "core-update-2a-service-principal",
+                "module-secret-create-if-absent",
+                "core-update-2c-price-invoice-import",
                 "settings-plain-labels",
                 "settings-case-number-examples",
                 "settings-password-optional",

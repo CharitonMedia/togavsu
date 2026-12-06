@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import copy
 
-from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN
+from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION, TRUSTED_KEY_DESCRIPTION
 from contract.settings import SETTINGS, setting_keys
 
 PROBLEM_CODES = [
+    "validation",
+    "too_large",
     "validation_failed",
     "unauthenticated",
     "csrf_required",
@@ -15,6 +17,7 @@ PROBLEM_CODES = [
     "forbidden",
     "not_found",
     "conflict",
+    "mail_not_configured",
     "idempotency_conflict",
     "append_only",
     "layout_limit",
@@ -35,6 +38,7 @@ PROBLEM_CODES = [
     "duplicate_active",
     "quarantine_confirmation_required",
     "setup_required",
+    "setup_code_invalid",
     "already_set_up",
     "use_provider_endpoint",
     "setting_locked",
@@ -42,6 +46,7 @@ PROBLEM_CODES = [
     "field_locked",
     "matter_mismatch",
     "duplicate_email",
+    "password_change_required",
 ]
 
 
@@ -246,6 +251,8 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
             patch.pop("required", None)
             note = " Patch: every field is optional."
             patch["description"] = (patch.get("description") or name) + note
+            if name == "CalendarEventWrite":
+                patch["properties"]["video"] = _null(_ref("CalendarVideoPatch"))
             generated[name + "Patch"] = patch
     schemas.update(generated)
     return schemas
@@ -253,7 +260,7 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
 
 _ROLE = _enum(["admin", "attorney", "staff", "accountant", "client"], "One role. A user may hold several.")
 _KIND = _enum(["person", "organization"])
-_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed"])
+_MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed", "conflict_no_go"])
 _BILLING = _enum(["flat", "hourly", "mixed", "contingency", "pro_bono"])
 _PARTY = _enum(
     [
@@ -486,6 +493,11 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
+                "intake_conflicts_result": {"type":"string", "readOnly":True, "description":"Core sets no_go after the No-Go transaction and seal succeed."},
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -514,13 +526,31 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["number", "name", "practice_area_id", "status", "billing_type", "opened_on", "pro_bono", "zero_fee", "unchecked_conflicts", "archived", "custom_fields", "glance"],
-            "A matter. Walled matters are omitted for a caller who is not on the wall.",
+            "A matter for staff. A client receives MatterClient. Walled matters are omitted for a caller who is not on the wall.",
+        ),
+        "MatterClient": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": _MATTER_STATUS,
+                "practice_area_name": {"type": "string"},
+                "opened_on": _date(),
+                "closed_on": _null(_date()),
+                "responsible_attorney_name": {"type": "string"},
+            },
+            ["id", "number", "name", "status", "practice_area_name", "opened_on", "responsible_attorney_name"],
+            "The client allowlist for matter JSON and MCP. A field that is not here is not returned.",
         ),
         "MatterWrite": _obj(
             {
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
+                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "opposing_party": _null({"type": "string"}),
+                "situation_brief": _null({"type": "string"}),
+                "intake_flags": _arr({"type": "string"}),
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -542,7 +572,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["name", "practice_area_id", "billing_type", "opened_on"],
-            "Writable matter fields. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
+            "Writable matter fields. The four intake fields are core fields written by intake modules through core. Conflict No-Go is a fixed lifecycle status, independent of admin stages. number is assigned. Close and reopen use their own methods. custom_fields is written in the same transaction. A required field for this practice area must be present.",
         ),
         "MatterGlance": _obj(
             {
@@ -690,6 +720,10 @@ SCHEMAS = _register(
                 "signed_on": _null(_date()),
                 "void_reason": {"type": "string"},
                 "signed_file_id": _null(_uuid()),
+                "signature_module_id": {
+                    "type": "string",
+                    "description": "Module that moved the agreement to sent; only that module may service-call it to signed (CORE-25).",
+                },
                 "included": _ref("Included"),
             },
             ["matter_id", "fee_type", "services_description", "status"],
@@ -873,6 +907,22 @@ SCHEMAS = _register(
                 "paid_at": _null(_dt()),
                 "client_message": {"type": "string"},
                 "internal_notes": {"type": "string", "description": "Staff only. Absent from InvoiceClient."},
+                "imported": {"type": "boolean", "description": "Opening-invoice import marker (CORE-37)."},
+                "import_source": {
+                    "type": "string",
+                    "enum": ["form", "csv", "api"],
+                    "description": "How the opening invoice was imported.",
+                },
+                "external_ref": {"type": "string", "description": "Firm-unique import key; re-runs skip matching rows."},
+                "document_of_record_file_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                },
+                "document_of_record_version_id": {
+                    "type": "string", "format": "uuid", "readOnly": True,
+                    "description": "Immutable file version pinned when the invoice was imported.",
+                },
                 "included": _ref("Included"),
             },
             ["matter_id", "number", "issued_on", "status", "lines", "subtotal_cents", "adjustment_cents", "interest_cents", "total_cents", "amount_paid_cents", "balance_due_cents", "write_off_cents"],
@@ -895,6 +945,16 @@ SCHEMAS = _register(
                 "sent_at": _null(_dt()),
                 "paid_at": _null(_dt()),
                 "client_message": {"type": "string"},
+                "imported": {"type": "boolean", "description": "Opening-invoice import marker (CORE-37)."},
+                "document_of_record_file_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                },
+                "document_of_record_version_id": {
+                    "type": "string", "format": "uuid", "readOnly": True,
+                    "description": "Immutable file version pinned when the invoice was imported.",
+                },
             },
             ["id", "matter_id", "number", "issued_on", "status", "lines", "subtotal_cents", "adjustment_cents", "interest_cents", "total_cents", "amount_paid_cents", "balance_due_cents"],
             "The client allowlist for invoice JSON, CSV, and MCP. A field that is not here is not returned, including a field added to the staff invoice later.",
@@ -929,11 +989,21 @@ SCHEMAS = _register(
             ["lines"],
             "Replaces the lines on a draft invoice. A line may set fee_item_id. The description and amount stay editable after the catalog fills them in. adjustment_cents and adjustment_reason are the invoice adjustment.",
         ),
+        "BulkInvoiceResult": _obj(
+            {"index": {"type": "integer", "minimum": 0},
+             "row": {"type": "integer", "minimum": 1},
+             "ok": {"type": "boolean"}, "error": {"type": "string"},
+             "skipped": {"type": "boolean"}, "external_ref": {"type": "string"},
+             "reason": {"type": "string"}},
+            ["index", "row", "ok"],
+            "One row result, identical in preview and commit. Row is one-based; index is zero-based. A failed batch writes nothing, including rows marked ok.",
+        ),
         "InvoiceWrite": _obj(
             {
                 "matter_id": _uuid(),
                 "number": {"type": "string", "minLength": 1},
                 "issued_on": _date(),
+                "due_on": _date("Optional due date on opening and historic imports (CORE-37)."),
                 "status": _INVOICE_STATUS,
                 "lines": _arr(_ref("InvoiceLine")),
                 "subtotal_cents": _signed_cents(),
@@ -950,6 +1020,21 @@ SCHEMAS = _register(
                 "dispute_notes": {"type": "string"},
                 "client_message": {"type": "string"},
                 "internal_notes": {"type": "string", "description": "Staff invoice only. Omitted from a client projection."},
+                "external_ref": {"type": "string", "description": "Firm-unique import key; re-runs skip matching rows."},
+                "document_of_record_file_id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                },
+                "document_of_record_version_id": {
+                    "type": "string", "format": "uuid", "readOnly": True,
+                    "description": "Immutable file version pinned when the invoice was imported.",
+                },
+                "source": {
+                    "type": "string",
+                    "enum": ["form", "csv", "api"],
+                    "description": "Opening import channel (CORE-37). The core sets imported and import_source from this; do not send those response-only fields on write.",
+                },
             },
             [
                 "matter_id",
@@ -965,7 +1050,7 @@ SCHEMAS = _register(
                 "balance_due_cents",
                 "write_off_cents",
             ],
-            "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance reconcile.",
+            "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance reconcile. Opening imports may set source, external_ref, document_of_record_file_id and due_on (CORE-37).",
         ),
         "InvoiceDraftRequest": {
             "description": (
@@ -1006,7 +1091,7 @@ SCHEMAS = _register(
         "Payment": _meta(
             {
                 "contact_id": _uuid(),
-                "matter_id": _uuid(),
+                "matter_id": _null(_uuid("Null only for an approved contact-only processor receipt payment.")),
                 "amount_cents": _cents(),
                 "destination": _PAY_DEST,
                 "method": _PAY_METHOD,
@@ -1015,11 +1100,20 @@ SCHEMAS = _register(
                 "invoice_id": _null(_uuid()),
                 "trust_account_id": _null(_uuid("Set when destination is trust. Null when destination is operating.")),
                 "trust_entry_id": _null(_uuid()),
-                "source": {"type": "string", "description": "manual, api, or a module id."},
+                "fee_type": {"type":"string"},
+                "is_pro_bono": {"type":"boolean"},
+                "source": {"type": "string", "description": "manual, api, lawpay or a module id."},
+                "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
+                "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
+                "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
+                "imported": {
+                    "type": "boolean",
+                    "description": "True when this is the amount-paid-to-date payment from an opening invoice import: method other, no money moved (CORE-37).",
+                },
                 "included": _ref("Included"),
             },
-            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id"],
-            "A payment. Amount, destination, and trust account do not change after create. A correction is a reversal.",
+            ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id", "refunded_cents", "refund_state"],
+            "A payment. Amount, destination, and trust account do not change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
             "description": "Records a payment. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
@@ -1034,7 +1128,10 @@ SCHEMAS = _register(
                         "reference_number": {"type": "string"},
                         "status": _PAY_STATUS,
                         "invoice_id": _null(_uuid()),
+                        "fee_type": {"type":"string"},
+                        "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "method"],
                 ),
@@ -1049,12 +1146,61 @@ SCHEMAS = _register(
                         "reference_number": {"type": "string"},
                         "status": _PAY_STATUS,
                         "invoice_id": _null(_uuid()),
+                        "fee_type": {"type":"string"},
+                        "is_pro_bono": {"type":"boolean"},
                         "source": {"type": "string"},
+                        "replenishment_request_id": _null(_uuid()),
                     },
                     ["contact_id", "matter_id", "amount_cents", "destination", "trust_account_id", "method"],
                 ),
             ],
         },
+
+        "PaymentRefund": _meta(
+            {
+                "payment_id": _uuid(),
+                "amount_cents": _cents(),
+                "reason": {"type": "string", "minLength": 1},
+                "reference_number": {"type": "string"},
+                "status": _enum(["pending", "completed", "failed"]),
+                "trust_entry_id": _null(_uuid()),
+                "source": {"type": "string", "description": "manual, api, or the payment's source module id."},
+                "included": _ref("Included"),
+            },
+            ["payment_id", "amount_cents", "reason", "status", "source"],
+            "A payment refund. Completing a trust refund posts one trust ledger row of entry type refund in the same transaction.",
+        ),
+        "PaymentRefundWrite": _obj(
+            {
+                "amount_cents": _cents(),
+                "reason": {"type": "string", "minLength": 1},
+                "reference_number": {"type": "string"},
+                "status": _enum(["pending", "completed"]),
+            },
+            ["amount_cents", "reason"],
+            "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
+        ),
+        "PaymentRefundStatusWrite": _obj(
+            {"status": _enum(["pending", "completed", "failed"])},
+            ["status"],
+            "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
+        ),
+        "RefundAuthorization": _obj(
+            {
+                "module_id": {"type": "string", "minLength": 1},
+                "refund_id": _uuid(),
+                "payment_id": _uuid(),
+                "matter_id": _uuid(),
+                "amount_cents": _cents(),
+                "allowed_operations": _arr({"type": "string"}),
+                "expires_at": _dt(),
+                "revoked": {"type": "boolean"},
+                "issued_by": {"const": "core"},
+            },
+            ["module_id", "refund_id", "payment_id", "matter_id", "amount_cents", "allowed_operations", "expires_at", "revoked", "issued_by"],
+            "Task authorization delivered on payment.refund_authorized to the payment's source module.",
+        ),
+
         "PaymentStatusWrite": _obj(
             {"status": _enum(["pending", "completed", "failed"])},
             ["status"],
@@ -1074,6 +1220,8 @@ SCHEMAS = _register(
                         "amount_cents": _cents(),
                         "destination": {"const": "operating"},
                         "invoice_id": _null(_uuid()),
+                        "fee_type": _enum(["standard_consultation", "emergency_consultation"]),
+                        "replenishment_request_id": _null(_uuid()),
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination"],
                 ),
@@ -1086,6 +1234,7 @@ SCHEMAS = _register(
                         "destination": {"const": "trust"},
                         "trust_account_id": _uuid(),
                         "invoice_id": _null(_uuid()),
+                        "replenishment_request_id": _null(_uuid()),
                     },
                     ["processor_module_id", "contact_id", "matter_id", "amount_cents", "destination", "trust_account_id"],
                 ),
@@ -1102,6 +1251,7 @@ SCHEMAS = _register(
                 "destination": _PAY_DEST,
                 "trust_account_id": _null(_uuid("Null when destination is operating.")),
                 "invoice_id": _null(_uuid()),
+                "replenishment_request_id": _null(_uuid()),
                 "status": _enum(["authorized", "denied"]),
                 "expires_at": _dt(),
             },
@@ -1119,6 +1269,7 @@ SCHEMAS = _register(
                 "amount_cents": _cents(),
                 "destination": _PAY_DEST,
                 "trust_account_id": _null(_uuid("Null when destination is operating. Otherwise the authorized account.")),
+                "replenishment_request_id": _null(_uuid()),
                 "allowed_operations": _arr({"type": "string"}),
                 "allowed_fields": _arr({"type": "string"}),
                 "expires_at": _dt(),
@@ -1255,6 +1406,37 @@ SCHEMAS = _register(
             ["matter_id", "client_id", "amount_requested_cents", "message", "status"],
             "A replenishment request from the evergreen minimum or from collections.",
         ),
+        "TrustReplenishmentClient": _obj(
+            {
+                "id": _uuid(),
+                "matter_id": _uuid(),
+                "amount_cents": _cents("Requested amount. Renamed from amount_requested_cents for the client allowlist."),
+                "message": {"type": "string"},
+                "status": _enum(["active", "satisfied", "cancelled"]),
+                "created_at": _dt(),
+            },
+            ["id", "matter_id", "amount_cents", "message", "status", "created_at"],
+            "The client allowlist for replenishment JSON and MCP. A field that is not here is not returned.",
+        ),
+        "MeTrustMatter": _obj(
+            {
+                "matter_id": _uuid(),
+                "balance_cents": _signed_cents("The calling client's own trust balance on the matter across every account."),
+                "replenishment_requests": _arr(_ref("TrustReplenishmentClient")),
+            },
+            ["matter_id", "balance_cents", "replenishment_requests"],
+            "One readable matter's trust summary for the calling client: own balance and active replenishment requests naming the client.",
+        ),
+        "ClientTrustLedgerEntry": _obj(
+            {
+                "date": _date("Calendar date of the ledger entry (UTC date of created_at)."),
+                "type": {"type": "string", "description": "Ledger entry_type as shown to the client."},
+                "amount_cents": _signed_cents("Ledger amount for this entry."),
+                "description": {"type": "string"},
+            },
+            ["date", "type", "amount_cents", "description"],
+            "One ledger entry naming the calling client. No account numbers and no other client's figures.",
+        ),
         "TrustReplenishmentWrite": _obj(
             {
                 "matter_id": _uuid(),
@@ -1287,6 +1469,66 @@ SCHEMAS = _register(
             ["trust_account_id", "statement_on", "statement_balance_cents"],
             "The caller enters the statement. The server computes the ledger total, the client sum, and both differences.",
         ),
+        "BindingContractEvent": _obj(
+            {"contract": {"type":"string", "minLength":1}, "event": {"type":"string", "minLength":1},
+             "event_id": {"type":"string", "format":"uuid"}, "occurred_at": _dt(),
+             "data": {"type":"object", "additionalProperties":True}},
+            ["contract", "event", "event_id", "occurred_at", "data"],
+            "Binding batch 2 event, unchanged to all approved linked consumers. Contract equals route; event cannot use a core event namespace. Deduplicate event_id permanently.",
+        ),
+        "TargetedContractEvent": _obj(
+            {"id":{"type":"string", "minLength":1}, "contract":{"type":"string", "minLength":1},
+             "consumer_id":{"type":"string", "minLength":1}, "occurred_at":_dt(),
+             "action":{"type":"string", "minLength":1}, "payload":{}},
+            ["id", "contract", "consumer_id", "occurred_at", "action"],
+            "Also accepted unchanged: targeted 2f envelope, delivered only to consumer_id. Existing action-prefix rules apply.",
+        ),
+        "ProcessorPaymentRecord": _obj(
+            {"intent_id":{"type":"string", "pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
+             "matter_id":_uuid(), "contact_id":_uuid()},
+            ["intent_id", "contact_id"],
+            "Record an approved operating receipt once, bound to the consuming module and newly created matter (contact must be its party), or a newly created contact when matter_id is omitted. No viewer or provider call. Money fields are forbidden; repeats return the same Payment.",
+        ),
+        "CalendarOccupancyBlock": _obj(
+            {"starts_at":_dt(), "ends_at":_dt(), "all_day":{"type":"boolean"}}, ["starts_at", "ends_at", "all_day"],
+            "Service-only firm-wide occupancy under calendar:read, including events on walled matters only when they have no assigned attendee user (no active attendee users; inactive users do not count). Start/end and all_day only: all_day is the sole widening of the times-only shape; exact requested interval overlap; no identifiers, video or other details.",
+        ),
+        "CalendarBusyBlock": _obj(
+            {"starts_at": _dt(), "ends_at": _dt(), "all_day": {"type": "boolean"}},
+            ["starts_at", "ends_at", "all_day"],
+            "Occupancy only, including walled events. No event, matter, attendee or author identifiers or details.",
+        ),
+        "ProcessorPaymentWrite": _obj(
+            {"intent_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
+             "amount_cents": {"type": "integer", "minimum": 1}, "destination": {"const": "operating"},
+             "payment_token": {"type": "string", "minLength": 1, "writeOnly": True}},
+            ["intent_id", "amount_cents", "destination", "payment_token"],
+            "processor.payment.v1 authorize: a processor-hosted field token only. Approved payments:write required on both modules and consumer bearer. Never raw card data. Core stores a digest only.",
+        ),
+        "ProcessorPaymentRecover": _obj(
+            {"intent_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"}}, ["intent_id"],
+            "Recover a previously attempted processor.payment.v1 intent. Never reauthorizes an ambiguous attempt.",
+        ),
+        "ProcessorPaymentResult": _obj(
+            {"intent_id": {"type": "string"}, "status": _enum(["approved", "declined", "pending"]),
+             "amount_cents": {"type": "integer", "minimum": 1}, "destination": {"const": "operating"},
+             "reference_number": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S"}, "decline_code": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"}},
+            ["intent_id", "status", "amount_cents", "destination"],
+            "Approved requires reference_number, declined forbids it; pending forbids both optional fields. All results must match the original intent/amount/destination. Only approved permits paid-intake continuation. No core matter/contact/payment write occurs in the broker.",
+        ),
+        "CalendarVideo": _obj(
+            {"requested":{"type":"boolean"}, "provider":_null({"type":"string", "pattern":"^[a-z][a-z0-9-]{0,40}[a-z0-9]$", "minLength":2, "maxLength":42}),
+             "host_user_id":_null(_uuid()), "provider_meeting_id":_null({"type":"string", "maxLength":200})},
+            ["requested"],
+            "Video booking metadata. Requested is required on create. Provider follows the manifest module-id rule (2 to 42 lowercase slug characters). New or changed hosts must be active core users; unchanged hosts may remain after deactivation. Location holds the join link.",
+        ),
+        "CalendarVideoPatch": _obj(
+            {"requested": _null({"type":"boolean"}),
+             "provider":_null({"type":"string", "pattern":"^[a-z][a-z0-9-]{0,40}[a-z0-9]$", "minLength":2, "maxLength":42}),
+             "host_user_id":_null(_uuid()), "provider_meeting_id":_null({"type":"string", "maxLength":200})},
+            [],
+            "PATCH merges supplied fields against the current video object under a row lock. Omitted fields are preserved; null clears a field (requested resets to false). Whole video null clears the object. A patch on absent video starts with requested false and null fields. New or changed hosts must be active; an unchanged deactivated host is preserved.",
+        ),
         "CalendarEvent": _meta(
             {
                 "title": {"type": "string"},
@@ -1294,6 +1536,7 @@ SCHEMAS = _register(
                 "starts_at": _dt(),
                 "ends_at": _dt(),
                 "all_day": {"type": "boolean"},
+                "video": _null(_ref("CalendarVideo")),
                 "matter_id": _null(_uuid()),
                 "location": {"type": "string"},
                 "travel_minutes": {"type": "integer", "minimum": 0},
@@ -1311,6 +1554,7 @@ SCHEMAS = _register(
                 "starts_at": _dt(),
                 "ends_at": _dt(),
                 "all_day": {"type": "boolean"},
+                "video": _null(_ref("CalendarVideo")),
                 "matter_id": _null(_uuid()),
                 "location": {"type": "string"},
                 "travel_minutes": {"type": "integer", "minimum": 0},
@@ -1408,6 +1652,10 @@ SCHEMAS = _register(
                 ),
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
+                "library": {
+                    "type": "boolean",
+                    "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender does not process it.",
+                },
                 "source": {"type": "string"},
                 "arrived_as": {"type": "string", "description": "Name the file arrived with. Kept for audit and page order. Not the display name."},
                 "locked_fields": _arr(_enum(["name", "category", "matter", "grouping"])),
@@ -1418,8 +1666,8 @@ SCHEMAS = _register(
                 "warnings": _arr(_obj({"code": {"type": "string"}, "detail": {"type": "string"}}, ["code", "detail"])),
                 "included": _ref("Included"),
             },
-            ["name", "extension", "origin", "attorney_only", "shared_with_client", "source", "locked_fields", "warnings"],
-            "A core file record. Bytes live on a storage backend under an opaque key that this API does not return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests cannot set it.",
+            ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "source", "locked_fields", "warnings"],
+            "A core file record. Bytes live on a storage backend under an opaque key that this API does not return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests cannot set it. library is a firm-shared file with no matter or contact.",
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. A rename is edit history."),
         "FileMove": _obj({"folder_id": _null(_uuid())}, ["folder_id"], "Moves the record between folders. Bytes stay where they are."),
@@ -1515,9 +1763,13 @@ SCHEMAS = _register(
                 "media_type": {"type": "string"},
                 "size_bytes": {"type": "integer", "minimum": 0},
                 "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                "library": {
+                    "type": "boolean",
+                    "description": "When true, matter_id and contact_id must be null. Creates a firm library file on publish.",
+                },
             },
             ["file_name", "size_bytes"],
-            "Starts an upload. size_bytes above files.max_upload_bytes is payload_too_large.",
+            "Starts an upload. size_bytes above files.max_upload_bytes is payload_too_large. library true requires matter_id and contact_id null.",
         ),
         "FileBulkItem": _obj(
             {
@@ -1525,11 +1777,17 @@ SCHEMAS = _register(
                 "matter_id": _null(_uuid()),
                 "contact_id": _null(_uuid()),
                 "name": {"type": "string"},
+                "status": _enum(["draft", "final", "executed", "filed", "received"]),
+                "on_behalf_of_user_id": _uuid("Optional active staff, attorney or admin with write access to the actual matter/contact placement and attorney_only flag, including library publications; recorded as file author. Caller access is checked first: an inaccessible target returns the same not_found regardless of author. Once the caller may write, all author failures return the same validation error. Module and source service remain in audit."),
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
+                "library": {
+                    "type": "boolean",
+                    "description": "When true, matter_id and contact_id must be null. Publishes a firm library file.",
+                },
             },
             ["upload_id"],
-            "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event.",
+            "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null.",
         ),
         "BackgroundFileGrantRequest": {
             "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body cannot name a module id, a role, or an expiry.",
@@ -1639,14 +1897,88 @@ SCHEMAS = _register(
             ["at", "actor_kind", "kind"],
             "One file history row: a field edit or a version save. Visible to anyone who can read the file.",
         ),
-        "FileArchiveRequest": _obj(
-            {
-                "file_ids": _arr(_uuid()),
-                "folder_id": _null(_uuid()),
-                "confirm_quarantine": {"type": "boolean", "description": "Must be true when any selected version is quarantined."},
-            },
-            description="One of file_ids or folder_id. confirm_quarantine defaults to false. A quarantined version without confirmation returns quarantine_confirmation_required and no zip.",
-        ),
+        "FileArchiveEntry": {
+            "description": (
+                "One zip member. Exactly one of version_id or rendition_id. path is relative, /-separated, at most 255 bytes, "
+                "with no leading /, no backslash, no . or .. segment and no control character; paths are unique without regard to case."
+            ),
+            "oneOf": [
+                _obj(
+                    {
+                        "file_id": _uuid(),
+                        "version_id": _uuid(),
+                        "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255,
+                            "description": "Relative zip member path.",
+                        },
+                    },
+                    ["file_id", "version_id", "path"],
+                    "A file version written at path.",
+                ),
+                _obj(
+                    {
+                        "file_id": _uuid(),
+                        "rendition_id": _uuid(),
+                        "path": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 255,
+                            "description": "Relative zip member path.",
+                        },
+                    },
+                    ["file_id", "rendition_id", "path"],
+                    "A file rendition written at path.",
+                ),
+            ],
+        },
+        "FileArchiveRequest": {
+            "description": (
+                "Exactly one of file_ids, folder_id or entries. confirm_quarantine defaults to false. "
+                "A quarantined version without confirmation returns quarantine_confirmation_required and no zip. "
+                "Credentials are checked once when the request starts; the zip streams to completion after token expiry."
+            ),
+            "oneOf": [
+                _obj(
+                    {
+                        "file_ids": {"type": "array", "minItems": 1, "items": _uuid()},
+                        "confirm_quarantine": {
+                            "type": "boolean",
+                            "description": "Must be true when any selected version is quarantined.",
+                        },
+                    },
+                    ["file_ids"],
+                    "Current versions of the named files.",
+                ),
+                _obj(
+                    {
+                        "folder_id": _uuid(),
+                        "confirm_quarantine": {
+                            "type": "boolean",
+                            "description": "Must be true when any selected version is quarantined.",
+                        },
+                    },
+                    ["folder_id"],
+                    "Current versions of every file the caller may see in the folder.",
+                ),
+                _obj(
+                    {
+                        "entries": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": _ref("FileArchiveEntry"),
+                        },
+                        "confirm_quarantine": {
+                            "type": "boolean",
+                            "description": "Must be true when any selected version is quarantined.",
+                        },
+                    },
+                    ["entries"],
+                    "Named version or rendition members (CORE-21).",
+                ),
+            ],
+        },
         "QuarantineWrite": _obj({"quarantined": {"type": "boolean"}}, ["quarantined"], "A malware-scanning module sets the flag. The version stays visible."),
         "EditLock": _obj(
             {"file_id": _uuid(), "user_id": _uuid(), "since": _dt(), "renewed_at": _dt()},
@@ -1762,13 +2094,24 @@ SCHEMAS = _register(
             {
                 "file_version_id": _uuid(),
                 "stage": {"type": "string"},
-                "status": _enum(["queued", "running", "published", "exception", "not_processed_matter_closed", "held_for_provider", "held_for_ai_setup"]),
+                "status": _enum(
+                    [
+                        "queued",
+                        "running",
+                        "published",
+                        "exception",
+                        "not_processed_matter_closed",
+                        "not_processed_library",
+                        "held_for_provider",
+                        "held_for_ai_setup",
+                    ]
+                ),
                 "attempts": {"type": "integer", "minimum": 0},
                 "next_attempt_at": _null(_dt()),
                 "last_error": {"type": "string"},
             },
             ["file_version_id", "stage", "status", "attempts"],
-            "A Doc Tender job. A closed matter is stored as not_processed_matter_closed and makes no model call. The published labels are getDocTenderResult, not this object.",
+            "A Doc Tender job. A closed matter is stored as not_processed_matter_closed and makes no model call. Library files are not_processed_library and never queued. The published labels are getDocTenderResult, not this object.",
             mutable=False,
         ),
         "DocTenderException": _meta(
@@ -1851,7 +2194,7 @@ SCHEMAS = _register(
         ),
         "DocTenderFileStatus": _obj(
             {
-                "status": {"type": "string", "description": "The newest job's status; empty when no job has run."},
+                "status": {"type": "string", "description": "The newest job's status; empty when no job has run. Library files report not_processed_library with no job."},
                 "label": {"type": "string"},
                 "flags": _arr(
                     _obj(
@@ -1862,7 +2205,7 @@ SCHEMAS = _register(
                 ),
             },
             ["status", "label", "flags"],
-            "A file's Doc Tender state as the caller sees the file.",
+            "A file's Doc Tender state as the caller sees the file. Library files are not_processed_library.",
         ),
         "DocTenderModelChoices": {
             "type": "object",
@@ -1911,6 +2254,11 @@ SCHEMAS = _register(
                 "bar_state": {"type": "string"},
                 "linked_contact_id": _null(_uuid()),
                 "profile_file_id": _null(_uuid()),
+                "access_ended_matters": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "For a client on getMe: closed matters where the access window has ended. Absent for other roles.",
+                },
                 "included": _ref("Included"),
             },
             ["name", "email", "roles", "active"],
@@ -1952,6 +2300,53 @@ SCHEMAS = _register(
                 "profile_file_id": _null(_uuid("Profile picture file record.")),
             },
             description="Fields the signed-in user may change on PATCH /api/v1/me. roles, email, and linked_contact_id are absent. Email changes use requestEmailChange and confirmEmailChange.",
+        ),
+        "MailingAddress": _obj(
+            {
+                "line1": {"type": "string"},
+                "line2": {"type": "string"},
+                "city": {"type": "string"},
+                "region": {"type": "string"},
+                "postal_code": {"type": "string"},
+                "country": {"type": "string"},
+            },
+            ["line1", "city", "region", "postal_code", "country"],
+            "Postal mailing address fields for the client's linked contact.",
+        ),
+        "MeContact": _obj(
+            {
+                "contact_id": _uuid("Linked contact id."),
+                "email": _null({"type": "string", "format": "email"}),
+                "phone": _null({"type": "string", "pattern": "^\\+[1-9]\\d{1,14}$", "description": "Primary phone in E.164."}),
+                "address": _null(_ref("MailingAddress")),
+            },
+            ["contact_id", "email", "phone", "address"],
+            "Client-linked contact primary email, phone and mailing address. Sign-in email is separate.",
+        ),
+        "ClientAppointment": _obj(
+            {
+                "title": {"type": "string"},
+                "kind": _enum(["client_meeting", "court_date"], "Upcoming appointment kinds a client may see."),
+                "start": _dt("Event start (UTC)."),
+                "end": _dt("Event end (UTC)."),
+                "all_day": {"type": "boolean"},
+                "location": {"type": "string"},
+                "matter_id": _uuid("Matter the appointment belongs to."),
+            },
+            ["title", "kind", "start", "end", "all_day", "location", "matter_id"],
+            "Upcoming client_meeting or court_date on a matter the client can read. No notes, attendees or other calendar fields.",
+        ),
+        "MeContactWrite": _obj(
+            {
+                "email": {"type": "string", "format": "email"},
+                "phone": _null({
+                    "type": "string",
+                    "pattern": "^\\s*(?:\\+[1-9]\\d{1,14})?\\s*$",
+                    "description": "Trimmed E.164 phone. An explicit empty string removes the current primary phone, retaining its end-dated history row; the response phone is null. Whitespace-only strings also remove it. Omitted or null means no change.",
+                }),
+                "address": _ref("MailingAddress"),
+            },
+            description="Optional primary email, phone and mailing address. Omitted fields are left unchanged. Sign-in email stays on requestEmailChange.",
         ),
         "EmailChangeRequest": _obj(
             {"email": {"type": "string", "format": "email"}},
@@ -2042,6 +2437,152 @@ SCHEMAS = _register(
             },
             ["preset", "staff_sidebar", "staff_header", "staff_page", "staff_accent", "client_header", "heading_font", "body_font", "text_size", "mode"],
             "The same rows as the appearance.* settings. A change is visible on the next page load.",
+        ),
+        "ClientPortalTheme": _obj(
+            {
+                "client_header": {"type": "string", "description": "Client portal header color from Appearance."},
+                "label": {"type": "string", "description": "Client portal label from Appearance."},
+            },
+            ["client_header", "label"],
+            "Client portal colors and label as Appearance supplies them.",
+        ),
+        "FirmProfile": _obj(
+            {
+                "name": {"type": "string"},
+                "short_name": {"type": "string"},
+                "address": {"type": "string"},
+                "phone": {"type": "string"},
+                "email": {"type": "string"},
+                "website": {"type": "string"},
+                "logo_file_id": _null(_uuid("File id of the firm logo.")),
+                "time_zone": {"type": "string"},
+                "client_portal": _ref("ClientPortalTheme"),
+            },
+            ["name", "short_name", "address", "phone", "email", "website", "logo_file_id", "time_zone", "client_portal"],
+            "Firm profile from firm.* settings plus the client portal appearance. Read only.",
+        ),
+        "BooksProfile": _obj(
+            {
+                "firm_name": {"type": "string"},
+                "time_zone": {"type": "string"},
+                "currency": _enum(["USD"], "Always USD."),
+            },
+            ["firm_name", "time_zone", "currency"],
+            "Firm books profile for a module books reader (CORE-02).",
+        ),
+        "BooksMatter": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": {"type": "string"},
+                "client_contact_id": _null(_uuid("Primary client party contact.")),
+                "responsible_attorney_user_id": _null(_uuid()),
+            },
+            ["id", "number", "name", "status", "client_contact_id", "responsible_attorney_user_id"],
+            "Matter projection for a module books reader. A walled matter is not_found.",
+        ),
+        "BooksBillingAddress": _obj(
+            {
+                "line1": {"type": "string"},
+                "line2": {"type": "string"},
+                "city": {"type": "string"},
+                "region": {"type": "string"},
+                "postal_code": {"type": "string"},
+                "country": {"type": "string"},
+            },
+            ["line1", "line2", "city", "region", "postal_code", "country"],
+            "Primary current mailing address for books sync.",
+        ),
+        "BooksContact": _obj(
+            {
+                "id": _uuid(),
+                "kind": _KIND,
+                "display_name": {"type": "string"},
+                "given_name": {"type": "string"},
+                "family_name": {"type": "string"},
+                "organization_name": {"type": "string"},
+                "email": {"type": "string"},
+                "phone": {"type": "string"},
+                "billing_address": _null(_ref("BooksBillingAddress")),
+                "archived": {"type": "boolean"},
+            },
+            [
+                "id",
+                "kind",
+                "display_name",
+                "given_name",
+                "family_name",
+                "organization_name",
+                "email",
+                "phone",
+                "billing_address",
+                "archived",
+            ],
+            "Billing details for a contact the books reader may see. No date of birth, identifier, tags or custom fields.",
+        ),
+        "UserDirectoryEntry": _obj(
+            {
+                "id": _uuid(),
+                "name": {"type": "string"}, "work_email":{"type":"string","format":"email"},
+                "roles": _arr(_ROLE),
+                "active": {"type": "boolean"},
+            },
+            ["id", "name", "roles", "active"],
+            "One directory row. Work email for staff and modules; no auth or rate fields. A client caller receives only id and name.",
+        ),
+        "UserDirectoryClient": _obj(
+            {
+                "id": _uuid(),
+                "name": {"type": "string"},
+            },
+            ["id", "name"],
+            "Client projection of a directory row: active staff, attorney or admin users only.",
+        ),
+        "ClientAccess": _obj(
+            {
+                "user_id": _uuid(),
+                "email": {"type": "string"},
+                "active": {"type": "boolean"},
+                "must_change_password": {"type": "boolean"},
+                "last_sign_in_at": _null(_dt()),
+                "granted_at": _dt(),
+            },
+            ["user_id", "email", "active", "must_change_password", "last_sign_in_at", "granted_at"],
+            "Portal access status for a client-only user linked to a contact.",
+        ),
+        "ClientAccessGrant": _obj(
+            {
+                "contact_id": _uuid(),
+                "email": {"type": "string", "description": "Sign-in email. Defaults to the contact's primary email."},
+            },
+            ["contact_id"],
+            "Create or refresh client portal access for a contact.",
+        ),
+        "ClientAccessGrantResult": _obj(
+            {
+                "user_id": _uuid(),
+                "created": {"type": "boolean"},
+                "email": {"type": "string"},
+                "mail_status": _enum(["sent", "failed", "skipped"]),
+            },
+            ["user_id", "created", "email", "mail_status"],
+            "Grant result. Never includes the temporary password.",
+        ),
+        "ClientAccessTemporaryPassword": _obj(
+            {"temporary_password": {"type": "string", "minLength": 12}},
+            ["temporary_password"],
+            "Temporary password shown once. Never logged or audited.",
+        ),
+        "ClientAccessStatus": _obj(
+            {
+                "user_id": _uuid(),
+                "email": {"type": "string"},
+                "active": {"type": "boolean"},
+                "must_change_password": {"type": "boolean"},
+            },
+            ["user_id", "email", "active", "must_change_password"],
+            "Active flag after deactivate or reactivate.",
         ),
         "Me": _ref("User"),
         "MeSettings": _obj(
@@ -2150,10 +2691,192 @@ SCHEMAS = _register(
             ["user_id", "kind", "title", "link"],
             "A notification for one user.",
         ),
-        "NotificationWrite": _obj(
-            {"user_id": _uuid(), "kind": {"type": "string"}, "title": {"type": "string", "minLength": 1}, "link": {"type": "string"}},
-            ["user_id", "kind", "title", "link"],
-            "A module sends a notification. The actor is the token, not a field in the body.",
+
+        "ModuleMailWrite": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["subject", "text"],
+            "properties": {
+                "subject": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200,
+                    "description": "One-line subject. 1 to 200 characters; no CR or LF.",
+                },
+                "text": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20000,
+                    "description": "Plain-text body. With link_path the core appends https://{firm domain}{link_path} as the last line.",
+                },
+                "link_path": {
+                    "type": "string",
+                    "description": "Optional path starting with /portal/ or /modules/. Absolute URL is appended to text.",
+                },
+                "matter_id": _uuid(
+                    "Optional matter. Required with to_contact_ids. With any sent recipient, emits mail.sent on the timeline."
+                ),
+                "to_user_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": True,
+                    "items": _uuid(),
+                    "description": "1 to 20 user ids. Inactive users are skipped. Viewer or service call.",
+                },
+                "to_contact_ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "uniqueItems": True,
+                    "items": _uuid(),
+                    "description": "1 to 20 contact ids that are parties on matter_id. Viewer call only (admin, attorney, or staff).",
+                },
+            },
+            "description": (
+                "sendModuleMail body (CORE-04). Exactly one of to_user_ids or to_contact_ids. "
+                "The core resolves addresses and never returns them."
+            ),
+        },
+        "ModuleMailRecipientResult": _obj(
+            {
+                "user_id": _uuid("Set when the recipient was a user."),
+                "contact_id": _uuid("Set when the recipient was a contact."),
+                "status": _enum(["sent", "failed", "skipped"], "Delivery outcome."),
+                "error": {"type": "string", "description": "Skip or failure reason. Never an address."},
+            },
+            ["status"],
+            "One recipient outcome. Addresses never appear.",
+        ),
+        
+        "MailMatchRequest": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "addresses": {"type": "array", "maxItems": 50, "items": {"type": "string"}, "description": "At most 50 email addresses."},
+                "matter_numbers": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
+                "case_numbers": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
+                "name_tokens": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
+                "known_matter_ids": {"type": "array", "maxItems": 50, "items": _uuid(), "uniqueItems": True},
+            },
+            "description": "matchMail body (CORE-26). Each list is at most 50 entries.",
+        },
+        "MailMatchContact": _obj(
+            {
+                "id": _uuid(),
+                "given_name": {"type": "string"},
+                "family_name": {"type": "string"},
+                "full_name": {"type": "string"},
+                "kind": {"type": "string"},
+            },
+            ["id"],
+            "A non-archived contact whose current email matched an address.",
+        ),
+        "MailMatchClient": _obj(
+            {"given_name": {"type": "string"}, "family_name": {"type": "string"}},
+            [],
+            "Client party names on a matched matter.",
+        ),
+        "MailMatchMatter": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": {"type": "string"},
+                "case_number": {"type": "string"},
+                "practice_area": {"type": "string"},
+                "clients": _arr({"$ref": "#/components/schemas/MailMatchClient"}),
+                "via": _enum(["address", "matter_number", "case_number", "case_number_in_name", "client_name", "known"], "How the matter matched."),
+            },
+            ["id", "number", "name", "status", "via", "clients"],
+            "One matched matter (at most 50 in the response).",
+        ),
+        "MailMatchResult": _obj(
+            {
+                "contacts_by_address": {
+                    "type": "object",
+                    "additionalProperties": _arr({"$ref": "#/components/schemas/MailMatchContact"}),
+                    "description": "Map of requested address to matching non-archived contacts.",
+                },
+                "matters": _arr({"$ref": "#/components/schemas/MailMatchMatter"}),
+                "match_token": {"type": "string", "description": "Service call only: task authorization naming the module and returned matter ids, valid 15 minutes."},
+            },
+            ["contacts_by_address", "matters"],
+            "matchMail response (CORE-26).",
+        ),
+        "MailFilingGrantRequest": _obj(
+            {
+                "match_token": {"type": "string", "minLength": 1},
+                "matter_id": _uuid("Must be in the match token and unwalled."),
+                "message_key": {"type": "string", "minLength": 1},
+            },
+            ["match_token", "matter_id", "message_key"],
+            "issueMailFilingGrant body (CORE-27).",
+        ),
+        "MailFilingAuthorization": _obj(
+            {
+                "task_authorization": {"type": "string"},
+                "module_id": {"type": "string"},
+                "matter_id": _uuid(),
+                "message_key": {"type": "string"},
+                "expires_at": {"type": "string", "format": "date-time"},
+                "allowed_operations": _arr({"type": "string"}),
+                "issued_by": {"type": "string"},
+            },
+            ["task_authorization", "module_id", "matter_id", "message_key", "expires_at", "allowed_operations", "issued_by"],
+            "Mail filing task authorization (CORE-27), valid 15 minutes.",
+        ),
+
+        "ModuleMailResult": _obj(
+            {
+                "results": _arr({"$ref": "#/components/schemas/ModuleMailRecipientResult"}),
+            },
+            ["results"],
+            "Per-recipient outcomes for sendModuleMail.",
+        ),
+
+        "NotificationWrite": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "title", "link"],
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Notification kind. A module token may send only its declared kinds as {module_id}.{kind}.",
+                },
+                "title": {"type": "string", "minLength": 1, "maxLength": 200},
+                "link": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Site path. A module token's link must start with /modules/{module_id}/ or /portal/{module_id}/.",
+                },
+                "matter_id": _uuid("Optional matter. Required for audience except admins. Wall drops excluded recipients."),
+                "user_id": _uuid("One active user. With matter_id the user must read the matter."),
+                "audience": _enum(
+                    ["responsible_attorney", "matter_team", "admins", "admins_and_responsible_attorney"],
+                    "Matter audience. matter_id may be omitted only for admins.",
+                ),
+                "recipient_roles": {
+                    "type": "array",
+                    "minItems": 1,
+                    "uniqueItems": True,
+                    "items": _enum(["admin", "accountant"]),
+                    "description": "Service call only: active users holding any of these roles.",
+                },
+            },
+            "description": (
+                "createNotification body (CORE-03). Exactly one of user_id, audience, or recipient_roles. "
+                "The actor is the token, not a field in the body."
+            ),
+        },
+        "CreateNotificationResult": _obj(
+            {
+                "created": {"type": "integer", "minimum": 0},
+                "notification_ids": _arr(_uuid()),
+            },
+            ["created", "notification_ids"],
+            "One notification row per resolved recipient after wall drops.",
         ),
         "SearchHit": _obj(
             {
@@ -2174,6 +2897,20 @@ SCHEMAS = _register(
             },
             ["query", "scope", "groups"],
             "Grouped hits. An empty group is the no-match result. The UI sentence is: No matches for {query} in {scope}.",
+        ),
+        "ClientNavEntry": _obj(
+            {
+                "module_id": {"type": "string", "minLength": 1},
+                "tab_id": {"type": "string", "minLength": 1},
+                "title": {"type": "string", "minLength": 1},
+            },
+            ["module_id", "tab_id", "title"],
+            "One client portal nav tab from an enabled module (CORE-10).",
+        ),
+        "ClientNavContext": _obj(
+            {"data": _arr(_ref("ClientNavEntry"))},
+            ["data"],
+            "Client portal navigation entries for tabs with nav true (CORE-10).",
         ),
         "NavContext": _obj(
             {
@@ -2248,7 +2985,7 @@ SCHEMAS = _register(
             {
                 "id": _uuid(),
                 "at": _dt(),
-                "actor_id": _null(_uuid()),
+                "actor_id": _null({"type":"string","description":"User UUID, or the authenticated module id for a background service actor."}),
                 "actor_kind": _ACTOR,
                 "role": {"type": "string"},
                 "source": {"type": "string", "description": "ui, api token id, or module id."},
@@ -2266,7 +3003,9 @@ SCHEMAS = _register(
         "Event": _meta(
             {
                 "actor_kind": _ACTOR,
-                "actor_id": _null(_uuid()),
+                "actor_id": _null({"type":"string","description":"User UUID or module id for a module actor."}),
+                "actor_name":{"type":"string", "description":"User display name when available; never a raw id."},
+                "module_id": {"type":"string", "description":"Module through which the actor acted, or empty for a direct action."},
                 "action": {"type": "string"},
                 "record_type": {"type": "string"},
                 "record_id": {"type": "string"},
@@ -2337,7 +3076,7 @@ SCHEMAS = _register(
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is sha256= plus the lowercase hex HMAC-SHA256 of the raw body bytes, keyed with the module's webhook secret. A plain hash of the body is not a signature. file.version_created includes task_authorization for the subscribed module. payment.processor_authorized includes processor_authorization for the registered processor. file.background_authorized includes background_file_authorization for the installed module. Other events set all three to null. trust.flag_raised also includes client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and it is delivered only to a subscriber with trust:read.",
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex> HMAC-SHA256 of timestamp + dot + raw body, keyed with the module's webhook secret; X-Togavsu-Timestamp repeats the signed timestamp, checked within five minutes with constant-time comparison. The kit also accepts sha256=<hex> raw-body HMAC with an optional unsigned timestamp, which offers no timestamp replay protection. Deduplicate event ids for both forms. A plain hash of the body is not a signature. file.version_created includes task_authorization for the subscribed module. payment.processor_authorized includes processor_authorization for the registered processor. file.background_authorized includes background_file_authorization for the installed module. Other events set all three to null. Ordinary file events require events:read, files:read and a subscription, and use the retained file row’s current placement visibility at enqueue. Only the purge marker is ignored, so file.purged and earlier pending file events can deliver after purge; walled and attorney-only files remain hidden, and ordinary file reads still return not_found. Missing file services or rows fail closed; other visibility errors abort enqueue. trust.flag_raised also includes client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and it is delivered only to a subscriber with trust:read. " + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -2421,12 +3160,51 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "version": {"type": "string"},
                 "enabled": {"type": "boolean"},
-                "permissions": _arr(_obj({"scope": {"type": "string"}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}}, ["scope", "required", "approved"])),
+                "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string", "description": "Declared reason from the signed manifest being approved."}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}}, ["scope", "reason", "required", "approved"])),
                 "replaces": _null(_enum(["time", "trust", "calendar"])),
                 "status": _enum(["awaiting_approval", "installed", "disabled", "uninstalling"]),
+                "price": {
+                    "description": "Manifest price (CORE-35): legacy string form is price_display only; structured form uses amount_cents, currency, interval, note. The core never charges it.",
+                    "oneOf": [
+                        {"type": "string"},
+                        _obj(
+                            {
+                                "amount_cents": _cents(),
+                                "currency": {"type": "string", "minLength": 3, "maxLength": 3},
+                                "interval": _enum(["month", "year"]),
+                                "note": {"type": "string"},
+                            },
+                        ),
+                    ],
+                },
+                "price_display": {
+                    "type": "string",
+                    "description": "Human-readable price shown on the install screen (CORE-35).",
+                },
             },
             ["id", "name", "version", "enabled", "permissions", "status"],
             "An installed module.",
+        ),
+        "ModuleContractLink": _obj(
+            {
+                "id": {"type": "string"},
+                "contract": {"type": "string"},
+                "consumer_id": {"type": "string"},
+                "provider_id": {"type": "string"},
+                "created_at": {"type": "string", "format": "date-time"},
+            },
+            ["id", "contract", "consumer_id", "provider_id", "created_at"],
+            "An admin-approved consumer↔provider link for one named contract (CORE-31).",
+        ),
+        "ModuleStaffBanner": _obj(
+            {
+                "module_id": {"type": "string"},
+                "path": {"type": "string"},
+                "height": {"type": "integer"},
+                "src": {"type": "string"},
+            },
+            ["module_id", "path", "height", "src"],
+            "One staff banner slot for an enabled module (CORE-34).",
         ),
         "ModuleInstall": _obj(
             {"source": _enum(["local", "marketplace"]), "listing_id": {"type": "string"}, "version": {"type": "string"}},
@@ -2462,7 +3240,16 @@ SCHEMAS = _register(
             ["data", "confirmation"],
             "delete drops the schema only after backup_id names a completed backup and confirmation equals the module id.",
         ),
-        "TrustedKey": _meta({"name": {"type": "string"}, "public_key_pem": {"type": "string"}}, ["name", "public_key_pem"]),
+        "TrustedKey": _meta(
+            {
+                "name": {"type": "string"},
+                "public_key_pem": {"type": "string"},
+                "built_in": {"type": "boolean", "readOnly": True, "description": "True for the fixed Chariton Media (built in) key."},
+                "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
+            },
+            ["name", "public_key_pem", "built_in", "removed"],
+            TRUSTED_KEY_DESCRIPTION,
+        ),
         "TrustedKeyWrite": _obj({"name": {"type": "string", "minLength": 1}, "public_key_pem": {"type": "string", "minLength": 1}}, ["name", "public_key_pem"]),
         "DomainHandler": _obj(
             {"domain": _enum(["time", "trust", "calendar"]), "module_id": {"type": "string"}, "handler": _enum(["core", "module"])},
@@ -2484,7 +3271,7 @@ SCHEMAS = _register(
                         ["version", "released_at"],
                     )
                 ),
-                "price_note": {"type": "string", "description": "Empty when the module is free."},
+                "price_note": {"type": "string", "description": "The provider's listing price information, including any provider disclaimer. Togavsu never sells or bills modules."},
                 "flagged": {"type": "boolean"},
                 "flag_note": {"type": "string"},
                 "pulled": {"type": "boolean"},
@@ -2513,6 +3300,71 @@ SCHEMAS = _register(
         "ContextTokenRequest": _obj(
             {"matter_id": _null(_uuid())},
             description="The viewer is the authenticated caller. user_id and roles are not accepted.",
+        ),
+        "ModuleSecret": _obj(
+            {
+                "name": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9/_-]{1,128}$",
+                    "description": "Secret name. Matches the path; slash names are allowed.",
+                },
+                "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384,
+                    "description": "Clear secret value for the calling module only.",
+                },
+            },
+            ["name", "value"],
+            "One sealed secret opened for the calling module (CORE-06).",
+        ),
+        "ModuleSecretWrite": _obj(
+            {
+                "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384,
+                    "description": "Clear secret value; sealed at rest with the core key.",
+                },
+            },
+            ["value"],
+            "Body for putModuleSecret.",
+        ),
+        "ModuleDevice": _obj(
+            {
+                "id": _uuid(),
+                "module_id": _module_id(),
+                "user_id": _uuid(),
+                "name": {"type": "string"},
+                "created_at": _dt(),
+                "last_used_at": _dt(),
+                "secret": {
+                    "type": "string",
+                    "description": "Clear device secret. Returned only from createModuleDeviceGrant.",
+                },
+            },
+            ["id", "module_id", "user_id", "name", "created_at", "last_used_at"],
+            "One module device grant (CORE-28). The secret is omitted on list.",
+        ),
+        "ModuleDeviceWrite": _obj(
+            {
+                "module_id": _module_id("Installed module that declares device_connect."),
+                "name": {"type": "string", "description": "Optional label for this device."},
+            },
+            ["module_id"],
+            "Body for createModuleDeviceGrant.",
+        ),
+        "DeviceContextRequest": _obj(
+            {
+                "secret": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Device grant secret from createModuleDeviceGrant or the device-connect page.",
+                },
+                "matter_id": _null(_uuid()),
+            },
+            ["secret"],
+            "Body for exchangeModuleDeviceGrant.",
         ),
         "ManifestMigration": _obj(
             {
@@ -2606,7 +3458,7 @@ SCHEMAS = _register(
         },
         "ModuleManifest": _obj(
             {
-                "id": _module_id("Module slug. The same pattern as the {module_id} path parameter. Not a path."),
+                "id": _module_id("Module slug. The same pattern as the {module_id} path parameter. Not a path. Core-only source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
                 "name": {"type": "string"},
                 "version": {"type": "string"},
                 "author": {"type": "string"},
@@ -2615,6 +3467,8 @@ SCHEMAS = _register(
                 "price_note": {"type": "string"},
                 "image": _obj({"reference": {"type": "string"}, "digest": {"type": "string"}}, ["reference", "digest"]),
                 "permissions": _arr(_ref("ManifestPermission"), "Requested scopes. A string means required. An object may set required false."),
+                "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows; requires contacts:read. Module paths are framed with a viewer context.")),
+                "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Per-hook Authorization forwarding requires approved webhooks:authorization. Provider credentials are never core auth.")),
                 "widgets": _arr(_ref("ManifestWidget")),
                 "sidebar": _arr(_ref("ManifestSidebarEntry")),
                 "sidebar_panel": _ref("ManifestSidebarPanel"),
@@ -2891,6 +3745,7 @@ SCHEMAS = _register(
         ),
         "ConflictRecord": _meta(
             {
+                "created_by": {"type": "string", "description": "Viewer user id or background module id."},
                 "name": {"type": "string"},
                 "aliases": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
@@ -2923,6 +3778,7 @@ SCHEMAS = _register(
         "ConflictHit": _obj(
             {
                 "id": _uuid(),
+                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Recorded refund outcome and errors visible to staff; contains no conflict reason."},
                 "matched_record_type": _enum(["contact", "party", "conflict_record"]),
                 "matched_id": _uuid(),
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -2933,14 +3789,15 @@ SCHEMAS = _register(
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
         "ConflictCheck": _meta(
-            {"matter_id": _uuid(), "hits": _arr(_ref("ConflictHit"))},
+            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."}},"required":["success","errors"],"additionalProperties":False},
+                "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
             "Hits at or above practice.conflict_score_floor. Scoring runs in the application, not in SQL.",
         ),
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. The reason is attorney-only.",
+            "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue.",
         ),
         "PracticeArea": _meta(
             {
@@ -3163,9 +4020,10 @@ SCHEMAS = _register(
         "RecoveryLoginRequest": _obj({"totp_token": {"type": "string"}, "recovery_code": {"type": "string"}}, ["totp_token", "recovery_code"]),
         "PasswordResetRequest": _obj({"email": {"type": "string", "format": "email"}}, ["email"]),
         "PasswordResetConfirm": _obj({"token": {"type": "string"}, "new_password": {"type": "string", "minLength": 12}}, ["token", "new_password"]),
-        "SetupStatus": _obj({"ready": {"type": "boolean"}}, ["ready"]),
+        "SetupStatus": _obj({"ready": {"type": "boolean"}, "setup_code_required": {"type": "boolean", "description": "True while setup is open. The code and its hash are never returned."}}, ["ready"]),
         "SetupRequest": _obj(
             {
+                "setup_code": {"type": "string", "minLength": 1, "writeOnly": True, "description": "Current one-time code from the core install log or core setup-code. Case is ignored, as are spaces and hyphens."},
                 "firm_name": {"type": "string", "minLength": 1},
                 "time_zone": {"type": "string", "minLength": 1},
                 "admin_name": {"type": "string", "minLength": 1},
@@ -3173,10 +4031,10 @@ SCHEMAS = _register(
                 "password": {"type": "string", "minLength": 12},
                 "backup_passphrase": {"type": "string", "minLength": 12},
             },
-            ["firm_name", "time_zone", "admin_name", "admin_email", "password", "backup_passphrase"],
-            "First-run setup. A second call returns already_set_up. The response then requires TOTP enrollment before the admin session is usable.",
+            ["setup_code", "firm_name", "time_zone", "admin_name", "admin_email", "password", "backup_passphrase"],
+            "First-run setup requires the current setup code. A missing or wrong code returns 403 setup_code_invalid and writes no firm or account data. A second completed setup returns already_set_up. Two-factor enrollment is optional by default.",
         ),
-        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}}, ["status", "version"]),
+        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}, "demo": {"type": "boolean", "description": "True only in a public demo build; release images must report false."}}, ["status", "version", "demo"]),
         "MailPassword": _obj({"password": {"type": "string", "minLength": 1}}, ["password"]),
         "MailTest": _obj({"to": {"type": "string", "format": "email"}}, ["to"]),
         "JsonRpcRequest": _obj(
@@ -3230,6 +4088,7 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 
 QUERY = {
+ "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
     "cursor": {
         "name": "cursor",
         "in": "query",
@@ -3254,6 +4113,9 @@ QUERY = {
     "archived": _query("archived", {"type": "boolean"}, "Filter by the archived flag. Default lists omit archived rows."),
     "kind": _query("kind", {"type": "string"}, "Kind filter. The resource description names the values."),
     "tag": _query("tag", {"type": "string"}, "Tag filter."),
+    "email": _query("email", {"type": "string"}, "Exact-match contact email filter (CORE-30 service-call lookup)."),
+    "phone": _query("phone", {"type": "string"}, "Exact-match contact phone E.164 filter (CORE-30 service-call lookup)."),
+
     "matter_id": _query("matter_id", _ref("Uuid"), "Matter filter."),
     "contact_id": _query("contact_id", _ref("Uuid"), "Contact filter."),
     "status": _query("status", {"type": "string"}, "Status filter."),
@@ -3277,9 +4139,24 @@ QUERY = {
     "category_id": _query("category_id", _ref("Uuid"), "Category filter."),
     "trashed": _query("trashed", {"type": "boolean"}, "Trash filter. Default is false."),
     "attorney_only": _query("attorney_only", {"type": "boolean"}, "Attorney-only file filter."),
+    "library": _query("library", {"type": "boolean"}, "Library file filter. When true, only firm library files; when false, only non-library files."),
     "practice_area_id": _query("practice_area_id", _ref("Uuid"), "Practice area filter."),
     "active": _query("active", {"type": "boolean"}, "Active filter."),
-    "view": _query("view", _enum(["day", "week", "month"]), "Calendar view."),
+    "role": _query("role", _ROLE, "Role filter. Matches users who hold this role."),
+    "ids": {
+        "name": "ids",
+        "in": "query",
+        "required": False,
+        "style": "form",
+        "explode": True,
+        "schema": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {"$ref": "#/components/schemas/Uuid"},
+        },
+        "description": "Up to 100 user ids. When set, only those users are returned.",
+    },
+    "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only across matter walls; requires user_id, from_time and to_time and refuses matter_id/kind filters."),
     "disposition": _query("disposition", _enum(["inline", "attachment"]), "Download disposition."),
     "confirm": _query("confirm", {"type": "boolean"}, "Must be true to download a quarantined version."),
     "confirm_quarantine": _query("confirm_quarantine", {"type": "boolean"}, "Must be true to download a quarantined file. Omitted or false returns quarantine_confirmation_required and no bytes."),
@@ -3306,8 +4183,37 @@ QUERY = {
 }
 
 PARAM_SCHEMA = {
+    "token": {"type": "string", "minLength": 32},
     "setting_key": _ref("SettingKey"),
     "module_id": _module_id(),
+    "contract": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 128,
+        "pattern": r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$",
+        "description": "Named, versioned module service contract (CORE-31), such as phone.provider.v1.",
+    },
+    "operation": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z][a-z0-9_-]{0,62}$",
+        "description": "Operation name on a provided module contract (CORE-31).",
+    },
+    "hook_id": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z][a-z0-9_-]{0,62}$",
+        "description": "Inbound webhook id from the module manifest (CORE-07).",
+    },
+    "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[a-z0-9/_-]{1,128}$",
+        "description": "Module secret name. May include / (for example qbo/client_secret).",
+    },
     "domain": _enum(["time", "trust", "calendar"]),
     "provider": _enum(["anthropic", "openai", "openai_compatible", "local"]),
     "role": _ROLE,
@@ -3342,6 +4248,11 @@ PARAM_SCHEMA = {
         ]
     ),
     "secret": {"type": "string", "minLength": 20},
+    "name": {
+        "type": "string",
+        "pattern": "^[a-z0-9/_-]{1,128}$",
+        "description": "Module secret name (CORE-06). May include slashes.",
+    },
     "page_id": {"type": "string", "minLength": 1},
     "listing_id": {"type": "string", "minLength": 1},
     "topic_id": {"type": "string", "minLength": 1},

@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
@@ -31,6 +33,8 @@ const (
 	TabSecurity   = "security"
 	TabPractice   = "practice"
 	TabBilling    = "time_billing"
+	TabPayments   = "payments"
+	TabMigration  = "migration"
 	TabTrust      = "trust"
 	TabCalendar   = "calendar"
 	TabFiles      = "files_storage"
@@ -119,10 +123,11 @@ type Auditor interface {
 
 // Registry reads and writes settings. Get always reads the store, so a change applies on the next request.
 type Registry struct {
-	store Store
-	audit Auditor
-	now   func() time.Time
-	byKey map[string]Definition
+	store                    Store
+	audit                    Auditor
+	now                      func() time.Time
+	byKey                    map[string]Definition
+	ValidatePaymentProcessor func(context.Context, string) error
 }
 
 // New builds a registry. audit and store are required.
@@ -232,6 +237,9 @@ func (r *Registry) List(ctx context.Context) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
+		if demo.LockedSetting(def.Key) {
+			def.Locked = true
+		}
 		entry := Entry{Definition: def, Value: value, Overridden: ok}
 		if def.Secret {
 			if value != "" {
@@ -255,6 +263,9 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	if err != nil {
 		return Change{}, err
 	}
+	if demo.LockedSetting(key) && !demo.IsSetup(ctx) {
+		return Change{}, domain.Forbidden(demo.Locked)
+	}
 	if who.UserID.IsZero() {
 		return Change{}, ErrActor
 	}
@@ -271,6 +282,11 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	// PATCH or a reset to its empty default, would send a finished install back to setup.
 	if def.Special == "required" && strings.TrimSpace(value) == "" {
 		return Change{}, fmt.Errorf("%w: %s is required", ErrInvalid, key)
+	}
+	if key == "payments.processor" && r.ValidatePaymentProcessor != nil {
+		if err := r.ValidatePaymentProcessor(ctx, value); err != nil {
+			return Change{}, err
+		}
 	}
 	if key == keyCaseExamples {
 		return r.setCaseExamples(ctx, def, value, who)
@@ -397,6 +413,9 @@ func (r *Registry) definition(key string) (Definition, error) {
 }
 
 func (r *Registry) current(ctx context.Context, def Definition) (string, error) {
+	if value, ok := demo.SettingValue(def.Key); ok {
+		return value, nil
+	}
 	value, ok, err := r.store.Get(ctx, def.Key)
 	if err != nil {
 		return "", err
@@ -515,6 +534,11 @@ func validateSpecial(def Definition, value string) error {
 	switch def.Special {
 	case "":
 		return nil
+	case "https_url":
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
+			return fmt.Errorf("%w: %s requires an HTTPS address", ErrInvalid, def.Key)
+		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
 	case "naming_pattern":

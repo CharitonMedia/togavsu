@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/storage"
@@ -24,6 +25,7 @@ type UploadRequest struct {
 	MediaType string    `json:"media_type"`
 	SizeBytes int64     `json:"size_bytes"`
 	SHA256    string    `json:"sha256"`
+	Library   bool      `json:"library"`
 }
 
 // Upload is the FileUpload contract shape.
@@ -78,8 +80,14 @@ func (s *Service) CreateUpload(ctx context.Context, p domain.Principal, in Uploa
 	if err != nil {
 		return Upload{}, err
 	}
+	if demo.Enabled && max > demo.MaxUploadBytes {
+		max = demo.MaxUploadBytes
+	}
 	if in.SizeBytes > max {
 		return Upload{}, domain.Invalid("size_bytes", fmt.Sprintf("the largest upload is %d bytes", max))
+	}
+	if err := libraryPlacement(in.Library, in.MatterID, in.ContactID); err != nil {
+		return Upload{}, err
 	}
 	chunk, err := s.intSetting(ctx, "files.upload_chunk_bytes")
 	if err != nil {
@@ -96,7 +104,7 @@ func (s *Service) CreateUpload(ctx context.Context, p domain.Principal, in Uploa
 	u := uploadRow{
 		Meta: m, OwnerUserID: p.UserID, OwnerModuleID: p.ModuleID, FileName: in.FileName, MatterID: in.MatterID,
 		ContactID: in.ContactID, MediaType: in.MediaType, SizeBytes: in.SizeBytes, DeclaredSHA256: in.SHA256,
-		ChunkBytes: chunk, Status: "receiving", ExpiresAt: us(noExpiry), GrantID: grant,
+		ChunkBytes: chunk, Status: "receiving", ExpiresAt: us(noExpiry), GrantID: grant, Library: in.Library,
 	}
 	if err := os.MkdirAll(s.staging, fs.ModePerm&0o700); err != nil {
 		return Upload{}, err
@@ -311,13 +319,18 @@ func (s *Service) CompleteUpload(ctx context.Context, p domain.Principal, id dom
 // Publish is publishFile: it creates the file and its first version from a staged
 // upload. A repeated publish of the same upload replays the file it made.
 type Publish struct {
+	Status           string     `json:"status,omitempty"`
+	OnBehalfOfUserID domain.ID  `json:"on_behalf_of_user_id,omitempty"`
 	UploadID         domain.ID  `json:"upload_id"`
 	MatterID         *domain.ID `json:"matter_id"`
 	ContactID        *domain.ID `json:"contact_id"`
 	Name             string     `json:"name"`
 	AttorneyOnly     bool       `json:"attorney_only"`
 	SharedWithClient bool       `json:"shared_with_client"`
+	Library          bool       `json:"library"`
 	FolderID         domain.ID  `json:"folder_id"`
+	// Origin is firm or received. Only a module token may set it (CORE-16).
+	Origin string `json:"origin,omitempty"`
 }
 
 // PublishUpload creates a file from a staged upload.
@@ -331,6 +344,10 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	}
 	if u.Status != "staged" {
 		return FileView{}, domain.Conflict("complete the upload before publishing it")
+	}
+	origin, err := modulePublishOrigin(p, in.Origin)
+	if err != nil {
+		return FileView{}, err
 	}
 	var grant grantRow
 	if u.GrantID != "" {
@@ -351,12 +368,38 @@ func (s *Service) PublishUpload(ctx context.Context, p domain.Principal, in Publ
 	if in.Name != "" {
 		name = in.Name
 	}
+	library := in.Library || u.Library
+	unassigned := grant.Assignment == "unassigned" && !library
+	// The caller must independently reach the target before any author lookup.
+	// Unassigned grants already check placement; they do not confer attorney access.
+	if unassigned {
+		if matter != "" || in.AttorneyOnly {
+			return FileView{}, domain.Forbidden("an unassigned module file has no matter and is not attorney-only")
+		}
+		if contact != "" {
+			if err := s.contactReachable(ctx, p, contact); err != nil {
+				return FileView{}, err
+			}
+		}
+	} else if err := s.canWriteTo(ctx, p, matter, contact, in.AttorneyOnly); err != nil {
+		return FileView{}, err
+	}
+	author, err := s.publicationAuthor(ctx, p, in.OnBehalfOfUserID, matter, contact, in.AttorneyOnly)
+	if err != nil {
+		return FileView{}, err
+	}
+	if err := publicationStatus(in.Status); err != nil {
+		return FileView{}, err
+	}
+	if err := libraryPlacement(library, matter, contact); err != nil {
+		return FileView{}, err
+	}
 	nf := NewFile{
 		Name: name, MatterID: matter, ContactID: contact, FolderID: in.FolderID, AttorneyOnly: in.AttorneyOnly,
-		SharedWithClient: in.SharedWithClient, MediaType: u.MediaType, Source: sourceFor(p), How: "upload",
-		created: true, unassigned: grant.Assignment == "unassigned",
+		SharedWithClient: in.SharedWithClient, Library: library, MediaType: u.MediaType, Source: sourceFor(p), How: "upload",
+		Origin: origin, author: author, status: in.Status, created: true, unassigned: unassigned,
 	}
-	if grant.ID != "" && grant.Source != "importer" {
+	if origin == "" && grant.ID != "" && grant.Source != "importer" {
 		nf.Origin = "received"
 	}
 	staged, err := os.Open(s.stagingPath(u.ID))
@@ -454,18 +497,37 @@ func (s *Service) replayVersion(ctx context.Context, p domain.Principal, fileID,
 	return s.Version(ctx, p, fileID, u.VersionID)
 }
 
-// sourceFor is the file's source: a client's upload (directly, or through the client
-// portal module's frame, PRD 8.19) is client_upload, a module's own write is the module
-// id, and a staff upload is upload.
+// sourceFor is the file's source: a client's upload (directly, or through a module's
+// delegated client-only viewer, CORE-16 / PRD 8.19) is client_upload even when the
+// caller's channel is the module; a module's own write (SourceModule or CORE-01
+// SourceService) is the module id; staff is upload.
 func sourceFor(p domain.Principal) string {
 	switch {
 	case clientOnly(p):
 		return "client_upload"
-	case p.Source == domain.SourceModule && p.ModuleID != "":
+	case p.ModuleID != "" && (p.Source == domain.SourceModule || p.Source == domain.SourceService):
 		return p.ModuleID
 	default:
 		return "upload"
 	}
+}
+
+// modulePublishOrigin accepts optional origin on publishFile and bulkFile. Only a
+// module principal may set it. A client-only delegated viewer may not set firm.
+func modulePublishOrigin(p domain.Principal, origin string) (string, error) {
+	if origin == "" {
+		return "", nil
+	}
+	if p.ModuleID == "" || (p.Source != domain.SourceModule && p.Source != domain.SourceService) {
+		return "", domain.Invalid("origin", "origin is only accepted from a module token")
+	}
+	if origin != "firm" && origin != "received" {
+		return "", domain.Invalid("origin", "origin is firm or received")
+	}
+	if origin == "firm" && clientOnly(p) {
+		return "", domain.Invalid("origin", "a client viewer cannot publish with origin firm")
+	}
+	return origin, nil
 }
 
 func (s *Service) duplicateWarnings(ctx context.Context, p domain.Principal, matter domain.ID, sha string) ([]string, error) {

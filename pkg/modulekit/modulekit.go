@@ -19,8 +19,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -140,6 +142,85 @@ func Scopes() []string { return identity.Scopes() }
 
 // KnownScope reports whether the core accepts scope as a permission.
 func KnownScope(scope string) bool { return identity.KnownScope(scope) }
+
+// CORE-32 public-page step tokens and CSRF helpers (also used by CORE-31 HMAC signing).
+const (
+	ContextHeader          = modules.ContextHeader
+	PublicStepHeader       = modules.PublicStepHeader
+	PublicCSRFCookie       = modules.PublicCSRFCookie
+	PublicCSRFHeader       = modules.PublicCSRFHeader
+	FrameSessionCSRFHeader = modules.FrameSessionCSRFHeader
+	PublicCSRFPassHeader   = modules.PublicCSRFPassHeader
+	SignatureHeader        = modules.SignatureHeader
+	TimestampHeader        = modules.TimestampHeader
+	SenderHeader           = modules.SenderHeader
+	SenderSignatureHeader  = modules.SenderSignatureHeader
+)
+
+// StepToken is a verified public-page step token (CORE-32).
+type StepToken = modules.StepToken
+
+// IssueStepToken / VerifyStepToken are the HMAC step-token helpers for public pages.
+func IssueStepToken(secret []byte, moduleID string, ttl time.Duration, now time.Time) (string, error) {
+	return modules.IssueStepToken(secret, moduleID, ttl, now)
+}
+
+// VerifyStepToken checks an HMAC step token.
+func VerifyStepToken(secret []byte, token string, now time.Time) (StepToken, error) {
+	return modules.VerifyStepToken(secret, token, now)
+}
+
+// IssuePublicCSRF / CheckPublicCSRF are the random double-submit CSRF helpers.
+func IssuePublicCSRF() (string, error) { return modules.IssuePublicCSRF() }
+func CheckPublicCSRF(cookie, submitted string) error {
+	return modules.CheckPublicCSRF(cookie, submitted)
+}
+
+// IssueSignedPublicCSRF / CheckSignedPublicCSRF are the HMAC CSRF helpers used on /p/{id}/.
+func IssueSignedPublicCSRF(secret []byte, moduleID string, ttl time.Duration, now time.Time) (string, error) {
+	return modules.IssueSignedPublicCSRF(secret, moduleID, ttl, now)
+}
+func CheckSignedPublicCSRF(secret []byte, moduleID, cookie, submitted string, now time.Time) error {
+	return modules.CheckSignedPublicCSRF(secret, moduleID, cookie, submitted, now)
+}
+
+// SignWebhook retains the batch 2 raw-body signature API; VerifyWebhook accepts both formats.
+func SignWebhook(secret string, at time.Time, body []byte) string {
+	return modules.SignWebhook(secret, at, body)
+}
+func VerifyWebhook(secret, header string, body []byte, now time.Time, tolerance time.Duration) error {
+	return modules.VerifyWebhook(secret, header, body, now, tolerance)
+}
+
+// SignTimestampedWebhook returns t=<unix>,v1=<hex HMAC-SHA256 of timestamp + "." + body>.
+func SignTimestampedWebhook(secret string, at time.Time, body []byte) string {
+	return modules.SignTimestampedWebhook(secret, at, body)
+}
+
+// SignWebhookHeaders / VerifyWebhookHeaders are the HMAC scheme contract calls share with events.
+func SignWebhookHeaders(secret string, at time.Time, body []byte) http.Header {
+	return modules.SignWebhookHeaders(secret, at, body)
+}
+func VerifyWebhookHeaders(secret string, header http.Header, body []byte, now time.Time, tolerance time.Duration) error {
+	return modules.VerifyWebhookHeaders(secret, header, body, now, tolerance)
+}
+
+// SignWebhookSenderHeaders preserves the v1 headers and adds sender and v2 binding
+// headers. It returns nil for an empty secret or invalid/reserved module sender id.
+func SignWebhookSenderHeaders(secret string, at time.Time, sender string, body []byte) http.Header {
+	return modules.SignWebhookSenderHeaders(secret, at, sender, body)
+}
+
+// SignCoreWebhookHeaders builds synthetic core-emitted deliveries for module tests.
+func SignCoreWebhookHeaders(secret string, at time.Time, body []byte) http.Header {
+	return modules.SignCoreWebhookHeaders(secret, at, body)
+}
+
+// VerifyWebhookSender requires the timestamped v1 signature and v2 sender binding.
+// It returns the verified module id (or "core"); missing/invalid binding is refused.
+func VerifyWebhookSender(secret string, headers http.Header, body []byte, now time.Time, tolerance time.Duration) (string, error) {
+	return modules.VerifyWebhookSender(secret, headers, body, now, tolerance)
+}
 
 // Install refusal codes the checks return in a *domain.APIError's Code (see Code).
 const (

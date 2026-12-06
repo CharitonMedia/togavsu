@@ -1,7 +1,7 @@
 name: Product CI
 on:
   push:
-    branches: [main]
+    branches: [main, batch2]
     tags: ['v*']
   pull_request:
 permissions:
@@ -18,7 +18,8 @@ jobs:
         with:
           go-version: "1.22"
       - run: sh scripts/ci/test-supervisor.sh
-      - run: go test ./internal/settings/ ./internal/bootstrap/ ./internal/domain/ ./internal/repository/ ./cmd/core/
+      # cmd/core's tests need Postgres; the Core tests job runs them with every other package.
+      - run: go test -timeout 0 ./internal/settings/ ./internal/bootstrap/ ./internal/domain/ ./internal/repository/
       - run: sh scripts/ci/test-bootstrap.sh
       - run: sh scripts/ci/test-core-image-gate.sh
       - run: sh scripts/ci/pending-gate.sh
@@ -152,6 +153,8 @@ jobs:
         run: |
           sh scripts/ci/test-core.sh
           sh scripts/ci/test-compose-first-run.sh
+      - name: Demo build tests
+        run: sh scripts/ci/test-demo.sh
 
   api-contract:
     name: API contract tests

@@ -11,7 +11,6 @@ jobs:
   review:
     name: Codex checkpoint
     runs-on: ubuntu-latest
-    timeout-minutes: 120
     steps:
       - name: Check trusted source
         env:

@@ -21,6 +21,7 @@ var shellMarks = []string{`<body class="shell`, `<aside class="sidebar"`, `<head
 // HTMX swaps into a screen. A new GET route must be listed in staffScreens below or here,
 // so a page added without the shell fails this test.
 var notScreens = map[string]string{
+	"/modules/{module_id}/contact-phone-items/{item}": "requires an installed module and phone; TestCoreUpdate2DReadsWallsMailSettingsAndPhone verifies the composed shell and sandbox",
 	"/{$}":                                  "the home screen, checked as /",
 	"/home":                                 "redirects to /",
 	"/trust":                                "redirects to /trust/ledger",
@@ -51,7 +52,13 @@ var notScreens = map[string]string{
 	"/ui/timers":                            "timer fragment",
 	"/modules/{module_id}/widgets/{widget}": "home widget fragment",
 	"/modules/{module_id}/tabs/{tab}":       "needs an installed module; core TestExtensionsUIModules checks the shell",
-	"/modules/{module_id}/matter-items/{item}": "needs an installed module; core TestExtensionsMatterItems checks the shell",
+	"/modules/{module_id}/matter-items/{item}":               "needs an installed module; core TestExtensionsMatterItems checks the shell",
+	"/modules/{module_id}/navigate":                          "JSON URL resolution for the frame bridge; refusals are JSON errors",
+	"/modules/{module_id}/tabs/{tab}/context-token":          "JSON for a module frame bridge; not a screen",
+	"/modules/{module_id}/widgets/{widget}/context-token":    "JSON for a module frame bridge; not a screen",
+	"/modules/{module_id}/matter-items/{item}/context-token": "JSON for a module frame bridge; not a screen",
+	"/modules/{module_id}/device-connect":                    "device grant QR/connect page is module-owned; core TestCORE27 covers it",
+	"/modules/{module_id}/banner":                            "staff banner iframe content (CORE-34); shell slot checked in core TestCORE34StaffBanner",
 }
 
 // routePattern finds a GET route's pattern in Go source: "GET /path".
@@ -121,6 +128,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 	const missing = "0193a000-0000-7000-8000-000000000000"
 
 	staffScreens := map[string]string{
+		"/billing/take-payment":               "/billing/take-payment",
 		"/":                                   "/",
 		"/admin":                              "/admin",
 		"/admin/users/{user_id}":              "/admin/users/" + e.atty.id,
