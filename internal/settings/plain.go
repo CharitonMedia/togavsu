@@ -46,7 +46,7 @@ var NotificationKinds = []struct{ Kind, Label string }{
 	{"replenishment", "Replenishment requests"},
 	{"matter_assignment", "Matter assignment"},
 	{"update_failure", "Update failures"},
-	{"module_alert", "Module alerts"},
+	{"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
 // PlainOf chooses the admin presentation for a definition.

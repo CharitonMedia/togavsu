@@ -18,8 +18,9 @@ const PullWarning = "This module was pulled from the Togavsu marketplace. It can
 
 // Alert kinds.
 const (
-	KindFlag = "flag"
-	KindPull = "pull"
+	KindFlag    = "flag"
+	KindPull    = "pull"
+	KindMalware = "malware"
 )
 
 // Warning is the text shown for an alert of kind with the operator's note.
@@ -27,6 +28,9 @@ func Warning(kind, note string) string {
 	head := FlagWarning
 	if kind == KindPull {
 		head = PullWarning
+	}
+	if kind == KindMalware {
+		head = "A security scan found malware in this module. The marketplace pulled it and banned its author. Disable it now."
 	}
 	if note == "" {
 		return head

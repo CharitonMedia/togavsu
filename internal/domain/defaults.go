@@ -124,7 +124,7 @@ const DefaultRetrySchedule = `["0s","0s","15m0s","2h0m0s","12h0m0s","24h0m0s"]`
 
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {

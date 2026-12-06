@@ -147,7 +147,7 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 }
 
 func (m *systemMailer) aboutRoutingModule(ctx context.Context, msg systemMail) bool {
-	if m.Modules == nil || (msg.Kind != "module_alert" && msg.Kind != "update_failure") {
+	if m.Modules == nil || (msg.Kind != "module_alert" && msg.Kind != "update_failure" && msg.Kind != "module_egress_denied") {
 		return false
 	}
 	route, ok, err := m.Modules.SystemMailRoute(ctx)

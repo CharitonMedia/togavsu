@@ -181,7 +181,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 // NotificationKinds are the core kinds in the grid, in display order.
 var NotificationKinds = []struct{ Kind, Label string }{
 	{"trust_flag", "Trust flags"}, {"deadline_reminder", "Deadline reminders"}, {"replenishment", "Replenishment requests"},
-	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"},
+	{"matter_assignment", "Matter assignment"}, {"update_failure", "Update failures"}, {"module_alert", "Module alerts"}, {"module_egress_denied", "Blocked module connections"},
 }
 
 type firmChannels struct {

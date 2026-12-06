@@ -239,3 +239,5 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.pay_session_minutes` | Pay Session Length |
 | `lawpay.webhook_token` | Webhook Token |
 | `lawpay.missed_charge_email_extra` | Extra Missed-Charge Recipients |
+
+| `modules.egress_listen` | Module Proxy Address |

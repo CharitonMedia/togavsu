@@ -106,7 +106,7 @@ func (s *Service) check(ctx context.Context) (CheckResult, error) {
 	sort.SliceStable(alerts, func(i, j int) bool { return alerts[i].CreatedAt.Before(alerts[j].CreatedAt) })
 	for _, a := range alerts {
 		m, ok := byID[a.ModuleID]
-		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull) {
+		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull && a.Kind != KindMalware) {
 			continue
 		}
 		got, delivered, err := s.deliver(ctx, a, m)
@@ -193,7 +193,7 @@ func clip(s string) string {
 
 func alertText(a ModuleAlert) (title, subject, body string) {
 	what := "flagged"
-	if a.Kind == KindPull {
+	if a.Kind == KindPull || a.Kind == KindMalware {
 		what = "pulled from the marketplace"
 	}
 	name := a.ModuleID
@@ -262,6 +262,10 @@ func (s *Service) admins(ctx context.Context) ([]domain.User, error) {
 // notifications.defaults, with the user's own choice on top. Email to the admins is the
 // default; an admin may turn it off for themself.
 func (s *Service) channels(ctx context.Context, user domain.ID) (inApp, email bool, err error) {
+	return s.kindChannels(ctx, user, NotificationKind)
+}
+
+func (s *Service) kindChannels(ctx context.Context, user domain.ID, kind string) (inApp, email bool, err error) {
 	var f struct {
 		Email []string `json:"email"`
 		InApp []string `json:"in_app"`
@@ -269,9 +273,9 @@ func (s *Service) channels(ctx context.Context, user domain.ID) (inApp, email bo
 	if json.Unmarshal([]byte(s.setting(ctx, "notifications.defaults")), &f) != nil {
 		_ = json.Unmarshal([]byte(domain.DefaultNotificationPrefs), &f)
 	}
-	inApp, email = contains(f.InApp, NotificationKind), contains(f.Email, NotificationKind)
+	inApp, email = contains(f.InApp, kind), contains(f.Email, kind)
 	var a, e int
-	err = audit.Conn(ctx, s.d.DB).QueryRowContext(ctx, `SELECT in_app, email FROM notification_preferences WHERE user_id = $1 AND kind = $2`, string(user), NotificationKind).Scan(&a, &e)
+	err = audit.Conn(ctx, s.d.DB).QueryRowContext(ctx, `SELECT in_app, email FROM notification_preferences WHERE user_id = $1 AND kind = $2`, string(user), kind).Scan(&a, &e)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return inApp, email, nil

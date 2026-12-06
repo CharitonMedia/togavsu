@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -115,7 +116,21 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer app.Close()
 	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
-	done := make(chan error, 1)
+	proxyAddr, err := app.Settings.Get(ctx, "modules.egress_listen")
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	proxyListener, err := net.Listen("tcp", proxyAddr)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer proxyListener.Close()
+	proxyServer := &http.Server{Handler: app.EgressProxy(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	done := make(chan error, 2)
+	go func() { done <- proxyServer.Serve(proxyListener) }()
+	defer proxyServer.Close()
 	go func() { done <- srv.ListenAndServe() }()
 	fmt.Fprintf(stdout, "togavsu core: serving domain=%s on %s\n", cfg.Domain, listen)
 	select {
@@ -126,6 +141,10 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	shut, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if err := proxyServer.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := srv.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
