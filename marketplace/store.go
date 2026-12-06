@@ -21,6 +21,19 @@ import (
 
 // Author is a publisher account.
 type Author struct {
+	EmailVerified     bool      `json:"email_verified"`
+	EmailTokenHash    string    `json:"email_token_hash,omitempty"`
+	EmailTokenExpires time.Time `json:"email_token_expires,omitempty"`
+	FeePaid           bool      `json:"fee_paid"`
+	Domain            string    `json:"domain"`
+	DomainToken       string    `json:"domain_token,omitempty"`
+	DomainVerified    bool      `json:"domain_verified"`
+	Banned            bool      `json:"banned"`
+	BanReason         string    `json:"ban_reason,omitempty"`
+	BannedAt          time.Time `json:"banned_at,omitempty"`
+	LoginFailures     int       `json:"login_failures"`
+	LockedUntil       time.Time `json:"locked_until,omitempty"`
+
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
@@ -38,6 +51,7 @@ type Token struct {
 // Key is a signing key an author registered. It signs packages only once Verified: the
 // author proved they hold the private key by signing the challenge.
 type Key struct {
+	Revoked      bool      `json:"revoked"`
 	KeyID        string    `json:"key_id"`
 	AuthorID     string    `json:"author_id"`
 	PublicKeyPEM string    `json:"public_key_pem"`
@@ -49,6 +63,12 @@ type Key struct {
 
 // Version is one immutable upload.
 type Version struct {
+	ScanStatus        string    `json:"scan_status,omitempty"`
+	ScanReasons       []string  `json:"scan_reasons,omitempty"`
+	ScanErrors        int       `json:"scan_errors,omitempty"`
+	ScanErrorNotified bool      `json:"scan_error_notified,omitempty"`
+	LastScanned       time.Time `json:"last_scanned,omitempty"`
+
 	Version     string         `json:"version"`
 	Name        string         `json:"name"`
 	Permissions []string       `json:"permissions"`
@@ -65,10 +85,12 @@ type Version struct {
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
-	ID        string       `json:"id"`
-	AuthorID  string       `json:"author_id"`
-	PriceNote string       `json:"price_note"`
-	Price     ListingPrice `json:"price"`
+	ReportScanVersions []string     `json:"report_scan_versions,omitempty"`
+	Hidden             bool         `json:"hidden"`
+	ID                 string       `json:"id"`
+	AuthorID           string       `json:"author_id"`
+	PriceNote          string       `json:"price_note"`
+	Price              ListingPrice `json:"price"`
 	// SalesURL is an optional link to the author's own sales page (not a Togavsu checkout).
 	SalesURL  string    `json:"sales_url,omitempty"`
 	Versions  []Version `json:"versions"`
@@ -90,9 +112,14 @@ type AlertRecord struct {
 }
 
 // State is everything the service stores apart from package bytes.
-// It holds listings, authors, keys and alerts only — never subscriptions, licenses,
-// payments, cards, Stripe ids, platform fees or mail queues (Patrick 2026-11-17).
+// It also holds the durable scan queue, author registration checkouts and mail outbox.
 type State struct {
+	Outbox       []Message  `json:"outbox,omitempty"`
+	ScanQueue    []ScanJob  `json:"scan_queue,omitempty"`
+	Reports      []Report   `json:"reports,omitempty"`
+	Checkouts    []Checkout `json:"checkouts,omitempty"`
+	StripeEvents []string   `json:"stripe_events,omitempty"`
+
 	Authors  []Author        `json:"authors"`
 	Tokens   []Token         `json:"tokens"`
 	Keys     []Key           `json:"keys"`

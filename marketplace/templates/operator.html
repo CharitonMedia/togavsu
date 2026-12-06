@@ -25,4 +25,12 @@
 {{else}}
 <p>No listings yet.</p>
 {{end}}
+<h2>Hidden listings</h2>
+{{range .Hidden}}<form method="post" action="/operator/listings/{{.}}/restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.}}</span> <button>Restore listing</button></form>{{else}}<p>No hidden listings.</p>{{end}}
+<h2>Banned authors</h2>
+{{range .Banned}}<form method="post" action="/operator/authors/{{.ID}}/unban"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.Name}} ({{.Email}})</span> <button>Unban author</button></form>{{else}}<p>No banned authors.</p>{{end}}
+<h2>Reports</h2>
+{{range .Reports}}<section><h3>{{.ModuleID}} {{.Version}}</h3><p>{{.Reason}}</p><p>Contact: {{.ContactEmail}}. Source: {{.Source}}. IP: {{.IP}}. Closed: {{.Closed}}.</p></section>{{else}}<p>No reports.</p>{{end}}
+<h2>Unsent mail</h2>
+{{range .Outbox}}<section><h3>{{.Subject}}</h3><p>To: {{.To}}. Attempts: {{.Attempts}}.</p><pre>{{.Body}}</pre>{{if .LastError}}<p>{{.LastError}}</p>{{end}}</section>{{else}}<p>No unsent mail.</p>{{end}}
 {{template "foot"}}

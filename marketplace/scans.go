@@ -1,0 +1,408 @@
+package marketplace
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+)
+
+// ScanJob is durable. Report rescans share the single scan worker with uploads.
+type ScanJob struct {
+	ID       string `json:"id"`
+	ModuleID string `json:"module_id"`
+	Version  string `json:"version"`
+	Rescan   bool   `json:"rescan"`
+	Report   bool   `json:"report"`
+}
+
+func enqueueScan(st *State, id, version string, rescan, report bool, now time.Time) {
+	for i := range st.ScanQueue {
+		j := &st.ScanQueue[i]
+		if j.ModuleID == id && j.Version == version {
+			j.Report = j.Report || report
+			return
+		}
+	}
+	st.ScanQueue = append(st.ScanQueue, ScanJob{ID: hashToken(fmt.Sprint(now, id, version, len(st.ScanQueue))), ModuleID: id, Version: version, Rescan: rescan, Report: report})
+}
+
+// ScanResult mirrors the scanner's HTTP contract. The marketplace imports no scanner code.
+type ScanResult struct {
+	Verdict string `json:"verdict"`
+	Error   string `json:"error"`
+	Malware []struct {
+		Where     string `json:"where"`
+		Path      string `json:"path"`
+		Signature string `json:"signature"`
+	} `json:"malware"`
+	Vulnerabilities []struct {
+		ID        string `json:"id"`
+		Severity  string `json:"severity"`
+		Package   string `json:"package"`
+		Installed string `json:"installed"`
+		Fixed     string `json:"fixed"`
+	} `json:"vulnerabilities"`
+	Secrets []struct {
+		Where string `json:"where"`
+		Path  string `json:"path"`
+		Rule  string `json:"rule"`
+	} `json:"secrets"`
+	Image struct {
+		Available     bool     `json:"available"`
+		DigestMatches bool     `json:"digest_matches"`
+		User          string   `json:"user"`
+		ExposedPorts  []string `json:"exposed_ports"`
+		Platforms     []string `json:"platforms"`
+	} `json:"image"`
+}
+
+func (m *Market) SetHTTPClient(client *http.Client) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.httpClient = client
+}
+func (m *Market) client() *http.Client {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.httpClient != nil {
+		return m.httpClient
+	}
+	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+func readSecret(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+func (m *Market) scan(ctx context.Context, cfg Config, v Version) (ScanResult, error) {
+	var result ScanResult
+	body, err := m.store.getPackage(v.Digest)
+	if err != nil {
+		return result, err
+	}
+	if shared.Digest(body) != v.Digest {
+		return result, errors.New("stored package digest mismatch")
+	}
+	var container struct {
+		Image  string `json:"image"`
+		Digest string `json:"digest"`
+	}
+	raw, err := json.Marshal(v.Manifest["container"])
+	if err != nil {
+		return result, err
+	}
+	if err = json.Unmarshal(raw, &container); err != nil {
+		return result, err
+	}
+	token, err := readSecret(cfg.ScannerTokenFile)
+	if err != nil {
+		return result, err
+	}
+	if len(token) < 32 {
+		return result, errors.New("scanner token must be at least 32 bytes")
+	}
+	raw, err = json.Marshal(map[string]string{"package_base64": base64.StdEncoding.EncodeToString(body), "image": container.Image, "digest": container.Digest})
+	if err != nil {
+		return result, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.ScannerURL, "/")+"/v1/scan", bytes.NewReader(raw))
+	if err != nil {
+		return result, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := m.client().Do(req)
+	if err != nil {
+		return result, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return result, fmt.Errorf("scanner HTTP %d", res.StatusCode)
+	}
+	if err = json.NewDecoder(io.LimitReader(res.Body, shared.MaxPackageBytes())).Decode(&result); err != nil {
+		return result, err
+	}
+	if len(result.Malware) == 0 && (result.Verdict == "error" || (result.Verdict != "clean" && result.Verdict != "malware")) {
+		return result, errors.New("scanner could not complete the scan")
+	}
+	return result, nil
+}
+
+func scanFindings(cfg Config, v Version, result ScanResult) (malware, reject, flag, hardReject []string) {
+	if result.Verdict == "malware" {
+		malware = append(malware, "The scanner found malware.")
+	}
+	for _, x := range result.Malware {
+		malware = append(malware, fmt.Sprintf("Malware in %s: %s (%s)", x.Where, x.Path, x.Signature))
+	}
+	for _, x := range result.Vulnerabilities {
+		reason := fmt.Sprintf("%s %s in %s; installed %s; fixed %s", x.Severity, x.ID, x.Package, x.Installed, x.Fixed)
+		if slices.Contains(cfg.RejectSeverities, strings.ToUpper(x.Severity)) {
+			reject = append(reject, reason)
+		} else if slices.Contains(cfg.FlagSeverities, strings.ToUpper(x.Severity)) {
+			flag = append(flag, reason)
+		}
+	}
+	if cfg.RejectSecrets {
+		for _, x := range result.Secrets {
+			hardReject = append(hardReject, fmt.Sprintf("Secret finding in %s: %s (%s)", x.Where, x.Path, x.Rule))
+		}
+	}
+	if !result.Image.Available {
+		hardReject = append(hardReject, "The image is unavailable.")
+	}
+	if !result.Image.DigestMatches {
+		hardReject = append(hardReject, "The image digest does not match.")
+	}
+	var container struct {
+		Port int `json:"port"`
+	}
+	raw, _ := json.Marshal(v.Manifest["container"])
+	_ = json.Unmarshal(raw, &container)
+	for _, port := range result.Image.ExposedPorts {
+		n, err := strconv.Atoi(strings.Split(port, "/")[0])
+		if err != nil || n != container.Port {
+			hardReject = append(hardReject, "The image exposes a port other than container.port: "+port)
+		}
+	}
+	return
+}
+
+// ScanTick scans one job. Failures stay queued and rotate so one outage cannot starve others.
+func (m *Market) ScanTick(ctx context.Context) error {
+	m.scanMu.Lock()
+	defer m.scanMu.Unlock()
+	var job ScanJob
+	var v Version
+	var cfg Config
+	m.read(func(st *State) {
+		cfg = m.cfg
+		if len(st.ScanQueue) == 0 {
+			return
+		}
+		job = st.ScanQueue[0]
+		for _, l := range st.Listings {
+			if l.ID == job.ModuleID && !l.Pulled {
+				for _, x := range l.Versions {
+					if x.Version == job.Version {
+						v = x
+					}
+				}
+			}
+		}
+	})
+	if job.ID == "" {
+		return nil
+	}
+	if v.Version == "" {
+		return m.commit(func(st *State) error {
+			st.ScanQueue = slices.DeleteFunc(st.ScanQueue, func(j ScanJob) bool { return j.ID == job.ID })
+			return nil
+		})
+	}
+	result, scanErr := m.scan(ctx, cfg, v)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	err := m.commit(func(st *State) error {
+		pos := -1
+		for i, j := range st.ScanQueue {
+			if j.ID == job.ID {
+				pos = i
+				job = j
+				break
+			}
+		}
+		if pos < 0 {
+			return nil
+		}
+		for i := range st.Listings {
+			l := &st.Listings[i]
+			if l.ID != job.ModuleID {
+				continue
+			}
+			for j := range l.Versions {
+				x := &l.Versions[j]
+				if x.Version != job.Version {
+					continue
+				}
+				if scanErr != nil {
+					x.ScanErrors++
+					if x.ScanErrors >= 3 && !x.ScanErrorNotified {
+						x.ScanErrorNotified = true
+						m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scanner needs attention", fmt.Sprintf("Module %s version %s has failed scanning three times.", l.ID, x.Version))
+					}
+					retry := st.ScanQueue[pos]
+					st.ScanQueue = append(slices.Delete(st.ScanQueue, pos, pos+1), retry)
+					return nil
+				}
+				x.ScanErrors = 0
+				x.LastScanned = m.now()
+				x.ScanReasons = nil
+				malware, reject, flag, hardReject := scanFindings(m.cfg, *x, result)
+				// Rescans flag newly found vulnerability/secret risks rather than silently removing a running version.
+				if len(malware) > 0 {
+					x.ScanStatus = "rejected"
+					x.ScanReasons = malware
+					note := strings.Join(malware, "\n")
+					authorID := l.AuthorID
+					id := l.ID
+					email := ""
+					if a := findAuthor(st, authorID); a != nil {
+						email = a.Email
+					}
+					m.ban(st, authorID, id, note)
+					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace malware: author banned", id+" "+x.Version+"\n"+note)
+					m.queueMail(st, email, "Marketplace malware: your account is banned", id+" "+x.Version+"\n"+note)
+				} else if len(reject) > 0 || len(flag) > 0 || len(hardReject) > 0 {
+					reasons := append(append(hardReject, reject...), flag...)
+					x.ScanReasons = reasons
+					if len(hardReject) > 0 || len(reject) > 0 && !job.Rescan {
+						x.ScanStatus = "rejected"
+					} else {
+						x.ScanStatus = "flagged"
+						x.Flagged = true
+						x.FlagNote = strings.Join(reasons, "\n")
+						addAlert(st, l.ID, x.Version, shared.KindFlag, x.FlagNote, m.now())
+						m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scan flagged a version", l.ID+" "+x.Version+"\n"+x.FlagNote)
+					}
+					if a := findAuthor(st, l.AuthorID); a != nil {
+						m.queueMail(st, a.Email, "Marketplace scan results", l.ID+" "+x.Version+"\n"+strings.Join(reasons, "\n"))
+					}
+				} else {
+					x.ScanStatus = "passed"
+				}
+				st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				if job.Report && !l.Pulled {
+					m.finishReportScan(st, l)
+				}
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return scanErr
+}
+
+func (m *Market) finishReportScan(st *State, l *ListingRecord) {
+	for _, j := range st.ScanQueue {
+		if j.ModuleID == l.ID && j.Report {
+			return
+		}
+	}
+	clean := true
+	for _, v := range l.Versions {
+		if slices.Contains(l.ReportScanVersions, v.Version) && (v.ScanStatus == "flagged" || v.ScanStatus == "rejected") {
+			clean = false
+		}
+	}
+	l.ReportScanVersions = nil
+	distinct := map[string]bool{}
+	cutoff := m.now().AddDate(0, 0, -m.cfg.ReportWindowDays)
+	for i := range st.Reports {
+		r := &st.Reports[i]
+		if r.ModuleID == l.ID {
+			if !r.CreatedAt.Before(cutoff) {
+				distinct[r.IP] = true
+			}
+			r.Closed = true
+		}
+	}
+	if clean && len(distinct) < m.cfg.ReportThreshold {
+		l.Hidden = false
+		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace rescan clean; listing restored", l.ID+": rescan clean; listing restored")
+	} else {
+		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace listing stays hidden", l.ID+": the listing stays down until restored on the operator page.")
+	}
+}
+
+// RescanTick queues listed versions when due. Legacy versions have no last scan and run on the first pass.
+func (m *Market) RescanTick() error {
+	now := m.now()
+	due := false
+	m.read(func(st *State) {
+		for _, l := range st.Listings {
+			if l.Pulled {
+				continue
+			}
+			for _, v := range l.Versions {
+				if !visible(v) || (!v.LastScanned.IsZero() && now.Before(v.LastScanned.Add(dur("h", m.cfg.RescanHours)))) {
+					continue
+				}
+				queued := false
+				for _, job := range st.ScanQueue {
+					if job.ModuleID == l.ID && job.Version == v.Version {
+						queued = true
+						break
+					}
+				}
+				if !queued {
+					due = true
+					return
+				}
+			}
+		}
+	})
+	if !due {
+		return nil
+	}
+	return m.commit(func(st *State) error {
+		for _, l := range st.Listings {
+			if l.Pulled {
+				continue
+			}
+			for _, v := range l.Versions {
+				if visible(v) && (v.LastScanned.IsZero() || !now.Before(v.LastScanned.Add(dur("h", m.cfg.RescanHours)))) {
+					enqueueScan(st, l.ID, v.Version, true, false, now)
+				}
+			}
+		}
+		return nil
+	})
+}
+
+// Start launches independent loops. Tests call the ticks directly with their injected clock.
+func (m *Market) Start(ctx context.Context) {
+	m.startOnce.Do(func() {
+		run := func(tick func() error) {
+			go func() {
+				ticker := time.NewTicker(time.Second)
+				defer ticker.Stop()
+				for {
+					if ctx.Err() != nil {
+						return
+					}
+					if err := tick(); err != nil && ctx.Err() == nil {
+						log.Printf("marketplace background work: %v", err)
+					}
+					select {
+					case <-ctx.Done():
+						return
+					case <-ticker.C:
+					}
+				}
+			}()
+		}
+		run(func() error { return m.ScanTick(ctx) })
+		run(m.RescanTick)
+		run(func() error { return m.MailTick(ctx) })
+	})
+}

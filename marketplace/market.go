@@ -3,11 +3,11 @@
 // upload signed modules; the service shows listing pages and search; the operator flags
 // and pulls; and the core reads listings, packages, keys and alerts through a read API.
 //
-// The operator does not review, inspect, test or vouch for modules (PRD 10.1). Upload
-// checks only who signed a package and that its manifest can be listed.
+// Uploads pass signature and install checks, then wait for the automatic safety scan.
 package marketplace
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/mail"
 	"slices"
 	"sort"
@@ -26,6 +27,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 const privateDir = 0o777 &^ 0o077
@@ -48,6 +50,13 @@ func invalid(field, msg string) error { return &InvalidError{Field: field, Messa
 
 // Market holds the state and applies every rule. Its methods are safe for concurrent use.
 type Market struct {
+	scanMu     sync.Mutex
+	mailMu     sync.Mutex
+	startOnce  sync.Once
+	lookupTXT  func(context.Context, string) ([]string, error)
+	sendMail   func(context.Context, Message) error
+	httpClient *http.Client
+
 	mu    sync.Mutex
 	st    State
 	store fileStore
@@ -121,6 +130,12 @@ func hashToken(t string) string {
 
 // AuthorView is an author as the API shows them.
 type AuthorView struct {
+	EmailVerified  bool   `json:"email_verified"`
+	FeePaid        bool   `json:"fee_paid"`
+	Domain         string `json:"domain"`
+	DomainVerified bool   `json:"domain_verified"`
+	Banned         bool   `json:"banned"`
+
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
@@ -144,56 +159,86 @@ func (m *Market) RegisterAuthor(name, email, password string) (AuthorView, error
 	if err != nil {
 		return AuthorView{}, err
 	}
+	token, err := randomText()
+	if err != nil {
+		return AuthorView{}, err
+	}
 	a := Author{ID: string(id), Name: name, Email: email, PasswordHash: hash, CreatedAt: m.now()}
 	err = m.commit(func(st *State) error {
 		for _, x := range st.Authors {
 			if x.Email == email {
+				if x.Banned {
+					return ErrAuthorBanned
+				}
 				return ErrConflict
 			}
 			if strings.EqualFold(x.Name, name) {
 				return ErrConflict
 			}
 		}
+		m.verification(st, &a, token)
 		st.Authors = append(st.Authors, a)
 		return nil
 	})
-	return AuthorView{ID: a.ID, Name: a.Name, Email: a.Email}, err
+	return authorView(a), err
 }
 
-// Login checks an author's password and returns a bearer token.
-//
-// ponytail: ceiling: no per-account lockout or rate limit; Argon2id cost is the only
-// brake on guessing. Upgrade path: the core identity package's lockout counters.
-// trigger: the marketplace is reachable from the internet.
+// Login records failures and issues a session only while the account is unlocked.
 func (m *Market) Login(email, password string) (string, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	var hash, authorID string
+	var current Author
 	m.read(func(st *State) {
 		for _, a := range st.Authors {
 			if a.Email == email {
-				hash, authorID = a.PasswordHash, a.ID
+				current = a
 			}
 		}
 	})
-	if hash == "" || !identity.VerifyPassword(password, hash) {
-		return "", ErrUnauthorized
-	}
+	// Verify outside the state lock. The account is checked again before issuing a token.
+	good := current.PasswordHash != "" && identity.VerifyPassword(password, current.PasswordHash)
 	tok, err := randomText()
 	if err != nil {
 		return "", err
 	}
-	now := m.now()
+	result := ErrUnauthorized
 	err = m.commit(func(st *State) error {
-		kept := st.Tokens[:0]
-		for _, t := range st.Tokens {
-			if t.ExpiresAt.After(now) {
-				kept = append(kept, t)
-			}
+		a := findAuthor(st, current.ID)
+		if a == nil {
+			return nil
 		}
-		st.Tokens = append(kept, Token{Hash: hashToken(tok), AuthorID: authorID, ExpiresAt: now.Add(m.tokenLife)})
+		if a.Banned {
+			result = ErrAuthorBanned
+			return nil
+		}
+		now := m.now()
+		if now.Before(a.LockedUntil) {
+			return nil
+		}
+		if !a.LockedUntil.IsZero() {
+			a.LoginFailures = 0
+			a.LockedUntil = time.Time{}
+		}
+		if !good {
+			a.LoginFailures++
+			if a.LoginFailures >= m.cfg.LoginMaxFailures {
+				a.LockedUntil = now.Add(dur("m", m.cfg.LoginLockoutMinutes))
+			}
+			return nil
+		}
+		a.LoginFailures = 0
+		a.LockedUntil = time.Time{}
+		st.Tokens = slices.DeleteFunc(st.Tokens, func(t Token) bool { return !t.ExpiresAt.After(now) })
+		st.Tokens = append(st.Tokens, Token{Hash: hashToken(tok), AuthorID: a.ID, ExpiresAt: now.Add(m.tokenLife)})
+		result = nil
 		return nil
 	})
-	return tok, err
+	if err != nil {
+		return "", err
+	}
+	if result != nil {
+		return "", result
+	}
+	return tok, nil
 }
 
 // Author resolves a bearer token.
@@ -219,6 +264,9 @@ func (m *Market) Author(token string) (Author, error) {
 	if !found {
 		return Author{}, ErrUnauthorized
 	}
+	if out.Banned {
+		return Author{}, ErrAuthorBanned
+	}
 	return out, nil
 }
 
@@ -226,6 +274,7 @@ func (m *Market) Author(token string) (Author, error) {
 
 // KeyView is a key as its author sees it.
 type KeyView struct {
+	Revoked      bool   `json:"revoked"`
 	KeyID        string `json:"key_id"`
 	PublicKeyPEM string `json:"public_key_pem"`
 	Verified     bool   `json:"verified"`
@@ -236,8 +285,8 @@ type KeyView struct {
 }
 
 func keyView(k Key) KeyView {
-	v := KeyView{KeyID: k.KeyID, PublicKeyPEM: k.PublicKeyPEM, Verified: k.Verified}
-	if !k.Verified {
+	v := KeyView{KeyID: k.KeyID, PublicKeyPEM: k.PublicKeyPEM, Verified: k.Verified && !k.Revoked, Revoked: k.Revoked}
+	if !k.Verified && !k.Revoked {
 		v.Challenge = k.Challenge
 		v.ProofMessage = string(shared.KeyProofMessage(k.KeyID, k.Challenge))
 	}
@@ -261,6 +310,11 @@ func (m *Market) AddKey(a Author, publicKeyPEM string) (KeyView, error) {
 	}
 	k := Key{KeyID: shared.KeyID(pub), AuthorID: a.ID, PublicKeyPEM: shared.PublicKeyPEM(pub), Challenge: challenge, CreatedAt: m.now()}
 	err = m.commit(func(st *State) error {
+		if x := findAuthor(st, a.ID); x == nil {
+			return ErrUnauthorized
+		} else if x.Banned {
+			return ErrAuthorBanned
+		}
 		var own *Key
 		for i := range st.Keys {
 			x := &st.Keys[i]
@@ -275,6 +329,9 @@ func (m *Market) AddKey(a Author, publicKeyPEM string) (KeyView, error) {
 			}
 		}
 		if own != nil {
+			if own.Revoked {
+				return ErrForbidden
+			}
 			k = *own
 			return nil
 		}
@@ -302,6 +359,11 @@ func (m *Market) Keys(a Author) []KeyView {
 func (m *Market) VerifyKey(a Author, keyID, signature string) (KeyView, error) {
 	var out Key
 	err := m.commit(func(st *State) error {
+		if x := findAuthor(st, a.ID); x == nil {
+			return ErrUnauthorized
+		} else if x.Banned {
+			return ErrAuthorBanned
+		}
 		var k *Key
 		for i := range st.Keys {
 			x := &st.Keys[i]
@@ -317,6 +379,9 @@ func (m *Market) VerifyKey(a Author, keyID, signature string) (KeyView, error) {
 		}
 		if k == nil {
 			return ErrNotFound
+		}
+		if k.Revoked {
+			return ErrForbidden
 		}
 		if k.Verified {
 			out = *k
@@ -348,7 +413,7 @@ func (m *Market) SigningKeys() []shared.SigningKey {
 			names[a.ID] = a.Name
 		}
 		for _, k := range st.Keys {
-			if k.Verified {
+			if a := findAuthor(st, k.AuthorID); k.Verified && !k.Revoked && a != nil && !a.Banned {
 				out = append(out, shared.SigningKey{KeyID: k.KeyID, Author: names[k.AuthorID], PublicKeyPEM: k.PublicKeyPEM})
 			}
 		}
@@ -372,10 +437,19 @@ type Upload struct {
 }
 
 // Publish checks an upload's signer and signature, reads its manifest and adds it as a new
-// immutable version of the listing named by the manifest's module id. Nothing in the
-// package is run or reviewed. On first listing, the price comes from the manifest
+// immutable pending version of the listing named by the manifest's module id. The
+// automatic scanner clears it for listing. On first listing, the price comes from the manifest
 // (structured or string); price_note is only a fallback when the manifest has none.
 func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
+	banned := false
+	m.read(func(st *State) {
+		if current := findAuthor(st, a.ID); current != nil {
+			banned = current.Banned
+		}
+	})
+	if banned {
+		return shared.Listing{}, ErrAuthorBanned
+	}
 	if len(up.Package) == 0 || int64(len(up.Package)) > shared.MaxPackageBytes() {
 		return shared.Listing{}, invalid("package", "the package is empty or too large")
 	}
@@ -389,7 +463,7 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	var key Key
 	m.read(func(st *State) {
 		for _, k := range st.Keys {
-			if k.KeyID == up.KeyID && k.AuthorID == a.ID && k.Verified {
+			if k.KeyID == up.KeyID && k.AuthorID == a.ID && k.Verified && !k.Revoked {
 				key = k
 			}
 		}
@@ -420,14 +494,43 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	if err != nil {
 		return shared.Listing{}, err
 	}
+	if _, _, err := modulekit.CheckPackage(up.Package); err != nil {
+		var apiErr *domain.APIError
+		if errors.As(err, &apiErr) && apiErr.Field == "network" {
+			return shared.Listing{}, invalid("network", apiErr.Message)
+		}
+		return shared.Listing{}, invalid("package", err.Error())
+	}
+	if _, ok := manifest["network"]; !ok {
+		return shared.Listing{}, invalid("network", "list the internet addresses the module connects to in network:")
+	}
+	var allowed error
+	m.read(func(st *State) { allowed = publishAllowed(st, a.ID, m.cfg) })
+	if allowed != nil {
+		return shared.Listing{}, allowed
+	}
 	if err := m.store.putPackage(digest, up.Package); err != nil {
 		return shared.Listing{}, err
 	}
 	now := m.now()
-	v := Version{Version: man.Version, Name: man.Name, Permissions: man.Permissions, Manifest: manifest, Digest: digest,
+	v := Version{ScanStatus: "pending", Version: man.Version, Name: man.Name, Permissions: man.Permissions, Manifest: manifest, Digest: digest,
 		Signature: strings.TrimSpace(up.Signature), KeyID: key.KeyID, Size: int64(len(up.Package)), ReleasedAt: now}
 	var out ListingRecord
 	err = m.commit(func(st *State) error {
+		if err := publishAllowed(st, a.ID, m.cfg); err != nil {
+			return err
+		}
+		activeKey := false
+		for _, k := range st.Keys {
+			if k.KeyID == key.KeyID && k.AuthorID == a.ID && k.Verified && !k.Revoked {
+				activeKey = true
+				break
+			}
+		}
+		if !activeKey {
+			return invalid("key_id", "sign with one of your verified signing keys")
+		}
+		enqueueScan(st, man.ID, man.Version, false, false, now)
 		for i := range st.Listings {
 			l := &st.Listings[i]
 			if l.ID != man.ID {
@@ -458,7 +561,7 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	if err != nil {
 		return shared.Listing{}, err
 	}
-	return m.view(out), nil
+	return shared.Listing{ID: out.ID, ModuleID: out.ID, Version: v.Version}, nil
 }
 
 // --- Reads ---
@@ -471,6 +574,10 @@ func (m *Market) view(l ListingRecord) shared.Listing {
 
 // viewOf renders a listing; the caller holds the lock.
 func viewOf(st *State, l ListingRecord) shared.Listing {
+	l = publicVersions(l)
+	if len(l.Versions) == 0 {
+		return shared.Listing{ID: l.ID, ModuleID: l.ID, Pulled: l.Pulled}
+	}
 	cur := l.Versions[len(l.Versions)-1]
 	out := shared.Listing{ID: l.ID, ModuleID: l.ID, Name: cur.Name, Version: cur.Version, SigningKey: cur.KeyID,
 		Permissions: append([]string{}, cur.Permissions...), PriceNote: l.PriceNote, Pulled: l.Pulled, Notice: shared.Notice}
@@ -480,7 +587,7 @@ func viewOf(st *State, l ListingRecord) shared.Listing {
 		}
 	}
 	for _, k := range st.Keys {
-		if k.KeyID == cur.KeyID && k.Verified {
+		if k.KeyID == cur.KeyID && k.Verified && !k.Revoked {
 			out.SigningKeyPEM = k.PublicKeyPEM
 		}
 	}
@@ -504,7 +611,7 @@ func (m *Market) Search(q string) []shared.Listing {
 	out := []shared.Listing{}
 	m.read(func(st *State) {
 		for _, l := range st.Listings {
-			if l.Pulled {
+			if l.Pulled || l.Hidden || len(publicVersions(l).Versions) == 0 {
 				continue
 			}
 			v := viewOf(st, l)
@@ -526,7 +633,7 @@ func (m *Market) Listing(id string) (shared.Listing, error) {
 	found := false
 	m.read(func(st *State) {
 		for _, l := range st.Listings {
-			if l.ID == id {
+			if l.ID == id && len(publicVersions(l).Versions) > 0 {
 				out, found = viewOf(st, l), true
 			}
 		}
@@ -541,15 +648,15 @@ func (m *Market) Listing(id string) (shared.Listing, error) {
 // can't be installed from the marketplace (PRD 10.4).
 func (m *Market) Package(id, version string) (shared.SignedPackage, error) {
 	var v Version
-	var pulled, found bool
+	var pulled, hidden, found bool
 	m.read(func(st *State) {
 		for _, l := range st.Listings {
 			if l.ID != id {
 				continue
 			}
-			pulled = l.Pulled
+			pulled, hidden = l.Pulled, l.Hidden
 			for _, x := range l.Versions {
-				if x.Version == version {
+				if x.Version == version && visible(x) {
 					v, found = x, true
 				}
 			}
@@ -557,6 +664,9 @@ func (m *Market) Package(id, version string) (shared.SignedPackage, error) {
 	})
 	if pulled {
 		return shared.SignedPackage{}, ErrPulled
+	}
+	if hidden {
+		return shared.SignedPackage{}, ErrUnderReview
 	}
 	if !found {
 		return shared.SignedPackage{}, ErrNotFound

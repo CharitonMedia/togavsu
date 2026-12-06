@@ -18,8 +18,9 @@ const PullWarning = "This module was pulled from the Togavsu marketplace. It can
 
 // Alert kinds.
 const (
-	KindFlag = "flag"
-	KindPull = "pull"
+	KindFlag    = "flag"
+	KindPull    = "pull"
+	KindMalware = "malware"
 )
 
 // Warning is the text shown for an alert of kind with the operator's note.

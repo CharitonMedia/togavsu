@@ -2,5 +2,38 @@
   "listen": "0.0.0.0:8090",
   "data_dir": "/var/lib/togavsu-marketplace",
   "operator_token_file": "/marketsecrets/operator_token",
-  "secure_cookies": false
+  "secure_cookies": false,
+  "public_url": "",
+  "trusted_proxies": [],
+  "smtp_host": "",
+  "smtp_port": 587,
+  "smtp_user": "",
+  "smtp_password_file": "/marketsecrets/smtp_password",
+  "mail_from": "",
+  "operator_email": "",
+  "author_fee_cents": 2000,
+  "author_fee_currency": "usd",
+  "author_fee_period": "once",
+  "fee_mode": "off",
+  "stripe_url": "https://api.stripe.com",
+  "stripe_secret_file": "/marketsecrets/stripe_secret",
+  "stripe_webhook_secret_file": "/marketsecrets/stripe_webhook_secret",
+  "stripe_webhook_skew_seconds": 300,
+  "scanner_url": "http://togavsu-marketplace-scanner:8091",
+  "scanner_token_file": "/marketsecrets/scanner_token",
+  "rescan_hours": 24,
+  "reject_severities": [
+    "CRITICAL"
+  ],
+  "flag_severities": [
+    "HIGH"
+  ],
+  "reject_secrets": true,
+  "report_threshold": 3,
+  "report_window_days": 30,
+  "reports_per_ip_per_day": 10,
+  "login_max_failures": 5,
+  "login_lockout_minutes": 15,
+  "ip_requests_per_minute": 20,
+  "email_token_hours": 48
 }
