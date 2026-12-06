@@ -6,11 +6,12 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/marketplace-scanne
 
 FROM debian:bookworm-slim
 ARG TARGETARCH
+# BuildKit supplies TARGETARCH. The legacy amd64 builder leaves it empty.
 # Debian packages are pinned and checked against the published bookworm-security
 # binary-{amd64,arm64}/Packages.xz indexes as well as APT's signed indexes.
 ARG CLAMAV_VERSION=1.4.6+dfsg-0+deb12u1
 RUN set -eu; \
-    apt-get update; \
+    TARGETARCH="${TARGETARCH:-amd64}"; \
     case "${TARGETARCH}" in \
       amd64) clam_sha=4991ede8159aee7947b66b0ba300c8198f6069e6609fbd7c5c220afb19a39974; \
         fresh_sha=f31fa7d57ed3c23c7c2d86295f58268d9a4df8566466178dfa3640fc16b3b808 ;; \
@@ -18,6 +19,7 @@ RUN set -eu; \
         fresh_sha=fd21a9ecf09c493e540722fd09c31eb06bfb593df747b1011d5c8314cf7183d9 ;; \
       *) echo "unsupported scanner architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
+    apt-get update; \
     cd /tmp; \
     apt-get download clamav="${CLAMAV_VERSION}" clamav-freshclam="${CLAMAV_VERSION}"; \
     printf '%s  %s\n' "${clam_sha}" "clamav_${CLAMAV_VERSION}_${TARGETARCH}.deb" \
@@ -31,6 +33,7 @@ RUN set -eu; \
 # https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_checksums.txt
 # https://github.com/google/go-containerregistry/releases/download/v0.22.1/checksums.txt
 RUN set -eu; \
+    TARGETARCH="${TARGETARCH:-amd64}"; \
     case "${TARGETARCH}" in \
       amd64) trivy_arch=64bit; crane_arch=x86_64; \
         trivy_sha=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6; \
