@@ -3,14 +3,14 @@
   "data_dir": "/var/lib/togavsu-marketplace",
   "operator_token_file": "/marketsecrets/operator_token",
   "secure_cookies": false,
-  "public_url": "",
+  "public_url": "https://marketplace.togavsu.com",
   "trusted_proxies": [],
   "smtp_host": "",
   "smtp_port": 587,
   "smtp_user": "",
   "smtp_password_file": "/marketsecrets/smtp_password",
   "mail_from": "",
-  "operator_email": "",
+  "operator_email": "pnolan@nemolegal.com",
   "author_fee_cents": 2000,
   "author_fee_currency": "usd",
   "author_fee_period": "once",
@@ -35,5 +35,7 @@
   "login_max_failures": 5,
   "login_lockout_minutes": 15,
   "ip_requests_per_minute": 20,
-  "email_token_hours": 48
+  "email_token_hours": 48,
+  "mail_retry_minutes": 1,
+  "mail_retry_max_minutes": 60
 }

@@ -69,7 +69,7 @@ func TestExportDiskCap(t *testing.T) {
 	// Change the aggregate limit before construction so the export default follows it.
 	settings := s.settings
 	settings.MaxScanSize = "64"
- settings.MaxExportSize = ""
+	settings.MaxExportSize = ""
 	s, err := New(settings, nil)
 	if err != nil {
 		t.Fatal(err)

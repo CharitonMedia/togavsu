@@ -50,15 +50,21 @@ The scanner answers authenticated `POST /v1/scan` requests synchronously. Send
 (without a digest) and `digest` (`sha256:` plus 64 lower-case hex digits). Its
 response contains `verdict`, `error`, `malware`, `vulnerabilities`, `secrets`,
 `image` and `engine`. Vulnerabilities and secrets remain findings for the
-marketplace policy to assess. An unavailable image or mismatching digest is
-reported in `image`. A tool failure or incomplete scan returns verdict `error`.
+marketplace policy to assess. A confirmed missing manifest or repository is reported as unavailable in `image`.
+Registry authorization, network and server failures return verdict `error`.
+A missing image rejects an upload. A missing image on a listed version flags it,
+alerts firms and emails the operator and author. The version stays in rescan rotation.
+The scanner scans every linux platform in an image index and labels its findings
+with the platform. A tool failure or incomplete scan returns verdict `error`.
 
 ClamAV defaults here are 2048M per file, 8192M aggregate scan size, one million
 archive members and 64 levels of nesting. They allow a 2 GB decimal image archive.
 ClamAV has a hard per-file ceiling just below 2 GiB regardless of settings. A larger
 image or a decompression limit cannot receive a clean verdict. The scanner enables
-`--alert-exceeds-max=yes` and treats `Heuristics.Limits` and limit warnings as
-errors. Raise archive settings when needed, within the engine's limits.
+`--alert-encrypted=yes` so encrypted archives flag the version for review. They do
+not count as malware. It also enables `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and limit warnings as
+errors. Image exports stream through a disk size cap equal to the aggregate scan
+size by default. An export over the cap is an error. Raise archive settings when needed, within the engine's limits.
 
 ## Scanner settings
 
@@ -80,6 +86,7 @@ in Compose or a config file.
 | `CRANE` | `-crane` | `crane` |
 | `CLAMAV_MAX_FILESIZE` | `-max-filesize` | `2048M` |
 | `CLAMAV_MAX_SCANSIZE` | `-max-scansize` | `8192M` |
+| `MAX_EXPORT_SIZE` | `-max-export-size` | ClamAV max scan size |
 | `CLAMAV_MAX_FILES` | `-max-files` | `1000000` |
 | `CLAMAV_MAX_RECURSION` | `-max-recursion` | `64` |
 
@@ -91,6 +98,20 @@ these fields. Set `scanner_url` to `http://togavsu-marketplace-scanner:8091` and
 `scanner_token_file` to `/marketsecrets/scanner_token`, the same file the scanner
 reads through `TOKEN_FILE`.
 
+The committed public address is `https://marketplace.togavsu.com`. Exception mail
+goes to `pnolan@nemolegal.com`. `fee_mode` stays `off`.
+
+Behind Caddy, set `trusted_proxies` to the stack network's CIDR, for example
+`["172.18.0.0/16"]` only if that is the actual stack network. Check it with
+`docker network inspect <stack>_default`. Caddy must supply the client address as
+the final `X-Forwarded-For` entry. Without this setting the service counts Caddy's
+address for per-IP limits and the distinct-reporter count.
+
+Mail delivery needs `smtp_host`, port 465 or 587, `mail_from` and `operator_email`.
+Set `smtp_user` and `smtp_password_file` if the server requires authentication.
+With no SMTP host, queued verification and exception mail stays in the operator
+outbox. Failed messages retry after 1, 2, 4 minutes and so on, capped at 60 minutes.
+
 The safety settings and defaults are:
 
 | Fields | Meaning and default |
@@ -99,6 +120,7 @@ The safety settings and defaults are:
 | `trusted_proxies` | CIDRs allowed to supply the final X-Forwarded-For entry. Default `[]`. |
 | `smtp_host`, `smtp_port`, `smtp_user` | Mail server. Port 465 uses TLS; 587 uses STARTTLS. An empty host disables delivery and leaves messages in the operator outbox. |
 | `smtp_password_file`, `mail_from`, `operator_email` | SMTP password path, sender address and exception recipient. Set them for mail delivery. |
+| `mail_retry_minutes`, `mail_retry_max_minutes` | Per-message retry backoff: `1` minute initially, capped at `60` minutes. |
 | `author_fee_cents`, `author_fee_currency`, `author_fee_period` | One-time author registration: `2000`, `usd`, `once`. |
 | `fee_mode` | `off` in the committed config. `dummy` uses a local test checkout. `stripe` enables payment. |
 | `stripe_url` | `https://api.stripe.com`. |
