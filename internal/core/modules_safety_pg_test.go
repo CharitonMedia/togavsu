@@ -1,17 +1,25 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	service "github.com/CharitonMedia/togavsu/marketplace"
 )
 
 func TestModulesNetworkAndReportAdminUI(t *testing.T) {
@@ -24,26 +32,93 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err := json.Unmarshal(raw, &signed); err != nil {
 		t.Fatal(err)
 	}
-	reports := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1/listings/matter-clock":
-			json.NewEncoder(w).Encode(marketplace.Listing{ID: "matter-clock", ModuleID: "matter-clock", Name: "Matter Clock", Version: "1.0.0"})
-		case "/v1/listings":
-			json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
-		case "/v1/signing-keys", "/v1/alerts":
-			json.NewEncoder(w).Encode(map[string]any{"data": []any{}})
-		case "/v1/listings/matter-clock/versions/1.0.0/package":
-			json.NewEncoder(w).Encode(signed)
-		case "/v1/reports":
-			reports++
-			w.WriteHeader(http.StatusAccepted)
-			w.Write([]byte(`{"message":"The listing is under review."}`))
-		default:
-			t.Errorf("unexpected request %s", r.URL.Path)
-			http.NotFound(w, r)
+	// Use the real marketplace handler so its actual answer reaches the core UI.
+	cfg := service.Defaults()
+	cfg.SecureCookies = false
+	cfg.IPRequestsPerMinute = 1000
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+			t.Error("bad scanner request")
 		}
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	m, err := service.Open(t.TempDir(), time.Hour, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := service.NewServer(m, cfg, strings.Repeat("o", 32), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.RegisterAuthor("Safety author", "safety@example.test", "synthetic safety password"); err != nil {
+		t.Fatal(err)
+	}
+	var token string
+	m.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if strings.Contains(msg.Body, "token=") {
+			token = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if token == "" {
+		t.Fatal("verification mail missing")
+	}
+	if err := m.VerifyEmail(token); err != nil {
+		t.Fatal(err)
+	}
+	login, err := m.Login("safety@example.test", "synthetic safety password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	author, err := m.Author(login)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := m.AddKey(author, marketplace.PublicKeyPEM(x.priv.Public().(ed25519.PublicKey)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.VerifyKey(author, key.KeyID, marketplace.Sign(x.priv, marketplace.KeyProofMessage(key.KeyID, key.Challenge))); err != nil {
+		t.Fatal(err)
+	}
+	packageBytes, err := base64.StdEncoding.DecodeString(signed.PackageBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Publish(author, service.Upload{Package: packageBytes, Signature: signed.Signature, KeyID: key.KeyID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var reports atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/reports" {
+			reports.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			r.Body.Close()
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			var report map[string]string
+			if err := json.Unmarshal(body, &report); err != nil {
+				t.Error(err)
+			}
+			if report["module_id"] != "matter-clock" || report["version"] != "1.0.0" || report["source"] != "firm" || report["reason"] != "Unexpected mail access." {
+				t.Errorf("report wire: %s", body)
+			}
+		}
+		srv.Handler().ServeHTTP(w, r)
 	}))
 	defer server.Close()
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": server.URL})
@@ -67,12 +142,31 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	x.admin.csrf = ""
 	denied := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
 	x.admin.csrf = csrf
-	if denied.code != http.StatusForbidden || reports != 0 {
-		t.Fatalf("CSRF: %d %s reports=%d", denied.code, denied.body, reports)
+	if denied.code != http.StatusForbidden || reports.Load() != 0 {
+		t.Fatalf("CSRF: %d %s reports=%d", denied.code, denied.body, reports.Load())
 	}
 	notice, problem := x.tabForm(x.admin, "report", url.Values{"module_id": {"matter-clock"}, "reason": {"Unexpected mail access."}}, nil)
-	if problem != "" || !strings.Contains(notice, "The listing is under review.") || reports != 1 {
-		t.Fatalf("notice=%s problem=%s reports=%d", notice, problem, reports)
+	if problem != "" || !strings.Contains(notice, "The listing is under review.") || reports.Load() != 1 {
+		t.Fatalf("notice=%s problem=%s reports=%d", notice, problem, reports.Load())
+	}
+	// A clean rescan closes the first report. The JSON route then returns the
+	// real marketplace answer too, before a duplicate hits the open-report limit.
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	accepted := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
+	if accepted.code != http.StatusOK || !strings.Contains(accepted.body, `"status":"under_review"`) {
+		t.Fatalf("report answer: %d %s", accepted.code, accepted.body)
+	}
+	// A second open report preserves the marketplace's rate limit and answer.
+	limited := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
+	if limited.code != http.StatusTooManyRequests || !strings.Contains(limited.body, `"code":"rate_limited"`) {
+		t.Fatalf("report limit: %d %s", limited.code, limited.body)
+	}
+	// The core install route preserves the temporary review answer.
+	install := x.admin.do("POST", "/api/v1/modules", map[string]string{"source": "marketplace", "listing_id": "matter-clock", "version": "1.0.0"})
+	if install.code != http.StatusGone || !strings.Contains(install.body, `"code":"under_review"`) {
+		t.Fatalf("hidden install: %d %s", install.code, install.body)
 	}
 	v, err := x.app.Modules.Get(context.Background(), x.adminP(), "matter-clock")
 	if err != nil || !v.Enabled {

@@ -144,6 +144,10 @@ func (c *Client) read(ctx context.Context, path string, q url.Values, limit int6
 	case res.StatusCode == http.StatusNotFound:
 		return ErrNotFound
 	case res.StatusCode == http.StatusGone:
+		var problem Problem
+		if json.Unmarshal(body, &problem) == nil && problem.Code == "under_review" {
+			return &Error{Code: problem.Code, Message: clip(problem.Detail), Status: res.StatusCode}
+		}
 		return ErrYanked
 	default:
 		return fmt.Errorf("%w: marketplace answered %d", ErrUnavailable, res.StatusCode)

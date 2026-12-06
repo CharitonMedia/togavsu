@@ -329,7 +329,7 @@ class Stage1InventoryTest(unittest.TestCase):
             if digest != self.inventory["baseline_artifacts"][rel]
         }
         # coverage.md changed with doc-tender-status-reprocess-model-choices: it lists operations.
-        self.assertEqual(changed, {"api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"})
+        self.assertEqual(changed, {"api/openapi/v1/openapi.json", "api/openapi/marketplace/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"})
         delta_ids = {row["id"] for row in self.inventory["intentional_generated_deltas"]}
         self.assertEqual(
             delta_ids,

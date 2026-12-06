@@ -7153,6 +7153,26 @@ class ContractTest(unittest.TestCase):
         self.assertFalse(_operation(self.spec, "postMcp")["x-togavsu-writes"])
 
     def test_marketplace_flag_and_pull(self):
+        from jsonschema import Draft202012Validator
+        schemas = self.market["components"]["schemas"]
+        validator = Draft202012Validator(schemas["Alert"])
+        validator.validate({"id": "scan-alert", "module_id": "matter-clock", "kind": "malware", "note": "Test signature", "created_at": "2026-12-06T00:00:00Z"})
+        self.assertTrue(list(validator.iter_errors({"module_id": "matter-clock", "kind": "unknown", "note": ""})))
+        report = self.market["paths"]["/v1/reports"]["post"]
+        Draft202012Validator(schemas["Report"]).validate({"module_id": "matter-clock", "version": "1.0.0", "reason": "Unexpected traffic.", "source": "firm"})
+        self.assertIn("202", report["responses"])
+        self.assertIn("429", report["responses"])
+        Draft202012Validator(schemas["ReportAnswer"]).validate({"status": "under_review"})
+        core = _operation(self.spec, "reportModule")
+        self.assertIn("rate_limited", core["x-togavsu-error-codes"])
+        self.assertIn("429", core["responses"])
+        install = _operation(self.spec, "installModule")
+        self.assertIn("under_review", install["x-togavsu-error-codes"])
+        self.assertIn("410", install["responses"])
+        package = self.market["paths"]["/v1/listings/{listing_id}/versions/{version}/package"]["get"]
+        self.assertEqual(package["x-togavsu-verification"]["hidden_after_report"], "under_review")
+        self.assertIn("410", package["responses"])
+
         paths = self.market["paths"]
         self.assertIn("/v1/operator/listings/{listing_id}/flag", paths)
         self.assertIn("/v1/operator/listings/{listing_id}/pull", paths)

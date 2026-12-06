@@ -5001,7 +5001,8 @@ def _modules(api: Contract) -> None:
         response="Module",
         success="202",
         events=["module.install_requested"],
-        error_codes=["unsigned_module", "tampered_module", "validation_failed", "migration_refused", "marketplace_unconfigured"],
+        error_codes=["unsigned_module", "tampered_module", "validation_failed", "migration_refused", "marketplace_unconfigured", "under_review"],
+        extra_responses={"410": {"$ref": "#/components/responses/Problem"}},
     )
     api.add(
         "get",
@@ -5021,7 +5022,7 @@ def _modules(api: Contract) -> None:
         operation_id="reportModule", summary="Report an installed module",
         description="An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
         tag="Modules", features=["modules","marketplace"], roles=ADMIN, scopes=["modules:write"],
-        body="ModuleReport",response="ModuleReportAnswer", events=["module.reported"], error_codes=["validation_failed","marketplace_unconfigured","unavailable"],
+        body="ModuleReport",response="ModuleReportAnswer", events=["module.reported"], error_codes=["validation_failed","marketplace_unconfigured","unavailable","rate_limited"],
     )
     api.add(
         "post",

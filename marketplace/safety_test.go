@@ -430,7 +430,7 @@ func TestUploadInstallChecksAndNetworkRequired(t *testing.T) {
 	}
 	r := e.publish(a, noNetwork, nil)
 	expectCode(t, r, 400, "validation")
-	if !strings.Contains(string(r.body), "list the internet addresses the module connects to in network:") {
+	if !strings.Contains(string(r.body), `"field":"network"`) || !strings.Contains(string(r.body), "list the internet addresses the module connects to in network:") {
 		t.Fatal(string(r.body))
 	}
 	bad, err := modulekit.Archive(map[string][]byte{shared.ManifestName: raw, "files.go": []byte("package unexpected")})
@@ -445,6 +445,37 @@ func TestUploadInstallChecksAndNetworkRequired(t *testing.T) {
 	if len(snapshot(e).ScanQueue) != 0 || len(snapshot(e).Listings) != 0 {
 		t.Fatal("refused upload queued")
 	}
+	// The upload gate must use the same network validator as core installs.
+	for _, tc := range []struct {
+		name    string
+		network []any
+		status  int
+	}{
+		{"valid list", []any{map[string]any{"host": "api.example.test", "reason": "Sync invoices.", "port": 443}}, 202},
+		{"invalid host", []any{map[string]any{"host": "127.0.0.1", "reason": "Reach a server."}}, 400},
+		{"missing reason", []any{map[string]any{"host": "api.example.test"}}, 400},
+		{"duplicate", []any{map[string]any{"host": "api.example.test", "reason": "Sync."}, map[string]any{"host": "api.example.test", "port": 443, "reason": "Sync again."}}, 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			man["network"] = tc.network
+			body, err := modulekit.Archive(map[string][]byte{shared.ManifestName: fixtureManifest(man)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			result := e.publish(a, body, nil)
+			expectCode(t, result, tc.status, "")
+			if tc.status == 400 && (!strings.Contains(string(result.body), `"field":"network"`) || !strings.Contains(string(result.body), `"code":"validation"`)) {
+				t.Fatalf("network validation: %s", result.body)
+			}
+			if tc.status == 202 {
+				p, _, err := modulekit.CheckPackage(body)
+				if err != nil || len(modulekit.Network(p.Manifest)) != 1 {
+					t.Fatalf("core network check: %+v %v", p, err)
+				}
+			}
+		})
+	}
+
 }
 
 func TestEachScanVerdict(t *testing.T) {

@@ -64314,6 +64314,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -64383,7 +64386,8 @@
           "tampered_module",
           "validation_failed",
           "migration_refused",
-          "marketplace_unconfigured"
+          "marketplace_unconfigured",
+          "under_review"
         ],
         "requestBody": {
           "required": true,
@@ -64618,7 +64622,8 @@
         "x-togavsu-error-codes": [
           "validation_failed",
           "marketplace_unconfigured",
-          "unavailable"
+          "unavailable",
+          "rate_limited"
         ],
         "requestBody": {
           "required": true,
@@ -71741,6 +71746,7 @@
               "permission_declined",
               "migration_refused",
               "marketplace_unconfigured",
+              "under_review",
               "duplicate_active",
               "quarantine_confirmation_required",
               "setup_required",

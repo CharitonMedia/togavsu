@@ -35,6 +35,7 @@ PROBLEM_CODES = [
     "permission_declined",
     "migration_refused",
     "marketplace_unconfigured",
+    "under_review",
     "duplicate_active",
     "quarantine_confirmation_required",
     "setup_required",
