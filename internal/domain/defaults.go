@@ -1,5 +1,7 @@
 package domain
 
+import "github.com/CharitonMedia/togavsu/internal/moduleproxy"
+
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"
@@ -155,4 +157,4 @@ const (
 const ModuleHTTPPort = 80
 
 // ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
-const ModuleEgressProxyPort = "3128"
+const ModuleEgressProxyPort = moduleproxy.Port

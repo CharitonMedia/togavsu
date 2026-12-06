@@ -39,10 +39,13 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/cmd" "$work/internal"
+# Match supervisor-build's source set in the root Dockerfile, with no external dependencies.
 cp -a "$root/cmd/supervisor" "$work/cmd/supervisor"
 cp -a "$root/internal/supervisor" "$work/internal/supervisor"
-# The supervisor image builds these two packages alone (Dockerfile); so does this copy.
 cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
+cp -a "$root/internal/demo" "$work/internal/demo"
+cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
+cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
 printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
 cd "$work"
 go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/

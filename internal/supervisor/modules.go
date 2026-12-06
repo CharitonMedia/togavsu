@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 // ModuleDeployment is the core's PUT /v1/modules/{name} body (internal/modules.Deployment).
@@ -171,7 +171,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	}
 
 	if dep.Egress == "proxy" {
-		body["Env"] = []string{"HTTPS_PROXY=http://core:" + domain.ModuleEgressProxyPort, "HTTP_PROXY=http://core:" + domain.ModuleEgressProxyPort, "NO_PROXY=core,postgres,localhost,127.0.0.1", "https_proxy=http://core:" + domain.ModuleEgressProxyPort, "http_proxy=http://core:" + domain.ModuleEgressProxyPort, "no_proxy=core,postgres,localhost,127.0.0.1"}
+		body["Env"] = []string{"HTTPS_PROXY=http://core:" + moduleproxy.Port, "HTTP_PROXY=http://core:" + moduleproxy.Port, "NO_PROXY=core,postgres,localhost,127.0.0.1", "https_proxy=http://core:" + moduleproxy.Port, "http_proxy=http://core:" + moduleproxy.Port, "no_proxy=core,postgres,localhost,127.0.0.1"}
 	}
 	var created struct {
 		ID string `json:"Id"`
