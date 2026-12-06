@@ -1,5 +1,6 @@
 {
   "lane": "C",
+  "integration": "Integrated with lanes M and S on branch mkt-int.",
   "base": "db72978",
   "tested_implementation_head": "c3f75c8101214703ee9583cbc9443442d0fc48b9",
   "scope": [

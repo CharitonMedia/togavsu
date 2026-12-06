@@ -1,9 +1,11 @@
 package modulekit_test
 
 import (
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,7 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
-func marketServer(t *testing.T) (*httptest.Server, string) {
+func marketServer(t *testing.T) (*httptest.Server, string, *marketplace.Market) {
 	t.Helper()
 	dir := t.TempDir()
 	m, err := marketplace.Open(dir, time.Hour, nil)
@@ -31,13 +33,25 @@ func marketServer(t *testing.T) (*httptest.Server, string) {
 	cfg.DataDir = dir
 	cfg.OperatorTokenFile = tokenPath
 	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+			t.Error("bad scanner request")
+		}
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(dir, "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
+		t.Fatal(err)
+	}
 	srv, err := marketplace.NewServer(m, cfg, strings.Repeat("x", 32), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hs := httptest.NewServer(srv.Handler())
 	t.Cleanup(hs.Close)
-	return hs, hs.URL
+	return hs, hs.URL, m
 }
 
 func signedMatterClock(t *testing.T, priv ed25519.PrivateKey) []byte {
@@ -50,20 +64,37 @@ func signedMatterClock(t *testing.T, priv ed25519.PrivateKey) []byte {
 }
 
 func TestPublishEndToEnd(t *testing.T) {
-	hs, url := marketServer(t)
+	hs, url, m := marketServer(t)
 	_ = hs
 	pub, priv := key(t)
 	signed := signedMatterClock(t, priv)
 
-	// New author: register, prove key, upload.
+	// New authors must verify their email before Publish can upload.
+	_, err := modulekit.Publish(modulekit.PublishRequest{Market: url, Priv: priv, Name: "Pub Author", Email: "pub@example.test", Password: "a long enough password", Files: [][]byte{signed}, HTTP: hs.Client()})
+	if err == nil || !strings.Contains(err.Error(), "email_unverified") {
+		t.Fatalf("unverified author: %v", err)
+	}
+	verifyPublishAuthor(t, m, hs, "pub@example.test")
+	// Verified author: prove key and upload.
 	got, err := modulekit.Publish(modulekit.PublishRequest{
 		Market: url, Priv: priv, Name: "Pub Author", Email: "pub@example.test",
 		Password: "a long enough password", Files: [][]byte{signed}, HTTP: hs.Client(),
 	})
-	if err != nil || len(got) != 1 || got[0].ModuleID != "matter-clock" || got[0].Version != "1.0.0" || got[0].Already {
+	if err != nil || len(got) != 1 || got[0].ModuleID != "matter-clock" || got[0].Version != "1.0.0" || got[0].Already || !got[0].Pending {
 		t.Fatalf("new author: %+v %v", got, err)
 	}
 	res, err := hs.Client().Get(url + "/v1/listings/matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("pending listing: %d", res.StatusCode)
+	}
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	res, err = hs.Client().Get(url + "/v1/listings/matter-clock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,13 +139,20 @@ func TestPublishEndToEnd(t *testing.T) {
 }
 
 func TestPublishExistingAuthorNewKey(t *testing.T) {
-	hs, url := marketServer(t)
+	hs, url, m := marketServer(t)
 	_, first := key(t)
 	signed := signedMatterClock(t, first)
 	if _, err := modulekit.Publish(modulekit.PublishRequest{
 		Market: url, Priv: first, Name: "Same Author", Email: "same@example.test",
 		Password: "a long enough password", Files: [][]byte{signed}, HTTP: hs.Client(),
-	}); err != nil {
+	}); err == nil || !strings.Contains(err.Error(), "email_unverified") {
+		t.Fatalf("unverified author: %v", err)
+	}
+	verifyPublishAuthor(t, m, hs, "same@example.test")
+	if _, err := modulekit.Publish(modulekit.PublishRequest{Market: url, Priv: first, Name: "Same Author", Email: "same@example.test", Password: "a long enough password", Files: [][]byte{signed}, HTTP: hs.Client()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ScanTick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	// Same author, a second key: Publish proves it. Ship a new version with that key.
@@ -130,10 +168,13 @@ func TestPublishExistingAuthorNewKey(t *testing.T) {
 		Market: url, Priv: second, Name: "Same Author", Email: "same@example.test",
 		Password: "a long enough password", Files: [][]byte{next}, HTTP: hs.Client(),
 	})
-	if err != nil || len(got) != 1 || got[0].Version != "1.1.0" || got[0].Already {
+	if err != nil || len(got) != 1 || got[0].Version != "1.1.0" || got[0].Already || !got[0].Pending {
 		t.Fatalf("existing author new key: %+v %v", got, err)
 	}
-	res, err := http.Get(url + "/v1/listings/matter-clock")
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	res, err := hs.Client().Get(url + "/v1/listings/matter-clock")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,5 +185,30 @@ func TestPublishExistingAuthorNewKey(t *testing.T) {
 	json.NewDecoder(res.Body).Decode(&listing)
 	if listing.Version != "1.1.0" {
 		t.Fatalf("listing %+v", listing)
+	}
+}
+
+func verifyPublishAuthor(t *testing.T, m *marketplace.Market, hs *httptest.Server, email string) {
+	t.Helper()
+	var token string
+	m.SetMailSender(func(_ context.Context, msg marketplace.Message) error {
+		if msg.To == email && strings.Contains(msg.Body, "token=") {
+			token = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if token == "" {
+		t.Fatal("verification email missing")
+	}
+	res, err := hs.Client().Get(hs.URL + "/verify-email?token=" + token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("email verification: %d", res.StatusCode)
 	}
 }
