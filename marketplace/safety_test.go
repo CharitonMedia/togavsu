@@ -297,16 +297,22 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	}
 	expectCode(t, post(valid, "t=1,v1=bad"), 401, "unauthenticated")
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now.Add(-time.Hour))), 401, "unauthenticated")
-	for _, body := range [][]byte{event("wrong", authorID, checkoutID, "paid"), event("cs_synthetic", "wrong", checkoutID, "paid"), event("cs_synthetic", authorID, "wrong", "paid"), event("cs_synthetic", authorID, checkoutID, "unpaid")} {
+	for _, body := range [][]byte{event("wrong", authorID, checkoutID, "paid"), event("cs_synthetic", "wrong", checkoutID, "paid"), event("cs_synthetic", authorID, "wrong", "paid")} {
 		expectCode(t, post(body, stripeSignature("synthetic-webhook-secret", body, e.now)), 400, "validation")
 		if snapshot(e).Authors[0].FeePaid {
 			t.Fatal("mismatched event paid author")
 		}
 	}
+	unpaid := event("cs_synthetic", authorID, checkoutID, "unpaid")
+	unpaid = []byte(strings.Replace(string(unpaid), "evt_synthetic", "evt_pending", 1))
+	expectCode(t, post(unpaid, stripeSignature("synthetic-webhook-secret", unpaid, e.now)), 200, "")
+	if snapshot(e).Authors[0].FeePaid {
+		t.Fatal("unpaid event paid author")
+	}
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	st := snapshot(e)
-	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 1 || !st.Checkouts[0].Completed {
+	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 2 || !st.Checkouts[0].Completed {
 		t.Fatal("payment and event persistence")
 	}
 }
@@ -692,6 +698,7 @@ func TestOutboxRetryAndOldStateMigration(t *testing.T) {
 	if len(st.Outbox) != 1 || st.Outbox[0].Attempts != 1 || st.Outbox[0].LastError == "" {
 		t.Fatal("mail lost after failure")
 	}
+	e.now = e.now.Add(time.Minute)
 	e.open()
 	e.m.SetMailSender(func(_ context.Context, msg Message) error { calls++; return nil })
 	if err := e.m.MailTick(context.Background()); err != nil {
@@ -753,7 +760,7 @@ func TestReportThresholdCountsDistinctIPsWithinWindow(t *testing.T) {
 		t.Fatal("old reporter counted toward threshold")
 	}
 	// Repeating a closed reporter does not increase the distinct count.
-	if err := e.m.Report("192.0.2.1", Report{ModuleID: "threshold", Reason: "check again"}); err != nil {
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "threshold", Reason: "check again"}); !errors.Is(err, ErrRateLimited) {
 		t.Fatal(err)
 	}
 	if err := e.m.Report("192.0.2.3", Report{ModuleID: "threshold", Reason: "third distinct IP"}); err != nil {

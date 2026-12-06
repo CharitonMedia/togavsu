@@ -212,13 +212,13 @@ func (m *Market) StripeWebhook(header string, body []byte) error {
 		if slices.Contains(st.StripeEvents, event.ID) {
 			return nil
 		}
-		if event.Type == "checkout.session.completed" {
+		if event.Type == "checkout.session.completed" || event.Type == "checkout.session.async_payment_succeeded" {
 			v := event.Data.Object
 			matched := false
 			for i := range st.Checkouts {
 				c := &st.Checkouts[i]
 				if c.ID == v.Metadata.CheckoutID && c.Mode == "stripe" && c.SessionID != "" && c.SessionID == v.ID && c.AuthorID == v.ClientReferenceID {
-					if v.PaymentStatus != "paid" || v.AmountTotal != c.AmountCents || !strings.EqualFold(v.Currency, c.Currency) {
+					if (v.PaymentStatus != "paid" && !(event.Type == "checkout.session.completed" && v.PaymentStatus == "unpaid")) || v.AmountTotal != c.AmountCents || !strings.EqualFold(v.Currency, c.Currency) {
 						return invalid("event", "checkout payment mismatch")
 					}
 					a := findAuthor(st, c.AuthorID)
@@ -228,8 +228,10 @@ func (m *Market) StripeWebhook(header string, body []byte) error {
 					if a.Banned {
 						return ErrAuthorBanned
 					}
-					a.FeePaid = true
-					c.Completed = true
+					if v.PaymentStatus == "paid" {
+						a.FeePaid = true
+						c.Completed = true
+					}
 					matched = true
 					break
 				}

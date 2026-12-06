@@ -48,7 +48,13 @@ type ScanResult struct {
 		Path      string `json:"path"`
 		Signature string `json:"signature"`
 	} `json:"malware"`
+	Encrypted []struct {
+		Where     string `json:"where"`
+		Path      string `json:"path"`
+		Signature string `json:"signature"`
+	} `json:"encrypted"`
 	Vulnerabilities []struct {
+		Where     string `json:"where"`
 		ID        string `json:"id"`
 		Severity  string `json:"severity"`
 		Package   string `json:"package"`
@@ -150,8 +156,14 @@ func scanFindings(cfg Config, v Version, result ScanResult) (malware, reject, fl
 	for _, x := range result.Malware {
 		malware = append(malware, fmt.Sprintf("Malware in %s: %s (%s)", x.Where, x.Path, x.Signature))
 	}
+	for _, x := range result.Encrypted {
+		flag = append(flag, fmt.Sprintf("The scanner found an encrypted archive in %s: %s (%s)", x.Where, x.Path, x.Signature))
+	}
 	for _, x := range result.Vulnerabilities {
 		reason := fmt.Sprintf("%s %s in %s; installed %s; fixed %s", x.Severity, x.ID, x.Package, x.Installed, x.Fixed)
+		if x.Where != "" {
+			reason += " (" + x.Where + ")"
+		}
 		if slices.Contains(cfg.RejectSeverities, strings.ToUpper(x.Severity)) {
 			reject = append(reject, reason)
 		} else if slices.Contains(cfg.FlagSeverities, strings.ToUpper(x.Severity)) {
@@ -166,7 +178,7 @@ func scanFindings(cfg Config, v Version, result ScanResult) (malware, reject, fl
 	if !result.Image.Available {
 		hardReject = append(hardReject, "The image is unavailable.")
 	}
-	if !result.Image.DigestMatches {
+	if result.Image.Available && !result.Image.DigestMatches {
 		hardReject = append(hardReject, "The image digest does not match.")
 	}
 	var container struct {
@@ -245,15 +257,22 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					x.ScanErrors++
 					if x.ScanErrors >= 3 && !x.ScanErrorNotified {
 						x.ScanErrorNotified = true
-						m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scanner needs attention", fmt.Sprintf("Module %s version %s has failed scanning three times.", l.ID, x.Version))
+						if job.Rescan && visible(*x) {
+							m.flagScan(st, l, x, []string{"Could not be rescanned"}, true)
+						} else {
+							m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scanner needs attention", fmt.Sprintf("Module %s version %s has failed scanning three times.", l.ID, x.Version))
+						}
 					}
 					retry := st.ScanQueue[pos]
 					st.ScanQueue = append(slices.Delete(st.ScanQueue, pos, pos+1), retry)
 					return nil
 				}
 				x.ScanErrors = 0
+				x.ScanErrorNotified = false
 				x.LastScanned = m.now()
+				oldIDs := previousScanRiskIDs(*x)
 				x.ScanReasons = nil
+				x.ScanFindingIDs = scanRiskIDs(m.cfg, *x, result)
 				malware, reject, flag, hardReject := scanFindings(m.cfg, *x, result)
 				// Rescans flag newly found vulnerability/secret risks rather than silently removing a running version.
 				if len(malware) > 0 {
@@ -272,18 +291,23 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				} else if len(reject) > 0 || len(flag) > 0 || len(hardReject) > 0 {
 					reasons := append(append(hardReject, reject...), flag...)
 					x.ScanReasons = reasons
-					if len(hardReject) > 0 || len(reject) > 0 && !job.Rescan {
+					if !job.Rescan && (len(hardReject) > 0 || len(reject) > 0) {
 						x.ScanStatus = "rejected"
+						if a := findAuthor(st, l.AuthorID); a != nil {
+							m.queueMail(st, a.Email, "Marketplace scan results", l.ID+" "+x.Version+"\n"+strings.Join(reasons, "\n"))
+						}
 					} else {
-						x.ScanStatus = "flagged"
-						x.Flagged = true
-						x.FlagNote = strings.Join(reasons, "\n")
-						addAlert(st, l.ID, x.Version, shared.KindFlag, x.FlagNote, m.now())
-						m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scan flagged a version", l.ID+" "+x.Version+"\n"+x.FlagNote)
+						if job.Rescan && !result.Image.Available {
+							for k, reason := range reasons {
+								if reason == "The image is unavailable." {
+									reasons[k] = "The module's image is no longer available from its registry"
+								}
+							}
+						}
+						worse := !x.Flagged || worseScanRiskIDs(oldIDs, x.ScanFindingIDs)
+						m.flagScan(st, l, x, reasons, worse)
 					}
-					if a := findAuthor(st, l.AuthorID); a != nil {
-						m.queueMail(st, a.Email, "Marketplace scan results", l.ID+" "+x.Version+"\n"+strings.Join(reasons, "\n"))
-					}
+
 				} else {
 					x.ScanStatus = "passed"
 				}
@@ -310,11 +334,12 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 	}
 	clean := true
 	for _, v := range l.Versions {
-		if slices.Contains(l.ReportScanVersions, v.Version) && (v.ScanStatus == "flagged" || v.ScanStatus == "rejected") {
+		if slices.Contains(l.ReportScanVersions, v.Version) && scanRank(v.ScanStatus) > scanRank(l.ReportScanBefore[v.Version]) {
 			clean = false
 		}
 	}
 	l.ReportScanVersions = nil
+	l.ReportScanBefore = nil
 	distinct := map[string]bool{}
 	cutoff := m.now().AddDate(0, 0, -m.cfg.ReportWindowDays)
 	for i := range st.Reports {
@@ -405,4 +430,117 @@ func (m *Market) Start(ctx context.Context) {
 		run(m.RescanTick)
 		run(func() error { return m.MailTick(ctx) })
 	})
+}
+
+func scanRank(status string) int {
+	switch status {
+	case "flagged":
+		return 1
+	case "rejected", "pending":
+		return 2
+	}
+	return 0
+}
+
+// Only new risk IDs trigger another alert. Detail changes and removed findings do not.
+func scanRiskIDs(cfg Config, version Version, result ScanResult) []string {
+	ids := []string{}
+	for _, v := range result.Vulnerabilities {
+		sev := strings.ToUpper(v.Severity)
+		if slices.Contains(cfg.FlagSeverities, sev) || slices.Contains(cfg.RejectSeverities, sev) {
+			ids = append(ids, "vulnerability:"+sev+":"+v.ID)
+		}
+	}
+	if cfg.RejectSecrets {
+		for _, v := range result.Secrets {
+			ids = append(ids, "secret:"+v.Rule+":"+v.Path)
+		}
+	}
+	for _, v := range result.Encrypted {
+		ids = append(ids, "encrypted:"+v.Signature+":"+v.Path)
+	}
+	if !result.Image.Available {
+		ids = append(ids, "image:unavailable")
+	} else if !result.Image.DigestMatches {
+		ids = append(ids, "image:digest")
+	}
+	var container struct {
+		Port int `json:"port"`
+	}
+	raw, _ := json.Marshal(version.Manifest["container"])
+	_ = json.Unmarshal(raw, &container)
+	for _, port := range result.Image.ExposedPorts {
+		n, err := strconv.Atoi(strings.Split(port, "/")[0])
+		if err != nil || n != container.Port {
+			ids = append(ids, "port:"+port)
+		}
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
+}
+func (m *Market) flagScan(st *State, l *ListingRecord, v *Version, reasons []string, notify bool) {
+	v.ScanStatus = "flagged"
+	v.Flagged = true
+	v.ScanReasons = reasons
+	v.FlagNote = strings.Join(reasons, "\n")
+	if !notify {
+		return
+	}
+	addAlert(st, l.ID, v.Version, shared.KindFlag, v.FlagNote, m.now())
+	m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scan flagged a version", l.ID+" "+v.Version+"\n"+v.FlagNote)
+	if a := findAuthor(st, l.AuthorID); a != nil {
+		m.queueMail(st, a.Email, "Marketplace scan results", l.ID+" "+v.Version+"\n"+v.FlagNote)
+	}
+}
+
+// Older state recorded vulnerability IDs in scan reasons rather than a separate set.
+func previousScanRiskIDs(v Version) []string {
+	if v.ScanFindingIDs != nil {
+		return v.ScanFindingIDs
+	}
+	ids := []string{}
+	for _, reason := range v.ScanReasons {
+		fields := strings.Fields(reason)
+		if len(fields) > 2 && severityRank(fields[0]) > 0 && fields[2] == "in" {
+			ids = append(ids, "vulnerability:"+fields[0]+":"+fields[1])
+		}
+	}
+	return ids
+}
+func severityRank(severity string) int {
+	switch severity {
+	case "CRITICAL":
+		return 5
+	case "HIGH":
+		return 4
+	case "MEDIUM":
+		return 3
+	case "LOW":
+		return 2
+	case "UNKNOWN":
+		return 1
+	}
+	return 0
+}
+func worseScanRiskIDs(before, after []string) bool {
+	for _, id := range after {
+		if slices.Contains(before, id) {
+			continue
+		}
+		parts := strings.SplitN(id, ":", 3)
+		improved := false
+		if len(parts) == 3 && parts[0] == "vulnerability" {
+			for _, old := range before {
+				previous := strings.SplitN(old, ":", 3)
+				if len(previous) == 3 && previous[0] == parts[0] && previous[2] == parts[2] && severityRank(previous[1]) >= severityRank(parts[1]) {
+					improved = true
+					break
+				}
+			}
+		}
+		if !improved {
+			return true
+		}
+	}
+	return false
 }

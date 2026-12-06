@@ -15,13 +15,14 @@ import (
 
 // Message stays in state until the sender succeeds. Delivery is at least once.
 type Message struct {
-	ID        string    `json:"id"`
-	To        string    `json:"to"`
-	Subject   string    `json:"subject"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
-	Attempts  int       `json:"attempts"`
-	LastError string    `json:"last_error,omitempty"`
+	ID          string    `json:"id"`
+	To          string    `json:"to"`
+	Subject     string    `json:"subject"`
+	Body        string    `json:"body"`
+	CreatedAt   time.Time `json:"created_at"`
+	NextAttempt time.Time `json:"next_attempt,omitempty"`
+	Attempts    int       `json:"attempts"`
+	LastError   string    `json:"last_error,omitempty"`
 }
 
 func (m *Market) queueMail(st *State, to, subject, body string) {
@@ -50,6 +51,9 @@ func (m *Market) MailTick(ctx context.Context) error {
 	}
 	var failures []error
 	for _, msg := range pending {
+		if m.now().Before(msg.NextAttempt) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -65,6 +69,18 @@ func (m *Market) MailTick(ctx context.Context) error {
 					} else {
 						st.Outbox[i].Attempts++
 						st.Outbox[i].LastError = delivery.Error()
+						delay := cfg.MailRetryMinutes
+						for n := 1; n < st.Outbox[i].Attempts && delay < cfg.MailRetryMaxMinutes; n++ {
+							if delay > cfg.MailRetryMaxMinutes/2 {
+								delay = cfg.MailRetryMaxMinutes
+							} else {
+								delay *= 2
+							}
+						}
+						if delay > cfg.MailRetryMaxMinutes {
+							delay = cfg.MailRetryMaxMinutes
+						}
+						st.Outbox[i].NextAttempt = m.now().Add(dur("m", delay))
 					}
 					break
 				}

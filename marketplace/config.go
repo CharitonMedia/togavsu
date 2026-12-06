@@ -20,6 +20,8 @@ import (
 type Config struct {
 	PublicURL                string   `json:"public_url"`
 	TrustedProxies           []string `json:"trusted_proxies"`
+	MailRetryMinutes         int      `json:"mail_retry_minutes"`
+	MailRetryMaxMinutes      int      `json:"mail_retry_max_minutes"`
 	SMTPHost                 string   `json:"smtp_host"`
 	SMTPPort                 int      `json:"smtp_port"`
 	SMTPUser                 string   `json:"smtp_user"`
@@ -109,8 +111,8 @@ func validateConfig(c Config) error {
 	if c.AuthorFeePeriod != "once" || c.AuthorFeeCents < 0 || len(c.AuthorFeeCurrency) != 3 {
 		return errors.New("marketplace: the author fee needs a currency, nonnegative cents and period once")
 	}
-	if c.SMTPHost != "" && (c.SMTPPort != 465 && c.SMTPPort != 587 || c.MailFrom == "") {
-		return errors.New("marketplace: mail needs mail_from and port 465 or 587")
+	if c.SMTPHost != "" && (c.SMTPPort != 465 && c.SMTPPort != 587 || strings.TrimSpace(c.MailFrom) == "" || strings.TrimSpace(c.OperatorEmail) == "") {
+		return errors.New("marketplace: mail needs operator_email, mail_from and port 465 or 587")
 	}
 	for _, address := range []string{c.PublicURL, c.ScannerURL, c.StripeURL} {
 		if address != "" {
@@ -119,6 +121,9 @@ func validateConfig(c Config) error {
 				return errors.New("marketplace: service URLs must be absolute HTTP or HTTPS addresses")
 			}
 		}
+	}
+	if c.MailRetryMinutes <= 0 || c.MailRetryMaxMinutes < c.MailRetryMinutes {
+		return errors.New("marketplace: mail retry minutes must be positive and the cap must be at least the initial delay")
 	}
 	if c.RescanHours <= 0 || c.ReportThreshold <= 0 || c.ReportWindowDays <= 0 || c.ReportsPerIPPerDay <= 0 || c.LoginMaxFailures <= 0 || c.LoginLockoutMinutes <= 0 || c.IPRequestsPerMinute <= 0 || c.EmailTokenHours <= 0 || c.StripeWebhookSkewSeconds <= 0 {
 		return errors.New("marketplace: safety settings must be positive")

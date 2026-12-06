@@ -244,7 +244,7 @@ func (m *Market) Report(ip string, in Report) error {
 				if r.CreatedAt.After(now.AddDate(0, 0, -1)) {
 					count++
 				}
-				if r.ModuleID == in.ModuleID && !r.Closed {
+				if r.ModuleID == in.ModuleID && !r.CreatedAt.Before(now.AddDate(0, 0, -m.cfg.ReportWindowDays)) {
 					return ErrRateLimited
 				}
 			}
@@ -285,6 +285,14 @@ func (m *Market) Report(ip string, in Report) error {
 				if visible(v) {
 					if !slices.Contains(l.ReportScanVersions, v.Version) {
 						l.ReportScanVersions = append(l.ReportScanVersions, v.Version)
+						if l.ReportScanBefore == nil {
+							l.ReportScanBefore = map[string]string{}
+						}
+						status := v.ScanStatus
+						if (v.Flagged || l.Flagged) && scanRank(status) < 1 {
+							status = "flagged"
+						}
+						l.ReportScanBefore[v.Version] = status
 					}
 					enqueueScan(st, l.ID, v.Version, true, true, now)
 				}
@@ -353,6 +361,7 @@ func (m *Market) Restore(id string) error {
 				}
 				l.Hidden = false
 				l.ReportScanVersions = nil
+				l.ReportScanBefore = nil
 				for j := range st.ScanQueue {
 					if st.ScanQueue[j].ModuleID == id {
 						st.ScanQueue[j].Report = false

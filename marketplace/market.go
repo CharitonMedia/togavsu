@@ -50,12 +50,13 @@ func invalid(field, msg string) error { return &InvalidError{Field: field, Messa
 
 // Market holds the state and applies every rule. Its methods are safe for concurrent use.
 type Market struct {
-	scanMu     sync.Mutex
-	mailMu     sync.Mutex
-	startOnce  sync.Once
-	lookupTXT  func(context.Context, string) ([]string, error)
-	sendMail   func(context.Context, Message) error
-	httpClient *http.Client
+	verifyPassword func(string, string) bool
+	scanMu         sync.Mutex
+	mailMu         sync.Mutex
+	startOnce      sync.Once
+	lookupTXT      func(context.Context, string) ([]string, error)
+	sendMail       func(context.Context, Message) error
+	httpClient     *http.Client
 
 	mu    sync.Mutex
 	st    State
@@ -76,7 +77,8 @@ func Open(dir string, tokenLife time.Duration, now func() time.Time) (*Market, e
 	if err != nil {
 		return nil, err
 	}
-	return &Market{st: st, store: fsStore, now: func() time.Time { return now().UTC() }, tokenLife: tokenLife, cfg: Defaults()}, nil
+	_ = loginDummyHash()
+	return &Market{verifyPassword: identity.VerifyPassword, st: st, store: fsStore, now: func() time.Time { return now().UTC() }, tokenLife: tokenLife, cfg: Defaults()}, nil
 }
 
 // config returns a copy of the loaded service config.
@@ -195,7 +197,14 @@ func (m *Market) Login(email, password string) (string, error) {
 		}
 	})
 	// Verify outside the state lock. The account is checked again before issuing a token.
-	good := current.PasswordHash != "" && identity.VerifyPassword(password, current.PasswordHash)
+	hash := current.PasswordHash
+	if hash == "" {
+		hash = loginDummyHash()
+	}
+	good := m.verifyPassword(password, hash)
+	if current.ID == "" || current.PasswordHash == "" {
+		good = false
+	}
 	tok, err := randomText()
 	if err != nil {
 		return "", err
@@ -799,3 +808,12 @@ func (m *Market) All() []shared.Listing {
 	})
 	return out
 }
+
+// Build once at service startup so unknown accounts do exactly one verification too.
+var loginDummyHash = sync.OnceValue(func() string {
+	hash, err := identity.HashPassword(strings.Repeat("x", 64))
+	if err != nil {
+		panic(err)
+	}
+	return hash
+})

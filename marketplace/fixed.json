@@ -44,5 +44,7 @@
   "login_max_failures": 5,
   "login_lockout_minutes": 15,
   "ip_requests_per_minute": 20,
-  "email_token_hours": 48
+  "email_token_hours": 48,
+  "mail_retry_minutes": 1,
+  "mail_retry_max_minutes": 60
 }
