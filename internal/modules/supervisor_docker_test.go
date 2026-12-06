@@ -30,7 +30,7 @@ func TestModuleContainerOnDocker(t *testing.T) {
 	if socket == "" {
 		socket = "/var/run/docker.sock"
 	}
-	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network}
+	rt := &supervisor.DockerRuntime{Client: supervisor.DockerSocketClient(socket), Network: network, ModuleNetwork: network}
 	sup := httptest.NewServer(supervisor.NewMux("synthetic-supervisor-token", &supervisor.Operations{Runtime: rt}, nil))
 	defer sup.Close()
 	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token", ModuleURL: "http://togavsu-mod-%s:%d", Ports: func(string) int { return 8080 }}
@@ -40,7 +40,7 @@ func TestModuleContainerOnDocker(t *testing.T) {
 	t.Cleanup(func() { _ = client.Remove(context.Background(), "matter-clock") })
 
 	dep := func(token string) modules.Deployment {
-		return modules.Deployment{Module: "matter-clock", Version: "1.0.0", Image: image, Digest: digest, Port: 8080,
+		return modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: image, Digest: digest, Port: 8080,
 			Secrets: map[string]string{"togavsu_api_token": token, "togavsu_webhook_secret": "synthetic-webhook", "togavsu_db_role": "mod_matter_clock_it",
 				"togavsu_db_password": "synthetic-db-password", "togavsu_db_schema": "mod_matter_clock"}}
 	}
@@ -164,7 +164,7 @@ func TestSupervisorClientMatchesSupervisorAPI(t *testing.T) {
 	defer sup.Close()
 	client := &modules.Supervisor{URL: sup.URL, Secret: "synthetic-supervisor-token"}
 	ctx := context.Background()
-	d := modules.Deployment{Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: "sha256:" + strings.Repeat("a", 64),
+	d := modules.Deployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: "sha256:" + strings.Repeat("a", 64),
 		Port: 8080, Secrets: map[string]string{"togavsu_api_token": "synthetic", "togavsu_db_schema": "mod_matter_clock"}}
 	if err := client.Deploy(ctx, d); err != nil {
 		t.Fatal(err)

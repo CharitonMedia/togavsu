@@ -17,6 +17,7 @@ import (
 // Secrets become files under ModuleSecretsDir in the module container; they are never
 // placed in the container environment, labels or the supervisor's disk.
 type ModuleDeployment struct {
+	Egress  string            `json:"egress"`
 	Module  string            `json:"module"`
 	Version string            `json:"version"`
 	Image   string            `json:"image"`
@@ -56,6 +57,9 @@ func ModuleImageRef(image, digest string) string { return image + "@" + digest }
 func (d ModuleDeployment) Validate(name string) error {
 	if err := safeModule(name); err != nil {
 		return err
+	}
+	if d.Egress != "proxy" && d.Egress != "direct" {
+		return fmt.Errorf("%w: egress must be proxy or direct", ErrBadRequest)
 	}
 	if d.Module != name {
 		return fmt.Errorf("%w: module %q does not match the path", ErrBadRequest, d.Module)
@@ -130,7 +134,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	if err := dep.Validate(dep.Module); err != nil {
 		return err
 	}
-	if strings.TrimSpace(d.Network) == "" {
+	if strings.TrimSpace(d.Network) == "" || strings.TrimSpace(d.ModuleNetwork) == "" {
 		return errors.New("docker network is not configured")
 	}
 	ref := ModuleImageRef(dep.Image, dep.Digest)
@@ -152,22 +156,31 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		},
 		"ExposedPorts": map[string]any{port: map[string]any{}},
 		"HostConfig": map[string]any{
-			"NetworkMode":   d.Network,
+			"NetworkMode":   d.ModuleNetwork,
 			"CapDrop":       []string{"ALL"},
 			"SecurityOpt":   []string{"no-new-privileges:true"},
 			"RestartPolicy": map[string]any{"Name": "unless-stopped"},
 		},
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{
-				d.Network: map[string]any{"Aliases": []string{name}},
+				d.ModuleNetwork: map[string]any{"Aliases": []string{name}},
 			},
 		},
+	}
+
+	if dep.Egress == "proxy" {
+		body["Env"] = []string{"HTTPS_PROXY=http://core:3128", "HTTP_PROXY=http://core:3128", "NO_PROXY=core,postgres,localhost,127.0.0.1", "https_proxy=http://core:3128", "http_proxy=http://core:3128", "no_proxy=core,postgres,localhost,127.0.0.1"}
 	}
 	var created struct {
 		ID string `json:"Id"`
 	}
 	if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/create?name="+url.QueryEscape(name), body, &created); err != nil {
 		return fmt.Errorf("create module container: %w", err)
+	}
+	if dep.Egress == "direct" {
+		if err := d.call(ctx, http.MethodPost, dockerAPI+"/networks/"+url.PathEscape(d.Network)+"/connect", map[string]any{"Container": created.ID, "EndpointConfig": map[string]any{"Aliases": []string{name}}}, nil); err != nil {
+			return errors.Join(fmt.Errorf("connect module to default network: %w", err), d.Remove(ctx, created.ID))
+		}
 	}
 	archive, err := moduleSecretsTar(dep.Secrets, time.Now())
 	if err != nil {

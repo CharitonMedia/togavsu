@@ -54,6 +54,11 @@ for channel in ("public", "candidate"):
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
     assert index_line in rendered
+    assert "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules" in rendered
+    assert "networks:\n  modules:\n    internal: true" in rendered
+    for service in ("core", "postgres"):
+        block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+        assert "networks: [default, modules]" in block, service
     # The source-built marketplace service and its comment block are left out of a release.
     assert "togavsu-marketplace:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered

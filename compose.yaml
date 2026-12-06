@@ -17,6 +17,7 @@ services:
     restart: "no"
 
   postgres:
+    networks: [default, modules]
     image: postgres:17
     environment:
       POSTGRES_USER: togavsu
@@ -116,6 +117,7 @@ services:
       CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
       UPSTREAM_FILE: /runtime/upstream
       DOCKER_SOCKET: /var/run/docker.sock
+      TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules
       TOGAVSU_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_default
       TOGAVSU_APPSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_appsecrets
       TOGAVSU_ADMINSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_adminsecrets
@@ -158,6 +160,7 @@ services:
   # Caddy. It logs in as togavsu_app (dbinit), not the Postgres superuser.
   # togavsu.role=core is how the supervisor finds this container.
   core:
+    networks: [default, modules]
     labels:
       togavsu.role: core
     build:
@@ -230,3 +233,7 @@ volumes:
   core_data:
   marketsecrets:
   marketdata:
+
+networks:
+  modules:
+    internal: true

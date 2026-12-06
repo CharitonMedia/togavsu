@@ -149,9 +149,10 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		return nil, err
 	}
 	docker := &supervisor.DockerRuntime{
-		Client:  supervisor.DockerSocketClient(cfg.DockerSocket),
-		Network: cfg.DockerNetwork,
-		Env:     supervisor.CoreEnv(),
+		Client:        supervisor.DockerSocketClient(cfg.DockerSocket),
+		Network:       cfg.DockerNetwork,
+		ModuleNetwork: cfg.ModuleNetwork,
+		Env:           supervisor.CoreEnv(),
 		Volumes: supervisor.CoreVolumes{AppSecrets: cfg.AppSecretsVolume, AdminSecrets: cfg.AdminSecretsVolume,
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}

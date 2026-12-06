@@ -20,6 +20,8 @@ required = [
     "FIELD_KEY_FILE",
     "deploy/core.Dockerfile",
     "togavsu.role: core",
+    "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
+    "networks:\n  modules:\n    internal: true",
 ]
 missing = [item for item in required if item not in text]
 if missing:
@@ -129,6 +131,9 @@ boot_vols = svc.get("bootstrap", ([], []))[1]
 if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
     problems.append("bootstrap does not mount marketsecrets")
 
+for name in ("core", "postgres"):
+    if "networks: [default, modules]" not in (service_block(text,name) or ""):
+        problems.append(name + " must join default and modules networks")
 if problems:
     print("compose.yaml:", "; ".join(problems), file=sys.stderr)
     sys.exit(1)

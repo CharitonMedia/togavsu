@@ -48,7 +48,7 @@ func TestDockerStartAndMissingHealth(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
-	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default"}
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	if err := rt.StartModule(context.Background(), "clock"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 	defer srv.Close()
 	image := testReleaseImage
 	t.Setenv("TOGAVSU_DOMAIN", "firm.example")
-	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default"}
+	rt := &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	if err := rt.Pull(context.Background(), image); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +119,8 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 		"togavsu_backupkey:/backupkey",
 		"65532:65532",
 		"unless-stopped",
+		`"togavsu_modules":{"Aliases":["core"]}`,
+		`"togavsu_default":{}`,
 		image,
 	} {
 		if !strings.Contains(body, want) {
@@ -441,6 +443,9 @@ func TestStalledMigrationWaitFailsUncertain(t *testing.T) {
 }
 
 func TestTwoComposeProjectsStaySeparate(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("Docker is unavailable; project compose configuration requires Docker")
+	}
 	compose := filepath.Join("..", "..", "compose.yaml")
 	if _, err := os.Stat(compose); err != nil {
 		t.Fatal(err)
@@ -453,6 +458,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		text := string(out)
 		for _, want := range []string{
 			"TOGAVSU_DOCKER_NETWORK: " + project + "_default",
+			"TOGAVSU_MODULE_NETWORK: " + project + "_modules",
+			"name: " + project + "_modules",
 			"TOGAVSU_APPSECRETS_VOLUME: " + project + "_appsecrets",
 			"name: " + project + "_appsecrets",
 			"name: " + project + "_default",
@@ -468,6 +475,8 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 			switch k {
 			case "SUPERVISOR_TOKEN":
 				return "token"
+			case "TOGAVSU_MODULE_NETWORK":
+				return project + "_modules"
 			case "TOGAVSU_DOCKER_NETWORK":
 				return project + "_default"
 			case "TOGAVSU_APPSECRETS_VOLUME":
@@ -481,7 +490,7 @@ func TestTwoComposeProjectsStaySeparate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
+		if cfg.ModuleNetwork != project+"_modules" || cfg.DockerNetwork != project+"_default" || cfg.AppSecretsVolume != project+"_appsecrets" {
 			t.Fatalf("config %+v", cfg)
 		}
 		if got := CoreBinds(CoreVolumes{AppSecrets: cfg.AppSecretsVolume, Data: cfg.CoreDataVolume, MailOutbox: project + "_mail_outbox"}); len(got) != 4 || got[0] != project+"_appsecrets:/appsecrets:ro" ||
