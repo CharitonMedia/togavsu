@@ -89,14 +89,16 @@ type Version struct {
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
-	ReportScanErrorNotified bool              `json:"report_scan_error_notified,omitempty"`
-	ReportScanBefore        map[string]string `json:"report_scan_before,omitempty"`
-	ReportScanVersions      []string          `json:"report_scan_versions,omitempty"`
-	Hidden                  bool              `json:"hidden"`
-	ID                      string            `json:"id"`
-	AuthorID                string            `json:"author_id"`
-	PriceNote               string            `json:"price_note"`
-	Price                   ListingPrice      `json:"price"`
+	// Report baselines retain severity-bearing risk IDs until every report rescan finishes.
+	ReportScanFindingIDs    map[string][]string `json:"report_scan_finding_ids,omitempty"`
+	ReportScanErrorNotified bool                `json:"report_scan_error_notified,omitempty"`
+	ReportScanBefore        map[string]string   `json:"report_scan_before,omitempty"`
+	ReportScanVersions      []string            `json:"report_scan_versions,omitempty"`
+	Hidden                  bool                `json:"hidden"`
+	ID                      string              `json:"id"`
+	AuthorID                string              `json:"author_id"`
+	PriceNote               string              `json:"price_note"`
+	Price                   ListingPrice        `json:"price"`
 	// SalesURL is an optional link to the author's own sales page (not a Togavsu checkout).
 	SalesURL  string    `json:"sales_url,omitempty"`
 	Versions  []Version `json:"versions"`

@@ -134,6 +134,62 @@ func TestReportRestoresUnchangedFlagAndLimitsWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Report comparisons use the findings from before the report, even after restart.
+func TestReportRescanComparesFlaggedFindings(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply string
+		hidden      bool
+	}{
+		{"unchanged", highReviewScan, false},
+		{"new finding", strings.Replace(highReviewScan, `"vulnerabilities":[`, `"vulnerabilities":[{"id":"CVE-two","severity":"HIGH"},`, 1), true},
+		{"increased severity", strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL"), true},
+		{"removed finding", cleanScan, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := reviewListing(t)
+			reviewRescan(t, e, highReviewScan)
+			clearMail(t, e)
+			if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+				t.Fatal(err)
+			}
+			if !snapshot(e).Listings[0].Hidden {
+				t.Fatal("report did not hide listing")
+			}
+			e.open()
+			scannerFake(t, e, tc.reply)
+			scanOne(t, e)
+			st := snapshot(e)
+			l := st.Listings[0]
+			if l.Hidden != tc.hidden {
+				t.Fatalf("hidden = %v, want %v", l.Hidden, tc.hidden)
+			}
+			if len(st.ScanQueue) != 0 || !st.Reports[0].Closed {
+				t.Fatal("report rescan was not completed")
+			}
+			if l.Versions[0].ReportCleanAt.IsZero() != tc.hidden {
+				t.Fatal("report protection must only follow a clean comparison")
+			}
+			last := st.Outbox[len(st.Outbox)-1]
+			if last.To != "operator@example.test" {
+				t.Fatalf("resolution recipient: %s", last.To)
+			}
+			if tc.hidden {
+				if !strings.Contains(last.Subject, "stays hidden") || !strings.Contains(last.Body, "worse") {
+					t.Fatalf("missing worse-result operator notice: %+v", last)
+				}
+				for _, msg := range st.Outbox {
+					if strings.Contains(msg.Subject, "rescan clean") {
+						t.Fatal("worse rescan sent a clean notice")
+					}
+				}
+			} else if !strings.Contains(last.Subject, "listing restored") {
+				t.Fatalf("missing restoration notice: %+v", last)
+			}
+		})
+	}
+}
+
 func TestLegacyFlagDoesNotRealertSameFinding(t *testing.T) {
 	e := reviewListing(t)
 	if err := e.m.commit(func(st *State) error {

@@ -312,6 +312,10 @@ func (m *Market) Report(ip string, in Report) error {
 							status = "flagged"
 						}
 						l.ReportScanBefore[v.Version] = status
+						if l.ReportScanFindingIDs == nil {
+							l.ReportScanFindingIDs = map[string][]string{}
+						}
+						l.ReportScanFindingIDs[v.Version] = slices.Clone(previousScanRiskIDs(v))
 					}
 					enqueueScan(st, l.ID, v.Version, true, true, now)
 				}
@@ -381,6 +385,7 @@ func (m *Market) Restore(id string) error {
 				l.Hidden = false
 				l.ReportScanVersions = nil
 				l.ReportScanBefore = nil
+				l.ReportScanFindingIDs = nil
 				for j := range st.ScanQueue {
 					if st.ScanQueue[j].ModuleID == id {
 						st.ScanQueue[j].Report = false

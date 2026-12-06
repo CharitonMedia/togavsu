@@ -285,6 +285,16 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				x.ScanErrorNotified = false
 				x.LastScanned = m.now()
 				oldIDs := previousScanRiskIDs(*x)
+				if job.Report {
+					// A report queued by an older release has only its status baseline.
+					// Save its findings before this scan replaces them, just as Report does.
+					if l.ReportScanFindingIDs == nil {
+						l.ReportScanFindingIDs = map[string][]string{}
+					}
+					if _, ok := l.ReportScanFindingIDs[x.Version]; !ok {
+						l.ReportScanFindingIDs[x.Version] = slices.Clone(oldIDs)
+					}
+				}
 				x.ScanReasons = nil
 				x.ScanFindingIDs = scanRiskIDs(m.cfg, *x, result)
 				malware, reject, flag, hardReject := scanFindings(m.cfg, *x, result)
@@ -348,7 +358,9 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 	}
 	clean := true
 	for _, v := range l.Versions {
-		if slices.Contains(l.ReportScanVersions, v.Version) && scanRank(v.ScanStatus) > scanRank(l.ReportScanBefore[v.Version]) {
+		if slices.Contains(l.ReportScanVersions, v.Version) &&
+			(scanRank(v.ScanStatus) > scanRank(l.ReportScanBefore[v.Version]) ||
+				worseScanRiskIDs(l.ReportScanFindingIDs[v.Version], previousScanRiskIDs(v))) {
 			clean = false
 		}
 	}
@@ -364,6 +376,7 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 	}
 	l.ReportScanVersions = nil
 	l.ReportScanBefore = nil
+	l.ReportScanFindingIDs = nil
 	l.ReportScanErrorNotified = false
 	for i := range st.Reports {
 		if st.Reports[i].ModuleID == l.ID {
@@ -374,7 +387,7 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 		l.Hidden = false
 		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace rescan clean; listing restored", l.ID+": rescan clean; listing restored")
 	} else {
-		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace listing stays hidden", l.ID+": the listing stays down until restored on the operator page.")
+		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace listing stays hidden", l.ID+": the rescan returned a worse result. The listing stays down until restored on the operator page.")
 	}
 }
 
