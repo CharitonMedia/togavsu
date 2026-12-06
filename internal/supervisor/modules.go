@@ -60,8 +60,8 @@ func (d ModuleDeployment) Validate(name string) error {
 	if err := safeModule(name); err != nil {
 		return err
 	}
-	if d.Egress != "proxy" && d.Egress != "direct" {
-		return fmt.Errorf("%w: egress must be proxy or direct", ErrBadRequest)
+	if d.Egress != "proxy" {
+		return fmt.Errorf("%w: egress must be proxy", ErrBadRequest)
 	}
 	if d.Module != name {
 		return fmt.Errorf("%w: module %q does not match the path", ErrBadRequest, d.Module)
@@ -178,11 +178,6 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	}
 	if err := d.call(ctx, http.MethodPost, dockerAPI+"/containers/create?name="+url.QueryEscape(name), body, &created); err != nil {
 		return fmt.Errorf("create module container: %w", err)
-	}
-	if dep.Egress == "direct" {
-		if err := d.call(ctx, http.MethodPost, dockerAPI+"/networks/"+url.PathEscape(d.Network)+"/connect", map[string]any{"Container": created.ID, "EndpointConfig": map[string]any{"Aliases": []string{name}}}, nil); err != nil {
-			return errors.Join(fmt.Errorf("connect module to default network: %w", err), d.Remove(ctx, created.ID))
-		}
 	}
 	archive, err := moduleSecretsTar(dep.Secrets, time.Now())
 	if err != nil {

@@ -362,13 +362,19 @@ func TestModuleEgressPlacement(t *testing.T) {
 			dep.Egress = egress
 			body, _ := json.Marshal(dep)
 			res, raw := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", string(body))
+			if egress == "direct" {
+				if res.StatusCode != http.StatusBadRequest || len(engine.containers) != 0 {
+					t.Fatalf("direct placement was accepted: %d %s", res.StatusCode, raw)
+				}
+				return
+			}
 			if res.StatusCode != http.StatusOK {
 				t.Fatalf("%d %s", res.StatusCode, raw)
 			}
 			c := engine.only(t, "matter-clock")
 			_, isolated := c.networks["togavsu_modules"]
 			_, direct := c.networks["togavsu_default"]
-			if !isolated || direct != (egress == "direct") {
+			if !isolated || direct {
 				t.Fatalf("networks: %v", c.networks)
 			}
 			created, _ := json.Marshal(c.body)

@@ -91,8 +91,8 @@ func TestPGNetworkApprovalUpdateAndRollback(t *testing.T) {
 	if r.code != 200 {
 		t.Fatal(r.body)
 	}
-	if e.rt.Last("matter-clock").Egress != "direct" {
-		t.Fatal("approved wildcard lacks direct egress")
+	if e.rt.Last("matter-clock").Egress != "proxy" {
+		t.Fatal("approved wildcard must use the public internet proxy")
 	}
 }
 

@@ -1044,17 +1044,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 	if err != nil {
 		return Deployment{}, err
 	}
-	network, err := s.approvedNetwork(ctx, r.ID, m)
-	if err != nil {
-		return Deployment{}, err
-	}
-	egress := "proxy"
-	for _, entry := range network {
-		if entry.Host == "*" {
-			egress = "direct"
-		}
-	}
-	return Deployment{Egress: egress, Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
+	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
 		Secrets: map[string]string{"togavsu_api_token": token, "togavsu_webhook_secret": webhook, "togavsu_db_role": r.DBRole,
 			"togavsu_db_password": pass, "togavsu_db_schema": SchemaFor(r.ID)}}, nil
 }

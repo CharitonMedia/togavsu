@@ -33,6 +33,9 @@ func TestProxyPolicyAndPlainHTTP(t *testing.T) {
 		port                          int
 		enabled, ok                   bool
 	}{
+		{"any public", "*", "api.example.com", "203.0.113.1", "10.1.0.2", 443, true, true},
+		{"any private", "*", "private.example.com", "10.1.1.1", "10.1.0.2", 443, true, false},
+		{"any metadata", "*", "metadata.example.com", "169.254.169.254", "10.1.0.2", 443, true, false},
 		{"exact", "api.example.com", "api.example.com", "203.0.113.1", "10.1.0.2", 443, true, true},
 		{"wildcard", "*.example.com", "api.example.com", "203.0.113.1", "10.1.0.2", 443, true, true},
 		{"apex", "*.example.com", "example.com", "203.0.113.1", "10.1.0.2", 443, true, false},

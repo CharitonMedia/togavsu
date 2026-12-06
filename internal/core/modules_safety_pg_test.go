@@ -134,7 +134,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": server.URL})
 	x.admin.must(http.StatusAccepted, "POST", "/api/v1/modules", map[string]string{"source": "marketplace", "listing_id": "matter-clock", "version": "1.0.0"})
 	tab := x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
-	if !strings.Contains(tab.body, `class="warning">Can connect to any internet address`) || !strings.Contains(tab.body, "Connect to the firm mail server.") {
+	if !strings.Contains(tab.body, `class="warning">Can connect to any public internet address`) || !strings.Contains(tab.body, "Connect to the firm mail server.") {
 		t.Fatalf("missing network warning/reason: %s", tab.body)
 	}
 	x.approveOnTab("matter-clock")
