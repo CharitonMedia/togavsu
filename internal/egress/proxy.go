@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
@@ -79,7 +80,7 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 
 func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, m Module, host string) {
 	if p.Denied != nil {
-		if err := p.Denied(r.Context(), m, host); err != nil {
+		if err := p.Denied(r.Context(), m, marketplace.SanitizeEgressHost(host)); err != nil {
 			log.Printf("egress: record refusal: %v", err)
 		}
 	}
