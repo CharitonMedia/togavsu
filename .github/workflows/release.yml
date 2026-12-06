@@ -10,8 +10,9 @@
 # publish (a v* tag push, or a manual run with operation=publish and the tag): builds
 # deploy/core.Dockerfile and Dockerfile at the tag, pushes them to ghcr.io/charitonmedia
 # as togavsu-core:<tag> and togavsu-supervisor:<tag>, and records each image digest in
-# the job summary and in the tag's GitHub release as digests.json. It refuses to replace
-# a digests.json the tag already has.
+# the job summary and in the tag's GitHub release as digests.json, next to compose.yaml,
+# the setup skill zip and togavsu-install-<tag>.zip (compose.yaml plus the deploy files it
+# mounts). It refuses to replace a digests.json the tag already has.
 #
 # attach-signature (manual only): takes one image digest and a base64 signature and
 # base64 payload made off GitHub with the release key. It refuses unless the digest is
@@ -143,6 +144,8 @@ jobs:
             > "$RUNNER_TEMP/digests.json"
       - name: Render release compose
         run: bash scripts/release/render-compose.sh "$RUNNER_TEMP/digests.json" > "$RUNNER_TEMP/compose.yaml"
+      - name: Package the install zip from the tag
+        run: bash scripts/release/package-install.sh "$TAG" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-install-$TAG.zip"
       - name: Record the digests
         run: |
           set -eu
@@ -157,11 +160,11 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"
-            { cat docs/release/alpha-notice.md; echo; echo "Images are unsigned until the integration lead attaches the release signatures. digests.json records each image digest."; } > "$notes"
+            { cat docs/release/alpha-notice.md; echo; echo "Before this release is published, the core and supervisor images are signed with the Togavsu release key (deploy/release/cosign.pub), and every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). Each signature verifies against its key. digests.json records each image digest."; echo; echo "To install, download togavsu-install-$TAG.zip, unzip it, and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes-file "$notes"
           fi
-          gh release upload "$TAG" "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-setup-skill.zip" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" "$RUNNER_TEMP/digests.json" "$RUNNER_TEMP/compose.yaml" "$RUNNER_TEMP/togavsu-setup-skill.zip" "$RUNNER_TEMP/togavsu-install-$TAG.zip" --repo "$GITHUB_REPOSITORY"
 
   attach-signature:
     name: Attach a release signature

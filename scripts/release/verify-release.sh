@@ -13,7 +13,8 @@
 # the log lookup, never the signature check against the release key.
 #
 # It fails, never passes, when the key is missing, the revision carries no release tag,
-# an image is missing or unsigned, or the supervisor image ships a different key.
+# an image is missing or unsigned, the supervisor image ships a different key, or the
+# install zip lacks compose.yaml, a file that compose.yaml mounts, or a release key.
 # Nothing here can sign.
 # The acceptance map historically invokes this through sh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -67,6 +68,50 @@ except (OSError, KeyError, ValueError, zipfile.BadZipFile) as error:
 print('verified togavsu-setup-skill.zip contains togavsu-setup/SKILL.md')
 PY
 fi
+# INSTALL.md step 1 installs from this zip, so it must hold the release compose.yaml and
+# every ./deploy file that compose.yaml mounts, plus both release public keys.
+install_zip=togavsu-install-$tag.zip
+release_download "$ORG/togavsu" "$tag" "$install_zip" "$work/core"
+python3 - "$work/core/$install_zip" "$install_zip" <<'PY'
+import re
+import sys
+import zipfile
+
+name = sys.argv[2]
+
+
+def refuse(message):
+    sys.exit('release refused: ' + name + ' ' + message)
+
+
+def read(archive, path):
+    try:
+        info = archive.getinfo(path)
+    except KeyError:
+        refuse('is missing ' + path)
+    if info.is_dir():
+        refuse('holds ' + path + ' as a folder, not a file')
+    return archive.read(info)
+
+
+try:
+    with zipfile.ZipFile(sys.argv[1]) as archive:
+        compose = read(archive, 'togavsu/compose.yaml').decode()
+        if re.search(r'^\s+build:', compose, re.M) or ':local' in compose:
+            refuse('holds a compose.yaml that still builds images')
+        mounts = sorted(set(re.findall(r'^\s*-\s*(\./[^:\s]+):', compose, re.M)))
+        if not mounts:
+            refuse('holds a compose.yaml with no ./deploy mounts')
+        for mount in mounts:
+            if not mount.startswith('./deploy/') or '..' in mount.split('/'):
+                refuse('holds a compose.yaml that mounts ' + mount + ' from outside deploy/')
+        wanted = [mount[2:] for mount in mounts] + ['deploy/release/cosign.pub', 'deploy/release/module-key.pub']
+        for path in wanted:
+            read(archive, 'togavsu/' + path)
+except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as error:
+    refuse('is not a readable zip: ' + str(error))
+print('verified ' + name + ' holds compose.yaml and its ' + str(len(mounts)) + ' mounted deploy files and both release keys')
+PY
 for image in togavsu-core togavsu-supervisor; do
   ref=$REGISTRY/$image:$tag
   release_verify_image "$ref"
@@ -90,4 +135,4 @@ while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
   cmp -s "$work/core-packages/$package" "$file" || release_fail "$ORG/togavsu $tag $package differs from the $repo release asset"
   echo "verified $ref and $package"
 done < "$work/modules"
-echo "release $tag: all 14 images and 12 packages verify on the core and module releases; the supervisor ships the release key"
+echo "release $tag: all 14 images and 12 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"

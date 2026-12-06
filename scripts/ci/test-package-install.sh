@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# The install zip: a synthetic repository for refusals and tag isolation, then this
+# repository's own rendered release compose, whose every bind mount must be in the zip.
+if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
+set -euo pipefail
+root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+fail() { echo "FAIL package-install: $*" >&2; exit 1; }
+script=$root/scripts/release/package-install.sh
+commit() { git -c user.name=Codex -c user.email=codex@agents.nemolegal.internal commit -qm "$1"; }
+
+mkdir "$work/repo"
+cd "$work/repo"
+git init -q
+mkdir -p deploy/bootstrap deploy/caddy deploy/release deploy/controller
+printf '#!/bin/sh\necho boot\n' > deploy/bootstrap/boot.sh
+chmod 755 deploy/bootstrap/boot.sh
+printf ':80\n' > deploy/caddy/Caddyfile
+printf 'release key\n' > deploy/release/cosign.pub
+printf 'module key\n' > deploy/release/module-key.pub
+printf 'not for firms\n' > deploy/controller/run.py
+git add deploy
+commit 'Install fixture'
+git tag v1.0.0-alpha.1
+revision=$(git rev-parse HEAD)
+cat > "$work/compose.yaml" <<'YAML'
+services:
+  bootstrap:
+    image: postgres:17
+    volumes:
+      - ./deploy/bootstrap/boot.sh:/boot.sh:ro
+      - appsecrets:/appsecrets
+  caddy:
+    image: caddy:2-alpine
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+volumes:
+  appsecrets:
+YAML
+# Local edits must not leak into the tagged archive.
+printf ':8080\n' > deploy/caddy/Caddyfile
+for ref in v1.0.0-alpha.1 "$revision"; do
+  sh "$script" "$ref" "$work/compose.yaml" "$work/install-$ref.zip" > /dev/null
+  python3 - "$work/install-$ref.zip" "$work/compose.yaml" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    names = {entry.filename for entry in archive.infolist()}
+    assert names == {'togavsu/compose.yaml', 'togavsu/deploy/bootstrap/boot.sh', 'togavsu/deploy/caddy/Caddyfile',
+                     'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub'}, names
+    assert archive.read('togavsu/deploy/caddy/Caddyfile') == b':80\n'
+    assert archive.read('togavsu/compose.yaml') == open(sys.argv[2], 'rb').read()
+    assert (archive.getinfo('togavsu/deploy/bootstrap/boot.sh').external_attr >> 16) & 0o777 == 0o755
+    assert (archive.getinfo('togavsu/deploy/caddy/Caddyfile').external_attr >> 16) & 0o777 == 0o644
+    assert archive.testzip() is None
+PY
+done
+cmp -s "$work/install-v1.0.0-alpha.1.zip" "$work/install-$revision.zip" || fail 'same tree gave different bytes'
+echo "PASS package-install: tag and commit zips hold compose.yaml, its mounted deploy files and the release keys, from the tag only"
+
+refuse() { # expected message, ref, compose
+  if sh "$script" "$2" "$3" "$work/refused.zip" > "$work/refusal.log" 2>&1; then fail "accepted: $1"; fi
+  grep -Fq "$1" "$work/refusal.log" || fail "missing refusal: $1 ($(cat "$work/refusal.log"))"
+  [[ ! -e $work/refused.zip ]] || fail "refusal left an archive: $1"
+  ! ls "$work"/refused.zip.tmp.* > /dev/null 2>&1 || fail "refusal left a temporary file: $1"
+}
+sed 's#boot.sh:/boot#missing.sh:/boot#' "$work/compose.yaml" > "$work/missing.yaml"
+refuse 'deploy/bootstrap/missing.sh is missing at v1.0.0-alpha.1' v1.0.0-alpha.1 "$work/missing.yaml"
+refuse 'is missing at nonexistent-ref' nonexistent-ref "$work/compose.yaml"
+sed 's#\./deploy/caddy/Caddyfile#./secrets/Caddyfile#' "$work/compose.yaml" > "$work/outside.yaml"
+refuse 'mounts files outside deploy/: ./secrets/Caddyfile' v1.0.0-alpha.1 "$work/outside.yaml"
+sed 's#\./deploy/caddy/Caddyfile#./deploy/../x#' "$work/compose.yaml" > "$work/dotdot.yaml"
+refuse 'mounts files outside deploy/' v1.0.0-alpha.1 "$work/dotdot.yaml"
+printf 'services:\n  core:\n    build:\n      context: .\n    volumes:\n      - ./deploy/caddy/Caddyfile:/x:ro\n' > "$work/build.yaml"
+refuse 'still builds images' v1.0.0-alpha.1 "$work/build.yaml"
+printf 'services:\n  core:\n    image: x\n' > "$work/none.yaml"
+refuse 'bind-mounts no deploy files' v1.0.0-alpha.1 "$work/none.yaml"
+git rm -qf deploy/release/module-key.pub
+commit 'Missing key fixture'
+refuse 'deploy/release/module-key.pub is missing at HEAD' HEAD "$work/compose.yaml"
+if sh "$script" --help > "$work/usage.log" 2>&1; then fail 'accepted wrong argument count'; fi
+grep -q '^usage:' "$work/usage.log" || fail 'missing usage'
+echo "PASS package-install: missing file, unknown ref, mounts outside deploy/, unrendered compose and argument refusals"
+
+# This repository: the rendered release compose must be fully covered at HEAD.
+cd "$root"
+python3 - "$work/digests.json" <<'PY'
+import json
+import sys
+
+images = []
+for name, digit in (('togavsu-core', 'a'), ('togavsu-supervisor', 'b')):
+    digest = 'sha256:' + digit * 64
+    images.append({'name': name, 'digest': digest, 'ref': 'ghcr.io/charitonmedia/' + name + '@' + digest})
+json.dump({'tag': 'v1.0.0-alpha.1', 'images': images}, open(sys.argv[1], 'w'))
+PY
+bash scripts/release/render-compose.sh "$work/digests.json" > "$work/release.yaml"
+sh "$script" HEAD "$work/release.yaml" "$work/release.zip" > /dev/null
+python3 - "$work/release.zip" "$work/release.yaml" <<'PY'
+import re
+import sys
+import zipfile
+
+text = open(sys.argv[2]).read()
+mounts = {'togavsu/' + m for m in re.findall(r'^\s*-\s*\./(deploy/[^:\s]+):', text, re.M)}
+assert mounts, 'release compose mounts nothing'
+with zipfile.ZipFile(sys.argv[1]) as archive:
+    names = {entry.filename for entry in archive.infolist()}
+missing = mounts - names
+assert not missing, missing
+assert {'togavsu/compose.yaml', 'togavsu/deploy/release/cosign.pub', 'togavsu/deploy/release/module-key.pub'} <= names
+assert not any('/controller/' in n or n.endswith('Dockerfile') for n in names), names
+PY
+echo "PASS package-install: this repository's release compose has every mounted deploy file in the zip"

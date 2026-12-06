@@ -15,7 +15,7 @@ For a public certificate, point the domain's DNS at this computer and make ports
 
 ## Install
 
-1. Until the signed release is published, build from source: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`. Once it is published, download `compose.yaml` and the `deploy/` folder from the release page for your version.
+1. Until the signed release is published, build from source: `git clone https://github.com/CharitonMedia/togavsu` and `cd togavsu`. Once it is published, download `togavsu-install-<version>.zip` from the release page for your version and unzip it. It holds `compose.yaml` and the `deploy/` folder it needs, in a folder named `togavsu`.
 2. Open a terminal in that folder.
 3. Start the stack, naming the domain staff will use (leave it out for `localhost`):
    - macOS or Linux: `TOGAVSU_DOMAIN=togavsu.yourfirm.com docker compose up -d --wait && docker compose exec -T core /usr/local/bin/core setup-link`
