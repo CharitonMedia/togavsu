@@ -54,7 +54,7 @@ and its `package` subcommand, as Matter Clock does), and `pkg/modulekit/coretest
 | Update checksum rule (no migration that ran may change or go missing) | `CheckUpdate(shipped, next)` against the previous release's shipped package, `CheckUpgrade(prev, next)`, `CheckChecksums(applied, ms)`, `Applied(ms)` |
 | The package inside a signed package file | `ReadSignedFile(file)` |
 | Installable package (gzip tar) | `Archive(files)` |
-| Marketplace listing tar and its manifest | `BuildPackage(manifest, extra)`, `ReadManifest(pkg)` |
+| Marketplace package (gzip tar) and its listing manifest | `BuildPackage(manifest, extra)`, `ReadManifest(pkg)` |
 | Signed package file | `Build(priv, files)` (checks first), `SignFile(priv, pkg)` (signs bytes unchecked) |
 | Keys | `ParseSeed(text)`, `KeyID(pub)`, `PublicKeyPEM(pub)`, `ParsePublicKeyPEM(text)`, `Trust(pub)`; `ProveKey(priv, proofMessage)` signs the marketplace's key proof (see [Submitting to the marketplace](#submitting-to-the-marketplace)) |
 | Verification | `Digest(pkg)`, `Verify(pkg, digest, sig, keyID, trusted)`, `VerifyFile(file, trusted)` |
@@ -128,10 +128,10 @@ never by listing the embed FS yourself, and build what ships with `Installable` 
 would carry the pending list and the parts it holds back.
 
 `VerifyFile` is the whole local-install check: the file's form and digest, signature and
-signer, the signed manifest, then the install checks. Only `Archive` output installs, and
-the marketplace takes the same signed bytes (see
-[Submitting to the marketplace](#submitting-to-the-marketplace)); `BuildPackage` writes a
-plain tar for marketplace listing tests only.
+signer, the signed manifest, then the install checks. `Archive` and `BuildPackage` write
+the gzip tar format the core and marketplace accept; its contents must still pass the
+install checks. The marketplace takes the same signed bytes (see
+[Submitting to the marketplace](#submitting-to-the-marketplace)).
 
 ## cmd/togavsu-module
 
