@@ -1,80 +1,256 @@
 # Togavsu marketplace service
 
-PRD section 10, plus batch 2 listing price and signed upload (CORE-CHANGES-2 §17 as ruled 2026-11-17). A small Go service that lists signed modules. It can run independently, or beside a firm's stack under the optional local marketplace Compose profile. The marketplace lists, installs and checks package signatures. It never sells, charges, subscribes, renews, refunds or issues a license — selling and licensing belong to each module's provider. The operator does not review, inspect, test or vouch for modules. Every listing stays private until Patrick releases a public marketplace.
+The marketplace lists signed modules. It checks the author's email, collects a one-time
+registration fee when enabled, checks that a package would pass core install checks,
+and sends it to a separate scanner before listing it. No human approves submissions.
+An automatic scan is a safety check, not a warranty.
 
-Build and run (a module author's whole submission walk-through is in `docs/modules/MODULE-KIT.md`, Submitting to the marketplace):
+Module authors still sell and license their own modules. Togavsu does not sell modules,
+collect module subscriptions, issue licenses, renew them, or refund module purchases.
+The $20 author registration fee is separate from every module's price.
+
+Build and run:
 
 ```sh
 docker build -f marketplace/Dockerfile -t togavsu-marketplace .
-# or: go run ./marketplace/cmd/marketplace -config marketplace/config.example.json
+go run ./marketplace/cmd/marketplace -config marketplace/config.example.json
 ```
 
-Beside a firm stack, Compose runs this service under the `marketplace` profile (off by
-default): `docker compose --profile marketplace up -d`. See `deploy/marketplace/README.md`.
-The operator token is written once by bootstrap into the `marketsecrets` volume; the
-committed `deploy/marketplace/config.json` is mounted read-only; state is in `marketdata`
-at `/var/lib/togavsu-marketplace`; listen is internal-only on 8090 (no published port).
+The optional Compose `marketplace` profile runs this service and its scanner. See
+`deploy/marketplace/README.md` for deployment. The service listens inside the stack on
+8090. Keep its state directory on persistent storage. The scanner has its own internal
+HTTP endpoint and never runs inside the marketplace process.
 
-Configuration is a JSON file (`config.example.json` or `deploy/marketplace/config.json`);
-omitted fields keep the defaults in `fixed.json`. The operator token is read from
-`operator_token_file` (a Docker secret or the `marketsecrets` volume, at least 32 bytes),
-never from the config file or the environment. State lives in `data_dir`: `state.json`
-plus one file per package, named by its SHA-256.
+## Author accounts and the registration fee
 
-There is no Stripe, license seed, SMTP or platform-fee setting. There is no core migration; the marketplace keeps its own store (`store.go`).
+An author signs up with a name, email, and password of at least 12 characters. Signup
+queues a verification email. The link works once and expires after 48 hours by default.
+Resending creates a fresh link and invalidates the old one. Authors must verify their
+email before publishing. Existing accounts load with verification and fee fields false;
+their existing listed versions stay available, but new uploads need verification.
 
-## Signing
+The default fee is 2000 USD cents, paid once per author. The committed config has
+`fee_mode: "off"`, so no payment is required until the operator enables it. `dummy`
+shows a local checkout page. It accepts only test card 4242424242424242 and contacts no
+payment provider. `stripe` creates a one-time Stripe Checkout session. The author becomes
+paid only after a signed `checkout.session.completed` webhook matches the saved checkout,
+Stripe session, author, paid amount, and currency. Opening the return URL never marks an
+author paid. Webhook event IDs are stored so retries do not charge or grant access twice.
+Configure Stripe to post events to `{public_url}/v1/stripe/webhook`.
 
-Packages are tar archives (gzip optional) with `togavsu-module.yaml` at the root, signed with Ed25519 over the exact package bytes. The signature is standard base64. A key is named by its key id, `ed25519-` plus the first 16 bytes of the SHA-256 of the raw public key, as hex. `internal/marketplace` holds the shared code (`Sign`, `Verify`, `KeyID`, `ReadManifest`, `BuildPackage`) that the service and the core both use.
+Authors may also verify a domain. Save the returned TXT value at
+`_togavsu-verify.example.com`, then call the domain verification endpoint. Verified listing
+pages say `Domain verified: example.com`. Changing the domain clears its verification.
 
-The manifest module id `core` is reserved for core's authenticated deliveries.
-The manifest reader and catalog upload reject it with a reserved-id validation
-error, as do local and marketplace installs. Choose a different id for a module.
+Five failed sign-ins lock an account for 15 minutes by default. A successful sign-in
+resets the failure count. Unknown accounts, bad passwords, and locked accounts get the
+same 401 answer. Banned accounts cannot sign in or sign up again with their email.
 
-The listing price is taken from the manifest's `price` field at first upload: either the old string or CORE-35's structured `{amount_cents, currency, interval, note}` (`interval` is `month` or `year`). It is shown as the provider's information beside: "Sold and licensed by {author}. Togavsu doesn't sell or bill this module." The author can change the listed price and an optional link to their own sales page with `PATCH /v1/authors/me/listings/{id}/price` without uploading a new package; that change shows at once and does not touch installs.
+## Uploads, scans, and rescans
 
-`POST /v1/authors/me/packages` takes the kit's signed package file as its body unchanged (`listing_id`, `version`, `immutable`, `manifest`, `digest`, `signature`, `key_id`, `package_base64`). A tampered digest or package bytes is refused. A priced module installs from the local marketplace with no key and no payment step: `GET /v1/listings/{id}/versions/{version}/package` returns the signed package.
+A package must be a core-compatible gzip tar archive with `togavsu-module.yaml`, plus
+only the migration files the core permits. The marketplace keeps its existing Ed25519
+signature, digest, ownership, metadata, price, and immutable-version checks. It also runs
+`modulekit.CheckPackage`. The manifest must explicitly include `network`. Use
+`network: []` when a module needs no outbound internet. A missing key returns validation
+field `network`: `list the internet addresses the module connects to in network:`.
+The shared manifest validator checks each network entry.
 
-## API
+Register a public signing key and prove possession by signing the returned `proof_message`.
+Upload the kit's signed package file unchanged. Its `digest`, `listing_id`, `version`, and
+manifest metadata, when supplied, must match the package bytes. The old body with just
+`package_base64`, `signature`, and `key_id` still works.
 
-Read API (the core; no credentials):
+Accepted uploads return HTTP 202 with `{listing_id, version, scan_status: "pending"}`.
+Pending and rejected versions cannot be downloaded and do not appear in search, public
+listing responses, or version histories. A pending update leaves the last cleared version
+listed. Authors can read the private version-status endpoint to see status and reasons.
 
-| Method | Path | Notes |
+One scan worker processes one durable queue at a time through `POST {scanner_url}/v1/scan`,
+with the bearer token from `scanner_token_file`. It sends `package_base64`, `image`, and
+`digest`. A restart resumes queued work. Verdicts work as follows:
+
+- Malware rejects the version, pulls the author's listings, bans the author, and queues
+  mail to the operator and author.
+- A CRITICAL vulnerability or secret finding rejects a new version and emails the author.
+  The operator does not receive ordinary rejection mail.
+- An unavailable image, wrong digest, or exposed port other than `container.port` rejects
+  the version and emails the author.
+- A HIGH vulnerability flags the version. It is listed with a warning, generates a flag
+  alert for firms, and emails the operator and author.
+- A clean result passes the version.
+- A failed scanner request or error verdict stays queued. After three consecutive failures
+  on a version, the operator gets one email. Later ticks keep retrying.
+
+Listed versions are rescanned every 24 hours by default. Old state files without
+`scan_status` count as passed and are queued on the first rescan pass. New malware causes
+a malware alert, pull, and ban. A new reject-level vulnerability in an already listed
+version raises a version flag and emails both parties. Image and secret rejections stay
+unavailable. Firms decide what to do with installed modules. There is no remote disable.
+
+## Reports, hidden listings, and bans
+
+Anyone can report a module through the public API or its listing-page form. A report
+needs a reason and can include a version and contact email. It immediately hides the
+listing from search and stops package downloads with HTTP 410 code `under_review`.
+Its page says `Under review after a report`. Hiding sends no firm alert.
+
+Each report queues a rescan and emails the operator the module, version, reason, and
+contact. Only one open report is allowed per client IP per module. The default daily
+limit is ten reports per IP, including reports already closed.
+
+After clean report rescans, fewer than three distinct reporter IPs in the last 30 days
+restores the listing automatically. The operator gets `rescan clean; listing restored`.
+At or above that threshold, it stays hidden until the operator restores it. Findings
+also keep it hidden. Malware pulls it and bans its author.
+
+A ban records a reason and time, pulls all the author's listings, revokes all their keys,
+and drops all their sessions. The malware listing emits a `malware` alert; the author's
+other listings emit `pull`. Revoked keys disappear from `/v1/signing-keys` and cannot sign
+new uploads. Unbanning permits sign-in again. It does not restore keys or pulled listings;
+the author must register a new key. Restoring a hidden listing does not reverse a pull.
+
+The operator page shows reports, unsent mail, hidden listings, and banned authors.
+Restore and unban forms use the same session and CSRF checks as flag and pull forms.
+The listing report form also requires its CSRF token and cookie.
+
+## Mail and persistence
+
+Mail is saved in the same atomic state transaction as the action that creates it.
+A separate sender loop drains the durable outbox. A failed send never fails a signup,
+upload, report, or scan result, and never drops a message. Attempts and the last error
+appear on the operator page. Delivery is at least once; a crash after SMTP accepts a
+message but before state saves can result in a duplicate.
+
+An empty `smtp_host` disables sending. Messages stay in the outbox and the operator can
+read them there. Set `public_url` before sending verification links. Set `operator_email`
+for exception mail. SMTP port 465 uses implicit TLS. Port 587 requires STARTTLS. SMTP
+passwords, Stripe secrets, scanner tokens, and the operator token are read from files,
+never embedded in config. Mount them as Docker secrets or files beside the operator token
+in `/marketsecrets`. The deployment config points to `smtp_password`, `stripe_secret`,
+and `stripe_webhook_secret` there. Create those files only for the services you enable.
+Do not put secret values in the repository.
+
+`data_dir` holds `state.json` and package files named by SHA-256. State writes use a synced
+temporary file and atomic rename. Keep a backup of the entire directory. Old documents
+load without a migration command. The command calls `Market.Start`; tests call
+`ScanTick`, `RescanTick`, and `MailTick` directly with an injected clock and dependencies.
+
+## API and pages
+
+Public endpoints:
+
+| Method | Path | Result |
 | --- | --- | --- |
-| GET | `/v1/listings?q=` | Search. Pulled listings never appear. `price_note` carries the rendered price and the provider disclaimer. Structured price and sales URL stay on the HTML listing page. |
-| GET | `/v1/listings/{id}` | One listing, pulled or not. |
-| GET | `/v1/listings/{id}/versions/{version}/package` | Signed package. 410 when pulled. No payment or license step. |
-| GET | `/v1/alerts?module_id=&module_id=&since=` | Flags and pulls. |
-| GET | `/v1/signing-keys` | Every verified author key. |
+| POST | `/v1/authors` | `{name, email, password}`; creates an account and queues verification. |
+| POST | `/v1/sessions` | `{email, password}` returns `{token}`. |
+| GET | `/verify-email?token=` | Consumes a verification link and shows a confirmation page. |
+| GET | `/v1/listings?q=` | Cleared, visible listings. Rendered provider price and disclaimer stay in `price_note`. |
+| GET | `/v1/listings/{id}` | Cleared versions, with flags and pull state. Hidden listings remain readable. |
+| GET | `/v1/listings/{id}/versions/{version}/package` | Signed package. Pending/rejected: 404. Hidden: 410 `under_review`. Pulled: 410 `yanked`. |
+| GET | `/v1/signing-keys` | Verified keys that have not been revoked. |
+| GET | `/v1/alerts?module_id=&since=` | Flag, pull, and malware alerts. Repeat `module_id` to filter multiple modules. |
+| POST | `/v1/reports` | `{module_id, version?, reason, contact_email?, source?}`; HTTP 202 `under_review`. Source may be `firm` or `web`. |
+| GET/POST | `/fee/{checkout_id}` | Checkout return page and local dummy payment form. |
+| POST | `/v1/stripe/webhook` | Signed Stripe events; enabled only in Stripe mode. |
+| GET | `/healthz` | Service HTTP health. This does not prove the scanner is healthy. |
 
-Authors (bearer token from `/v1/sessions`):
+Author endpoints require `Authorization: Bearer {token}`:
 
-| Method | Path | Notes |
+| Method | Path | Result |
 | --- | --- | --- |
-| POST | `/v1/authors` | `{name, email, password}`; the password has at least 12 characters, and name and email are each unique. |
-| POST | `/v1/sessions` | `{email, password}` → `{token}` |
-| GET/POST | `/v1/authors/me/keys` | Register `{public_key_pem}`; the response has a `challenge` and the exact `proof_message`. |
-| POST | `/v1/authors/me/keys/{key_id}/verify` | `{signature}` of `proof_message` with the private key (`togavsu-module key -key <seed file> -prove <proof_message>`, or `modulekit.ProveKey`). Only verified keys sign uploads or are published. |
-| POST | `/v1/authors/me/packages` | The kit's whole signed package file (`package_base64`, `signature`, `key_id`, `digest`, `listing_id`, `version`, `immutable`, and `manifest`) plus optional `price_note`. When `digest` is present it must match the package bytes (`digest_mismatch` otherwise). Unknown fields are refused. The old three-field body still works. The manifest's module id names the listing; the first author owns it; a listed version never changes. The first listing takes the manifest's string or structured `price`; `price_note` is a fallback only when the manifest has none. Later uploads preserve the author's listed price; the price endpoint changes it without replacing a package. Prefer `togavsu-module publish`. |
-| PATCH | `/v1/authors/me/listings/{id}/price` | Change listed provider price and/or `sales_url` without a new package. |
+| GET | `/v1/authors/me` | `id`, `name`, `email`, `email_verified`, `fee_paid`, `domain`, `domain_verified`, `banned`. |
+| POST | `/v1/authors/me/verify-email` | Queues a new verification email if needed. |
+| POST | `/v1/authors/me/fee` | Returns `{checkout_url}`. |
+| POST | `/v1/authors/me/domain` | `{domain}` returns `{txt_name, txt_value}`. |
+| POST | `/v1/authors/me/domain/verify` | Looks up the saved domain's TXT record. |
+| GET/POST | `/v1/authors/me/keys` | List keys or register `{public_key_pem}`. |
+| POST | `/v1/authors/me/keys/{key_id}/verify` | `{signature}` over `proof_message`. |
+| POST | `/v1/authors/me/packages` | Signed package file and optional `price_note`; returns 202 pending. Requires verified email, applicable fee paid, and no ban. Refusal codes: `email_unverified`, `fee_unpaid`, `author_banned` (403). |
+| GET | `/v1/authors/me/listings/{id}/versions/{version}` | Scan status, reasons, and error count for an owned version. |
+| PATCH | `/v1/authors/me/listings/{id}/price` | Provider price and/or `sales_url`. Does not replace a package. |
 
-Operator (bearer operator token): flag and pull only. No platform-fee settings.
+The first upload takes the manifest's string or structured price
+`{amount_cents, currency, interval, note}`; `interval` is `month` or `year`. `price_note`
+is a fallback when the manifest has no price. Price edits preserve package bytes.
 
-| Method | Path | Notes |
+Operator API endpoints require the operator bearer token:
+
+| Method | Path | Body |
 | --- | --- | --- |
-| POST | `/v1/operator/listings/{id}/flag` | `{note, version?}`. The note is required. Installs stay possible. |
-| POST | `/v1/operator/listings/{id}/pull` | `{note?}`. Out of search; no marketplace installs. |
+| POST | `/v1/operator/listings/{id}/flag` | `{note, version?}`. |
+| POST | `/v1/operator/listings/{id}/pull` | `{note?}`. |
+| POST | `/v1/operator/listings/{id}/restore` | Restores a hidden listing. |
+| POST | `/v1/operator/authors/{id}/unban` | Unbans an author; keys stay revoked. |
 
-Pages: `/` (search), `/listings/{id}` (author, verified key, permissions, versions, provider price and warnings), `/operator` (CSRF-protected flag and pull forms).
+Pages are `/` (search), `/listings/{id}` (listing and report form), and `/operator`.
+Forms post to `/listings/{id}/report`, `/operator/login`, `/operator/logout`,
+`/operator/listings/{id}/flag`, `/operator/listings/{id}/pull`,
+`/operator/listings/{id}/restore`, and `/operator/authors/{id}/unban`.
 
-The firm's `internal/marketplace` client browses, verifies installs, manages trusted local keys and alerts admins to flags and pulls. A pull never disables an existing install or blocks local-file verification.
+The IP request limit applies to signup, author sign-in, reports, the listing report form,
+and operator sign-in. HTTP 429 uses code `rate_limited`. Normally the client IP comes
+from `RemoteAddr`. Only a matching `trusted_proxies` CIDR permits X-Forwarded-For; the
+last entry is used. Invalid forwarded addresses fall back to the peer address.
 
-There is no checkout, subscription, renewal, refund, payment-service, platform-fee or license-key route.
+## Settings
+
+Config is JSON. Omitted fields use `fixed.json`; unknown fields are refused.
+The committed deployment config keeps fees and mail disabled. All secret-file values
+below are paths, never the secret contents.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `public_url` | empty | Public marketplace origin for email and checkout links. |
+| `trusted_proxies` | `[]` | Proxy CIDRs allowed to supply the last X-Forwarded-For entry. |
+| `smtp_host` | empty | SMTP server. Empty keeps mail queued. |
+| `smtp_port` | `587` | `465` for implicit TLS or `587` for required STARTTLS. |
+| `smtp_user` | empty | SMTP authentication user. Empty skips authentication. |
+| `smtp_password_file` | empty | SMTP password file. |
+| `mail_from` | empty | Sender email address. Required when sending. |
+| `operator_email` | empty | Recipient for exceptions and reports. |
+| `author_fee_cents` | `2000` | One-time author fee. Zero disables the fee requirement. |
+| `author_fee_currency` | `usd` | Three-letter currency. |
+| `author_fee_period` | `once` | Only supported period. |
+| `fee_mode` | `off` | `off`, `dummy`, or `stripe`. |
+| `stripe_url` | `https://api.stripe.com` | Stripe API origin. Tests use a local fake. |
+| `stripe_secret_file` | empty | Stripe API secret file. |
+| `stripe_webhook_secret_file` | empty | Stripe webhook signing secret file. |
+| `stripe_webhook_skew_seconds` | `300` | Allowed webhook timestamp difference. |
+| `scanner_url` | `http://togavsu-marketplace-scanner:8091` | Internal scanner origin. |
+| `scanner_token_file` | `/marketsecrets/scanner_token` | Shared scanner bearer token file, at least 32 bytes. |
+| `rescan_hours` | `24` | Interval between scans of listed versions. |
+| `reject_severities` | `["CRITICAL"]` | Vulnerability severities that reject a new upload. Use uppercase. |
+| `flag_severities` | `["HIGH"]` | Vulnerability severities that list with a warning. |
+| `reject_secrets` | `true` | Reject secret findings. |
+| `report_threshold` | `3` | Distinct reporter IPs that keep a clean listing hidden. |
+| `report_window_days` | `30` | Reporter-count window. |
+| `reports_per_ip_per_day` | `10` | Report allowance in a rolling day. |
+| `login_max_failures` | `5` | Failed sign-ins before account lockout. |
+| `login_lockout_minutes` | `15` | Account lock duration. |
+| `ip_requests_per_minute` | `20` | Combined request allowance on the limited routes. |
+| `email_token_hours` | `48` | Verification link lifetime. |
+| `listen` | `:8090` | HTTP listening address. Deployment config uses `0.0.0.0:8090`. |
+| `data_dir` | `/var/lib/togavsu-marketplace` | Persistent state and packages. |
+| `operator_token_file` | `/run/secrets/marketplace_operator_token` | Operator token, at least 32 bytes. Deployment config uses `/marketsecrets/operator_token`. |
+| `secure_cookies` | `true` | Send browser cookies only over HTTPS. Local deployment config uses false. |
+| `author_session_hours` | `12` | Author session lifetime. |
+| `operator_session_minutes` | `60` | Operator browser session lifetime. |
+| `read_header_timeout_seconds` | `10` | Existing HTTP request-header bound. |
+| `max_json_bytes` | `65536` | Ordinary JSON body bound; uploads add the package allowance. |
+| `min_operator_token_bytes` | `32` | Minimum operator token length. |
+| `currency_code_length` | `3` | Provider listing price currency width. |
+| `cents_per_major_unit` | `100` | Provider listing price display conversion. |
+| `max_sales_url_runes` | `2048` | Maximum author sales-page URL length. |
 
 ## Tests
 
 ```sh
-go test -count=1 ./marketplace/
+go test ./marketplace/... ./internal/marketplace
+go vet ./...
 ```
 
-Test helpers refuse any outside host (`RequireLocalBaseURL` in the test package, called from `env.do` / `env.doURL`). Outside payment providers are never dialed.
+Tests generate signing keys in memory and store test secrets only in temporary directories.
+Scanner and Stripe requests use `httptest` servers. DNS and mail are injected. The test
+HTTP helper refuses outside hosts. No test contacts Stripe, a registry, or an SMTP server.
+Successful-upload tests also exercise the core's shared network-aware manifest validator.

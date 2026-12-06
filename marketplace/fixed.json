@@ -11,5 +11,38 @@
   "min_operator_token_bytes": 32,
   "currency_code_length": 3,
   "cents_per_major_unit": 100,
-  "max_sales_url_runes": 2048
+  "max_sales_url_runes": 2048,
+  "public_url": "",
+  "trusted_proxies": [],
+  "smtp_host": "",
+  "smtp_port": 587,
+  "smtp_user": "",
+  "smtp_password_file": "",
+  "mail_from": "",
+  "operator_email": "",
+  "author_fee_cents": 2000,
+  "author_fee_currency": "usd",
+  "author_fee_period": "once",
+  "fee_mode": "off",
+  "stripe_url": "https://api.stripe.com",
+  "stripe_secret_file": "",
+  "stripe_webhook_secret_file": "",
+  "stripe_webhook_skew_seconds": 300,
+  "scanner_url": "http://togavsu-marketplace-scanner:8091",
+  "scanner_token_file": "/marketsecrets/scanner_token",
+  "rescan_hours": 24,
+  "reject_severities": [
+    "CRITICAL"
+  ],
+  "flag_severities": [
+    "HIGH"
+  ],
+  "reject_secrets": true,
+  "report_threshold": 3,
+  "report_window_days": 30,
+  "reports_per_ip_per_day": 10,
+  "login_max_failures": 5,
+  "login_lockout_minutes": 15,
+  "ip_requests_per_minute": 20,
+  "email_token_hours": 48
 }

@@ -1,0 +1,371 @@
+package marketplace
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/mail"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	shared "github.com/CharitonMedia/togavsu/internal/marketplace"
+)
+
+var (
+	ErrEmailUnverified = errors.New("email_unverified")
+	ErrFeeUnpaid       = errors.New("fee_unpaid")
+	ErrAuthorBanned    = errors.New("author_banned")
+	ErrUnderReview     = errors.New("under_review")
+	ErrRateLimited     = errors.New("rate_limited")
+)
+
+func authorView(a Author) AuthorView {
+	return AuthorView{ID: a.ID, Name: a.Name, Email: a.Email, EmailVerified: a.EmailVerified, FeePaid: a.FeePaid, Domain: a.Domain, DomainVerified: a.DomainVerified, Banned: a.Banned}
+}
+
+func findAuthor(st *State, id string) *Author {
+	for i := range st.Authors {
+		if st.Authors[i].ID == id {
+			return &st.Authors[i]
+		}
+	}
+	return nil
+}
+
+func publishAllowed(st *State, id string, cfg Config) error {
+	a := findAuthor(st, id)
+	if a == nil {
+		return ErrUnauthorized
+	}
+	if a.Banned {
+		return ErrAuthorBanned
+	}
+	if !a.EmailVerified {
+		return ErrEmailUnverified
+	}
+	if cfg.FeeMode != "off" && cfg.AuthorFeeCents > 0 && !a.FeePaid {
+		return ErrFeeUnpaid
+	}
+	return nil
+}
+
+func (m *Market) verification(st *State, a *Author, token string) {
+	a.EmailTokenHash = hashToken(token)
+	a.EmailTokenExpires = m.now().Add(dur("h", m.cfg.EmailTokenHours))
+	m.queueMail(st, a.Email, "Verify your marketplace email", "Open this one-time link to verify your email:\n"+strings.TrimRight(m.cfg.PublicURL, "/")+"/verify-email?token="+token)
+}
+
+func (m *Market) ResendVerification(a Author) error {
+	token, err := randomText()
+	if err != nil {
+		return err
+	}
+	return m.commit(func(st *State) error {
+		current := findAuthor(st, a.ID)
+		if current == nil {
+			return ErrUnauthorized
+		}
+		if current.Banned {
+			return ErrAuthorBanned
+		}
+		if !current.EmailVerified {
+			m.verification(st, current, token)
+		}
+		return nil
+	})
+}
+
+func (m *Market) VerifyEmail(token string) error {
+	if token == "" {
+		return invalid("token", "this email link is invalid or expired")
+	}
+	return m.commit(func(st *State) error {
+		for i := range st.Authors {
+			a := &st.Authors[i]
+			if a.EmailTokenHash == hashToken(token) && m.now().Before(a.EmailTokenExpires) {
+				if a.Banned {
+					return ErrAuthorBanned
+				}
+				a.EmailVerified = true
+				a.EmailTokenHash = ""
+				a.EmailTokenExpires = time.Time{}
+				return nil
+			}
+		}
+		return invalid("token", "this email link is invalid or expired")
+	})
+}
+
+var domainName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+
+type DomainChallenge struct {
+	TXTName  string `json:"txt_name"`
+	TXTValue string `json:"txt_value"`
+}
+
+func (m *Market) SetDomain(a Author, name string) (DomainChallenge, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if len(name) > 253 || !domainName.MatchString(name) || net.ParseIP(name) != nil {
+		return DomainChallenge{}, invalid("domain", "use a DNS domain name")
+	}
+	token, err := randomText()
+	if err != nil {
+		return DomainChallenge{}, err
+	}
+	out := DomainChallenge{TXTName: "_togavsu-verify." + name, TXTValue: "togavsu-verify=" + token}
+	err = m.commit(func(st *State) error {
+		current := findAuthor(st, a.ID)
+		if current == nil {
+			return ErrUnauthorized
+		}
+		if current.Banned {
+			return ErrAuthorBanned
+		}
+		current.Domain = name
+		current.DomainToken = out.TXTValue
+		current.DomainVerified = false
+		return nil
+	})
+	return out, err
+}
+
+// SetTXTResolver supplies DNS lookup. Tests use a resolver that never leaves the process.
+func (m *Market) SetTXTResolver(lookup func(context.Context, string) ([]string, error)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lookupTXT = lookup
+}
+func (m *Market) VerifyDomain(ctx context.Context, a Author) error {
+	var current Author
+	var lookup func(context.Context, string) ([]string, error)
+	m.read(func(st *State) {
+		if x := findAuthor(st, a.ID); x != nil {
+			current = *x
+		}
+		lookup = m.lookupTXT
+	})
+	if current.Domain == "" || current.DomainToken == "" {
+		return invalid("domain", "set your domain first")
+	}
+	if lookup == nil {
+		lookup = net.DefaultResolver.LookupTXT
+	}
+	records, err := lookup(ctx, "_togavsu-verify."+current.Domain)
+	if err != nil {
+		return invalid("domain", "the verification TXT record was not found")
+	}
+	if !slices.Contains(records, current.DomainToken) {
+		return invalid("domain", "the verification TXT record was not found")
+	}
+	return m.commit(func(st *State) error {
+		x := findAuthor(st, a.ID)
+		if x == nil {
+			return ErrUnauthorized
+		}
+		if x.Banned {
+			return ErrAuthorBanned
+		}
+		if x.Domain != current.Domain || x.DomainToken != current.DomainToken {
+			return ErrConflict
+		}
+		x.DomainVerified = true
+		return nil
+	})
+}
+
+func visible(v Version) bool {
+	return v.ScanStatus == "" || v.ScanStatus == "passed" || v.ScanStatus == "flagged"
+}
+func publicVersions(l ListingRecord) ListingRecord {
+	l.Versions = slices.DeleteFunc(slices.Clone(l.Versions), func(v Version) bool { return !visible(v) })
+	return l
+}
+
+func (m *Market) VersionStatus(a Author, id, version string) (Version, error) {
+	var out Version
+	err := ErrNotFound
+	m.read(func(st *State) {
+		for _, l := range st.Listings {
+			if l.ID == id {
+				if l.AuthorID != a.ID {
+					err = ErrForbidden
+					return
+				}
+				for _, v := range l.Versions {
+					if v.Version == version {
+						out = v
+						err = nil
+						if out.ScanStatus == "" {
+							out.ScanStatus = "passed"
+						}
+					}
+				}
+			}
+		}
+	})
+	return out, err
+}
+
+// Report records a public safety report. Reporter IPs are kept private to the operator.
+type Report struct {
+	ID           string    `json:"id"`
+	ModuleID     string    `json:"module_id"`
+	Version      string    `json:"version,omitempty"`
+	Reason       string    `json:"reason"`
+	ContactEmail string    `json:"contact_email,omitempty"`
+	Source       string    `json:"source,omitempty"`
+	IP           string    `json:"ip"`
+	CreatedAt    time.Time `json:"created_at"`
+	Closed       bool      `json:"closed"`
+}
+
+func (m *Market) Report(ip string, in Report) error {
+	reason, err := cleanNote(in.Reason, true)
+	if err != nil {
+		return invalid("reason", "give a short reason for the report")
+	}
+	if in.ContactEmail != "" {
+		a, e := mail.ParseAddress(in.ContactEmail)
+		if e != nil || a.Address != in.ContactEmail {
+			return invalid("contact_email", "use a valid email address")
+		}
+	}
+	if in.Source != "" && in.Source != "firm" && in.Source != "web" {
+		return invalid("source", "source must be firm or web")
+	}
+	now := m.now()
+	return m.commit(func(st *State) error {
+		count := 0
+		for _, r := range st.Reports {
+			if r.IP == ip {
+				if r.CreatedAt.After(now.AddDate(0, 0, -1)) {
+					count++
+				}
+				if r.ModuleID == in.ModuleID && !r.Closed {
+					return ErrRateLimited
+				}
+			}
+		}
+		if count >= m.cfg.ReportsPerIPPerDay {
+			return ErrRateLimited
+		}
+		for i := range st.Listings {
+			l := &st.Listings[i]
+			if l.ID != in.ModuleID {
+				continue
+			}
+			if l.Pulled {
+				return ErrPulled
+			}
+			found := false
+			latestVersion := ""
+			for _, v := range l.Versions {
+				if visible(v) && (in.Version == "" || v.Version == in.Version) {
+					found = true
+					latestVersion = v.Version
+				}
+			}
+			if !found {
+				return ErrNotFound
+			}
+			if in.Version == "" {
+				in.Version = latestVersion
+			}
+			in.ID = hashToken(fmt.Sprint(now, ip, in.ModuleID, len(st.Reports)))
+			in.IP = ip
+			in.Reason = reason
+			in.CreatedAt = now
+			in.Closed = false
+			st.Reports = append(st.Reports, in)
+			l.Hidden = true
+			for _, v := range l.Versions {
+				if visible(v) {
+					if !slices.Contains(l.ReportScanVersions, v.Version) {
+						l.ReportScanVersions = append(l.ReportScanVersions, v.Version)
+					}
+					enqueueScan(st, l.ID, v.Version, true, true, now)
+				}
+			}
+			m.queueMail(st, m.cfg.OperatorEmail, "Marketplace module reported", fmt.Sprintf("Module: %s\nVersion: %s\nReason: %s\nContact: %s", in.ModuleID, in.Version, reason, in.ContactEmail))
+			return nil
+		}
+		return ErrNotFound
+	})
+}
+
+func addAlert(st *State, id, version, kind, note string, now time.Time) {
+	st.Alerts = append(st.Alerts, AlertRecord{ID: hashToken(fmt.Sprint(now, id, version, kind, len(st.Alerts))), ModuleID: id, Version: version, Kind: kind, Note: note, CreatedAt: now})
+}
+func (m *Market) ban(st *State, authorID, malwareListing, note string) {
+	a := findAuthor(st, authorID)
+	if a == nil {
+		return
+	}
+	a.Banned = true
+	a.BanReason = note
+	a.BannedAt = m.now()
+	for i := range st.Keys {
+		if st.Keys[i].AuthorID == authorID {
+			st.Keys[i].Revoked = true
+		}
+	}
+	st.Tokens = slices.DeleteFunc(st.Tokens, func(t Token) bool { return t.AuthorID == authorID })
+	for i := range st.Listings {
+		l := &st.Listings[i]
+		if l.AuthorID != authorID {
+			continue
+		}
+		kind := shared.KindPull
+		if l.ID == malwareListing {
+			kind = shared.KindMalware
+		}
+		if !l.Pulled || l.ID == malwareListing {
+			l.Pulled = true
+			l.PullNote = note
+			addAlert(st, l.ID, "", kind, note, m.now())
+		}
+	}
+}
+func (m *Market) Unban(id string) error {
+	return m.commit(func(st *State) error {
+		a := findAuthor(st, id)
+		if a == nil {
+			return ErrNotFound
+		}
+		a.Banned = false
+		a.BanReason = ""
+		a.BannedAt = time.Time{}
+		a.LoginFailures = 0
+		a.LockedUntil = time.Time{}
+		return nil
+	})
+}
+func (m *Market) Restore(id string) error {
+	return m.commit(func(st *State) error {
+		for i := range st.Listings {
+			l := &st.Listings[i]
+			if l.ID == id {
+				if a := findAuthor(st, l.AuthorID); a != nil && a.Banned {
+					return ErrAuthorBanned
+				}
+				l.Hidden = false
+				l.ReportScanVersions = nil
+				for j := range st.ScanQueue {
+					if st.ScanQueue[j].ModuleID == id {
+						st.ScanQueue[j].Report = false
+					}
+				}
+				for j := range st.Reports {
+					if st.Reports[j].ModuleID == id {
+						st.Reports[j].Closed = true
+					}
+				}
+				return nil
+			}
+		}
+		return ErrNotFound
+	})
+}
