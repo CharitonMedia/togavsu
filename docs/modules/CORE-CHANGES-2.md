@@ -1,8 +1,8 @@
 # Core changes for the second batch of modules
 
-The core and marketplace parts of the approved batch 2 modules PRD (approved by Patrick on 2026-11-16), copied unchanged: its fixed decisions that bind the core, section 4 (module API update 2, CORE-30 to CORE-37), section 5 (shared module rules the coretest harness serves), section 6 (migration import: opening invoices, core PRD section 8.22), the license bullet of section 15.5 (the key the provider issues and the paid module checks), section 17 (marketplace listings, with no selling or billing in Togavsu) and sections 18.3 and 18.4 (tests and review gate). The nine modules build in their own repositories, CharitonMedia/togavsu-<id>, from the public kit only; keep every name in this file exactly as given, because those repositories are written against it. This file outranks docs/modules/CORE-CHANGES.md where they differ for CORE-30 onward.
+The core and marketplace parts of the approved batch 2 modules PRD (approved by Patrick on 2026-11-16), copied unchanged: its fixed decisions that bind the core, section 4 (module API update 2, CORE-30 to CORE-37), section 5 (shared module rules the coretest harness serves), section 6 (migration import: opening invoices, core PRD section 8.22), the license bullet of section 15.5 (the key the provider issues and the paid module checks), section 17 (marketplace listings, with no module selling or billing in Togavsu) and sections 18.3 and 18.4 (tests and review gate). The nine modules build in their own repositories, CharitonMedia/togavsu-<id>, from the public kit only; keep every name in this file exactly as given, because those repositories are written against it. This file outranks docs/modules/CORE-CHANGES.md where they differ for CORE-30 onward.
 
-Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90aba431483aa97e843c400082d72a2a35b286a72e3fb41, with Patrick's 2026-11-17 ruling that selling, billing and licensing belong to each module's provider, his 2026-11-21 ruling on walled-matter occupancy, and his 2026-11-24 approval of the batch 2 calendar gap fixes (core update 2i), which he confirmed on 2026-12-02 to include calendar video metadata and linked module navigation (below).
+Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90aba431483aa97e843c400082d72a2a35b286a72e3fb41, with Patrick's 2026-11-17 ruling that selling, billing and licensing belong to each module's provider, his 2026-11-21 ruling on walled-matter occupancy, his 2026-11-24 approval of the batch 2 calendar gap fixes (core update 2i), which he confirmed on 2026-12-02 to include calendar video metadata and linked module navigation, and his 2026-12-06 ruling that the marketplace charges authors a one-time $20 registration fee and runs automated safety checks with no human review (below).
 
 ## Fixed decisions that bind the core
 
@@ -151,7 +151,9 @@ IMP-08 The collections panel, aging and statements include imported invoices exa
 
 ## 17. Marketplace: listings and submission
 
-Patrick's ruling of Nov 17, 2026 (section 1): selling, billing, licensing and price changes are the module provider's business, not Togavsu's. The marketplace lists, installs and checks package signatures. It never sells, charges, subscribes, renews, refunds or issues a license.
+Patrick's ruling of Nov 17, 2026 (section 1): selling, billing, licensing and price changes are the module provider's business, not Togavsu's. The marketplace lists, installs and checks package signatures. It never sells a module, charges for one, subscribes, renews, refunds or issues a license.
+
+Patrick's ruling of Dec 6, 2026 ("$20 for the fee.") adds one payment that is not a module sale: a one-time author registration fee, $20 by default, that an author pays through Stripe Checkout before publishing, when the operator turns fee collection on. The same ruling makes marketplace safety automated, with no human review of submissions; the [marketplace safety decision](../decisions/2026-12-06-marketplace-safety.md) records both.
 
 ### 17.1 Price from the manifest
 
@@ -163,7 +165,8 @@ POST /v1/authors/me/packages takes the kit's signed package file as its body, un
 
 ### 17.3 Selling stays with the provider
 
-- **No billing in Togavsu.** The marketplace has no checkout, subscription, renewal, refund, payment-service connection, platform fee or price-change notice, and stores no payment detail or license key.
+- **No module billing in Togavsu.** The marketplace has no module checkout, subscription, renewal, refund, platform fee on module sales or price-change notice, and stores no card detail or license key.
+- **The author registration fee is the one exception.** Its parts are a Stripe Checkout session for the fee, Stripe's signed webhook, the fee settings (amount, period, mode off, dummy or stripe, and the Stripe keys as operator secrets) and a record of each author's fee checkout and the Stripe event ids already handled. Nothing is charged per module, install or renewal.
 - **A paid module checks its own license.** A provider that charges issues its own key and its module checks it, as mo-estate-planning does (section 15.5). The firm admin enters the key in the module's secret settings. The core and the marketplace enforce nothing.
 - **The operator never reviews, tests or warrants a paid module,** the same as a free one. The listing keeps the core PRD 10.2 notice.
 
@@ -185,11 +188,11 @@ MKT-03 The author changes the listed price and sales link without a new package;
 
 MKT-04 A priced module installs from the local marketplace with no key and no payment step.
 
-MKT-05 The marketplace has no checkout, subscription, renewal, refund, payment-service connection, platform fee or price-change notice: no route, setting, state record, email or dependency for any of them.
+MKT-05 The marketplace has no module checkout, subscription, renewal, refund, platform fee on module sales or price-change notice: no route, setting, state record, email or dependency for any of them. Its one payment is the one-time author registration fee (Patrick, 2026-12-06): a Stripe Checkout session, Stripe's signed webhook, the fee settings and per-author fee checkout and Stripe event records.
 
-MKT-06 No payment detail, license key or provider secret appears in marketplace state, logs or responses.
+MKT-06 No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only Stripe session and event ids, amount, currency and status; the Stripe keys are operator secrets.
 
-MKT-07 No marketplace test or code path reaches a payment service or any outside host; test helpers refuse any other host.
+MKT-07 No marketplace test reaches a payment service or any outside host; test helpers refuse any other host. In production the marketplace reaches only Stripe (in stripe fee mode), its configured SMTP server and, through its scanner, the author's public image registry.
 
 ## Tests and review gate (batch 2 PRD 18.3 and 18.4)
 
