@@ -689,6 +689,9 @@ func (m *Market) Package(id, version string) (shared.SignedPackage, error) {
 				continue
 			}
 			pulled, hidden, worse = l.Pulled, l.Hidden, l.ReportScanWorse
+			if a := findAuthor(st, l.AuthorID); a != nil && a.Banned {
+				pulled = true
+			}
 			for _, x := range l.Versions {
 				if x.Version == version && visible(x) {
 					v, found = x, true
@@ -794,7 +797,7 @@ func (m *Market) Flag(id, version, note string) (shared.Listing, error) {
 }
 
 // Pull takes a listing off the marketplace: out of search, no marketplace installs.
-// Firms that have it keep it and are alerted. Pulling twice changes nothing.
+// Firms that have it keep it and are alerted. Repeated operator pulls change nothing. A pull during malware verification survives its recheck.
 func (m *Market) Pull(id, note string) (shared.Listing, error) {
 	note, err := cleanNote(note, false)
 	if err != nil {
@@ -811,7 +814,10 @@ func (m *Market) Pull(id, note string) (shared.Listing, error) {
 			if l.ID != id {
 				continue
 			}
-			if !l.Pulled {
+			if !l.Pulled || (l.MalwarePending && (l.BeforeMalwarePull == nil || !l.BeforeMalwarePull.Pulled)) {
+				if l.MalwarePending {
+					l.BeforeMalwarePull = &MalwarePullState{Pulled: true, Note: note, VerifiedMalware: l.VerifiedMalwarePull}
+				}
 				l.Pulled, l.PullNote = true, note
 				st.Alerts = append(st.Alerts, AlertRecord{ID: string(alertID), ModuleID: id, Kind: shared.KindPull, Note: note, CreatedAt: m.now()})
 			}

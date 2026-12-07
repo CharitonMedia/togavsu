@@ -398,6 +398,7 @@ func (m *Market) ban(st *State, authorID, malwareListing, malwareVersion, note s
 			l.VerifiedMalwarePull = true
 		}
 		if l.MalwarePending {
+			l.BeforeMalwarePull = &MalwarePullState{Pulled: true, Note: note, VerifiedMalware: l.VerifiedMalwarePull}
 			l.PullNote = note
 		}
 		kind := shared.KindPull

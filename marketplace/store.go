@@ -99,14 +99,23 @@ type MalwareHit struct {
 	Cleared       bool     `json:"cleared"`
 }
 
+// MalwarePullState is the independent pull that a temporary malware hold covers.
+// A pointer distinguishes a known live state from legacy records with no snapshot.
+type MalwarePullState struct {
+	Pulled          bool   `json:"pulled"`
+	Note            string `json:"note"`
+	VerifiedMalware bool   `json:"verified_malware"`
+}
+
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
 	// VerifiedMalwarePull survives unban and clean rechecks of other pending hits.
-	VerifiedMalwarePull   bool         `json:"verified_malware_pull,omitempty"`
-	MalwareHits           []MalwareHit `json:"malware_hits,omitempty"`
-	MalwarePending        bool         `json:"malware_pending,omitempty"`
-	BeforeMalwarePullNote string       `json:"before_malware_pull_note,omitempty"`
+	VerifiedMalwarePull   bool              `json:"verified_malware_pull,omitempty"`
+	MalwareHits           []MalwareHit      `json:"malware_hits,omitempty"`
+	MalwarePending        bool              `json:"malware_pending,omitempty"`
+	BeforeMalwarePull     *MalwarePullState `json:"before_malware_pull,omitempty"`
+	BeforeMalwarePullNote string            `json:"before_malware_pull_note,omitempty"`
 	// Report baselines retain severity-bearing risk IDs until every report rescan finishes.
 	ReportScanFindingIDs    map[string][]string `json:"report_scan_finding_ids,omitempty"`
 	ReportScanWorse         bool                `json:"report_scan_worse,omitempty"`
@@ -189,6 +198,13 @@ func (f fileStore) load() (State, error) {
 		_, hasExpiry := fields["email_token_expires"]
 		if !hasVerified && !hasToken && !hasExpiry {
 			st.Authors[i].EmailVerified = true
+		}
+	}
+
+	for i := range st.Listings {
+		l := &st.Listings[i]
+		if l.MalwarePending && l.BeforeMalwarePull == nil {
+			l.BeforeMalwarePull = &MalwarePullState{Pulled: true, Note: l.BeforeMalwarePullNote, VerifiedMalware: l.VerifiedMalwarePull}
 		}
 	}
 	return st, nil

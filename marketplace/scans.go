@@ -302,6 +302,14 @@ func (m *Market) ScanTick(ctx context.Context) error {
 			if l.ID != job.ModuleID {
 				continue
 			}
+			// The scan ran without the state lock. A pull or ban since selection
+			// takes precedence over ordinary results. Verification may finish its
+			// evidence cycle while pulled, but cannot lift an independent pull/ban.
+			a := findAuthor(st, l.AuthorID)
+			if !job.Verification && (l.Pulled || (a != nil && a.Banned)) {
+				st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				return nil
+			}
 			for j := range l.Versions {
 				x := &l.Versions[j]
 				if x.Version != job.Version {
