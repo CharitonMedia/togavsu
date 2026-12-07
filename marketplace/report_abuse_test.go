@@ -372,3 +372,79 @@ func TestMKT11ReportAPIAnswersHiddenOrProtected(t *testing.T) {
 		}
 	}
 }
+
+func TestMKT11WorseReportStateWhileOtherVersionsPending(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Multiple versions", "versions@example.test")
+	expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	clearMail(t, e)
+	scannerFake(t, e, highReviewScan)
+	scanOne(t, e)
+	st := snapshot(e)
+	if !st.Listings[0].Hidden || !st.Listings[0].ReportScanWorse || st.Reports[0].Closed || len(st.ScanQueue) != 2 || st.ScanQueue[0].Version != "2.0.0" || st.ScanQueue[1].Version != "1.0.0" || !st.ScanQueue[1].Report || !st.ScanQueue[1].NextAttempt.After(e.now) {
+		t.Fatal("first worse result not persisted while other version pending", st)
+	}
+	e.open()
+	page := e.do("GET", "/listings/review", "", nil)
+	if !strings.Contains(string(page.body), reportHoldMessage(true)) {
+		t.Fatal("pending second version hid the worse-result message", string(page.body))
+	}
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	st = snapshot(e)
+	if !st.Listings[0].Hidden || st.Reports[0].Closed || len(st.ScanQueue) != 1 || st.ScanQueue[0].Version != "1.0.0" || !st.ScanQueue[0].Report {
+		t.Fatal("another version's clean scan released worse version or lost retry", st)
+	}
+	e.now = st.ScanQueue[0].NextAttempt
+	scanOne(t, e)
+	st = snapshot(e)
+	if st.Listings[0].Hidden || !st.Reports[0].Closed || len(st.ScanQueue) != 0 {
+		t.Fatal("last not-worse scan did not restore all versions", st)
+	}
+}
+
+func TestMKT11ReportRetriesIndependentlyOfOtherVersionErrors(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Independent retries", "independent@example.test")
+	expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	scannerFake(t, e, highReviewScan)
+	scanOne(t, e)
+	st := snapshot(e)
+	if len(st.ScanQueue) != 2 {
+		t.Fatal("worse version must retry while other version is pending", st.ScanQueue)
+	}
+	retryAt := st.ScanQueue[1].NextAttempt
+	scannerFake(t, e, `{"verdict":"error"}`)
+	if err := e.m.ScanTick(context.Background()); err == nil {
+		t.Fatal("expected second version scan error")
+	}
+	st = snapshot(e)
+	if len(st.ScanQueue) != 2 || st.ScanQueue[0].Version != "1.0.0" || !st.ScanQueue[0].NextAttempt.Equal(retryAt) || st.ScanQueue[1].Failures != 1 {
+		t.Fatal("another version's error suspended the worse version retry", st.ScanQueue)
+	}
+	e.open()
+	e.now = retryAt
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	st = snapshot(e)
+	if !st.Listings[0].Hidden || st.Listings[0].ReportScanWorse || st.Reports[0].Closed || st.Listings[0].Versions[0].Flagged || len(st.ScanQueue) != 1 || st.ScanQueue[0].Version != "2.0.0" {
+		t.Fatal("cleared worse finding must leave only the pending version's hold", st)
+	}
+	page := e.do("GET", "/listings/review", "", nil)
+	if !strings.Contains(string(page.body), reportHoldMessage(false)) || strings.Contains(string(page.body), reportHoldMessage(true)) {
+		t.Fatal("cleared finding left stale worse-result wording")
+	}
+	scanOne(t, e)
+	st = snapshot(e)
+	if st.Listings[0].Hidden || !st.Reports[0].Closed || len(st.ScanQueue) != 0 {
+		t.Fatal("last pending scan did not restore automatically", st)
+	}
+}

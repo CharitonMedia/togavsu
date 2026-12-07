@@ -416,7 +416,19 @@ func (m *Market) ScanTick(ctx context.Context) error {
 						x.FlagNote = ""
 					}
 				}
+				var worseReportVersions []string
+				if job.Report && !l.Pulled {
+					worseReportVersions = reportWorseVersions(l)
+					if len(worseReportVersions) > 0 {
+						m.reportScanWorsened(st, l)
+					} else {
+						l.ReportScanWorse = false
+					}
+				}
 				st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				if slices.Contains(worseReportVersions, x.Version) {
+					m.queueReportRescan(st, l.ID, x.Version, m.now())
+				}
 				queueMalwareVerification(st, l, m.now())
 				if !job.Rescan && x.ScanStatus == "passed" && l.Hidden && !l.Pulled {
 					closeReportHold(st, l)
@@ -441,32 +453,16 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 			return
 		}
 	}
-	worse := []string{}
-	for _, v := range l.Versions {
-		if slices.Contains(l.ReportScanVersions, v.Version) &&
-			(scanRank(v.ScanStatus) > scanRank(l.ReportScanBefore[v.Version]) ||
-				worseScanRiskIDs(l.ReportScanFindingIDs[v.Version], previousScanRiskIDs(v))) {
-			worse = append(worse, v.Version)
-		}
-	}
+	worse := reportWorseVersions(l)
 	if len(worse) > 0 {
 		// Keep the pre-report baseline until a rescan clears the hold. A
 		// successful but worse scan retries on the normal rescan cadence;
 		// scanner errors continue to use the worker's existing backoff.
 		now := m.now()
 		for _, version := range worse {
-			enqueueScan(st, l.ID, version, true, true, now)
-			for i := range st.ScanQueue {
-				job := &st.ScanQueue[i]
-				if job.ModuleID == l.ID && job.Version == version {
-					job.NextAttempt = now.Add(dur("h", m.cfg.RescanHours))
-				}
-			}
+			m.queueReportRescan(st, l.ID, version, now)
 		}
-		if !l.ReportScanWorse {
-			m.queueMail(st, m.cfg.OperatorEmail, "Marketplace listing stays hidden", l.ID+": the automatic rescan returned a worse result. The listing stays hidden until an automatic rescan clears it; rescans continue automatically.")
-		}
-		l.ReportScanWorse = true
+		m.reportScanWorsened(st, l)
 		return
 	}
 	for i := range l.Versions {
@@ -479,6 +475,36 @@ func (m *Market) finishReportScan(st *State, l *ListingRecord) {
 	}
 	closeReportHold(st, l)
 	m.queueMail(st, m.cfg.OperatorEmail, "Marketplace rescan clean; listing restored", l.ID+": rescan clean; listing restored")
+}
+
+func reportWorseVersions(l *ListingRecord) []string {
+	worse := []string{}
+	for _, v := range l.Versions {
+		if slices.Contains(l.ReportScanVersions, v.Version) &&
+			(scanRank(v.ScanStatus) > scanRank(l.ReportScanBefore[v.Version]) ||
+				worseScanRiskIDs(l.ReportScanFindingIDs[v.Version], previousScanRiskIDs(v))) {
+			worse = append(worse, v.Version)
+		}
+	}
+	return worse
+}
+
+func (m *Market) queueReportRescan(st *State, id, version string, now time.Time) {
+	enqueueScan(st, id, version, true, true, now)
+	for i := range st.ScanQueue {
+		job := &st.ScanQueue[i]
+		if job.ModuleID == id && job.Version == version {
+			job.NextAttempt = now.Add(dur("h", m.cfg.RescanHours))
+		}
+	}
+}
+
+// Persist the first worse result immediately, even while other versions await scans.
+func (m *Market) reportScanWorsened(st *State, l *ListingRecord) {
+	if !l.ReportScanWorse {
+		m.queueMail(st, m.cfg.OperatorEmail, "Marketplace listing stays hidden", l.ID+": the automatic rescan returned a worse result. The listing stays hidden until an automatic rescan clears it; rescans continue automatically.")
+	}
+	l.ReportScanWorse = true
 }
 
 func closeReportHold(st *State, l *ListingRecord) {

@@ -100,7 +100,9 @@ unavailable. Firms decide what to do with installed modules. There is no remote 
 Anyone can report a module through the public API or its listing-page form. A report
 needs a reason and can include a version and contact email. It immediately hides the
 listing from search and stops package downloads with HTTP 410 code `under_review`.
-Its page says `Hidden while an automatic rescan runs after a report`. Hiding sends no firm alert.
+While the rescan is pending, its page says `Hidden while an automatic rescan runs after a report`.
+After a worse result, the page explains that the last automatic rescan found new security issues
+and the listing returns when a rescan clears them. Hiding sends no firm alert.
 
 Each report queues a rescan and emails the operator the module, version, reason, and
 contact. Only one open report is allowed per client IP per module. The default daily
@@ -108,11 +110,15 @@ limit is ten reports per IP, including reports already closed.
 
 A clean report rescan closes those reports and restores the listing regardless of
 report count. The operator gets `rescan clean; listing restored`. For 30 days after
-that scan, reports on the same version and image digest are recorded without hiding
-it again. Three distinct IPs reporting again (the default `report_threshold`) email
-the operator once during that period. A new version or image digest gets no inherited
-protection. Worsened scan findings keep a listing hidden. Malware pulls it pending
-automatic verification.
+that scan, reports on the same image digest, including a new version with that image,
+are recorded without hiding it again. Three distinct IPs reporting again (the default
+`report_threshold`) email the operator once during that period. A different image digest
+gets no inherited protection. Worsened non-malware findings flag the version and keep
+the listing hidden and reports open. Automatic report rescans continue on the configured
+rescan cadence until findings are no worse than before the report, then close the reports
+and restore the listing with current flag reasons. A new author version that passes its
+scan also lifts the report hold. The operator email explains automatic recovery; no
+operator action is required. Malware pulls it pending automatic verification.
 
 A failed report rescan stays queued and keeps the listing hidden. Retries back off
 from one minute, doubling to a one-hour cap, and continue indefinitely. After three
@@ -176,7 +182,7 @@ Public endpoints:
 | GET | `/v1/listings/{id}/versions/{version}/package` | Signed package. Pending/rejected: 404. Hidden: 410 `under_review`. Pulled: 410 `yanked`. |
 | GET | `/v1/signing-keys` | Verified keys that have not been revoked. |
 | GET | `/v1/alerts?module_id=&since=` | Flag, pull, and malware alerts. Repeat `module_id` to filter multiple modules. |
-| POST | `/v1/reports` | `{module_id, version?, reason, contact_email?, source?}`; HTTP 202 `under_review`. Source may be `firm` or `web`. |
+| POST | `/v1/reports` | `{module_id, version?, reason, contact_email?, source?}`; HTTP 202 with `hidden: true`, `status: rescan_queued`, or `hidden: false`, `status: received_protected` during clean-image protection. Source may be `firm` or `web`. |
 | GET/POST | `/fee/{checkout_id}` | Checkout return page and local dummy payment form. |
 | POST | `/v1/stripe/webhook` | Signed Stripe events; enabled only in Stripe mode. |
 | GET | `/healthz` | Service HTTP health. This does not prove the scanner is healthy. |
@@ -284,5 +290,3 @@ Tests generate signing keys in memory and store test secrets only in temporary d
 Scanner and Stripe requests use `httptest` servers. DNS and mail are injected. The test
 HTTP helper refuses outside hosts. No test contacts Stripe, a registry, or an SMTP server.
 Successful-upload tests also exercise the core's shared network-aware manifest validator.
-
-The report API returns HTTP 202 with `status: rescan_queued` and `hidden: true` while a listing is held for automatic rescans. A report during the 30-day clean-image protection period returns `status: received_protected` and `hidden: false`. Worse non-malware results keep the report open and retry on the configured rescan cadence until findings are no worse than before the report; scanner errors use the existing backoff.
