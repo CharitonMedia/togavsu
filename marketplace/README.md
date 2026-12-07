@@ -116,9 +116,12 @@ are recorded without hiding it again. Three distinct IPs reporting again (the de
 gets no inherited protection. Worsened non-malware findings flag the version and keep
 the listing hidden and reports open. Automatic report rescans continue on the configured
 rescan cadence until findings are no worse than before the report, then close the reports
-and restore the listing with current flag reasons. A new author version that passes its
-scan also lifts the report hold. The operator email explains automatic recovery; no
-operator action is required. Malware pulls it pending automatic verification.
+and restore the listing with current flag reasons. New uploads record their own scan
+results but do not lift the report hold; the held versions' own report rescans must
+clear it. Published versions are immutable and cannot be deleted or yanked by the
+author. Removing a registry image leaves the report rescan incomplete and keeps the
+hold and automatic retries. The operator email explains automatic recovery; no operator
+action is required. Malware pulls it pending automatic verification.
 
 A failed report rescan stays queued and keeps the listing hidden. Retries back off
 from one minute, doubling to a one-hour cap, and continue indefinitely. After three

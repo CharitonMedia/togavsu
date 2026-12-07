@@ -430,9 +430,10 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					m.queueReportRescan(st, l.ID, x.Version, m.now())
 				}
 				queueMalwareVerification(st, l, m.now())
-				if !job.Rescan && x.ScanStatus == "passed" && l.Hidden && !l.Pulled {
-					closeReportHold(st, l)
-				}
+				// An upload only clears its own scan gate, never a report hold.
+				// Published versions are immutable: authors cannot delete/yank
+				// them. Removing a registry image leaves an incomplete report
+				// rescan, which must keep the hold and its original baselines.
 				if job.Report && l.Hidden && !l.Pulled {
 					m.finishReportScan(st, l)
 				}

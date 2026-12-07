@@ -3,6 +3,7 @@ package marketplace
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -284,40 +285,186 @@ func TestMKT11PeriodicRescanRecoversReportHold(t *testing.T) {
 	}
 }
 
-func TestMKT11NewPassingVersionLiftsWorseReportHold(t *testing.T) {
-	e := newEnv(t)
-	a := e.author("Report retry", "retry@example.test")
-	expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+func TestMKT11NewPassingUploadCannotClearPendingReportHold(t *testing.T) {
+	testNewUploadKeepsReportHold(t, false)
+}
+
+func TestMKT11NewPassingUploadCannotClearWorseReportHold(t *testing.T) {
+	testNewUploadKeepsReportHold(t, true)
+}
+
+func testNewUploadKeepsReportHold(t *testing.T, worse bool) {
+	t.Helper()
+	for _, baseline := range []string{cleanScan, highReviewScan} {
+		t.Run(baseline, func(t *testing.T) {
+			e := newEnv(t)
+			a := e.author("Report retry", "retry@example.test")
+			expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+			reviewRescan(t, e, baseline)
+			if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+				t.Fatal(err)
+			}
+			if worse {
+				scannerFake(t, e, strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL"))
+				scanOne(t, e)
+			} else {
+				// Let the upload finish before the reported version's first
+				// rescan, as when the scanner has an existing retry delay.
+				if err := e.m.commit(func(st *State) error {
+					st.ScanQueue[0].NextAttempt = e.now.Add(time.Hour)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := snapshot(e)
+			e.autoScan = false
+			for _, upload := range []struct{ version, reply, status string }{
+				{"2.0.0", strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL"), "rejected"},
+				{"3.0.0", cleanScan, "passed"},
+			} {
+				expectCode(t, e.publish(a, pkg(t, "review", upload.version), nil), 202, "")
+				assertReportHoldUnchanged(t, before, snapshot(e))
+				scannerFake(t, e, upload.reply)
+				scanOne(t, e)
+				st := snapshot(e)
+				assertReportHoldUnchanged(t, before, st)
+				v := st.Listings[0].Versions[len(st.Listings[0].Versions)-1]
+				if v.ScanStatus != upload.status || v.LastScanned.IsZero() || !v.ReportCleanAt.IsZero() {
+					t.Fatal("upload result not recorded independently of report hold", v)
+				}
+				if !reflect.DeepEqual(st.ScanQueue, before.ScanQueue) {
+					t.Fatal("upload changed the reported version's queued job", st.ScanQueue)
+				}
+			}
+			e.open()
+			assertReportHoldUnchanged(t, before, snapshot(e))
+			if len(e.m.Search("review")) != 0 {
+				t.Fatal("held listing returned in search")
+			}
+			for _, version := range []string{"1.0.0", "3.0.0"} {
+				if _, err := e.m.Package("review", version); !errors.Is(err, ErrUnderReview) {
+					t.Fatal("held package available", version, err)
+				}
+			}
+			// The reported version itself clears the hold without an operator.
+			e.now = before.ScanQueue[0].NextAttempt
+			scannerFake(t, e, baseline)
+			scanOne(t, e)
+			st := snapshot(e)
+			l := st.Listings[0]
+			if l.Hidden || l.ReportScanWorse || len(l.ReportScanVersions) != 0 || len(l.ReportScanBefore) != 0 || len(l.ReportScanFindingIDs) != 0 || len(st.ScanQueue) != 0 || l.Versions[0].ReportCleanAt.IsZero() || !l.Versions[2].ReportCleanAt.IsZero() || l.Versions[0].Flagged != (baseline == highReviewScan) {
+				t.Fatal("reported version's clearing rescan did not restore", st)
+			}
+			for _, report := range st.Reports {
+				if !report.Closed {
+					t.Fatal("clearing rescan left report open", report)
+				}
+			}
+			if _, err := e.m.Package("review", "3.0.0"); err != nil {
+				t.Fatal("restored new version unavailable", err)
+			}
+		})
+	}
+}
+
+func assertReportHoldUnchanged(t *testing.T, before, after State) {
+	t.Helper()
+	old, l := before.Listings[0], after.Listings[0]
+	if !l.Hidden || l.ReportScanWorse != old.ReportScanWorse || l.ReportScanErrorNotified != old.ReportScanErrorNotified ||
+		!reflect.DeepEqual(l.ReportScanVersions, old.ReportScanVersions) ||
+		!reflect.DeepEqual(l.ReportScanBefore, old.ReportScanBefore) ||
+		!reflect.DeepEqual(l.ReportScanFindingIDs, old.ReportScanFindingIDs) ||
+		!reflect.DeepEqual(after.Reports, before.Reports) {
+		t.Fatal("report hold or original baseline changed", l, after.Reports)
+	}
+	for _, job := range before.ScanQueue {
+		if job.Report {
+			found := false
+			for _, current := range after.ScanQueue {
+				found = found || current == job
+			}
+			if !found {
+				t.Fatal("report job lost flags, baseline association or retry schedule", job, after.ScanQueue)
+			}
+		}
+	}
+}
+
+func TestMKT11AuthorActionsCannotClearReportHold(t *testing.T) {
+	for _, worse := range []bool{false, true} {
+		t.Run(fmt.Sprint("worse=", worse), func(t *testing.T) {
+			e := newEnv(t)
+			a := e.author("Report hold", "hold@example.test")
+			expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+			if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+				t.Fatal(err)
+			}
+			if worse {
+				scannerFake(t, e, highReviewScan)
+				scanOne(t, e)
+			}
+			before := snapshot(e)
+			expectCode(t, e.do("PATCH", "/v1/authors/me/listings/review/price", a.token, map[string]any{
+				"price": map[string]any{"note": "Updated price"}, "sales_url": "https://author.example.test/buy",
+			}), 200, "")
+			assertReportHoldUnchanged(t, before, snapshot(e))
+			// There is no author version deletion/yank path. Versions stay
+			// immutable, and an author cannot invoke the operator pull path.
+			for _, request := range []struct{ method, path string }{
+				{"DELETE", "/v1/authors/me/listings/review/versions/1.0.0"},
+				{"DELETE", "/v1/listings/review/versions/1.0.0/package"},
+				{"POST", "/v1/authors/me/listings/review/versions/1.0.0/yank"},
+				{"POST", "/v1/operator/listings/review/pull"},
+				{"POST", "/v1/operator/listings/review/restore"},
+			} {
+				r := e.do(request.method, request.path, a.token, map[string]string{"note": "remove"})
+				if r.code != 404 && r.code != 405 && r.code != 401 && r.code != 403 {
+					t.Fatal("author deletion/yank/restore accepted", request, r.code)
+				}
+				assertReportHoldUnchanged(t, before, snapshot(e))
+			}
+			if err := e.m.commit(func(st *State) error {
+				e.m.ban(st, st.Listings[0].AuthorID, "", "", "operator ban")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.m.Unban(before.Listings[0].AuthorID); err != nil {
+				t.Fatal(err)
+			}
+			e.open()
+			assertReportHoldUnchanged(t, before, snapshot(e))
+			if !snapshot(e).Listings[0].Pulled {
+				t.Fatal("unban restored pulled listing")
+			}
+		})
+	}
+}
+
+func TestMKT11RemovedRegistryImageKeepsReportHold(t *testing.T) {
+	e := reviewListing(t)
 	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
 		t.Fatal(err)
 	}
-	scannerFake(t, e, highReviewScan)
-	scanOne(t, e)
-	e.autoScan = false
-	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
-	if !snapshot(e).Listings[0].Hidden {
-		t.Fatal("upload lifted hold before scan")
+	before := snapshot(e)
+	scannerFake(t, e, `{"verdict":"clean","image":{"available":false,"digest_matches":false}}`)
+	if err := e.m.ScanTick(context.Background()); err == nil {
+		t.Fatal("removed registry image accepted as a clearing rescan")
 	}
-	// A rejected upload cannot lift the hold either.
-	scannerFake(t, e, strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL"))
-	scanOne(t, e)
-	if !snapshot(e).Listings[0].Hidden {
-		t.Fatal("rejected new version lifted hold")
+	st := snapshot(e)
+	// A missing registry image is not deletion of the marketplace version.
+	// Its report job keeps retrying rather than making the report moot.
+	if !st.Listings[0].Hidden || st.Reports[0].Closed || len(st.Listings[0].Versions) != 1 || !st.ScanQueue[0].Report || !st.ScanQueue[0].Rescan || st.ScanQueue[0].Failures != 1 || !reflect.DeepEqual(st.Listings[0].ReportScanFindingIDs, before.Listings[0].ReportScanFindingIDs) {
+		t.Fatal("registry removal bypassed report hold", st)
 	}
-	expectCode(t, e.publish(a, pkg(t, "review", "3.0.0"), nil), 202, "")
+	e.open()
+	e.now = st.ScanQueue[0].NextAttempt
 	scannerFake(t, e, cleanScan)
 	scanOne(t, e)
-	st := snapshot(e)
-	if st.Listings[0].Hidden || st.Listings[0].ReportScanWorse || !st.Reports[0].Closed || len(st.Listings[0].ReportScanVersions) != 0 {
-		t.Fatal("passing new version did not lift report hold", st)
-	}
-	for _, job := range st.ScanQueue {
-		if job.Report {
-			t.Fatal("old report job still holds new version", job)
-		}
-	}
-	if _, err := e.m.Package("review", "3.0.0"); err != nil {
-		t.Fatal(err)
+	st = snapshot(e)
+	if st.Listings[0].Hidden || !st.Reports[0].Closed || len(st.ScanQueue) != 0 {
+		t.Fatal("later complete rescan did not restore", st)
 	}
 }
 
@@ -398,6 +545,13 @@ func TestMKT11WorseReportStateWhileOtherVersionsPending(t *testing.T) {
 	st = snapshot(e)
 	if !st.Listings[0].Hidden || st.Reports[0].Closed || len(st.ScanQueue) != 1 || st.ScanQueue[0].Version != "1.0.0" || !st.ScanQueue[0].Report {
 		t.Fatal("another version's clean scan released worse version or lost retry", st)
+	}
+	// A third version's passing upload cannot cancel the remaining hold,
+	// even after another reported version has already cleared its rescan.
+	expectCode(t, e.publish(a, pkg(t, "review", "3.0.0"), nil), 202, "")
+	assertReportHoldUnchanged(t, st, snapshot(e))
+	if !reflect.DeepEqual(st.ScanQueue, snapshot(e).ScanQueue) {
+		t.Fatal("new upload changed remaining report retry")
 	}
 	e.now = st.ScanQueue[0].NextAttempt
 	scanOne(t, e)
