@@ -58,6 +58,29 @@ Togavsu updates itself with no restart and no interruption:
 
 The supervisor container itself, caddy and Postgres are updated by pulling the new release's `compose.yaml` and running `docker compose up -d --wait` again. That restarts those containers briefly; the core's data stays in its volumes.
 
+### Module network limits on existing installs
+
+An in-app core update can arrive before the installation's Compose configuration
+and supervisor are updated. In that case the core starts and existing modules keep
+their current access, but the module egress proxy stays off. Admins receive a
+persistent notification that module network limits are off.
+
+To turn the limits on, follow this order:
+
+1. Pull the new release's `compose.yaml` and its matching `deploy/` files (from the
+   install zip), keeping the existing Compose project and volumes.
+2. Pull the release's images with `docker compose pull`. Verify the core and
+   supervisor signatures using the Cosign command above before starting them.
+   Local images built from source have no release signatures to verify.
+3. Recreate the supervisor with `docker compose up -d --force-recreate supervisor`
+   so it uses the new image and module network configuration.
+4. Apply the rest of the new Compose configuration with
+   `docker compose up -d --wait`. The core must be recreated on the modules network;
+   restarting an old container does not add that network or its alias.
+
+The core then reports `module_egress=enabled` at startup and removes the admin
+warning. Future core updates use the updated supervisor's module network placement.
+
 ## Backups
 
 - Automatic: a full backup every night (the database with every module schema, and the file bytes from every storage backend with backups on) and one before every update, kept 30 days on the local backup volume by default. Module data volumes are not in the archive yet (pending, docs/platform/pending.md).

@@ -117,15 +117,17 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer app.Close()
 	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
-	proxyListener, err := moduleProxyListener(ctx)
+	proxyListener, err := initializeModuleEgress(ctx, app, moduleProxyListener, stdout)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer proxyListener.Close()
 	proxyServer := &http.Server{Handler: app.EgressProxy(), BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 2)
-	go func() { done <- proxyServer.Serve(proxyListener) }()
+	if proxyListener != nil {
+		defer proxyListener.Close()
+		go func() { done <- proxyServer.Serve(proxyListener) }()
+	}
 	defer proxyServer.Close()
 	go func() { done <- srv.ListenAndServe() }()
 	fmt.Fprintf(stdout, "togavsu core: serving domain=%s on %s\n", cfg.Domain, listen)
