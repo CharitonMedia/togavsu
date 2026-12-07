@@ -2,6 +2,7 @@ package marketplace
 
 import (
 	"errors"
+	"net/http"
 	"net/url"
 	"strings"
 )
@@ -26,4 +27,18 @@ func RequireLocalBaseURL(base string) error {
 		}
 		return ErrOutsideHostRefused
 	}
+}
+
+// Check every round trip, including redirects, before the underlying transport dials.
+type localTestTransport struct{ base http.RoundTripper }
+
+func (t localTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if err := RequireLocalBaseURL(r.URL.String()); err != nil {
+		return nil, err
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(r)
 }

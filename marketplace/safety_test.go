@@ -339,6 +339,19 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 2 || !st.Checkouts[0].Completed {
 		t.Fatal("payment and event persistence")
 	}
+	expectCode(t, e.do("POST", "/v1/authors/me/fee", a.token, nil), 409, "conflict")
+	raw, err := os.ReadFile(filepath.Join(e.dir, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"synthetic-stripe-secret", "synthetic-webhook-secret"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatal("operator Stripe secret persisted in successful checkout state")
+		}
+		if strings.Contains(string(e.do("GET", "/v1/authors/me", a.token, nil).body), secret) {
+			t.Fatal("operator Stripe secret exposed in author response")
+		}
+	}
 }
 
 func TestDomainVerificationUsesInjectedResolver(t *testing.T) {
@@ -560,6 +573,11 @@ func TestEachScanVerdict(t *testing.T) {
 				if _, err := e.m.Package("scan-mod", "1.0.0"); err == nil {
 					t.Fatal("rejected package served")
 				}
+				if len(e.m.Search("")) != 0 {
+					t.Fatal("rejected version listed in search")
+				}
+				expectCode(t, e.do("GET", "/v1/listings/scan-mod", "", nil), 404, "not_found")
+				expectCode(t, e.do("GET", "/listings/scan-mod", "", nil), 404, "")
 			}
 		})
 	}

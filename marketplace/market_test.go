@@ -132,7 +132,9 @@ func (e *env) tryURL(method, rawURL, token string, body any) (resp, error) {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	res, err := http.DefaultClient.Do(req)
+	client := *http.DefaultClient
+	client.Transport = localTestTransport{base: client.Transport}
+	res, err := client.Do(req)
 	if err != nil {
 		return resp{}, err
 	}
@@ -600,7 +602,7 @@ func TestOperatorPages(t *testing.T) {
 	a := e.author("Synthetic Author", "author@example.test")
 	e.publish(a, pkg(t, "matter-clock", "0.1.0"), nil)
 	jar, _ := cookiejar.New(nil)
-	c := &http.Client{Jar: jar}
+	c := &http.Client{Jar: jar, Transport: localTestTransport{}}
 	post := func(path string, form url.Values) *http.Response {
 		raw := e.srv.URL + path
 		if err := RequireLocalBaseURL(raw); err != nil {

@@ -3,6 +3,7 @@ package modules_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strconv"
 	"strings"
 	"testing"
@@ -35,6 +36,15 @@ func TestPGNetworkApprovalUpdateAndRollback(t *testing.T) {
 		if in.Version != version || len(in.ApprovedNetwork) != count {
 			t.Fatalf("installed: %+v", in)
 		}
+		view, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+		if err != nil || !view.Enabled || e.rt.Last("matter-clock").Version != version {
+			t.Fatalf("running version: %+v %v", view, err)
+		}
+		res, err := http.Get(e.rt.BaseURL("matter-clock"))
+		if err != nil {
+			t.Fatalf("old module runtime stopped: %v", err)
+		}
+		res.Body.Close()
 		for scope := range in.Approved {
 			if strings.HasPrefix(scope, "network:") {
 				t.Fatal("network became an API scope")
