@@ -387,6 +387,12 @@ whenever it is known.
 
 For an admin-entered mail server, use `host_setting` instead of `host`. It must
 name a string setting in this manifest and include port 25, 465, 587, 143 or 993.
+A key named by any `host_setting` entry can be saved only by a direct firm admin
+through Admin > Modules or the admin settings API. A module's own-settings write
+to that key is refused and audited, even with an admin viewer or without network
+approval. A mixed request saves nothing; other setting keys keep their usual
+behavior. The approval and detail screens show the saved destination host, and
+manifest defaults do not grant network access.
 For example, an IMAP/SMTP module declares:
 
 ```yaml

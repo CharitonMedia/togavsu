@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -251,4 +252,37 @@ func (n NetworkEntry) Description(settings []SettingSpec) string {
 		return "Can connect to any public internet address"
 	}
 	return n.Host + ":" + strconv.Itoa(n.EffectivePort())
+}
+
+// SettingHost preserves host spelling for the authority comparison. Only HTTPS
+// entries accept URLs; mail entries may include their approved port.
+func (n NetworkEntry) SettingHost(value string) string {
+	port := n.Port
+	value = strings.TrimSpace(value)
+	if port == domain.ModuleNetworkDefaultPort && strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return ""
+		}
+		if strings.HasSuffix(u.Host, ":") {
+			return ""
+		}
+		if explicit := u.Port(); explicit != "" {
+			number, err := strconv.Atoi(explicit)
+			if err != nil || number != port {
+				return ""
+			}
+		}
+		return u.Hostname()
+	}
+	if MailPort(port) {
+		if host, explicit, err := net.SplitHostPort(value); err == nil {
+			number, err := strconv.Atoi(explicit)
+			if err != nil || number != port {
+				return ""
+			}
+			return host
+		}
+	}
+	return value
 }

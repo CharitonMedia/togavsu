@@ -423,7 +423,13 @@ in the same manifest and requires port 25, 465, 587, 143, 993 or 443. Port 443
 accepts a bare host or an `https` URL with no port or port 443; mail ports accept
 a bare host or `host:port` only when that port matches the entry. It permits only the current saved host, including private,
 CGNAT and IPv6 ULA addresses, through CONNECT;
-core's interface subnets and unsafe addresses stay refused. An absent network key
+core's interface subnets and unsafe addresses stay refused. Only a direct firm admin
+may save a `host_setting` key through Admin > Modules or the admin settings API.
+Module writes to these keys return `403 forbidden` and are audited, even with an
+admin viewer and whether the network permission is pending, approved or declined.
+A mixed request saves no settings. Other module settings retain their existing
+write behavior. The approval and detail screens show the saved destination host;
+manifest defaults confer no access. An absent network key
 means legacy public internet access. `network: []` declares no internet access.
 See [Network access](../modules/MODULE-KIT.md#network-access) for validation and
 proxy enforcement.

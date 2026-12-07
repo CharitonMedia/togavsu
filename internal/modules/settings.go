@@ -79,6 +79,7 @@ func (s *Service) ModuleSettings(ctx context.Context, p domain.Principal, scopes
 
 // SetModuleSettings validates and stores values against the manifest's settings schema.
 // Each change goes to the audit log; secret values are sealed and audited as redacted.
+// Network destination settings require a direct firm admin, even for an admin viewer.
 func (s *Service) SetModuleSettings(ctx context.Context, p domain.Principal, module string, values map[string]string) ([]SettingValue, error) {
 	if p.ModuleID != "" {
 		if p.ModuleID != module {
@@ -87,6 +88,35 @@ func (s *Service) SetModuleSettings(ctx context.Context, p domain.Principal, mod
 		installed, err := s.Installed(ctx, module)
 		if err != nil {
 			return nil, err
+		}
+		// Check declarations, not approvals: a declined or pending destination is
+		// still admin-owned. Include a pending update before it can gain approval.
+		row, err := s.row(ctx, module)
+		if err != nil {
+			return nil, err
+		}
+		current, err := s.loadPackage(ctx, row.PackageID)
+		if err != nil {
+			return nil, err
+		}
+		manifests := []Manifest{current.Manifest}
+		if row.PendingPackageID != "" {
+			candidate, err := s.loadPackage(ctx, row.PendingPackageID)
+			if err != nil {
+				return nil, err
+			}
+			manifests = append(manifests, candidate.Manifest)
+		}
+		for _, manifest := range manifests {
+			for _, entry := range manifest.Network {
+				if _, writes := values[entry.HostSetting]; entry.HostSetting != "" && writes {
+					message := "only a firm admin can change network destination setting " + entry.HostSetting + " through Admin > Modules or the admin settings API"
+					if err := s.audit(ctx, p, module, "setting_write_denied:"+entry.HostSetting, "", "", message); err != nil {
+						return nil, err
+					}
+					return nil, domain.Forbidden(message)
+				}
+			}
 		}
 		if !installed.Enabled || !installed.Approved["module_settings:write"] {
 			return nil, scopeDenied("module_settings:write")

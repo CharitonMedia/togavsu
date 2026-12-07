@@ -65398,7 +65398,7 @@
       "put": {
         "operationId": "putModuleSettings",
         "summary": "Update module settings",
-        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         "tags": [
           "Modules"
         ],
@@ -65528,7 +65528,7 @@
       "put": {
         "operationId": "putOwnModuleSettings",
         "summary": "Update module settings",
-        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         "tags": [
           "Modules"
         ],
@@ -84708,7 +84708,7 @@
           "host_setting": {
             "type": "string",
             "minLength": 1,
-            "description": "Key of a string setting in the same manifest. Its saved address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."
+            "description": "Key of a string setting in the same manifest. Only a firm admin may save or change this setting through Admin > Modules or the admin settings API; module-credential writes are refused and audited regardless of network approval. Its saved admin address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."
           },
           "port": {
             "type": "integer",
@@ -95702,7 +95702,7 @@
     },
     {
       "scope": "module_settings:write",
-      "description": "Save only the calling module settings, with an admin setup viewer."
+      "description": "Save only the calling module settings, with an admin setup viewer; host_setting network keys require a direct firm admin."
     },
     {
       "scope": "modules:read",

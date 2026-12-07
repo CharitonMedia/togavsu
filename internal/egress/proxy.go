@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -193,7 +192,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	allowed, settingBased := false, false
 	for _, entry := range m.Network {
 		allowed = allowed || entry.Matches(host, port)
-		value := settingHost(m.Settings[entry.HostSetting], entry.Port)
+		value := entry.SettingHost(m.Settings[entry.HostSetting])
 		if r.Method == http.MethodConnect && entry.HostSetting != "" && (modules.MailPort(port) || port == domain.ModuleNetworkDefaultPort) && port == entry.Port && value != "" && strings.EqualFold(value, requestedHost) {
 			settingBased, allowed = true, true
 		}
@@ -349,36 +348,4 @@ func serverIP(ip net.IP) bool {
 	}
 	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
 	return cgnat.Contains(ip)
-}
-
-// settingHost preserves host spelling for the authority comparison. Only HTTPS
-// entries accept URLs; mail entries may include their approved port.
-func settingHost(value string, port int) string {
-	value = strings.TrimSpace(value)
-	if port == domain.ModuleNetworkDefaultPort && strings.Contains(value, "://") {
-		u, err := url.Parse(value)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-			return ""
-		}
-		if strings.HasSuffix(u.Host, ":") {
-			return ""
-		}
-		if explicit := u.Port(); explicit != "" {
-			number, err := strconv.Atoi(explicit)
-			if err != nil || number != port {
-				return ""
-			}
-		}
-		return u.Hostname()
-	}
-	if modules.MailPort(port) {
-		if host, explicit, err := net.SplitHostPort(value); err == nil {
-			number, err := strconv.Atoi(explicit)
-			if err != nil || number != port {
-				return ""
-			}
-			return host
-		}
-	}
-	return value
 }

@@ -450,6 +450,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	var settingSpecs []SettingSpec
 	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
 		Price: r.Price, PriceDisplay: r.Price.Display()}
 	if r.PackageID != "" {
@@ -457,6 +458,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
+		settingSpecs = append(settingSpecs, pkg.Manifest.Settings...)
 		for _, declared := range pkg.Manifest.requests() {
 			for i := range v.Permissions {
 				if v.Permissions[i].Scope == declared.Scope {
@@ -492,6 +494,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
+		settingSpecs = append(settingSpecs, candidate.Manifest.Settings...)
 		for _, declared := range candidate.Manifest.requests() {
 			for i := range v.Permissions {
 				if v.Permissions[i].Scope == declared.Scope {
@@ -504,6 +507,41 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 				}
 			}
 		}
+	}
+	var stored map[string]string
+	for i := range v.Permissions {
+		permission := &v.Permissions[i]
+		if permission.Network == nil || permission.Network.HostSetting == "" {
+			continue
+		}
+		if stored == nil {
+			stored, err = s.settingsOf(ctx, r.ID)
+			if err != nil {
+				return View{}, err
+			}
+		}
+		key := permission.Network.HostSetting
+		value, saved := stored[key]
+		if saved {
+			for _, spec := range settingSpecs {
+				if spec.Key == key {
+					if spec.Secret {
+						value, err = s.open(value)
+						if err != nil {
+							return View{}, err
+						}
+					}
+					break
+				}
+			}
+		}
+		address := permission.Network.SettingHost(value)
+		if address == "" {
+			address = "none"
+		}
+		// NetworkLabel is admin UI only. Show the same host the proxy compares,
+		// without URL credentials, paths or query strings, even for sealed settings.
+		permission.NetworkLabel += "; saved address: " + address
 	}
 	return v, nil
 }
