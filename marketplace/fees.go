@@ -235,12 +235,18 @@ func (m *Market) StripeWebhook(header string, body []byte) error {
 								m.queueMail(st, m.cfg.OperatorEmail, "Banned marketplace author completed registration fee", fmt.Sprintf("Banned author %s completed the registration fee (checkout %s, Stripe session %s). The ban remains in force and publishing stays blocked. Decide whether to return this registration payment in the Stripe dashboard.", a.ID, c.ID, c.SessionID))
 							}
 						}
-						break
+						// Keep only matched marketplace events. Payloads and other
+						// products' event IDs never enter durable dedupe state.
+						st.StripeEvents = append(st.StripeEvents, event.ID)
+						if st.StripeEventCheckouts == nil {
+							st.StripeEventCheckouts = map[string]string{}
+						}
+						st.StripeEventCheckouts[event.ID] = c.ID
+						return nil
 					}
 				}
 			}
 		}
-		st.StripeEvents = append(st.StripeEvents, event.ID)
 		return nil
 	})
 }

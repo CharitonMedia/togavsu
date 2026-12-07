@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -90,23 +91,14 @@ func TestMKT10StripeUnrelatedEventsAreAcknowledgedOnce(t *testing.T) {
 				before := snapshot(e)
 				expectCode(t, postStripeWebhook(t, e, "ignored", eventKind, payload, true), 200, "")
 				after := snapshot(e)
-				if !reflect.DeepEqual(after.StripeEvents, []string{"ignored"}) {
-					t.Fatal("ignored event not counted once", after.StripeEvents)
-				}
-				withoutEvents := after
-				withoutEvents.StripeEvents = before.StripeEvents
-				if !reflect.DeepEqual(before, withoutEvents) {
+				if !reflect.DeepEqual(before, after) {
 					t.Fatal("unrelated event changed marketplace state")
 				}
 				expectCode(t, postStripeWebhook(t, e, "ignored", eventKind, payload, true), 200, "")
 				if !reflect.DeepEqual(after, snapshot(e)) {
 					t.Fatal("repeat changed state")
 				}
-				// Even a later matching payload with the same ID must remain a no-op.
-				expectCode(t, postStripeWebhook(t, e, "ignored", kind, stripeWebhookObject(a), true), 200, "")
-				if !reflect.DeepEqual(after, snapshot(e)) {
-					t.Fatal("event ID counted again")
-				}
+
 			})
 		}
 	}
@@ -212,6 +204,82 @@ func TestMKT10StripeSignatureAndOwnPaymentMismatchStillFail(t *testing.T) {
 					t.Fatal("valid payment lost after rejection")
 				}
 			})
+		}
+	}
+}
+
+func TestMKT06UnrelatedStripeEventsDoNotAccumulate(t *testing.T) {
+	e, _, a := stripeWebhookEnv(t)
+	own := stripeWebhookObject(a)
+	expectCode(t, postStripeWebhook(t, e, "ours", "checkout.session.completed", own, true), 200, "")
+	before := snapshot(e)
+	for i := 0; i < 100; i++ {
+		object := stripeWebhookObject(a)
+		object["metadata"] = map[string]string{"checkout_id": "other-product"}
+		for n := 0; n < 2; n++ {
+			expectCode(t, postStripeWebhook(t, e, fmt.Sprintf("unrelated-%d", i), "checkout.session.completed", object, true), 200, "")
+		}
+	}
+	if !reflect.DeepEqual(before, snapshot(e)) {
+		t.Fatal("unrelated IDs accumulated or changed state")
+	}
+	cfg := e.m.config()
+	e.open()
+	if err := e.m.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, postStripeWebhook(t, e, "ours", "checkout.session.completed", own, true), 200, "")
+	if !reflect.DeepEqual(before, snapshot(e)) {
+		t.Fatal("own event replay changed state after restart")
+	}
+	if len(before.StripeEvents) != 1 || before.StripeEventCheckouts["ours"] != "checkout" {
+		t.Fatal("own event provenance missing", before.StripeEvents)
+	}
+}
+
+func TestMKT06StripeLoadPrunesOnlyProvenUnrelatedIDs(t *testing.T) {
+	e, _, a := stripeWebhookEnv(t)
+	expectCode(t, postStripeWebhook(t, e, "ours", "checkout.session.completed", stripeWebhookObject(a), true), 200, "")
+	if err := e.m.commit(func(st *State) error {
+		st.StripeEvents = append(st.StripeEvents, "proven-unrelated", "legacy-unknown")
+		st.StripeEventCheckouts["proven-unrelated"] = "other-product"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.m.config()
+	e.open()
+	if err := e.m.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	st := snapshot(e)
+	if !reflect.DeepEqual(st.StripeEvents, []string{"ours", "legacy-unknown"}) || len(st.StripeEventCheckouts) != 1 {
+		t.Fatal("load lost own dedupe or kept proven unrelated event", st.StripeEvents)
+	}
+	before := snapshot(e)
+	expectCode(t, postStripeWebhook(t, e, "legacy-unknown", "checkout.session.completed", stripeWebhookObject(a), true), 200, "")
+	if !reflect.DeepEqual(before, snapshot(e)) {
+		t.Fatal("ambiguous legacy event applied twice")
+	}
+}
+
+func TestMKT10StripeBannedDistinctEventsEachEmailOnce(t *testing.T) {
+	e, _, a := stripeWebhookEnv(t)
+	if err := e.m.commit(func(st *State) error { e.m.ban(st, a.ID, "", "", "operator ban"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"paid-event", "async-event"} {
+		for n := 0; n < 2; n++ {
+			expectCode(t, postStripeWebhook(t, e, id, "checkout.session.async_payment_succeeded", stripeWebhookObject(a), true), 200, "")
+		}
+	}
+	st := snapshot(e)
+	if len(st.StripeEvents) != 2 || len(st.Outbox) != 2 || !st.Authors[0].Banned || !st.Authors[0].FeePaid || !st.Checkouts[0].Completed {
+		t.Fatal("distinct own events not counted/emailed exactly once", st)
+	}
+	for _, msg := range st.Outbox {
+		if msg.To != e.m.config().OperatorEmail {
+			t.Fatal("wrong email recipient", msg)
 		}
 	}
 }

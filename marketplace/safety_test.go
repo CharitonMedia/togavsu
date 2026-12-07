@@ -337,7 +337,7 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	st := snapshot(e)
-	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 5 || !st.Checkouts[0].Completed {
+	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 2 || !st.Checkouts[0].Completed {
 		t.Fatal("payment and event persistence")
 	}
 	expectCode(t, e.do("POST", "/v1/authors/me/fee", a.token, nil), 409, "conflict")

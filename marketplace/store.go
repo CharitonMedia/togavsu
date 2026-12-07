@@ -150,11 +150,12 @@ type AlertRecord struct {
 // State is everything the service stores apart from package bytes.
 // It also holds the durable scan queue, author registration checkouts and mail outbox.
 type State struct {
-	Outbox       []Message  `json:"outbox,omitempty"`
-	ScanQueue    []ScanJob  `json:"scan_queue,omitempty"`
-	Reports      []Report   `json:"reports,omitempty"`
-	Checkouts    []Checkout `json:"checkouts,omitempty"`
-	StripeEvents []string   `json:"stripe_events,omitempty"`
+	Outbox               []Message         `json:"outbox,omitempty"`
+	ScanQueue            []ScanJob         `json:"scan_queue,omitempty"`
+	Reports              []Report          `json:"reports,omitempty"`
+	Checkouts            []Checkout        `json:"checkouts,omitempty"`
+	StripeEventCheckouts map[string]string `json:"stripe_event_checkouts,omitempty"`
+	StripeEvents         []string          `json:"stripe_events,omitempty"`
 
 	Authors  []Author        `json:"authors"`
 	Tokens   []Token         `json:"tokens"`
@@ -200,6 +201,25 @@ func (f fileStore) load() (State, error) {
 			st.Authors[i].EmailVerified = true
 		}
 	}
+	// New records identify their marketplace checkout so scoped IDs can be
+	// pruned safely. Legacy IDs have no provenance: retaining them is necessary
+	// to avoid replaying an already counted payment or banned-author email.
+	checkouts := map[string]bool{}
+	for _, c := range st.Checkouts {
+		if c.Mode == "stripe" {
+			checkouts[c.ID] = true
+		}
+	}
+	kept := st.StripeEvents[:0]
+	for _, id := range st.StripeEvents {
+		checkout, scoped := st.StripeEventCheckouts[id]
+		if scoped && !checkouts[checkout] {
+			delete(st.StripeEventCheckouts, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	st.StripeEvents = kept
 
 	for i := range st.Listings {
 		l := &st.Listings[i]
