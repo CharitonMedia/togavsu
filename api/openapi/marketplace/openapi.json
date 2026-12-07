@@ -173,7 +173,7 @@
     "/v1/reports": {
       "post": {
         "operationId": "reportListing",
-        "summary": "Report a module. Hides the listing and queues a rescan. Firm reports use source firm.",
+        "summary": "Report a module. Hides the listing and queues an automatic rescan, except during the 30-day clean-image protection when it stays listed. Firm reports use source firm.",
         "responses": {
           "404": {
             "description": "Not found.",
@@ -196,7 +196,7 @@
             }
           },
           "429": {
-            "description": "rate_limited. One open report per IP per module, plus daily and per-minute limits.",
+            "description": "rate_limited. One report per IP per module every report_window_days (including closed reports), plus reports_per_ip_per_day and the separate per-address report_requests_per_minute setting.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -222,7 +222,7 @@
     "/v1/alerts": {
       "get": {
         "operationId": "listAlerts",
-        "summary": "Flags, pulls and malware alerts for module ids the core asks about.",
+        "summary": "Flags, pulls, malware and restore alerts for module ids the core asks about.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -660,11 +660,22 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "status"
+          "status",
+          "hidden"
         ],
         "properties": {
           "status": {
-            "const": "under_review"
+            "type": "string",
+            "enum": [
+              "rescan_queued",
+              "received_protected"
+            ]
+          },
+          "hidden": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
           }
         }
       },

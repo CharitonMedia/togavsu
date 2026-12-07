@@ -7162,7 +7162,17 @@ class ContractTest(unittest.TestCase):
         Draft202012Validator(schemas["Report"]).validate({"module_id": "matter-clock", "version": "1.0.0", "reason": "Unexpected traffic.", "source": "firm"})
         self.assertIn("202", report["responses"])
         self.assertIn("429", report["responses"])
-        Draft202012Validator(schemas["ReportAnswer"]).validate({"status": "under_review"})
+        answer = Draft202012Validator(schemas["ReportAnswer"])
+        answer.validate({"status": "rescan_queued", "hidden": True})
+        answer.validate({"status": "received_protected", "hidden": False})
+        for invalid in (
+            {"status": "under_review", "hidden": True},
+            {"status": "rescan_queued"},
+            {"status": "rescan_queued", "hidden": "true"},
+            {"status": "rescan_queued", "hidden": True, "message": 1},
+            {"status": "rescan_queued", "hidden": True, "extra": True},
+        ):
+            self.assertFalse(answer.is_valid(invalid), invalid)
         core = _operation(self.spec, "reportModule")
         self.assertIn("rate_limited", core["x-togavsu-error-codes"])
         self.assertIn("429", core["responses"])

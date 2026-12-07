@@ -186,8 +186,12 @@ def build_marketplace() -> dict:
                 },
                 "ReportAnswer": {
                     "type": "object", "additionalProperties": False,
-                    "required": ["status"],
-                    "properties": {"status": {"const": "under_review"}},
+                    "required": ["status", "hidden"],
+                    "properties": {
+                        "status": {"type": "string", "enum": ["rescan_queued", "received_protected"]},
+                        "hidden": {"type": "boolean"},
+                        "message": {"type": "string"},
+                    },
                 },
                 "Problem": {
                     "type": "object",
@@ -264,11 +268,11 @@ def build_marketplace() -> dict:
         "artifact_url_is_install": False,
     }
     package["responses"]["410"] = {"description": "under_review after a report, or yanked after a pull.", "content": problem}
-    add("post", "/v1/reports", "reportListing", "Report a module. Hides the listing and queues a rescan. Firm reports use source firm.", auth=False, response="ReportAnswer", body="Report")
+    add("post", "/v1/reports", "reportListing", "Report a module. Hides the listing and queues an automatic rescan, except during the 30-day clean-image protection when it stays listed. Firm reports use source firm.", auth=False, response="ReportAnswer", body="Report")
     report = spec["paths"]["/v1/reports"]["post"]
     report["responses"]["202"] = report["responses"].pop("200")
-    report["responses"]["429"] = {"description": "rate_limited. One open report per IP per module, plus daily and per-minute limits.", "content": problem}
-    add("get", "/v1/alerts", "listAlerts", "Flags, pulls and malware alerts for module ids the core asks about.", auth=True, response="Alert")
+    report["responses"]["429"] = {"description": "rate_limited. One report per IP per module every report_window_days (including closed reports), plus reports_per_ip_per_day and the separate per-address report_requests_per_minute setting.", "content": problem}
+    add("get", "/v1/alerts", "listAlerts", "Flags, pulls, malware and restore alerts for module ids the core asks about.", auth=True, response="Alert")
     spec["paths"]["/v1/alerts"]["get"]["parameters"] = [
         {"name": "module_id", "in": "query", "required": False, "schema": {"type": "string"}},
         {"name": "since", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"}},
