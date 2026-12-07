@@ -86,9 +86,25 @@ type Version struct {
 	FlagNote    string         `json:"flag_note"`
 }
 
+// MalwareHit retains the evidence and the version's state before quarantine.
+// Version and image digests bind a later recheck to the original artifact.
+type MalwareHit struct {
+	Version       string   `json:"version"`
+	PackageDigest string   `json:"package_digest"`
+	ImageDigest   string   `json:"image_digest"`
+	Database      string   `json:"database"`
+	Findings      []string `json:"findings"`
+	Before        Version  `json:"before"`
+	Verified      bool     `json:"verified"`
+	Cleared       bool     `json:"cleared"`
+}
+
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
+	MalwareHits           []MalwareHit `json:"malware_hits,omitempty"`
+	MalwarePending        bool         `json:"malware_pending,omitempty"`
+	BeforeMalwarePullNote string       `json:"before_malware_pull_note,omitempty"`
 	// Report baselines retain severity-bearing risk IDs until every report rescan finishes.
 	ReportScanFindingIDs    map[string][]string `json:"report_scan_finding_ids,omitempty"`
 	ReportScanErrorNotified bool                `json:"report_scan_error_notified,omitempty"`

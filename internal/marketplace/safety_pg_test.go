@@ -93,39 +93,19 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := w.svc.Check(w.ctx)
-	if err != nil || len(result.New) != 2 {
-		t.Fatalf("marketplace alerts: %+v %v", result, err)
+	if err != nil || len(result.New) != 0 {
+		t.Fatalf("unverified hit alerted firms: %+v %v", result, err)
 	}
-	kinds := map[string]string{}
-	for _, alert := range result.New {
-		kinds[alert.ModuleID] = alert.Kind
+	if code, _ := w.call("GET", "/v1/listings/matter-clock/versions/1.0.0/package", "", nil); code != http.StatusGone {
+		t.Fatal("hit package still served")
 	}
-	if kinds["matter-clock"] != marketplace.KindMalware || kinds["other-module"] != marketplace.KindPull {
-		t.Fatalf("ban kinds: %v", kinds)
+	if code, _ := w.call("GET", "/v1/listings/other-module/versions/1.0.0/package", "", nil); code != http.StatusOK {
+		t.Fatal("hit pulled another listing")
 	}
-	for _, id := range []string{"matter-clock", "other-module"} {
-		if code, b := w.call("GET", "/v1/listings/"+id+"/versions/1.0.0/package", "", nil); code != http.StatusGone || !strings.Contains(string(b), `"code":"yanked"`) {
-			t.Fatalf("pulled %s: %d %s", id, code, b)
-		}
-	}
-	if code, b := w.call("POST", "/v1/sessions", "", map[string]string{"email": "author@example.test", "password": "synthetic author password"}); code != http.StatusForbidden || !strings.Contains(string(b), `"code":"author_banned"`) {
-		t.Fatalf("banned login: %d %s", code, b)
-	}
-	if code, b := w.call("GET", "/v1/signing-keys", "", nil); code != http.StatusOK || strings.Contains(string(b), w.keyID) {
-		t.Fatalf("revoked signing key: %d %s", code, b)
-	}
-	var body string
-	if err := w.db.QueryRowContext(w.ctx, `SELECT body FROM mail_outbox WHERE kind='module_alert' AND body LIKE '%Disable it now.%'`).Scan(&body); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(body, marketplace.Warning(marketplace.KindMalware, "")) || !strings.Contains(body, "Nothing has been switched off. You decide") {
-		t.Fatalf("firm warning: %s", body)
+	if code, b := w.call("GET", "/v1/signing-keys", "", nil); code != http.StatusOK || !strings.Contains(string(b), w.keyID) {
+		t.Fatal("hit revoked key")
 	}
 	if len(w.inst.m) != 2 {
-		t.Fatal("ban removed an installed module")
-	}
-	again, err := w.svc.Check(w.ctx)
-	if err != nil || len(again.New) != 0 {
-		t.Fatalf("duplicate alerts: %+v %v", again, err)
+		t.Fatal("hit removed installed module")
 	}
 }

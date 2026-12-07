@@ -102,9 +102,9 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 		banned                   bool
 	}{
 		{"clean", "passed", "", false},
-		{"package malware", "rejected", "Malware in package: package.bin (Win.Test.Signature)", true},
-		{"image malware", "rejected", "Malware in image: rootfs.tar (Win.Test.Signature)", true},
-		{"malware then error", "rejected", "Win.Test.Signature", true},
+		{"package malware", "rejected", "Malware in package: package.bin (Win.Test.Signature)", false},
+		{"image malware", "rejected", "Malware in image: rootfs.tar (Win.Test.Signature)", false},
+		{"malware then error", "rejected", "Win.Test.Signature", false},
 		{"critical", "rejected", "CRITICAL CVE-test in libfixture; installed 1.0; fixed 1.1", false},
 		{"high", "flagged", "HIGH CVE-test in libfixture; installed 1.0; fixed 1.1", false},
 		{"secret", "rejected", "Secret finding in image: app/config (fixture-token)", false},
@@ -154,6 +154,12 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 			v := st.Listings[0].Versions[0]
 			if v.ScanStatus != tc.status || st.Authors[0].Banned != tc.banned || tc.reason != "" && !strings.Contains(strings.Join(v.ScanReasons, "\n"), tc.reason) {
 				t.Fatalf("scan status=%s reasons=%v banned=%v", v.ScanStatus, v.ScanReasons, st.Authors[0].Banned)
+			}
+			if st.Listings[0].MalwarePending {
+				hit := st.Listings[0].MalwareHits[0]
+				if hit.Database != "27800/Dec 6 2026" || hit.Version != v.Version || hit.ImageDigest != imageDigest(v) || hit.PackageDigest != v.Digest || len(hit.Findings) == 0 || !st.Listings[0].Pulled || len(st.Alerts) != 0 {
+					t.Fatalf("hit evidence: %+v", hit)
+				}
 			}
 			if tc.status == "pending" {
 				if v.ScanErrors != 1 || len(st.ScanQueue) != 1 {

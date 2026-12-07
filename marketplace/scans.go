@@ -43,6 +43,9 @@ func enqueueScan(st *State, id, version string, rescan, report bool, now time.Ti
 
 // ScanResult mirrors the scanner's HTTP contract. The marketplace imports no scanner code.
 type ScanResult struct {
+	Engine struct {
+		ClamAVDB string `json:"clamav_db"`
+	} `json:"engine"`
 	Verdict string `json:"verdict"`
 	Error   string `json:"error"`
 	Malware []struct {
@@ -284,6 +287,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				x.ScanErrors = 0
 				x.ScanErrorNotified = false
 				x.LastScanned = m.now()
+				before := *x
 				oldIDs := previousScanRiskIDs(*x)
 				if job.Report {
 					// A report queued by an older release has only its status baseline.
@@ -302,16 +306,21 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				if len(malware) > 0 {
 					x.ScanStatus = "rejected"
 					x.ScanReasons = malware
-					note := strings.Join(malware, "\n")
-					authorID := l.AuthorID
-					id := l.ID
-					email := ""
-					if a := findAuthor(st, authorID); a != nil {
-						email = a.Email
+					l.MalwareHits = append(l.MalwareHits, MalwareHit{
+						Version: x.Version, PackageDigest: x.Digest, ImageDigest: imageDigest(*x),
+						Database: result.Engine.ClamAVDB, Findings: slices.Clone(malware), Before: before,
+					})
+					if !l.MalwarePending {
+						l.BeforeMalwarePullNote = l.PullNote
 					}
-					m.ban(st, authorID, id, note)
-					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace malware: author banned", id+" "+x.Version+"\n"+note)
-					m.queueMail(st, email, "Marketplace malware: your account is banned", id+" "+x.Version+"\n"+note)
+					l.Pulled = true
+					l.MalwarePending = true
+					l.PullNote = "Malware hit; pulled pending automatic verification."
+					note := l.ID + " " + x.Version + "\n" + l.PullNote + "\n" + strings.Join(malware, "\n")
+					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace malware: pulled pending automatic recheck", note)
+					if a := findAuthor(st, l.AuthorID); a != nil {
+						m.queueMail(st, a.Email, "Marketplace malware: pulled pending automatic recheck", note)
+					}
 				} else if len(reject) > 0 || len(flag) > 0 || len(hardReject) > 0 {
 					reasons := append(append(hardReject, reject...), flag...)
 					x.ScanReasons = reasons

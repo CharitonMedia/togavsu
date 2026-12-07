@@ -497,8 +497,8 @@ func TestEachScanVerdict(t *testing.T) {
 		flag                bool
 	}{
 		{"clean", cleanScan, "passed", 0, 0, false, false},
-		{"malware", `{"verdict":"malware","malware":[{"where":"package","path":"bad","signature":"test"}]}`, "rejected", 1, 1, true, false},
-		{"partial malware", `{"verdict":"error","malware":[{"where":"image","path":"payload","signature":"test"}]}`, "rejected", 1, 1, true, false},
+		{"malware", `{"verdict":"malware","malware":[{"where":"package","path":"bad","signature":"test"}]}`, "rejected", 1, 1, false, false},
+		{"partial malware", `{"verdict":"error","malware":[{"where":"image","path":"payload","signature":"test"}]}`, "rejected", 1, 1, false, false},
 		{"critical", `{"verdict":"clean","vulnerabilities":[{"id":"CVE-test","severity":"CRITICAL","package":"x"}],"image":{"available":true,"digest_matches":true}}`, "rejected", 0, 1, false, false},
 		{"high", `{"verdict":"clean","vulnerabilities":[{"id":"CVE-high","severity":"HIGH","package":"x"}],"image":{"available":true,"digest_matches":true}}`, "flagged", 1, 1, false, true},
 		{"port", `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["9090/tcp"]}}`, "rejected", 0, 1, false, false},
@@ -588,6 +588,21 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanOne(t, e)
+	pending := snapshot(e)
+	if !pending.Listings[0].Pulled || pending.Listings[1].Pulled || pending.Authors[0].Banned || pending.Keys[0].Revoked || len(pending.Tokens) == 0 || len(pending.Alerts) != 0 || len(pending.Outbox) != 2 {
+		t.Fatal("hit must quarantine only the infected listing", pending)
+	}
+	if len(e.m.Search("")) != 1 {
+		t.Fatal("quarantine search")
+	}
+	// Exercise the existing ban effects separately until automatic verification runs them.
+	if err := e.m.commit(func(st *State) error {
+		m := e.m
+		m.ban(st, st.Authors[0].ID, "infected", "verified malware")
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	st := snapshot(e)
 	if !st.Authors[0].Banned || st.Authors[0].BanReason == "" || st.Authors[0].BannedAt.IsZero() || len(st.Tokens) != 0 {
 		t.Fatal("ban incomplete")
@@ -789,8 +804,8 @@ func TestReportRescanMalwareAndRejectedHistory(t *testing.T) {
 		}
 		scanOne(t, e)
 		st := snapshot(e)
-		if !st.Listings[0].Pulled || !st.Authors[0].Banned || len(st.Alerts) != 1 || st.Alerts[0].Kind != shared.KindMalware || len(st.Outbox) != 3 {
-			t.Fatal("reported malware did not ban, pull and mail")
+		if !st.Listings[0].Pulled || st.Authors[0].Banned || len(st.Alerts) != 0 || !st.Listings[0].MalwarePending || len(st.Outbox) != 3 {
+			t.Fatal("reported malware did not quarantine and mail")
 		}
 	})
 	t.Run("historical rejection", func(t *testing.T) {
