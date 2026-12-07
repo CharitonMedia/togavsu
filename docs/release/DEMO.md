@@ -53,10 +53,16 @@ answers those paths only from loopback with the supervisor secret.
 
 ## Signing in
 
-The demo sign-in screen offers Admin, Attorney, Staff, Accountant and Client.
-These buttons work from public client addresses, use regular audited sessions,
-and refuse accounts outside `@example.test`. There is no typed password-free
-sign-in. Two-factor can't be set up on the accounts behind the buttons, so a
+The demo sign-in screen prints one login above the normal sign-in form:
+username `Demo`, password `Demo` (any letter case). It signs the visitor in as the
+sample firm's admin. The login is a fixed value in the demo build's code, not an
+account in the database, so every hourly reset keeps it; a normal build refuses
+it and goes through the usual email and password check. Under the form, buttons
+offer Admin, Attorney, Staff, Accountant and Client. Demo/Demo and the buttons
+take the same path: they work from public client addresses, refuse posts from
+another site, use regular audited sessions, and refuse accounts outside
+`@example.test`. Demo/Demo skips the admin account's own password and the
+failed-sign-in lockout, the same way the Admin button does. Two-factor can't be set up on the accounts behind the buttons, so a
 visitor can't lock the next one out, and the buttons never stand in for a second
 factor: an account that has one is refused. The accounts behind the
 buttons can't be renamed, given another email or roles, deactivated, or forced to
