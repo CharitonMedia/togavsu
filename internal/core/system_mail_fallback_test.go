@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,11 +89,10 @@ func TestSystemMailTransportResendRefusedIsHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var posts int
+	var posts atomic.Int32
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
-		posts++
-		if posts == 1 {
+		if posts.Add(1) == 1 {
 			w.WriteHeader(http.StatusAccepted) // leaves the connection in the pool
 			return
 		}
@@ -115,7 +115,21 @@ func TestSystemMailTransportResendRefusedIsHeld(t *testing.T) {
 	if errors.As(err, &moduleUnreached{}) || !errors.As(err, &moduleUncertain{}) {
 		t.Fatalf("resend refused after the module read the request: %v, want held", err)
 	}
-	if posts != 2 {
-		t.Fatalf("module read %d posts, want 2", posts)
+	if n := posts.Load(); n != 2 {
+		t.Fatalf("module read %d posts, want 2", n)
+	}
+}
+
+// TestSystemMailHeldStaysHeldWithoutAnAnswer: an error that is not the module's answer,
+// such as no request being made at all, never releases a held mail to SMTP.
+func TestSystemMailHeldStaysHeldWithoutAnAnswer(t *testing.T) {
+	m := &systemMailer{}
+	msg := systemMail{ID: "held-no-answer", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 9,
+		LastError: moduleUncertainPrefix + heldToldNote}
+	for _, err := range []error{errors.New("modules: empty webhook secret"), moduleUnreached{err: errors.New("connection refused")}} {
+		got := m.afterModuleFailure(context.Background(), msg, err)
+		if !errors.As(got, &moduleUncertain{}) {
+			t.Fatalf("%v: got %v, want the mail kept held", err, got)
+		}
 	}
 }

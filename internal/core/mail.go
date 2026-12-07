@@ -130,7 +130,9 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 	if demo.Enabled {
 		return m.smtpUnlessHeld(ctx, msg)
 	}
-	forceSMTP := m.aboutRoutingModule(ctx, msg)
+	// A held mail goes back to the module even when it is about the routing module, since
+	// only the module's answer to the same key can release it.
+	forceSMTP := !held(msg) && m.aboutRoutingModule(ctx, msg)
 	routeOn, _ := m.Settings.Get(ctx, "mail.route_through_email_module")
 	if !forceSMTP && routeOn == "true" && m.Modules != nil {
 		route, ok, err := m.Modules.SystemMailRoute(ctx)
@@ -198,9 +200,11 @@ func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) 
 //     through the module up to api.webhook_attempts tries, then sent by SMTP.
 func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, err error) error {
 	// No answer keeps a held mail held. Any answer from the module settles it, even on a
-	// held mail: the module answers a repeated Idempotency-Key with its first answer, so a
-	// failure answer means it did not send the mail, and the mail goes the normal way.
-	if errors.As(err, &moduleUncertain{}) || (held(msg) && errors.As(err, &moduleUnreached{})) {
+	// held mail: a failure answer means the module has not sent the mail, so the mail goes
+	// the normal way. Any other error on a held mail (no answer, or no request made at
+	// all) keeps it held.
+	answered := errors.As(err, &moduleFailed{}) || errors.As(err, &moduleNotConfigured{})
+	if errors.As(err, &moduleUncertain{}) || (held(msg) && !answered) {
 		return m.keepHeld(ctx, msg, err)
 	}
 	if errors.As(err, &moduleNotConfigured{}) {
