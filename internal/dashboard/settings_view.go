@@ -6,7 +6,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
-// templateDict builds a map for nested admin templates (settings-table).
+// templateDict builds a map for nested admin templates (settings-fields).
 func templateDict(values ...any) (map[string]any, error) {
 	if len(values)%2 != 0 {
 		return nil, fmt.Errorf("dict needs even args")

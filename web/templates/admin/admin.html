@@ -1,5 +1,9 @@
-{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}{{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
-<nav class="tabs" aria-label="Admin tabs">{{$tab := .Tab}}{{range .Tabs}}<a href="/admin?tab={{.ID}}"{{if eq .ID $tab}} aria-current="page" class="active"{{end}}>{{.Label}}</a>{{end}}</nav>
+{{define "admin.html"}}{{template "shell-top" .}}{{with .Page}}<div class="admin-layout">
+<nav class="admin-nav" aria-label="Admin tabs">{{$tab := .Tab}}{{range .TabGroups}}
+<div class="admin-nav-group"><h2 class="admin-nav-heading">{{.Label}}</h2><ul>{{range .Tabs}}<li><a href="/admin?tab={{.ID}}"{{if eq .ID $tab}} aria-current="page" class="active"{{end}}>{{.Label}}</a></li>{{end}}</ul></div>{{end}}
+</nav>
+<div class="admin-main">
+{{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
@@ -274,12 +278,12 @@
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
 {{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token to enable deliveries and show the URL to paste into LawPay.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
-{{if .Settings}}{{template "settings-table" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
+{{if .Settings}}{{template "settings-fields" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
 <details class="settings-advanced"{{if .AdvancedOpen}} open{{end}}>
 <summary>Advanced</summary>
 <p class="hint">Raw values for patterns and JSON that need a custom form. Leave this closed unless you need them.</p>
-{{template "settings-table" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
+{{template "settings-fields" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </details>
 {{end}}
 </section>
@@ -299,20 +303,21 @@
 {{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
 <p class="muted">Calls on matters behind a wall you are not on are not listed. The same log is at /api/v1/ai/calls.</p>
 </section>{{end}}{{end}}
+</div>
+</div>
 {{end}}{{template "shell-bottom" .}}{{end}}
 
-{{define "settings-table"}}
+{{define "settings-fields"}}
 {{$root := .Root}}{{$tab := .Tab}}{{$adv := .Advanced}}
-<table class="settings-table"><thead><tr><th>Name</th><th>Current value</th><th>Default</th><th></th></tr></thead><tbody>
-{{range .Rows}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}
-<tr id="s-{{$id}}"{{if .Changed}} class="changed"{{end}}>
-  <td>{{.Label}}<p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}{{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}</td>
-  <td>
+<div class="setting-list">
+{{range .Rows}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}{{$ro := or .Locked (and (not $adv) .ReadOnlyPlain)}}
+<article id="s-{{$id}}" class="setting{{if .Changed}} changed{{end}}">
+  <div class="setting-head">{{if or $ro (eq .Plain "notifications") (eq .Plain "colors")}}<span class="setting-label">{{.Label}}</span>{{else}}<label class="setting-label" for="v-{{$id}}">{{.Label}}</label>{{end}}{{if .Changed}} <span class="tag changed">changed</span>{{end}}</div>
+  <div class="setting-body">
   {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
     <form method="post" action="/admin/settings/{{.Key}}" class="setting-form"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">
-    <label class="visually-hidden" for="v-{{$id}}">{{.Label}}</label>
     {{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides") (eq .Plain "advanced_only"))}}
       <textarea id="v-{{$id}}" name="value" rows="3">{{.Value}}</textarea>
     {{else if eq .Plain "duration"}}
@@ -360,8 +365,10 @@
     {{else}}<input id="v-{{$id}}" name="value" value="{{.Value}}">{{end}}
     <button type="submit">Save</button></form>
   {{end}}
-  {{if .Changed}}<span class="tag changed">changed</span>{{end}}</td>
-  <td class="setting-default">{{.DefaultPlain}}</td>
-  <td>{{if and (not .Locked) (not (and (not $adv) .ReadOnlyPlain))}}<form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><button type="submit">Reset to default</button></form>{{end}}</td>
-</tr>{{end}}</tbody></table>
+  <p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}
+  {{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}
+  {{if and .Changed (not $ro)}}<div class="setting-reset"><form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><button type="submit" class="link" title="Default: {{.DefaultPlain}}">Reset to default</button></form><span class="setting-default-note">Default: <span class="setting-default">{{.DefaultPlain}}</span></span></div>{{end}}
+  </div>
+</article>{{end}}
+</div>
 {{end}}

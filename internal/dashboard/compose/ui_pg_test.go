@@ -580,23 +580,33 @@ func TestUIAdminSettings(t *testing.T) {
 			continue
 		}
 		page := pageFor(d.Tab)
-		row := between(page, `<tr id="s-`+d.Key+`"`, "</tr>")
+		rowOf := func(page string) string {
+			row := between(page, `<article id="s-`+d.Key+`"`, "</article>")
+			// Raw JSON settings show a plain summary in the main list; their default and
+			// reset sit on the editable copy under Advanced.
+			if settings.HasAdvancedJSON(d) {
+				row = between(page, `<article id="s-`+d.Key+`-advanced"`, "</article>")
+			}
+			// Hidden CSRF tokens can contain a short raw default by chance.
+			return regexp.MustCompile(`(<input[^>]*name="csrf"[^>]*value=")[^"]*(")`).ReplaceAllString(row, "${1}${2}")
+		}
+		row := rowOf(page)
 		if row == "" {
 			t.Errorf("PRD default %s is not on its tab %s", d.Key, d.Tab)
 			continue
 		}
-		// Hidden CSRF tokens can contain a short raw default by chance.
-		row = regexp.MustCompile(`(<input[^>]*name="csrf"[^>]*value=")[^"]*(")`).ReplaceAllString(row, "${1}${2}")
 		def := settings.DisplayPlain(d, d.Default)
-		if !strings.Contains(html.UnescapeString(row), def) {
-			t.Errorf("%s does not show its plain default %q on %s", d.Key, def, d.Tab)
+		// A setting at its default offers no reset; a locked one shows its value as text.
+		if v := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+d.Key, nil).json["value"]); (v == d.Default || sameJSON(v, d.Default)) && strings.Contains(row, "Reset to default") {
+			t.Errorf("%s offers Reset to default while it is at its default", d.Key)
 		}
-		if settings.PlainOf(d) == settings.PlainDuration || settings.PlainOf(d) == settings.PlainBytes {
-			if strings.Contains(row, d.Default) && d.Default != def {
-				t.Errorf("%s still shows raw default %q", d.Key, d.Default)
+		if d.Locked {
+			if !strings.Contains(html.UnescapeString(row), def) {
+				t.Errorf("locked %s does not show its plain default %q on %s", d.Key, def, d.Tab)
 			}
+			continue
 		}
-		if d.Locked || d.Secret {
+		if d.Secret {
 			continue
 		}
 		next, ok := altValue(d)
@@ -605,6 +615,19 @@ func TestUIAdminSettings(t *testing.T) {
 			continue
 		}
 		e.admin.form("/admin/settings/"+d.Key, url.Values{"value": {next}, "tab": {d.Tab}, "kind": {d.Kind}})
+		// Once changed, the field offers Reset to default and names the plain default.
+		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?tab="+d.Tab, nil).body)
+		if !strings.Contains(row, "Reset to default") {
+			t.Errorf("changed %s offers no Reset to default on %s", d.Key, d.Tab)
+		}
+		if !strings.Contains(html.UnescapeString(row), def) {
+			t.Errorf("%s does not show its plain default %q on %s", d.Key, def, d.Tab)
+		}
+		if settings.PlainOf(d) == settings.PlainDuration || settings.PlainOf(d) == settings.PlainBytes {
+			if strings.Contains(between(row, `class="setting-reset"`, "</div>"), d.Default) && d.Default != def {
+				t.Errorf("%s still shows raw default %q", d.Key, d.Default)
+			}
+		}
 		cur := e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+d.Key, nil)
 		if fmt.Sprint(cur.json["value"]) != next && !sameJSON(fmt.Sprint(cur.json["value"]), next) && !(d.Kind == settings.KindBool && fmt.Sprint(cur.json["value"]) == next) {
 			t.Errorf("%s: set %q, next request reads %v", d.Key, next, cur.json["value"])
@@ -669,10 +692,10 @@ func TestUIAdminSettingsLabels(t *testing.T) {
 	const key = "billing.time_increment_minutes"
 	label := settings.LabelOf(key)
 	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
-	if !strings.Contains(page, "<th>Name</th>") || strings.Contains(page, "<th>Setting</th>") {
-		t.Fatalf("settings table heading is not Name")
+	if strings.Contains(page, "settings-table") || strings.Contains(page, "<th>Default</th>") {
+		t.Fatalf("settings should be labeled fields, not a table")
 	}
-	row := between(page, `<tr id="s-`+key+`"`, "</tr>")
+	row := between(page, `<article id="s-`+key+`"`, "</article>")
 	if row == "" {
 		t.Fatalf("row for %s missing", key)
 	}
@@ -685,8 +708,8 @@ func TestUIAdminSettingsLabels(t *testing.T) {
 	if !strings.Contains(row, `<details><summary>Advanced</summary><p class="setting-key">`+key+`</p></details>`) {
 		t.Fatal("raw setting key must stay behind closed Advanced details")
 	}
-	if !strings.Contains(row, `<label class="visually-hidden" for="v-`+key+`">`+label+`</label>`) {
-		t.Fatalf("visually hidden label is not %q: %s", label, row)
+	if !strings.Contains(row, `<label class="setting-label" for="v-`+key+`">`+label+`</label>`) {
+		t.Fatalf("field label is not %q: %s", label, row)
 	}
 	api := e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+key, nil)
 	if api.json["label"] != label || api.json["key"] != key {
@@ -739,6 +762,54 @@ func queryParam(loc, name string) string {
 	return u.Query().Get(name)
 }
 
+// TestUIAdminSettingsLayout covers the admin page layout: tabs sit in a grouped list
+// on the left, the open tab is marked, and each setting is a labeled field that offers
+// Reset to default (posting to the reset address, naming the default) only once changed.
+func TestUIAdminSettingsLayout(t *testing.T) {
+	e := newEnv(t)
+	const key = "billing.time_increment_minutes"
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	nav := between(page, `<nav class="admin-nav" aria-label="Admin tabs">`, "</nav>")
+	last := -1
+	for _, g := range []string{"Firm", "Practice", "Documents", "Look and screens", "System"} {
+		at := strings.Index(nav, `<h2 class="admin-nav-heading">`+g+`</h2>`)
+		if at < 0 || at < last {
+			t.Fatalf("sidebar group %q missing or out of order: %s", g, nav)
+		}
+		last = at
+	}
+	for _, tab := range dashboard.AdminTabIDs() {
+		if strings.Count(nav, `href="/admin?tab=`+tab+`"`) != 1 {
+			t.Errorf("tab %s is not listed exactly once in the sidebar", tab)
+		}
+	}
+	if !strings.Contains(nav, `<a href="/admin?tab=time_billing" aria-current="page" class="active">Time and billing</a>`) {
+		t.Fatal("open tab is not marked in the sidebar")
+	}
+	if strings.Contains(page, `class="tabs"`) {
+		t.Fatal("old tab row still rendered")
+	}
+	row := between(page, `<article id="s-`+key+`" class="setting">`, "</article>")
+	if row == "" || !strings.Contains(row, `id="v-`+key+`"`) || !strings.Contains(row, `<p class="help-text">`) {
+		t.Fatalf("unchanged field missing its input or help: %s", row)
+	}
+	if strings.Contains(row, "Reset to default") || strings.Contains(row, "setting-default") {
+		t.Fatalf("unchanged setting offers a reset: %s", row)
+	}
+	e.admin.form("/admin/settings/"+key, url.Values{"value": {"15"}, "tab": {"time_billing"}, "kind": {"int"}})
+	page = e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	row = between(page, `<article id="s-`+key+`" class="setting changed">`, "</article>")
+	reset := between(row, `<div class="setting-reset">`, "</div>")
+	if !strings.Contains(reset, `action="/admin/settings/`+key+`/reset"`) || !strings.Contains(reset, "Reset to default") ||
+		!strings.Contains(reset, `setting-default">6<`) || !strings.Contains(reset, `name="tab" value="time_billing"`) {
+		t.Fatalf("changed setting has no reset control naming its default: %s", row)
+	}
+	other := between(page, `<article id="s-billing.payment_terms_days"`, "</article>")
+	if other == "" || strings.Contains(other, "Reset to default") {
+		t.Fatalf("an unchanged neighbour offers a reset: %s", other)
+	}
+}
+
 // TestUIAdminSettingsPlainValues covers desk-fix plain editors: duration and
 // case-number examples convert on the server, Advanced stays closed by default,
 // and raw JSON/regex stay out of the main Firm/Practice/Files/AI tables.
@@ -748,7 +819,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	if !strings.Contains(practice, `id="s-practice.case_number_examples"`) {
 		t.Fatal("Case Number Formats row missing")
 	}
-	if !strings.Contains(practice, "23AR-CV00825") || strings.Contains(between(practice, `<tr id="s-practice.case_number_examples"`, "</tr>"), `^\d{2}`) {
+	if !strings.Contains(practice, "23AR-CV00825") || strings.Contains(between(practice, `<article id="s-practice.case_number_examples"`, "</article>"), `^\d{2}`) {
 		t.Fatal("examples row should show the sample, not the regexp")
 	}
 	if !strings.Contains(practice, `<details class="settings-advanced">`) || strings.Contains(practice, `<details class="settings-advanced" open`) {
@@ -770,7 +841,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("idle timeout stored %v, want %s", cur.json["value"], (6 * time.Hour).String())
 	}
 	sec := e.admin.must(http.StatusOK, "GET", "/admin?tab=security", nil).body
-	row := between(sec, `<tr id="s-security.idle_timeout"`, "</tr>")
+	row := between(sec, `<article id="s-security.idle_timeout"`, "</article>")
 	if !strings.Contains(row, `value="6"`) || !strings.Contains(row, `value="hours" selected`) || strings.Contains(row, "6h0m0s") {
 		t.Fatalf("idle timeout should show plain amount 6 hours: %s", row)
 	}
@@ -791,13 +862,13 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("patterns: %v", pat.json["value"])
 	}
 	files := e.admin.must(http.StatusOK, "GET", "/admin?tab=files_storage", nil).body
-	if !strings.Contains(between(files, `<tr id="s-files.max_upload_bytes"`, "</tr>"), "2 GB") {
+	if r := between(files, `<article id="s-files.max_upload_bytes"`, "</article>"); !strings.Contains(r, `value="2"`) || !strings.Contains(r, `value="GB" selected`) {
 		t.Fatal("Largest Upload should show 2 GB")
 	}
 	// Non-MB-aligned stored bytes keep unit "bytes" so an unchanged Save does not rescale.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/files.max_upload_bytes", map[string]any{"value": 1500000})
 	files = e.admin.must(http.StatusOK, "GET", "/admin?tab=files_storage", nil).body
-	uploadRow := between(files, `<tr id="s-files.max_upload_bytes"`, "</tr>")
+	uploadRow := between(files, `<article id="s-files.max_upload_bytes"`, "</article>")
 	if !strings.Contains(uploadRow, `value="1500000"`) || !strings.Contains(uploadRow, `value="bytes" selected`) {
 		t.Fatalf("non-aligned bytes should pre-fill amount 1500000 unit bytes: %s", uploadRow)
 	}
@@ -814,27 +885,30 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		"value": []string{`^\d{4}-CV-\d+$`},
 	})
 	customPractice := e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body
-	exRow := between(customPractice, `<tr id="s-practice.case_number_examples"`, "</tr>")
+	exRow := between(customPractice, `<article id="s-practice.case_number_examples"`, "</article>")
 	if !strings.Contains(exRow, "Custom patterns are in use; see Advanced.") {
 		t.Fatalf("custom patterns hint missing: %s", exRow)
 	}
-	// Current-value cell shows the hint instead of the stored examples; Default may still list them.
-	valueCell := between(exRow, "<td>", `<td class="setting-default"`)
+	// The field shows the hint instead of the stored examples; the default note may still list them.
+	valueCell := exRow
+	if i := strings.Index(exRow, `class="setting-reset"`); i >= 0 {
+		valueCell = exRow[:i]
+	}
 	if strings.Contains(valueCell, "23AR-CV00825") || strings.Contains(valueCell, "2026-CV-1") {
 		t.Fatalf("examples should not fill the current value when custom patterns are in use: %s", valueCell)
 	}
 	ai := e.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
-	if !strings.Contains(between(ai, `<tr id="s-ai.model_prices"`, "</tr>"), "None set") {
+	if !strings.Contains(between(ai, `<article id="s-ai.model_prices"`, "</article>"), "None set") {
 		t.Fatal("Model Prices plain summary missing")
 	}
-	if strings.Contains(between(ai, `<tr id="s-ai.model_prices"`, "</tr>"), `name="value"`) {
+	if strings.Contains(between(ai, `<article id="s-ai.model_prices"`, "</article>"), `name="value"`) {
 		t.Fatal("Model Prices main row should be read-only")
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{
 		"value": map[string]any{"gpt-frac": map[string]any{"input": 0.4, "output": 15.5}},
 	})
 	ai = e.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
-	priceRow := between(ai, `<tr id="s-ai.model_prices"`, "</tr>")
+	priceRow := between(ai, `<article id="s-ai.model_prices"`, "</article>")
 	if !strings.Contains(priceRow, "0.4 in") || !strings.Contains(priceRow, "15.5 out") {
 		t.Fatalf("model prices must show fractional cents exactly: %s", priceRow)
 	}
@@ -848,7 +922,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("party roles form save: %v", roles.json["value"])
 	}
 	practice = e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body
-	rolesDefault := between(between(practice, `<tr id="s-practice.party_roles"`, "</tr>"), `setting-default">`, "<")
+	rolesDefault := between(between(practice, `<article id="s-practice.party_roles"`, "</article>"), `setting-default">`, "<")
 	if !strings.Contains(rolesDefault, "\n") {
 		t.Fatalf("party roles Default must keep one role per line in HTML: %q", rolesDefault)
 	}
@@ -882,7 +956,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	// Sub-millisecond search.delay round-trips through the plain editor.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/search.delay", map[string]any{"value": "500µs"})
 	lists := e.admin.must(http.StatusOK, "GET", "/admin?tab=lists_search", nil).body
-	delayRow := between(lists, `<tr id="s-search.delay"`, "</tr>")
+	delayRow := between(lists, `<article id="s-search.delay"`, "</article>")
 	if !strings.Contains(delayRow, `value="500"`) || !strings.Contains(delayRow, `value="microseconds" selected`) {
 		t.Fatalf("500µs should pre-fill 500 microseconds: %s", delayRow)
 	}

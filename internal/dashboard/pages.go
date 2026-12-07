@@ -994,6 +994,52 @@ var adminTabs = []struct{ ID, Label string }{
 	{settings.TabMigration, "Migration import"}, {"system", "System"},
 }
 
+// adminTabGroup is one headed group of tabs in the admin page's left-hand list.
+type adminTabGroup struct {
+	Label string
+	Tabs  []struct{ ID, Label string }
+}
+
+// adminGroupOrder places each tab under a sidebar heading. A tab missing here lands in
+// System, so a new tab is never left out of the list.
+var adminGroupOrder = []struct {
+	Label string
+	IDs   []string
+}{
+	{"Firm", []string{settings.TabFirm, tabUsers, settings.TabSecurity}},
+	{"Practice", []string{settings.TabPractice, settings.TabCalendar, settings.TabTrust, settings.TabBilling, settings.TabPayments}},
+	{"Documents", []string{settings.TabFiles, settings.TabEditor, settings.TabDocTender}},
+	{"Look and screens", []string{settings.TabHome, settings.TabAppearance, settings.TabSearch, "help"}},
+	{"System", []string{settings.TabMail, settings.TabAI, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
+}
+
+// adminTabGroups returns the sidebar groups; every tab in adminTabs appears once.
+func adminTabGroups() []adminTabGroup {
+	byID := map[string]struct{ ID, Label string }{}
+	for _, t := range adminTabs {
+		byID[t.ID] = t
+	}
+	placed := map[string]bool{}
+	out := make([]adminTabGroup, 0, len(adminGroupOrder))
+	for _, g := range adminGroupOrder {
+		grp := adminTabGroup{Label: g.Label}
+		for _, id := range g.IDs {
+			if t, ok := byID[id]; ok && !placed[id] {
+				grp.Tabs = append(grp.Tabs, t)
+				placed[id] = true
+			}
+		}
+		out = append(out, grp)
+	}
+	last := &out[len(out)-1]
+	for _, t := range adminTabs {
+		if !placed[t.ID] {
+			last.Tabs = append(last.Tabs, t)
+		}
+	}
+	return out
+}
+
 // AdminTabIDs lists every admin tab id, for the guide coverage check.
 func AdminTabIDs() []string {
 	out := make([]string, len(adminTabs))
@@ -1042,6 +1088,7 @@ type roleLayoutView struct {
 type adminView struct {
 	DemoUnavailable  string
 	Tabs             []struct{ ID, Label string }
+	TabGroups        []adminTabGroup
 	Tab              string
 	LawPayWebhookURL string
 	Settings         []settingRow
@@ -1084,7 +1131,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if !known {
 		tab = adminTabs[0].ID
 	}
-	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
 	if demo.Enabled {
 		switch tab {
 		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
