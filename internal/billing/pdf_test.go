@@ -1,0 +1,236 @@
+package billing
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+var tjString = regexp.MustCompile(`\(((?:[^()\\]|\\.)*)\) Tj`)
+
+// pdfStrings is every string the PDF prints, in drawing order, decoded from WinAnsi.
+func pdfStrings(pdf []byte) []string {
+	var out []string
+	for _, m := range tjString.FindAllSubmatch(pdf, -1) {
+		var b strings.Builder
+		raw := m[1]
+		for i := 0; i < len(raw); i++ {
+			if raw[i] == '\\' && i+1 < len(raw) {
+				i++
+			}
+			b.WriteRune(rune(raw[i]))
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// inOrder reports whether each want appears among got, in that order.
+func inOrder(got []string, want ...string) bool {
+	i := 0
+	for _, g := range got {
+		if i < len(want) && g == want[i] {
+			i++
+		}
+	}
+	return i == len(want)
+}
+
+// pngLogo is a small PNG with a transparent corner.
+func pngLogo(t *testing.T) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 24, 12))
+	for y := 0; y < 12; y++ {
+		for x := 0; x < 24; x++ {
+			if x > 4 {
+				img.Set(x, y, color.NRGBA{0x1f, 0x3b, 0x5e, 0xff})
+			}
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// The invoice PDF prints Billing item, Unit, Rate and Total columns, groups time and expense
+// lines under their own headings with subtotals, prints money with "$" and thousands
+// separators and dates as "Nov 17, 2026", and renders without a logo.
+func TestInvoicePDFSectionsAndFormats(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Quill estate", "hourly", 0, 0)
+	rate, five := domain.Cents(250_00), 5
+	for _, e := range []struct{ day, desc string }{{"2026-11-17", "Research and case preparation"}, {"2026-11-18", "Client conference"}} {
+		day, desc := e.day, e.desc
+		if _, err := f.svc.CreateTime(f.ctx, f.attorney, TimeInput{MatterID: &m.ID, WorkedOn: &day, Increments: &five,
+			Description: &desc, ActivityTypeID: &f.activity, RateCents: &rate}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day, desc, amount, none := "2026-11-29", "Filing and copying", domain.Cents(1_250_00), 0
+	if _, err := f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &day, Description: &desc,
+		AmountCents: &amount, ExpenseTypeID: &f.expType, MarkupPercent: &none}); err != nil {
+		t.Fatal(err)
+	}
+	inv := f.sent(m.ID)
+	restore := overrideSettings(f.svc, settingOverride{"firm.name": "Dewey, Cheatum, and Howe", "firm.address": "123 Main St.",
+		"firm.phone": "+16605550142", "firm.email": "billing@dch.example"})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	if bytes.Contains(pdf, []byte("/XObject")) || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatal("no logo is configured, so none is drawn")
+	}
+	got := pdfStrings(pdf)
+	text := strings.Join(got, "\n")
+	for _, want := range []string{"Dewey, Cheatum, and Howe", "123 Main St.", "(660) 555-0142", "billing@dch.example", "INVOICE",
+		inv.Number, longDate(inv.IssuedOn), longDate(inv.DueOn), "Sent", "Cora Client Quill estate",
+		"Nov 17, 2026 · Ada Attorney", "Nov 29, 2026", "Payment is due within 30 days of the invoice date.", "Invoice " + inv.Number + " · Page 1 of 1"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("pdf lacks %q in:\n%s", want, text)
+		}
+	}
+	if longDate(inv.IssuedOn) != "Jun 15, 2026" {
+		t.Fatalf("header date: %q", longDate(inv.IssuedOn))
+	}
+	if regexp.MustCompile(`\d{4}-\d{2}-\d{2}`).MatchString(text) {
+		t.Fatalf("an ISO date is printed:\n%s", text)
+	}
+	if strings.Contains(text, "Description") || strings.Contains(text, " h at ") {
+		t.Fatalf("old line layout printed:\n%s", text)
+	}
+	if !inOrder(got, "Billing item", "Unit", "Rate", "Total",
+		"Time", "0.50 h", "$250.00/h", "$125.00", "Time subtotal", "$250.00",
+		"Expenses", "1", "$1,250.00", "Filing and copying", "Expenses subtotal", "$1,250.00",
+		"Subtotal", "$1,500.00", "Total", "$1,500.00", "Paid", "$0.00", "Balance due", "$1,500.00") {
+		t.Fatalf("sections out of order:\n%s", text)
+	}
+	// Draft order between same-day-created entries is not fixed, so check each time line
+	// lands between the Time heading and its subtotal.
+	for _, line := range []string{"Research and case preparation", "Client conference"} {
+		if !inOrder(got, "Time", line, "Time subtotal") || inOrder(got, "Time subtotal", line) {
+			t.Fatalf("%q printed outside the Time section:\n%s", line, text)
+		}
+	}
+	if inOrder(got, "Expenses", "Research and case preparation") || inOrder(got, "Time subtotal", "Client conference") {
+		t.Fatalf("a time line printed outside the Time section:\n%s", text)
+	}
+}
+
+// A line whose description was edited on the draft keeps the edited text and takes its date,
+// hours and rate from the time entry; flat fees and adjustments get their own sections; an
+// empty section is omitted.
+func TestInvoicePDFRows(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Rows", "hourly", 0, 0)
+	te := f.logTime(f.attorney, m.ID, "2026-11-17", 5, nil)
+	ex := f.expense(m.ID, 10_00, 10)
+	inv := Invoice{Lines: []Line{
+		{Kind: LineTime, SourceID: te.ID, Description: "Edited by staff", AmountCents: 125_00},
+		{Kind: LineExpense, SourceID: ex.ID, Description: "Edited expense", AmountCents: 11_00},
+		{Kind: LineFlatFee, Description: "Will package", AmountCents: 3_000_00},
+		{Kind: LineAdjustment, Description: "Courtesy credit", AmountCents: -50_00},
+	}}
+	secs := f.svc.pdfSections(f.ctx, inv)
+	var titles []string
+	for _, s := range secs {
+		titles = append(titles, s.title)
+	}
+	if strings.Join(titles, ",") != "Time,Expenses,Flat fees,Adjustments" {
+		t.Fatalf("sections: %v", titles)
+	}
+	if r := secs[0].rows[0]; r.text != "Edited by staff" || r.date != "Nov 17, 2026" || r.who != "Ada Attorney" || r.unit != "0.50 h" || r.rate != "$250.00/h" || r.total != "$125.00" {
+		t.Fatalf("edited time row: %+v", r)
+	}
+	if r := secs[1].rows[0]; r.text != "Edited expense" || r.date != "Jun 2, 2026" || r.unit != "1" || r.rate != "" || r.total != "$11.00" {
+		t.Fatalf("edited expense row: %+v", r)
+	}
+	line, err := expenseLine(ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := f.svc.pdfRow(f.ctx, line); r.text != "Court filing fee ($10.00 plus 10%)" || r.date != "Jun 2, 2026" || r.total != "$11.00" {
+		t.Fatalf("expense row: %+v", r)
+	}
+	if secs[2].subtotal != 3_000_00 || secs[2].rows[0].total != "$3,000.00" || secs[3].rows[0].total != "-$50.00" || secs[3].rows[0].unit != "" {
+		t.Fatalf("flat fee and adjustment: %+v %+v", secs[2], secs[3])
+	}
+	if got := f.svc.pdfSections(f.ctx, Invoice{Lines: []Line{{Kind: LineFlatFee, Description: "Fee", AmountCents: 1}}}); len(got) != 1 || got[0].title != "Flat fees" {
+		t.Fatalf("empty sections are omitted: %+v", got)
+	}
+	for in, want := range map[domain.Cents]string{0: "$0.00", 5: "$0.05", 999_99: "$999.99", 1_000_00: "$1,000.00", 1_234_567_89: "$1,234,567.89", -1_250_00: "-$1,250.00"} {
+		if got := dollars(in); got != want {
+			t.Fatalf("dollars(%d) = %q, want %q", in, got, want)
+		}
+	}
+	if longDate("2026-11-17") != "Nov 17, 2026" || longDate("") != "" || longDate("soon") != "soon" {
+		t.Fatal("longDate")
+	}
+	if usPhone("+16605550142") != "(660) 555-0142" || usPhone("+442071234567") != "+442071234567" {
+		t.Fatal("usPhone")
+	}
+}
+
+// A PNG logo is drawn with its transparency; a file that is not an image prints no logo.
+func TestInvoicePDFPNGLogo(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Logo", "hourly", 0, 0)
+	f.logTime(f.attorney, m.ID, "2026-06-01", 2, nil)
+	inv := f.sent(m.ID)
+	logo := pngLogo(t)
+	f.svc.d.Logo = func(context.Context, domain.ID) ([]byte, error) { return logo, nil }
+	restore := overrideSettings(f.svc, settingOverride{"firm.logo_file_id": string(f.id())})
+	defer restore()
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	for _, want := range []string{"/Width 24 /Height 12 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /SMask 6 0 R", "/DeviceGray", "/XObject << /Im1 5 0 R >>"} {
+		if !bytes.Contains(pdf, []byte(want)) {
+			t.Fatalf("pdf lacks %q", want)
+		}
+	}
+	logo = []byte("not an image")
+	pdf, _, err = f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatalf("a bad logo file still renders, without the logo: %v", err)
+	}
+	checkXref(t, pdf)
+}
+
+// A long invoice breaks across pages, repeating the column header and the section heading.
+func TestInvoicePDFPageBreaks(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Long", "hourly", 0, 0)
+	for i := 0; i < 45; i++ {
+		f.logTime(f.attorney, m.ID, "2026-06-01", 5, nil)
+	}
+	inv := f.sent(m.ID)
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	got := pdfStrings(pdf)
+	if strings.Count(strings.Join(got, "\n"), "Billing item") < 2 || !inOrder(got, "Time", "Time (continued)", "Time subtotal", "Balance due") {
+		t.Fatalf("page break did not repeat the header:\n%s", strings.Join(got, "\n"))
+	}
+	pages := bytes.Count(pdf, []byte("/Type /Page /Parent"))
+	last := fmt.Sprintf("Invoice %s · Page %d of %d", inv.Number, pages, pages)
+	if pages < 2 || !inOrder(got, fmt.Sprintf("Invoice %s · Page 1 of %d", inv.Number, pages), last) {
+		t.Fatalf("page count footer:\n%s", strings.Join(got, "\n"))
+	}
+}

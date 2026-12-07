@@ -374,14 +374,14 @@ func TestFixedRulesAfterSettingsRewrite(t *testing.T) {
 	if err := jpeg.Encode(gray, image.NewGray(image.Rect(0, 0, 8, 4)), nil); err != nil {
 		t.Fatal(err)
 	}
-	if info, err := parseJPEG(gray.Bytes()); err != nil || info.space != "DeviceGray" || info.width != 8 || info.height != 4 {
+	if info, err := parseLogo(gray.Bytes()); err != nil || info.space != "DeviceGray" || info.filter != "DCTDecode" || info.width != 8 || info.height != 4 {
 		t.Fatalf("gray jpeg: %v %+v", err, info)
 	}
-	if _, err := parseJPEG([]byte("\x89PNG\r\n\x1a\n")); err == nil {
-		t.Fatal("a PNG is not drawn as a JPEG")
+	if _, err := parseLogo([]byte("\x89PNG\r\n\x1a\n")); err == nil {
+		t.Fatal("a truncated PNG is not drawn")
 	}
 	l, err := loadLayout()
-	if err != nil || l.Top <= l.LinesBottom || l.Right <= l.Margin || l.WrapLines <= 0 || l.Line <= 0 {
+	if err != nil || l.Top <= l.BodyBottom || l.Right <= l.Margin || l.ItemWidth <= 0 || l.UnitX >= l.RateX || l.Line <= 0 {
 		t.Fatalf("pdf layout: %v %+v", err, l)
 	}
 	if latin1("café\u0007(x)世") != "caf\xe9\\(x\\)?" {

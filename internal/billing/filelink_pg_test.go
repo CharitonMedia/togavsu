@@ -421,3 +421,44 @@ func TestFilesUnwiredRefusesReceiptsAndStoresNoPDF(t *testing.T) {
 		t.Fatalf("unwired PDF: %d %s %v", len(pdf), got.PDFFileID, err)
 	}
 }
+
+// The firm logo is the library file named by firm.logo_file_id. FileLink.Logo reads its
+// current version as the system, so the client's copy of the invoice carries the logo too,
+// and the read is not logged as a download. A trashed logo file prints no logo.
+func TestRealFilesInvoiceLogo(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	logo := pngLogo(t)
+	fv, err := r.files.Create(r.ctx, r.admin, files.NewFile{Name: "logo.png", Library: true, MediaType: "image/png"}, bytes.NewReader(logo), int64(len(logo)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.link.Logo(r.ctx, fv.ID)
+	if err != nil || !bytes.Equal(got, logo) {
+		t.Fatalf("logo read back: %v %d bytes", err, len(got))
+	}
+	downloads := r.count(`SELECT count(*) FROM audit_log WHERE entity_id = ? AND field = 'download'`, fv.ID)
+	restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+	defer restore()
+	pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(pdf, []byte("/Width 24 /Height 12")) || !bytes.Contains(pdf, []byte("/Im1 Do")) {
+		t.Fatal("the client's invoice PDF lacks the firm logo")
+	}
+	if n := r.count(`SELECT count(*) FROM audit_log WHERE entity_id = ? AND field = 'download'`, fv.ID); n != downloads {
+		t.Fatalf("rendering the logo logged %d downloads", n-downloads)
+	}
+	if _, err := r.files.Trash(r.ctx, r.admin, fv.ID); err != nil {
+		t.Fatal(err)
+	}
+	pdf, _, err = r.svc.InvoicePDF(r.ctx, r.staff, inv.ID)
+	if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatalf("a trashed logo still prints: %v", err)
+	}
+}
