@@ -19,8 +19,16 @@ var (
 	ErrFeeUnpaid       = errors.New("fee_unpaid")
 	ErrAuthorBanned    = errors.New("author_banned")
 	ErrUnderReview     = errors.New("under_review")
+	errReportWorse     = fmt.Errorf("%w: new security issues", ErrUnderReview)
 	ErrRateLimited     = errors.New("rate_limited")
 )
+
+func reportHoldMessage(worse bool) string {
+	if worse {
+		return "Hidden after a report: the last automatic rescan found new security issues; it returns when a rescan clears them"
+	}
+	return "Hidden while an automatic rescan runs after a report"
+}
 
 func authorView(a Author) AuthorView {
 	return AuthorView{ID: a.ID, Name: a.Name, Email: a.Email, EmailVerified: a.EmailVerified, FeePaid: a.FeePaid, Domain: a.Domain, DomainVerified: a.DomainVerified, Banned: a.Banned}

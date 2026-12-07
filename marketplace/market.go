@@ -682,13 +682,13 @@ func (m *Market) Listing(id string) (shared.Listing, error) {
 // can't be installed from the marketplace (PRD 10.4).
 func (m *Market) Package(id, version string) (shared.SignedPackage, error) {
 	var v Version
-	var pulled, hidden, found bool
+	var pulled, hidden, worse, found bool
 	m.read(func(st *State) {
 		for _, l := range st.Listings {
 			if l.ID != id {
 				continue
 			}
-			pulled, hidden = l.Pulled, l.Hidden
+			pulled, hidden, worse = l.Pulled, l.Hidden, l.ReportScanWorse
 			for _, x := range l.Versions {
 				if x.Version == version && visible(x) {
 					v, found = x, true
@@ -700,6 +700,9 @@ func (m *Market) Package(id, version string) (shared.SignedPackage, error) {
 		return shared.SignedPackage{}, ErrPulled
 	}
 	if hidden {
+		if worse {
+			return shared.SignedPackage{}, errReportWorse
+		}
 		return shared.SignedPackage{}, ErrUnderReview
 	}
 	if !found {

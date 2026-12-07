@@ -320,3 +320,32 @@ func TestMKT11NewPassingVersionLiftsWorseReportHold(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMKT11ReportHoldWordingTracksRescanState(t *testing.T) {
+	e := reviewListing(t)
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, worse := range []bool{false, true} {
+		if worse {
+			scannerFake(t, e, highReviewScan)
+			scanOne(t, e)
+			e.open()
+		}
+		want := reportHoldMessage(worse)
+		page := e.do("GET", "/listings/review", "", nil)
+		if page.code != 200 || !strings.Contains(string(page.body), want) {
+			t.Fatalf("worse=%v page=%s", worse, page.body)
+		}
+		refusal := e.do("GET", "/v1/listings/review/versions/1.0.0/package", "", nil)
+		expectCode(t, refusal, 410, "under_review")
+		var problem struct{ Detail string }
+		refusal.json(t, &problem)
+		if problem.Detail != want {
+			t.Fatalf("worse=%v detail=%q want=%q", worse, problem.Detail, want)
+		}
+		if worse && strings.Contains(string(page.body), reportHoldMessage(false)) {
+			t.Fatal("worse result still claims first scan is running")
+		}
+	}
+}

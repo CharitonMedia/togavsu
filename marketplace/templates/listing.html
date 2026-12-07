@@ -1,5 +1,5 @@
 {{template "head" .L.Name}}
-{{if .Hidden}}<p class="warning" role="alert">Hidden while an automatic rescan runs after a report</p>{{end}}
+{{if .Hidden}}<p class="warning" role="alert">{{.HoldMessage}}</p>{{end}}
 {{if .Domain}}<p>Domain verified: {{.Domain}}</p>{{end}}
 <h1>{{.L.Name}} <span class="version">{{.L.Version}}</span></h1>
 {{if .L.Pulled}}<p class="warning pulled" role="alert">This module was pulled from the marketplace. It can't be installed from here. Firms that already have it keep it and can still install it from a local file.</p>{{end}}

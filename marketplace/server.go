@@ -142,7 +142,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrRateLimited):
 		problem(w, http.StatusTooManyRequests, "rate_limited", "too many requests; try again later")
 	case errors.Is(err, ErrUnderReview):
-		problem(w, http.StatusGone, "under_review", "Hidden while an automatic rescan runs after a report")
+		problem(w, http.StatusGone, "under_review", reportHoldMessage(errors.Is(err, errReportWorse)))
 	case errors.Is(err, ErrNotFound):
 		problem(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrPulled):
@@ -541,15 +541,16 @@ func (s *Server) css(w http.ResponseWriter, _ *http.Request) {
 }
 
 type listingPage struct {
-	L          shared.Listing
-	Warning    string
-	Notice     string
-	Disclaimer string
-	SalesURL   string
-	PriceNote  string
-	Hidden     bool
-	Domain     string
-	CSRF       string
+	L           shared.Listing
+	Warning     string
+	Notice      string
+	Disclaimer  string
+	SalesURL    string
+	PriceNote   string
+	Hidden      bool
+	HoldMessage string
+	Domain      string
+	CSRF        string
 }
 
 type searchListing struct {
@@ -574,11 +575,12 @@ func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hidden bool
-	var verifiedDomain string
+	var holdMessage, verifiedDomain string
 	s.M.read(func(st *State) {
 		for _, rec := range st.Listings {
 			if rec.ID == l.ID {
 				hidden = rec.Hidden
+				holdMessage = reportHoldMessage(rec.ReportScanWorse)
 				if a := findAuthor(st, rec.AuthorID); a != nil && a.DomainVerified {
 					verifiedDomain = a.Domain
 				}
@@ -597,7 +599,7 @@ func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {
 		price = "Free"
 	}
 	s.render(w, http.StatusOK, "listing.html", listingPage{
-		L: l, Hidden: hidden, Domain: verifiedDomain, CSRF: csrf, Warning: l.FlagText(), Notice: shared.Notice,
+		L: l, Hidden: hidden, HoldMessage: holdMessage, Domain: verifiedDomain, CSRF: csrf, Warning: l.FlagText(), Notice: shared.Notice,
 		Disclaimer: ProviderDisclaimer(l.Author), SalesURL: sales, PriceNote: price,
 	})
 }
