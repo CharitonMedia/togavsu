@@ -85,6 +85,11 @@ func TestMKT12PullAndBanKeepInstalledModuleRunning(t *testing.T) {
 					t.Fatal(err)
 				}
 				assertRunning()
+				pending, err := e.market.Check(e.ctx)
+				if err != nil || len(pending.New) != 1 || pending.New[0].Kind != marketplace.KindPull || !strings.Contains(pending.New[0].Note, "pending automatic verification") {
+					t.Fatalf("pending pull must reach running firm: %+v %v", pending, err)
+				}
+				assertRunning()
 				database.Store(27801)
 				if err := m.ScanTick(e.ctx); err != nil {
 					t.Fatal(err)
