@@ -632,7 +632,7 @@ func (s *Server) pageOperator(w http.ResponseWriter, r *http.Request) {
 	var reports []Report
 	var outbox []Message
 	var banned []AuthorView
-	var hidden []string
+	var hidden []ListingRecord
 	var malware []ListingRecord
 	s.M.read(func(st *State) {
 		reports = append(reports, st.Reports...)
@@ -648,7 +648,7 @@ func (s *Server) pageOperator(w http.ResponseWriter, r *http.Request) {
 				malware = append(malware, l)
 			}
 			if l.Hidden || l.Pulled {
-				hidden = append(hidden, l.ID)
+				hidden = append(hidden, l)
 			}
 		}
 	})

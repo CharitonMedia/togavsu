@@ -448,9 +448,14 @@ func (m *Market) Restore(id string) error {
 				if a := findAuthor(st, l.AuthorID); a != nil && a.Banned {
 					return ErrAuthorBanned
 				}
+				if !l.Pulled {
+					if l.Hidden {
+						return invalid("listing", "Hidden while an automatic rescan runs after a report. Only a clearing report rescan can end this hold.")
+					}
+					return invalid("listing", "This listing is not pulled.")
+				}
 				l.Pulled = false
 				l.PullNote = ""
-				closeReportHold(st, l)
 				return nil
 			}
 		}

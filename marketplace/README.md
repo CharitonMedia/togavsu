@@ -121,7 +121,11 @@ results but do not lift the report hold; the held versions' own report rescans m
 clear it. Published versions are immutable and cannot be deleted or yanked by the
 author. Removing a registry image leaves the report rescan incomplete and keeps the
 hold and automatic retries. The operator email explains automatic recovery; no operator
-action is required. Malware pulls it pending automatic verification.
+action is required. Restore cannot end a report hold, close its reports, or change its
+baselines and queued report rescans. It only lifts an eligible operator or ban pull;
+a listing that is also report-held stays hidden until its report rescans clear it.
+Report-only holds have no Restore button, and both Restore routes refuse them.
+Malware pulls it pending automatic verification.
 
 A failed report rescan stays queued and keeps the listing hidden. Retries back off
 from one minute, doubling to a one-hour cap, and continue indefinitely. After three
@@ -225,7 +229,7 @@ Operator API endpoints require the operator bearer token:
 | --- | --- | --- |
 | POST | `/v1/operator/listings/{id}/flag` | `{note, version?}`. |
 | POST | `/v1/operator/listings/{id}/pull` | `{note?}`. |
-| POST | `/v1/operator/listings/{id}/restore` | Restores a hidden or pulled listing unless permanently pulled by a verified-malware ban, awaiting malware verification, or its author is banned. |
+| POST | `/v1/operator/listings/{id}/restore` | Lifts an operator or ban pull unless permanently pulled by a verified-malware ban, awaiting malware verification, or its author is banned. Report holds remain untouched; report-only holds are refused. |
 | POST | `/v1/operator/authors/{id}/unban` | Unbans an author; keys stay revoked. |
 
 Pages are `/` (search), `/listings/{id}` (listing and report form), and `/operator`.

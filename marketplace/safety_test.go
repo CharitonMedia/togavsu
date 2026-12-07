@@ -743,9 +743,9 @@ func TestReportsHideRescanThresholdRestoreAndLimits(t *testing.T) {
 				t.Fatal(st.Outbox)
 			}
 			expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", "", nil), 401, "unauthenticated")
-			expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", opToken, nil), 200, "")
+			expectCode(t, e.do("POST", "/v1/operator/listings/reported/restore", opToken, nil), 400, "validation")
 			if snapshot(e).Listings[0].Hidden {
-				t.Fatal("restore did not unhide")
+				t.Fatal("clearing rescan did not unhide")
 			}
 			// Daily report limit still counts closed reports.
 			e.publish(a, pkg(t, "reported-two", "1.0.0"), nil)
@@ -948,6 +948,12 @@ func TestReportAndOperatorNewFormsRequireCSRF(t *testing.T) {
 	}
 	if !snapshot(e).Listings[0].Hidden {
 		t.Fatal("forged restore changed state")
+	}
+	if w := form("/operator/listings/forms/restore", url.Values{"csrf": {csrf}}, operatorCookie); w.Code != 400 || !strings.Contains(w.Body.String(), "Only a clearing report rescan") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := form("/operator/listings/forms/pull", url.Values{"csrf": {csrf}, "note": {"operator pull"}}, operatorCookie); w.Code != 303 {
+		t.Fatal(w.Code, w.Body.String())
 	}
 	if w := form("/operator/listings/forms/restore", url.Values{"csrf": {csrf}}, operatorCookie); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())

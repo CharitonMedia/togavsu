@@ -30,7 +30,8 @@
 <h2>Malware checks</h2>
 {{range .Malware}}<section><h3>{{.ID}}</h3>{{if .MalwarePending}}<p>Pulled pending automatic verification.</p>{{end}}{{range .MalwareHits}}<p>Version {{.Version}}. Image <code>{{.ImageDigest}}</code>. ClamAV database {{.Database}}. {{if .Verified}}Verified malware. This listing cannot be restored.{{else if .Cleared}}The recheck cleared this version.{{else}}Waiting for a recheck with a newer database.{{end}}</p>{{end}}</section>{{else}}<p>No malware hits.</p>{{end}}
 <h2>Hidden and pulled listings</h2>
-{{range .Hidden}}<form method="post" action="/operator/listings/{{.}}/restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.}}</span> <button>Restore listing</button></form>{{else}}<p>No hidden or pulled listings.</p>{{end}}
+<p>Restore lifts an eligible operator or ban pull only. A report hold stays in place until an automatic report rescan clears it.</p>
+{{range .Hidden}}{{if .Pulled}}<form method="post" action="/operator/listings/{{.ID}}/restore"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.ID}}</span> <button>Restore listing</button></form>{{else}}<p>{{.ID}}: Hidden while an automatic rescan runs after a report</p>{{end}}{{else}}<p>No hidden or pulled listings.</p>{{end}}
 <h2>Banned authors</h2>
 {{range .Banned}}<form method="post" action="/operator/authors/{{.ID}}/unban"><input type="hidden" name="csrf" value="{{$.CSRF}}"><span>{{.Name}} ({{.Email}})</span> <button>Unban author</button></form>{{else}}<p>No banned authors.</p>{{end}}
 <h2>Reports</h2>
