@@ -26,11 +26,9 @@ HTTP endpoint and never runs inside the marketplace process.
 An author signs up with a name, email, and password of at least 12 characters. Signup
 queues a verification email. The link works once and expires after 48 hours by default.
 Resending creates a fresh link and invalidates the old one. Authors must verify their
-email before publishing by default. Authors created before verification was introduced
+email before publishing. Authors created before verification was introduced
 load as email verified; newer unverified accounts stay unverified. Fee status is unchanged.
-With `require_email_verification: true`, an empty `smtp_host` refuses startup with an
-error naming both settings. SMTP-free development must explicitly set verification to
-false; startup logs a warning and publishing skips that gate.
+Author email verification needs SMTP. An empty `smtp_host` refuses startup.
 
 The default fee is 2000 USD cents, paid once per author. The committed config has
 `fee_mode: "off"`, so no payment is required until the operator enables it. `dummy`
@@ -137,8 +135,8 @@ upload, report, or scan result, and never drops a message. Attempts and the last
 appear on the operator page. Delivery is at least once; a crash after SMTP accepts a
 message but before state saves can result in a duplicate.
 
-An empty `smtp_host` disables sending. Messages stay in the outbox and the operator can
-read them there. Set `public_url` before sending verification links. Set `operator_email`
+Configure `smtp_host` before starting; author email verification needs SMTP.
+Set `public_url` before sending verification links. Set `operator_email`
 for exception mail. SMTP port 465 uses implicit TLS. Port 587 requires STARTTLS. SMTP
 passwords, Stripe secrets, scanner tokens, and the operator token are read from files,
 never embedded in config. Mount them as Docker secrets or files beside the operator token
@@ -212,18 +210,18 @@ last entry is used. Invalid forwarded addresses fall back to the peer address.
 
 ## Settings
 
-Config is JSON. Omitted fields use `fixed.json`; unknown fields are refused.
-The committed deployment config keeps fee collection off and email verification on;
-configure SMTP before starting it. All secret-file values
+Config is JSON. Omitted fields use `fixed.json`; unknown fields are refused except
+the retired email verification switch, which is ignored with a startup log message.
+The committed deployment config keeps fee collection off; email verification is always required.
+Configure SMTP before starting it. All secret-file values
 below are paths, never the secret contents.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `public_url` | empty | Public marketplace origin for email and checkout links. |
 | `trusted_proxies` | `[]` | Proxy CIDRs allowed to supply the last X-Forwarded-For entry. |
-| `require_email_verification` | `true` | Require verified author email; requires `smtp_host`. False logs a startup warning and skips the publishing gate. |
 | `allowed_insecure_registries` | `[]` | Exact registry host[:port] overrides for tests/dev only. |
-| `smtp_host` | empty | SMTP server. Empty keeps mail queued only when verification is explicitly disabled. |
+| `smtp_host` | empty | Required SMTP server for author email verification. Empty refuses startup. |
 | `smtp_port` | `587` | `465` for implicit TLS or `587` for required STARTTLS. |
 | `smtp_user` | empty | SMTP authentication user. Empty skips authentication. |
 | `smtp_password_file` | empty | SMTP password file. |

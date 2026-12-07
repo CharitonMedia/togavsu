@@ -47,7 +47,9 @@ func (e *env) clock() time.Time { e.now = e.now.Add(time.Second); return e.now }
 
 func (e *env) open() {
 	cfg := Defaults()
-	cfg.RequireEmailVerification = false
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
 	cfg.AllowedInsecureRegistries = []string{"example.test"}
 	cfg.SecureCookies = false
 	cfg.IPRequestsPerMinute = 10000
@@ -145,7 +147,7 @@ type author struct {
 	keyID string
 }
 
-// author registers an account, signs in, and registers and verifies one key.
+// author registers an account, verifies its email, signs in, and registers and verifies one key.
 func (e *env) author(name, email string) author {
 	e.t.Helper()
 	if r := e.do("POST", "/v1/authors", "", map[string]any{"name": name, "email": email, "password": "synthetic author password"}); r.code != http.StatusCreated {
@@ -664,7 +666,7 @@ func TestConfig(t *testing.T) {
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
 	cfgFile := filepath.Join(dir, "config.json")
-	os.WriteFile(cfgFile, []byte(`{"require_email_verification":false,"data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
+	os.WriteFile(cfgFile, []byte(`{"smtp_host":"smtp.example.test","mail_from":"market@example.test","operator_email":"operator@example.test","data_dir": "`+dir+`", "operator_token_file": "`+tokenFile+`"}`), 0o600)
 	cfg, err := LoadConfig(cfgFile)
 	if err != nil {
 		t.Fatal(err)

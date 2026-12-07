@@ -43,7 +43,7 @@ func publishAllowed(st *State, id string, cfg Config) error {
 	if a.Banned {
 		return ErrAuthorBanned
 	}
-	if cfg.RequireEmailVerification && !a.EmailVerified {
+	if !a.EmailVerified {
 		return ErrEmailUnverified
 	}
 	if cfg.FeeMode != "off" && cfg.AuthorFeeCents > 0 && !a.FeePaid {

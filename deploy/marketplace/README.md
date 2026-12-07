@@ -10,10 +10,8 @@ Neither service publishes a host port.
 ## Start
 
 Configure SMTP in `deploy/marketplace/config.json` before starting. Email verification
-is required by default; the committed deployment leaves `smtp_host` empty and refuses
-to start until it is configured. For SMTP-free development only, explicitly set
-`require_email_verification` to `false`; startup logs a warning and publishing
-skips the verification gate. Existing authors without verification records are
+is always required and needs SMTP; the committed deployment leaves `smtp_host` empty
+and refuses to start until it is configured. Existing authors without verification records are
 migrated as verified; newer unverified accounts stay unverified.
 
 ```sh
@@ -138,8 +136,8 @@ address for per-IP limits and the distinct-reporter count.
 
 Mail delivery needs `smtp_host`, port 465 or 587, `mail_from` and `operator_email`.
 Set `smtp_user` and `smtp_password_file` if the server requires authentication.
-When verification is explicitly disabled and SMTP is unset, queued mail stays in
-the operator outbox. Failed messages retry after 1, 2, 4 minutes and so on, capped at 60 minutes.
+Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on,
+capped at 60 minutes.
 
 The safety settings and defaults are:
 
@@ -147,8 +145,7 @@ The safety settings and defaults are:
 | --- | --- |
 | `public_url` | Public address used in emailed links. Set it to the deployed address. |
 | `trusted_proxies` | CIDRs allowed to supply the final X-Forwarded-For entry. Default `[]`. |
-| `require_email_verification` | `true`. Refuses startup with an empty `smtp_host`; an explicit `false` skips the publishing gate and logs a warning. |
-| `smtp_host`, `smtp_port`, `smtp_user` | Mail server. Port 465 uses TLS; 587 uses STARTTLS. An empty host disables delivery and leaves messages in the operator outbox. |
+| `smtp_host`, `smtp_port`, `smtp_user` | Mail server required for author email verification. Port 465 uses TLS; 587 uses STARTTLS. An empty host refuses startup. |
 | `smtp_password_file`, `mail_from`, `operator_email` | SMTP password path, sender address and exception recipient. Set them for mail delivery. |
 | `mail_retry_minutes`, `mail_retry_max_minutes` | Per-message retry backoff: `1` minute initially, capped at `60` minutes. |
 | `author_fee_cents`, `author_fee_currency`, `author_fee_period` | One-time author registration: `2000`, `usd`, `once`. |

@@ -12,12 +12,13 @@ docker=${DOCKER:-docker}
 project=${TOGAVSU_CI_PROJECT:-togavsu-firstrun}
 base=${TOGAVSU_CI_BASE:-https://localhost}
 work=$(mktemp -d)
-# Synthetic SMTP-free CI explicitly opts out; the deployment config keeps verification on.
+# Synthetic mail configuration for the startup check; this test sends no author mail.
 python3 - "$root/deploy/marketplace/config.json" "$work/marketplace-config.json" <<'PYCONFIG'
 import json, sys
 from pathlib import Path
 config = json.loads(Path(sys.argv[1]).read_text())
-config["require_email_verification"] = False
+config["smtp_host"] = "127.0.0.1"
+config["mail_from"] = "marketplace@example.test"
 Path(sys.argv[2]).write_text(json.dumps(config))
 PYCONFIG
 cat > "$work/marketplace-ci.yaml" <<EOF

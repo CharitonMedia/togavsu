@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -23,7 +24,6 @@ import (
 // no-Stripe/SMTP/platform-fee note.
 type Config struct {
 	AllowedInsecureRegistries []string `json:"allowed_insecure_registries"`
-	RequireEmailVerification  bool     `json:"require_email_verification"`
 	PublicURL                 string   `json:"public_url"`
 	TrustedProxies            []string `json:"trusted_proxies"`
 	MailRetryMinutes          int      `json:"mail_retry_minutes"`
@@ -85,8 +85,8 @@ func Defaults() Config {
 	return c
 }
 
-// LoadConfig reads path over the defaults. Unknown fields are refused so a typo is not
-// silently ignored.
+// LoadConfig reads path over the defaults. The retired email verification switch is
+// ignored with a log message; other unknown fields are refused so a typo is not ignored.
 func LoadConfig(path string) (Config, error) {
 	c := Defaults()
 	b, err := os.ReadFile(path)
@@ -95,11 +95,18 @@ func LoadConfig(path string) (Config, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	legacy := struct {
+		*Config
+		RequireEmailVerification json.RawMessage `json:"require_email_verification"`
+	}{Config: &c}
+	if err := dec.Decode(&legacy); err != nil {
 		return c, fmt.Errorf("marketplace: %s: %w", path, err)
 	}
 	if err := validateConfig(c); err != nil {
 		return c, err
+	}
+	if legacy.RequireEmailVerification != nil {
+		log.Print("marketplace: require_email_verification is ignored; author email verification is always required")
 	}
 	return c, nil
 }
@@ -109,8 +116,8 @@ func validateConfig(c Config) error {
 	if err := netpolicy.ValidateInsecureRegistries(c.AllowedInsecureRegistries); err != nil {
 		return err
 	}
-	if c.RequireEmailVerification && strings.TrimSpace(c.SMTPHost) == "" {
-		return errors.New("marketplace: require_email_verification is true but smtp_host is empty; configure smtp_host or explicitly set require_email_verification to false")
+	if strings.TrimSpace(c.SMTPHost) == "" {
+		return errors.New("marketplace: author email verification needs SMTP; configure smtp_host")
 	}
 	for _, cidr := range c.TrustedProxies {
 		if _, _, err := net.ParseCIDR(cidr); err != nil {

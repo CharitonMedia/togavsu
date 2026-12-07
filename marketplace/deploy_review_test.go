@@ -9,11 +9,8 @@ import (
 
 func TestDeploymentSafetyConfig(t *testing.T) {
 	c := deploymentConfig(t)
-	if _, err := LoadConfig("../deploy/marketplace/config.json"); err == nil || !strings.Contains(err.Error(), "smtp_host") || !strings.Contains(err.Error(), "require_email_verification") {
+	if _, err := LoadConfig("../deploy/marketplace/config.json"); err == nil || !strings.Contains(err.Error(), "smtp_host") || !strings.Contains(err.Error(), "author email verification needs SMTP") {
 		t.Fatalf("deployment must require SMTP configuration: %v", err)
-	}
-	if !c.RequireEmailVerification {
-		t.Fatal("deployment must require verification")
 	}
 	if c.PublicURL != "https://marketplace.togavsu.com" || c.OperatorEmail != "pnolan@nemolegal.com" || c.FeeMode != "off" {
 		t.Fatalf("deployment config: %+v", c)

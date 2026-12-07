@@ -1,7 +1,6 @@
 package marketplace
 
 import (
-	"log"
 	"net/url"
 	"strings"
 	"unicode/utf8"
@@ -139,8 +138,5 @@ func (m *Market) ApplyConfig(cfg Config) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.cfg = cfg
-	if !cfg.RequireEmailVerification {
-		log.Print("marketplace warning: require_email_verification is false; authors can publish without verifying their email")
-	}
 	return nil
 }

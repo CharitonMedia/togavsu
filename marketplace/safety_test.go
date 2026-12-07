@@ -140,7 +140,6 @@ func TestPublishAuthorGatesAndPendingVisibility(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Gates", "gates@example.test")
 	configure(t, e, func(c *Config) {
-		c.RequireEmailVerification = true
 		c.SMTPHost = "smtp.example.test"
 		c.MailFrom = "market@example.test"
 		c.OperatorEmail = "operator@example.test"
@@ -892,11 +891,11 @@ func TestReportAndOperatorNewFormsRequireCSRF(t *testing.T) {
 		t.Fatal("valid unban did not apply")
 	}
 	if len(snapshot(e).Outbox) == 0 {
-		t.Fatal("disabled SMTP discarded mail")
+		t.Fatal("queued mail was discarded")
 	}
 }
 
-func TestScannerUnavailableAndMailDisabledKeepWork(t *testing.T) {
+func TestScannerUnavailableAndMailFailureKeepWork(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Unavailable", "unavailable@example.test")
 	e.autoScan = false
@@ -916,10 +915,13 @@ func TestScannerUnavailableAndMailDisabledKeepWork(t *testing.T) {
 	if len(snapshot(e).Outbox) != 1 || len(snapshot(e).ScanQueue) != 1 {
 		t.Fatal("scanner retries lost work or repeated warning")
 	}
-	if err := e.m.MailTick(context.Background()); err != nil {
-		t.Fatal(err)
+	sendErr := errors.New("synthetic SMTP failure")
+	e.m.SetMailSender(func(context.Context, Message) error { return sendErr })
+	if err := e.m.MailTick(context.Background()); !errors.Is(err, sendErr) {
+		t.Fatalf("expected delivery failure, got %v", err)
 	}
-	if len(snapshot(e).Outbox) != 1 {
-		t.Fatal("mail disabled lost message")
+	mail := snapshot(e).Outbox
+	if len(mail) != 1 || mail[0].Attempts != 1 || mail[0].LastError != sendErr.Error() {
+		t.Fatal("failed mail delivery lost message or failure details")
 	}
 }
