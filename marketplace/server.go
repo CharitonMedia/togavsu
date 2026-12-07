@@ -142,7 +142,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrRateLimited):
 		problem(w, http.StatusTooManyRequests, "rate_limited", "too many requests; try again later")
 	case errors.Is(err, ErrUnderReview):
-		problem(w, http.StatusGone, "under_review", "Under review after a report")
+		problem(w, http.StatusGone, "under_review", "Hidden while an automatic rescan runs after a report")
 	case errors.Is(err, ErrNotFound):
 		problem(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrPulled):

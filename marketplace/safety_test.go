@@ -712,9 +712,19 @@ func TestReportsHideRescanThresholdRestoreAndLimits(t *testing.T) {
 			if len(e.m.Search("")) != 0 {
 				t.Fatal("reported listing searchable")
 			}
-			expectCode(t, e.do("GET", "/v1/listings/reported/versions/1.0.0/package", "", nil), 410, "under_review")
+			refusal := e.do("GET", "/v1/listings/reported/versions/1.0.0/package", "", nil)
+			expectCode(t, refusal, 410, "under_review")
+			var problem struct {
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(refusal.body, &problem); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(strings.ToLower(problem.Detail), "review") || !strings.Contains(problem.Detail, "automatic rescan") {
+				t.Fatalf("report hold detail: %q", problem.Detail)
+			}
 			page := e.do("GET", "/listings/reported", "", nil)
-			if !strings.Contains(string(page.body), "Under review after a report") {
+			if !strings.Contains(string(page.body), "Hidden while an automatic rescan runs after a report") || strings.Contains(strings.ToLower(string(page.body)), "under review") {
 				t.Fatal(string(page.body))
 			}
 			if len(snapshot(e).Alerts) != 0 || len(snapshot(e).Outbox) != 1 || !strings.Contains(snapshot(e).Outbox[0].Body, "Suspicious behavior") {

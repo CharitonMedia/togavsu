@@ -171,7 +171,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 		t.Fatalf("CSRF: %d %s reports=%d", denied.code, denied.body, reports.Load())
 	}
 	notice, problem := x.tabForm(x.admin, "report", url.Values{"module_id": {"matter-clock"}, "reason": {"Unexpected mail access."}}, nil)
-	if problem != "" || !strings.Contains(notice, "The listing is under review.") || reports.Load() != 1 {
+	if problem != "" || !strings.Contains(notice, "Report sent. The listing is hidden while the marketplace rescans it.") || strings.Contains(strings.ToLower(notice), "review") || reports.Load() != 1 {
 		t.Fatalf("notice=%s problem=%s reports=%d", notice, problem, reports.Load())
 	}
 	// A clean rescan closes the first report. The per-module report window

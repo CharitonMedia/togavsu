@@ -245,7 +245,7 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return message, nil
 		}
 		if hidden, ok := answer["hidden"].(bool); ok && hidden || answer["status"] == "under_review" {
-			return "Report sent. The listing is under review.", nil
+			return "Report sent. The listing is hidden while the marketplace rescans it.", nil
 		}
 		return "The marketplace accepted your report.", nil
 	case "enable":
