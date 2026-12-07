@@ -17,37 +17,37 @@ func TestUIErrorNamesSettingByLabel(t *testing.T) {
 		{
 			key:  "billing.time_increment_minutes",
 			err:  fmt.Errorf("%w: %s out of range", settings.ErrInvalid, "billing.time_increment_minutes"),
-			want: "invalid value: Time Increment out of range",
+			want: "invalid value: Time increment out of range",
 		},
 		{
 			key:  "firm.phone",
 			err:  fmt.Errorf("%w: %s", settings.ErrInvalid, "firm.phone"),
-			want: "That value is not allowed for Firm Phone.",
+			want: "That value is not allowed for Firm phone.",
 		},
 		{
 			key:  "firm.name",
 			err:  fmt.Errorf("%w: %s is required", settings.ErrInvalid, "firm.name"),
-			want: "invalid value: Firm Name is required",
+			want: "invalid value: Firm name is required",
 		},
 		{
 			key:  "firm.name",
 			err:  fmt.Errorf("%w: %s", settings.ErrReadOnly, "firm.name"),
-			want: "Firm Name is read only",
+			want: "Firm name is read only",
 		},
 		{
 			key:  "doctender.naming_pattern",
 			err:  fmt.Errorf("%w: invalid naming pattern: needs <ext>", settings.ErrInvalid),
-			want: "That value is not allowed for File Naming Pattern: invalid naming pattern: needs <ext>.",
+			want: "That value is not allowed for File naming pattern: invalid naming pattern: needs <ext>.",
 		},
 		{
 			key:  "doctender.naming_pattern",
 			err:  fmt.Errorf("%w: invalid naming pattern: status token is refused", settings.ErrInvalid),
-			want: "That value is not allowed for File Naming Pattern: invalid naming pattern: status token is refused.",
+			want: "That value is not allowed for File naming pattern: invalid naming pattern: status token is refused.",
 		},
 		{
 			key:  "ai.model_prices",
 			err:  fmt.Errorf("%w: model prices are a JSON object of model to {\"input\", \"output\"} cents per million tokens", settings.ErrInvalid),
-			want: "That value is not allowed for Model Prices: model prices are a JSON object of model to {\"input\", \"output\"} cents per million tokens.",
+			want: "That value is not allowed for Model prices: model prices are a JSON object of model to {\"input\", \"output\"} cents per million tokens.",
 		},
 	}
 	for _, tc := range cases {

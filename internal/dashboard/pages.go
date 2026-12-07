@@ -398,6 +398,7 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/settings", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin?tab="+url.QueryEscape(r.URL.Query().Get("tab")), http.StatusSeeOther)
 	})
+	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
@@ -1076,6 +1077,8 @@ type settingRow struct {
 	NamingSample   string
 	ReadOnlyPlain  bool
 	AdvancedHelp   string
+	Money          string // dollar amount shown after the $ sign
+	Error          string // why the last Save refused this field
 }
 
 type roleLayoutView struct {
@@ -1320,25 +1323,18 @@ func (h *Handler) settingPost(r *http.Request, p domain.Principal) (string, stri
 	}
 	key := r.PathValue("setting_key")
 	value := r.FormValue("value")
-	if r.FormValue("kind") == settings.KindBool && value == "" {
-		value = "false"
-	}
 	if plain := r.FormValue("plain"); plain != "" && plain != settings.PlainRaw && plain != settings.PlainAdvancedOnly {
-		var def settings.Definition
-		for _, d := range settings.Definitions() {
-			if d.Key == key {
-				def = d
-				break
-			}
-		}
-		if def.Key == "" {
+		def, ok := definitionOf(key)
+		if !ok {
 			return back, "", settingErr(key, settings.ErrUnknown)
 		}
-		parsed, err := settings.ParsePlainForm(def, r.Form)
+		parsed, err := formSettingValue(def, r.Form)
 		if err != nil {
 			return back, "", settingErr(key, err)
 		}
 		value = parsed
+	} else if r.FormValue("kind") == settings.KindBool && value == "" {
+		value = "false"
 	}
 	ch, err := h.Svc.d.Settings.Set(r.Context(), key, value, p)
 	if err != nil {

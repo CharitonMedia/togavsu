@@ -36,6 +36,8 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 		row.Amount, row.Unit, _ = settings.DurationParts(e.Value)
 	case settings.PlainBytes:
 		row.Amount, row.Unit, _ = settings.BytesParts(e.Value)
+	case settings.PlainMoney:
+		row.Money = settings.MoneyInput(e.Definition, e.Value)
 	case settings.PlainLines, settings.PlainCaseExamples, settings.PlainRetry:
 		row.Lines, _ = settings.FormatLinesPlain(e.Value)
 		if row.Plain == settings.PlainRetry {

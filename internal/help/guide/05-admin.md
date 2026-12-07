@@ -1,6 +1,6 @@
 # Administrative
 
-The admin page lives at /admin (System > Administrative, admins only). A list on the left groups its tabs under Firm, Practice, Documents, Look and screens and System; on a phone the list sits above the page. Each setting shows its name, its value and a short line on what it does. Once you change a setting, it also shows its default and a **Reset to default** button. A change applies on the next request with no restart and is written to the audit log with the old and new values.
+The admin page lives at /admin (System > Administrative, admins only). A list on the left groups its tabs under Firm, Practice, Documents, Look and screens and System; on a phone the list sits above the page. Each setting shows its name, its value and a short line on what it does; money settings show a $ sign and take dollars. Change as many settings on a tab as you like, then press **Save changes** at the bottom of the tab. Only the settings you changed are saved. If a value isn't allowed, nothing on the tab is saved: the page keeps what you typed and shows the reason next to that setting. Once a setting differs from its default, it also shows its default and a **Reset to default** button, which restores that one setting at once. A change applies on the next request with no restart and is written to the audit log with the old and new values.
 
 ## Firm profile {#admin-firm_profile}
 <!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | keywords: firm name, short name, logo, time zone, matter number format -->

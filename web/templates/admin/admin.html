@@ -131,7 +131,7 @@
 <form method="get" action="/admin" class="inline market-search"><input type="hidden" name="tab" value="modules"><label for="mq">Search the marketplace</label> <input id="mq" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
 {{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
 {{if .Unreachable}}<p class="error" role="alert">The marketplace isn't reachable at {{.Address}}.</p>
-<p>Set <a href="/admin?tab=modules#s-modules.marketplace_address">Marketplace Address</a> in Settings, on the Modules tab.</p>
+<p>Set <a href="/admin?tab=modules#s-modules.marketplace_address">Marketplace address</a> in Settings, on the Modules tab.</p>
 <p class="hint">Install from a file stays available below.</p>
 {{else}}{{range .Listings}}<article class="listing" id="listing-{{.ID}}"><h3>{{.Name}} <span class="muted">{{.Version}} by {{.Author}}</span></h3>
 {{if .Flagged}}<p class="warning" role="alert">{{.FlagText}}</p>{{end}}
@@ -278,6 +278,7 @@
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
 {{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token to enable deliveries and show the URL to paste into LawPay.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
+<form method="post" action="/admin/settings" class="settings-form" id="settings-form" novalidate><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}">
 {{if .Settings}}{{template "settings-fields" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
 <details class="settings-advanced"{{if .AdvancedOpen}} open{{end}}>
@@ -286,6 +287,9 @@
 {{template "settings-fields" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </details>
 {{end}}
+<div class="settings-actions"><button type="submit" class="primary">Save changes</button><span class="muted">Only settings you changed are saved. Each change is in the audit log.</span></div>
+</form>
+{{template "settings-resets" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{template "settings-resets" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </section>
 {{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings in this core yet.</p>
 {{end}}
@@ -310,19 +314,20 @@
 {{define "settings-fields"}}
 {{$root := .Root}}{{$tab := .Tab}}{{$adv := .Advanced}}
 <div class="setting-list">
-{{range .Rows}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}{{$ro := or .Locked (and (not $adv) .ReadOnlyPlain)}}
-<article id="s-{{$id}}" class="setting{{if .Changed}} changed{{end}}">
+{{range .Rows}}{{$key := .Key}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}{{$ro := or .Locked (and (not $adv) .ReadOnlyPlain)}}
+<article id="s-{{$id}}" class="setting{{if .Changed}} changed{{end}}{{if .Error}} invalid{{end}}">
   <div class="setting-head">{{if or $ro (eq .Plain "notifications") (eq .Plain "colors")}}<span class="setting-label">{{.Label}}</span>{{else}}<label class="setting-label" for="v-{{$id}}">{{.Label}}</label>{{end}}{{if .Changed}} <span class="tag changed">changed</span>{{end}}</div>
   <div class="setting-body">
   {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
-    <form method="post" action="/admin/settings/{{.Key}}" class="setting-form"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">
+    <input type="hidden" name="keys" value="{{.Key}}"><input type="hidden" name="{{.Key}}:kind" value="{{.Kind}}"><input type="hidden" name="{{.Key}}:plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">{{if or .Secret (and (eq .Plain "case_examples") .CustomPatterns (not $adv))}}<input type="hidden" name="{{.Key}}:keep_blank" value="1">{{end}}
+    <div class="setting-control"{{if .Error}} data-error="err-{{$id}}"{{end}}>
     {{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides") (eq .Plain "advanced_only"))}}
-      <textarea id="v-{{$id}}" name="value" rows="3">{{.Value}}</textarea>
+      <textarea id="v-{{$id}}" name="{{.Key}}:value" rows="3"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{.Value}}</textarea>
     {{else if eq .Plain "duration"}}
-      <input id="v-{{$id}}" name="amount" inputmode="numeric" value="{{.Amount}}" class="setting-amount">
-      <select name="unit" aria-label="Unit for {{.Label}}">
+      <span class="setting-split"><input id="v-{{$id}}" name="{{.Key}}:amount" inputmode="numeric" value="{{.Amount}}" class="setting-amount"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
+      <select name="{{.Key}}:unit" aria-label="Unit for {{.Label}}">
         <option value="nanoseconds"{{if eq .Unit "nanoseconds"}} selected{{end}}>nanoseconds</option>
         <option value="microseconds"{{if eq .Unit "microseconds"}} selected{{end}}>microseconds</option>
         <option value="milliseconds"{{if eq .Unit "milliseconds"}} selected{{end}}>milliseconds</option>
@@ -330,45 +335,51 @@
         <option value="minutes"{{if eq .Unit "minutes"}} selected{{end}}>minutes</option>
         <option value="hours"{{if eq .Unit "hours"}} selected{{end}}>hours</option>
         <option value="days"{{if eq .Unit "days"}} selected{{end}}>days</option>
-      </select>
+      </select></span>
     {{else if eq .Plain "bytes"}}
-      <input id="v-{{$id}}" name="amount" inputmode="numeric" value="{{.Amount}}" class="setting-amount">
-      <select name="unit" aria-label="Unit for {{.Label}}"><option value="bytes"{{if eq .Unit "bytes"}} selected{{end}}>bytes</option><option value="MB"{{if eq .Unit "MB"}} selected{{end}}>MB</option><option value="GB"{{if eq .Unit "GB"}} selected{{end}}>GB</option></select>
+      <span class="setting-split"><input id="v-{{$id}}" name="{{.Key}}:amount" inputmode="numeric" value="{{.Amount}}" class="setting-amount"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
+      <select name="{{.Key}}:unit" aria-label="Unit for {{.Label}}"><option value="bytes"{{if eq .Unit "bytes"}} selected{{end}}>bytes</option><option value="MB"{{if eq .Unit "MB"}} selected{{end}}>MB</option><option value="GB"{{if eq .Unit "GB"}} selected{{end}}>GB</option></select></span>
+    {{else if eq .Plain "money"}}
+      <span class="setting-money"><span class="setting-prefix" aria-hidden="true">$</span><input id="v-{{$id}}" name="{{.Key}}:value" inputmode="decimal" value="{{.Money}}"{{if .Optional}} placeholder="None"{{else}} placeholder="0.00"{{end}}{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}></span>
     {{else if or (eq .Plain "lines") (eq .Plain "case_examples") (eq .Plain "retry")}}
       {{if and (eq .Plain "case_examples") .CustomPatterns}}
       <p class="hint">Custom patterns are in use; see Advanced.</p>
-      <textarea id="v-{{$id}}" name="value" rows="3" placeholder="Type new examples to replace custom patterns"></textarea>
+      <textarea id="v-{{$id}}" name="{{.Key}}:value" rows="3" placeholder="Type new examples to replace custom patterns"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}></textarea>
       {{else}}
-      <textarea id="v-{{$id}}" name="value" rows="3">{{.Lines}}</textarea>
+      <textarea id="v-{{$id}}" name="{{.Key}}:value" rows="3"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{.Lines}}</textarea>
       {{end}}
     {{else if eq .Plain "notifications"}}
       <div class="notify-grid" role="table">
         <div class="notify-head" role="row"><span role="columnheader">Kind</span><span role="columnheader">Email</span><span role="columnheader">In app</span></div>
         {{range .Notify}}<div class="notify-row" role="row"><span role="cell">{{.Label}}</span>
-          <span role="cell">{{if .EmailRequired}}<input type="checkbox" name="{{.Kind}}.email" checked disabled aria-label="{{.Label}} email"><input type="hidden" name="{{.Kind}}.email" value="on">{{else}}<input type="checkbox" name="{{.Kind}}.email"{{if .Email}} checked{{end}} aria-label="{{.Label}} email">{{end}}</span>
-          <span role="cell"><input type="checkbox" name="{{.Kind}}.in_app"{{if .InApp}} checked{{end}} aria-label="{{.Label}} in app"></span></div>{{end}}
+          <span role="cell">{{if .EmailRequired}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email" checked disabled aria-label="{{.Label}} email"><input type="hidden" name="{{$key}}:{{.Kind}}.email" value="on">{{else}}<input type="checkbox" name="{{$key}}:{{.Kind}}.email"{{if .Email}} checked{{end}} aria-label="{{.Label}} email">{{end}}</span>
+          <span role="cell"><input type="checkbox" name="{{$key}}:{{.Kind}}.in_app"{{if .InApp}} checked{{end}} aria-label="{{.Label}} in app"></span></div>{{end}}
       </div>
     {{else if eq .Plain "colors"}}
       {{range .Colors}}<div class="color-row">
         <span>{{.Label}}</span>
-        <label><input type="radio" name="color_{{.Key}}_mode" value="preset"{{if not .Custom}} checked{{end}}> Use the preset</label>
-        <label><input type="radio" name="color_{{.Key}}_mode" value="custom"{{if .Custom}} checked{{end}}> Custom</label>
-        <input type="color" name="color_{{.Key}}" value="{{.Value}}">
+        <label><input type="radio" name="{{$key}}:color_{{.Key}}_mode" value="preset"{{if not .Custom}} checked{{end}}> Use the preset</label>
+        <label><input type="radio" name="{{$key}}:color_{{.Key}}_mode" value="custom"{{if .Custom}} checked{{end}}> Custom</label>
+        <input type="color" name="{{$key}}:color_{{.Key}}" value="{{.Value}}" aria-label="{{.Label}} color">
       </div>{{end}}
     {{else if eq .Plain "naming"}}
-      <input id="v-{{$id}}" name="value" value="{{.Value}}">
+      <input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
       <p class="hint">Sample: {{.NamingSample}}</p>
-    {{else if eq .Kind "bool"}}<select id="v-{{$id}}" name="value"><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
-    {{else if .ProcessorChoices}}{{$v := .Value}}<select id="v-{{$id}}" name="value">{{range .ProcessorChoices}}<option value="{{.ID}}"{{if eq .ID $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-    {{else if .Allowed}}<select id="v-{{$id}}" name="value">{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
-    {{else if .Secret}}<input id="v-{{$id}}" name="value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}set; type to replace{{else}}not set{{end}}">
-    {{else}}<input id="v-{{$id}}" name="value" value="{{.Value}}">{{end}}
-    <button type="submit">Save</button></form>
+    {{else if eq .Kind "bool"}}<select id="v-{{$id}}" name="{{.Key}}:value"><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
+    {{else if .ProcessorChoices}}{{$v := .Value}}<select id="v-{{$id}}" name="{{.Key}}:value">{{range .ProcessorChoices}}<option value="{{.ID}}"{{if eq .ID $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+    {{else if .Allowed}}<select id="v-{{$id}}" name="{{.Key}}:value"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+    {{else if .Secret}}<input id="v-{{$id}}" name="{{.Key}}:value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}set; type to replace{{else}}not set{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
+    {{else}}<input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{end}}
+    </div>
+    {{if .Error}}<p class="setting-error" id="err-{{$id}}" role="alert">{{.Error}}</p>{{end}}
   {{end}}
   <p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}
   {{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}
-  {{if and .Changed (not $ro)}}<div class="setting-reset"><form method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"><button type="submit" class="link" title="Default: {{.DefaultPlain}}">Reset to default</button></form><span class="setting-default-note">Default: <span class="setting-default">{{.DefaultPlain}}</span></span></div>{{end}}
+  {{if and .Changed (not $ro)}}<div class="setting-reset"><button type="submit" class="link" form="reset-{{$id}}" title="Default: {{.DefaultPlain}}">Reset to default</button><span class="setting-default-note">Default: <span class="setting-default">{{.DefaultPlain}}</span></span></div>{{end}}
   </div>
 </article>{{end}}
 </div>
 {{end}}
+
+{{define "settings-resets"}}{{$root := .Root}}{{$tab := .Tab}}{{$adv := .Advanced}}{{range .Rows}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}{{$ro := or .Locked (and (not $adv) .ReadOnlyPlain)}}{{if and .Changed (not $ro)}}
+<form id="reset-{{$id}}" class="setting-reset-form" method="post" action="/admin/settings/{{.Key}}/reset"><input type="hidden" name="csrf" value="{{$root.CSRF}}"><input type="hidden" name="tab" value="{{$tab}}"></form>{{end}}{{end}}{{end}}
