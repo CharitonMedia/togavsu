@@ -231,22 +231,46 @@ type Report struct {
 	Closed       bool      `json:"closed"`
 }
 
+type reportResult struct {
+	Status  string `json:"status"`
+	Hidden  bool   `json:"hidden"`
+	Message string `json:"message,omitempty"`
+}
+
+func reportAnswer(l *ListingRecord) reportResult {
+	out := reportResult{Status: "received_protected", Hidden: l.Hidden}
+	if l.Hidden {
+		out.Status = "rescan_queued"
+		if l.ReportScanWorse {
+			out.Message = "Report sent. " + reportHoldMessage(true) + "."
+		}
+	}
+	return out
+}
+
 func (m *Market) Report(ip string, in Report) error {
+	_, err := m.report(ip, in)
+	return err
+}
+
+// Return the hold state from the same transaction that accepts the report.
+func (m *Market) report(ip string, in Report) (reportResult, error) {
+	var out reportResult
 	reason, err := cleanNote(in.Reason, true)
 	if err != nil {
-		return invalid("reason", "give a short reason for the report")
+		return out, invalid("reason", "give a short reason for the report")
 	}
 	if in.ContactEmail != "" {
 		a, e := mail.ParseAddress(in.ContactEmail)
 		if e != nil || a.Address != in.ContactEmail {
-			return invalid("contact_email", "use a valid email address")
+			return out, invalid("contact_email", "use a valid email address")
 		}
 	}
 	if in.Source != "" && in.Source != "firm" && in.Source != "web" {
-		return invalid("source", "source must be firm or web")
+		return out, invalid("source", "source must be firm or web")
 	}
 	now := m.now()
-	return m.commit(func(st *State) error {
+	err = m.commit(func(st *State) error {
 		count := 0
 		for _, r := range st.Reports {
 			if r.IP == ip {
@@ -309,6 +333,7 @@ func (m *Market) Report(ip string, in Report) error {
 					cleaned.ReportRepeatNotified = true
 					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace repeated reports after clean rescan", fmt.Sprintf("Module %s version %s image %s: %d distinct IPs reported again; the listing remains available after its clean rescan.", l.ID, in.Version, in.ImageDigest, len(distinct)))
 				}
+				out = reportAnswer(l)
 				return nil
 			}
 			if !l.Hidden {
@@ -336,10 +361,12 @@ func (m *Market) Report(ip string, in Report) error {
 				}
 			}
 			m.queueMail(st, m.cfg.OperatorEmail, "Marketplace module reported", fmt.Sprintf("Module: %s\nVersion: %s\nReason: %s\nContact: %s", in.ModuleID, in.Version, reason, in.ContactEmail))
+			out = reportAnswer(l)
 			return nil
 		}
 		return ErrNotFound
 	})
+	return out, err
 }
 
 func addAlert(st *State, id, version, kind, note string, now time.Time) {

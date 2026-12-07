@@ -284,3 +284,5 @@ Tests generate signing keys in memory and store test secrets only in temporary d
 Scanner and Stripe requests use `httptest` servers. DNS and mail are injected. The test
 HTTP helper refuses outside hosts. No test contacts Stripe, a registry, or an SMTP server.
 Successful-upload tests also exercise the core's shared network-aware manifest validator.
+
+The report API returns HTTP 202 with `status: rescan_queued` and `hidden: true` while a listing is held for automatic rescans. A report during the 30-day clean-image protection period returns `status: received_protected` and `hidden: false`. Worse non-malware results keep the report open and retry on the configured rescan cadence until findings are no worse than before the report; scanner errors use the existing backoff.

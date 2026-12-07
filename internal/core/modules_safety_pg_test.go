@@ -41,6 +41,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
 	cfg.IPRequestsPerMinute = 1000
+	cfg.ReportWindowDays = 1
 	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
 	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
 		t.Fatal(err)
@@ -174,6 +175,21 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if problem != "" || !strings.Contains(notice, "Report sent. The listing is hidden while the marketplace rescans it.") || strings.Contains(strings.ToLower(notice), "review") || reports.Load() != 1 {
 		t.Fatalf("notice=%s problem=%s reports=%d", notice, problem, reports.Load())
 	}
+	// A worse automatic scan keeps the hold and the admin message explains why.
+	scanReply.Store(`{"verdict":"clean","image":{"available":true,"digest_matches":true},"vulnerabilities":[{"id":"CVE-new","severity":"HIGH"}]}`)
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	flagged, err := x.app.Market.Check(context.Background())
+	if err != nil || len(flagged.New) != 1 || flagged.New[0].Kind != marketplace.KindFlag {
+		t.Fatalf("worse report rescan flag: %+v %v", flagged, err)
+	}
+	clockOffset.Store(int64(2 * 24 * time.Hour))
+	notice, problem = x.tabForm(x.admin, "report", url.Values{"module_id": {"matter-clock"}, "reason": {"Unexpected mail access."}}, nil)
+	if problem != "" || notice != "Report sent. Hidden after a report: the last automatic rescan found new security issues; it returns when a rescan clears them." {
+		t.Fatalf("worse notice=%s problem=%s", notice, problem)
+	}
+	scanReply.Store(`{"verdict":"clean","image":{"available":true,"digest_matches":true}}`)
 	// A clean rescan closes the first report. The per-module report window
 	// still prevents a repeat from the same client IP.
 	if err := m.ScanTick(context.Background()); err != nil {
@@ -183,10 +199,22 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if closedRepeat.code != http.StatusTooManyRequests || !strings.Contains(closedRepeat.body, `"code":"rate_limited"`) {
 		t.Fatalf("closed report window: %d %s", closedRepeat.code, closedRepeat.body)
 	}
+	// During the 30-day protection period, both the tab and JSON answer
+	// say the report was received without hiding this image again.
+	clockOffset.Store(int64(4 * 24 * time.Hour))
+	notice, problem = x.tabForm(x.admin, "report", url.Values{"module_id": {"matter-clock"}, "reason": {"Unexpected mail access."}}, nil)
+	if problem != "" || notice != "Report sent. This version passed a recent report rescan, so it stays listed." {
+		t.Fatalf("protected notice=%s problem=%s", notice, problem)
+	}
+	clockOffset.Store(int64(6 * 24 * time.Hour))
+	protected := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
+	if protected.code != http.StatusOK || !strings.Contains(protected.body, `"status":"received_protected"`) || !strings.Contains(protected.body, `"hidden":false`) {
+		t.Fatalf("protected answer: %d %s", protected.code, protected.body)
+	}
 	// The JSON route accepts a new report after the report window elapses.
-	clockOffset.Store(int64(time.Duration(cfg.ReportWindowDays+1) * 24 * time.Hour))
+	clockOffset.Store(int64(40 * 24 * time.Hour))
 	accepted := x.admin.do("POST", "/api/v1/modules/matter-clock/report", map[string]string{"reason": "Unexpected mail access."})
-	if accepted.code != http.StatusOK || !strings.Contains(accepted.body, `"status":"under_review"`) {
+	if accepted.code != http.StatusOK || !strings.Contains(accepted.body, `"status":"rescan_queued"`) || !strings.Contains(accepted.body, `"hidden":true`) {
 		t.Fatalf("report answer: %d %s", accepted.code, accepted.body)
 	}
 	// A duplicate report preserves the marketplace's rate limit and answer.
@@ -194,7 +222,7 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if limited.code != http.StatusTooManyRequests || !strings.Contains(limited.body, `"code":"rate_limited"`) {
 		t.Fatalf("report limit: %d %s", limited.code, limited.body)
 	}
-	// The core install route preserves the temporary review answer.
+	// The core install route preserves the temporary rescan answer.
 	install := x.admin.do("POST", "/api/v1/modules", map[string]string{"source": "marketplace", "listing_id": "matter-clock", "version": "1.0.0"})
 	if install.code != http.StatusGone || !strings.Contains(install.body, `"code":"under_review"`) {
 		t.Fatalf("hidden install: %d %s", install.code, install.body)

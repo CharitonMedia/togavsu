@@ -212,11 +212,12 @@ func (s *Server) apiReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	if err := s.M.Report(s.clientIP(r), Report{ModuleID: in.ModuleID, Version: in.Version, Reason: in.Reason, ContactEmail: in.ContactEmail, Source: in.Source}); err != nil {
+	answer, err := s.M.report(s.clientIP(r), Report{ModuleID: in.ModuleID, Version: in.Version, Reason: in.Reason, ContactEmail: in.ContactEmail, Source: in.Source})
+	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "under_review"})
+	writeJSON(w, http.StatusAccepted, answer)
 }
 
 const reportCookie = "togavsu_marketplace_report_csrf"

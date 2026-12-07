@@ -63,6 +63,15 @@ func (c *Client) Report(ctx context.Context, module, version, reason string) (ma
 	if json.Unmarshal(raw, &answer) != nil || answer == nil {
 		return nil, ErrUnavailable
 	}
+	// Older marketplaces used under_review without an explicit hidden field.
+	if _, explicit := answer["hidden"].(bool); !explicit {
+		switch answer["status"] {
+		case "under_review", "rescan_queued":
+			answer["hidden"] = true
+		case "received_protected":
+			answer["hidden"] = false
+		}
+	}
 	return answer, nil
 }
 

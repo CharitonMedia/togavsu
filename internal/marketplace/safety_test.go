@@ -32,6 +32,26 @@ func TestReportClientAnswersAndRefusals(t *testing.T) {
 			}
 		})
 	}
+	for _, tc := range []struct {
+		body   string
+		hidden bool
+	}{
+		{`{"status":"rescan_queued","hidden":true}`, true},
+		{`{"status":"received_protected","hidden":false}`, false},
+		{`{"status":"under_review"}`, true},
+		{`{"status":"under_review","hidden":false}`, false},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusAccepted)
+			w.Write([]byte(tc.body))
+		}))
+		client := &marketplace.Client{Address: func(context.Context) string { return srv.URL }, HTTP: srv.Client()}
+		answer, err := client.Report(context.Background(), "clock", "1.0.0", "check")
+		srv.Close()
+		if err != nil || answer["hidden"] != tc.hidden {
+			t.Fatalf("body=%s answer=%v err=%v", tc.body, answer, err)
+		}
+	}
 	warning := marketplace.Warning(marketplace.KindMalware, "")
 	if warning != "A security scan found malware in this module. The marketplace pulled it and banned its author. Disable it now." {
 		t.Fatal(warning)

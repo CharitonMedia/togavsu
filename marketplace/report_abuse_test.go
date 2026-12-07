@@ -349,3 +349,26 @@ func TestMKT11ReportHoldWordingTracksRescanState(t *testing.T) {
 		}
 	}
 }
+
+func TestMKT11ReportAPIAnswersHiddenOrProtected(t *testing.T) {
+	e := reviewListing(t)
+	configure(t, e, func(c *Config) { c.ReportWindowDays = 1 })
+	for _, protected := range []bool{false, true} {
+		if protected {
+			scanOne(t, e)
+			e.now = e.now.Add(2 * 24 * time.Hour)
+		}
+		r := e.do("POST", "/v1/reports", "", map[string]string{"module_id": "review", "reason": "check"})
+		expectCode(t, r, 202, "")
+		var answer reportResult
+		r.json(t, &answer)
+		want := "rescan_queued"
+		if protected {
+			want = "received_protected"
+		}
+		st := snapshot(e)
+		if answer.Hidden == protected || answer.Status != want || st.Listings[0].Hidden != answer.Hidden || (len(st.ScanQueue) > 0) == protected {
+			t.Fatalf("protected=%v answer=%+v state=%+v", protected, answer, st)
+		}
+	}
+}

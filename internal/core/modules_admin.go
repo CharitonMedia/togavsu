@@ -244,8 +244,11 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if message, ok := answer["message"].(string); ok && strings.TrimSpace(message) != "" {
 			return message, nil
 		}
-		if hidden, ok := answer["hidden"].(bool); ok && hidden || answer["status"] == "under_review" {
+		if hidden, _ := answer["hidden"].(bool); hidden {
 			return "Report sent. The listing is hidden while the marketplace rescans it.", nil
+		}
+		if answer["status"] == "received_protected" {
+			return "Report sent. This version passed a recent report rescan, so it stays listed.", nil
 		}
 		return "The marketplace accepted your report.", nil
 	case "enable":
