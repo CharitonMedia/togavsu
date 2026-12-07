@@ -1,627 +1,296 @@
 {
   "task_id": "alpha-marketplace-safety",
-  "status": "fail",
-  "tested_revision": "46d82dba57e246cc13ecc1e7270c0480f98100e9",
+  "status": "pass",
+  "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae",
   "tests": [
     {
-      "name": "Preparation (before final code revision): MKT-11 regression after production edit",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11CleanReportProtectionFollowsSameImage)$' ./marketplace/",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): whole marketplace; stale PRD phrase failure",
-      "command": "go test -count=1 -timeout 0 ./marketplace/",
-      "exit_code": 1
-    },
-    {
-      "name": "Preparation (before final code revision): whole marketplace after current PRD and protection assertions corrected",
-      "command": "go test -count=1 -timeout 0 ./marketplace/",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): new tests; fee field mismatch and empty-permissions fixture failure",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11LatestCleanTimeAndDistinctIPsFollowImage|TestMKT11ReportLimitsAreSettings|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail|TestMKT06DummyFeeDoesNotPersistCardOrSecrets|TestMKT06FeeRecordFieldsAreLimited|TestMKT13ListingShowsPermissionsNetworkAndNotice)$' ./marketplace/ -v",
-      "exit_code": 1
-    },
-    {
-      "name": "Preparation (before final code revision): new tests after permissions fixture corrected",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11LatestCleanTimeAndDistinctIPsFollowImage|TestMKT11ReportLimitsAreSettings|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail|TestMKT06DummyFeeDoesNotPersistCardOrSecrets|TestMKT13ListingShowsPermissionsNetworkAndNotice|TestMKT07HelpersRefuseOutsideRedirect)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): Postgres legacy install/UI",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestMKT08LegacyNetworkInstallsAndShowsWarning)$' ./internal/core/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): Stripe error redaction and successful signed payment",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT06StripeErrorsKeepSecretsOutOfStateLogsAndResponses|TestStripeFeeAndSignedWebhook)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): module-billing inventory and exact same-malware verification",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT05NoModuleBillingSurfaceOrDependency|TestMKT12SameMalwareAfterDatabaseUpdateBans)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): database refresh defaults",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT07DatabaseUpdateDefaults)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): report-access fixture corrected; stronger rejected-version and payment assertions",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11AnonymousAndSignedInReports|TestEachScanVerdict|TestStripeFeeAndSignedWebhook)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Preparation (before final code revision): Postgres old runtime remains responsive while approval waits and after rollback",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt05-no-module-billing",
+      "name": "mkt05-no-module-billing",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT05NoBilling|TestMKT05NoModuleBillingSurfaceOrDependency|TestMKT03PriceEdit|TestMKT03PriceEditAccessAndValidation|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt05-author-checkout-webhook",
+      "name": "mkt05-author-checkout-webhook",
       "command": "go test -count=1 -timeout 0 -run '^(TestStripeFeeAndSignedWebhook|TestStripeAsyncPayment|TestDummyFeeCheckout)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt06-sensitive-surfaces",
+      "name": "mkt06-sensitive-surfaces",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT06NoPaymentOrKeyData|TestMKT06DummyFeeDoesNotPersistCardOrSecrets|TestMKT06StripeErrorsKeepSecretsOutOfStateLogsAndResponses)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt06-fee-field-boundary",
+      "name": "mkt06-fee-field-boundary",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT06FeeRecordFieldsAreLimited)$' ./marketplace/ -v",
-      "exit_code": 1
+      "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-test-host-guard",
+      "name": "mkt07-test-host-guard",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT07NoOutsideHost|TestMKT07HelpersRefuseOutsideRedirect|TestDomainVerificationUsesInjectedResolver)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-refresh-config",
+      "name": "mkt07-refresh-config",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT07DatabaseUpdateDefaults|TestHealthAndRefresh|TestPeriodicRefresh)$' ./marketplace/scanner/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-tool-proxy",
+      "name": "mkt07-tool-proxy",
       "command": "go test -count=1 -timeout 0 -run '^(TestProxyRefusesRebindingAndRedirects|TestProxyCONNECTRefusesPrivateAnswers|TestToolProxyEnvironmentForRunAndStreaming|TestProxyForwardsPublicHTTPAndKeepsAuthority|TestToolEnvironmentRedirectClient|TestRegistryRedirectCannotReachLoopbackAPI|TestPlainProxyRequestTouchesNothing)$' ./marketplace/scanner/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-public-registries",
+      "name": "mkt07-public-registries",
       "command": "go test -count=1 -timeout 0 -run '^(TestRegistryPolicy|TestPeerListenerRefusesBeforeRead)$' ./internal/netpolicy/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-publish-registry-gate",
+      "name": "mkt07-publish-registry-gate",
       "command": "go test -count=1 -timeout 0 -run '^(TestPublishRejectsUnsafeRegistryBeforeQueueing)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-scanner-registry-gate",
+      "name": "mkt07-scanner-registry-gate",
       "command": "go test -count=1 -timeout 0 -run '^(TestScannerRefusesUnsafeRegistryBeforeTools)$' ./marketplace/scanner/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-fixed-host-proxy",
+      "name": "mkt08-fixed-host-proxy",
       "command": "go test -count=1 -timeout 0 -run '^(TestProxyPolicyAndPlainHTTP|TestConnectTunnelsBufferedBytes|TestDestinationIPFilter)$' ./internal/egress/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-mail-setting-proxy",
+      "name": "mkt08-mail-setting-proxy",
       "command": "go test -count=1 -timeout 0 -run '^(TestMailConnectPolicy|TestMailSettingChangesOnNextConnect|TestMailInterfaceAndMixedDNSFailuresRefuse)$' ./internal/egress/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-https-setting-proxy",
+      "name": "mkt08-https-setting-proxy",
       "command": "go test -count=1 -timeout 0 -run '^(TestHTTPSConnectPolicy|TestHTTPSSettingRequiresCONNECT)$' ./internal/egress/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-caller-refusals",
+      "name": "mkt08-caller-refusals",
       "command": "go test -count=1 -timeout 0 -run '^(TestNonModuleCallersNeverAuditAndLoadEgressSetOnce|TestUnknownPeerConnectionIsClosedWithoutAudit|TestCallerCacheCountsLookupsAndUsesCurrentPermissions|TestCallerCacheSharesConcurrentUnknownBurst|TestCallerCacheFailsClosedOnLookupAndSnapshotErrors)$' ./internal/egress/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-manifest-compatibility",
+      "name": "mkt08-manifest-compatibility",
       "command": "go test -count=1 -timeout 0 -run '^(TestNetworkManifestAndKit|TestNetworkMatches|TestMailNetworkValidationAndScopes)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-testpgnetworkapprovalupdateandrollback",
+      "name": "mkt08-testpgnetworkapprovalupdateandrollback",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-testpgoptionalnetworkdecline",
+      "name": "mkt08-testpgoptionalnetworkdecline",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGOptionalNetworkDecline)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-testpgnetworkmigrationbackfill",
+      "name": "mkt08-testpgnetworkmigrationbackfill",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGNetworkMigrationBackfill)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-testpgmailnetworkapprovalupdateandrollback",
+      "name": "mkt08-testpgmailnetworkapprovalupdateandrollback",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGMailNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-supervisor-isolation",
-      "command": "go test -count=1 -timeout 0 -run '^(TestModuleEgressPlacement|TestModuleDeploymentReplacesLegacyDefaultContainer|TestModuleDeployRejectsUnsafeRequests)$' ./internal/supervisor/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-kit-http",
-      "command": "go test -count=1 -timeout 0 -run '^(TestHTTPClientHonorsProxyEnvironment)$' ./pkg/modulekit/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-kit-tunnels",
-      "command": "go test -count=1 -timeout 0 -run '^(TestDialProxyTunnelAndBufferedBanner|TestDialProxyConfigurationAndRefusal|TestDialProxyContextCancelsHandshake|TestDialProxyDialFailureAndMalformedResponse)$' ./pkg/modulekit/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-core-listener",
-      "command": "go test -count=1 -timeout 0 -run '^(TestModuleProxyHasFixedProtocolPort|TestModuleProxySelectsLocalModulesAddress|TestModuleListenerRejectsBeforeLookupOrDurableWrites|TestModuleListenerPeerSubnets)$' ./cmd/core/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-core-network-ui",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestModulesNetworkAndReportAdminUI)$' ./internal/core/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-core-https-ui",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestModulesHTTPSNetworkAdminUI)$' ./internal/core/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-legacy-install-ui",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestMKT08LegacyNetworkInstallsAndShowsWarning)$' ./internal/core/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-publish-scan-gate",
-      "command": "go test -count=1 -timeout 0 -run '^(TestPublishAuthorGatesAndPendingVisibility|TestEachScanVerdict|TestUploadInstallChecksAndNetworkRequired)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-real-handler-tool-fixtures",
-      "command": "go test -count=1 -timeout 0 -run '^(TestScanWorkerAgainstScannerService|TestScannerDeploymentConfig)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-engine-failure-paths",
-      "command": "go test -count=1 -timeout 0 -run '^(TestVerdicts|TestEveryLinuxPlatformIsScanned|TestRegistryFailuresAreErrors|TestMissingToolIsError|TestExportDiskCap|TestEncryptedArchivesAreFindings|TestAuthAndRequestValidation)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-durable-retry",
-      "command": "go test -count=1 -timeout 0 -run '^(TestScannerErrorRetriesDurablyAndEmailsOnce|TestScannerUnavailableAndMailFailureKeepWork|TestUploadAndRescanBackoffCapsAndDoesNotRewriteWhileWaiting)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-periodic-rescan",
-      "command": "go test -count=1 -timeout 0 -run '^(TestRescanCriticalFlagsExistingVersion|TestListedRescanErrorsFlagAndReset|TestMissingListedImageFlagsAndRotates|TestFlagRealertsOnlyForWorseFindingIDs|TestEncryptedArchiveFlagsWithoutBan|TestLegacyFlagDoesNotRealertSameFinding|TestPlatformFindingIsShownInMarketplace)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt09-scan-not-review",
-      "command": "go test -count=1 -timeout 0 -run '^(TestSafetyNoticeMatchesPRD|TestMarketplaceSafetyDecisionAndPRD|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt10-email-and-legacy",
-      "command": "go test -count=1 -timeout 0 -run '^(TestEmailVerificationExpiryResendAndProfile|TestEmailVerificationStartupRequiresSMTP|TestEmailVerificationRetiredConfigCannotDisableVerification|TestEmailVerificationLegacyMigrationPreservesNewAccounts|TestOutboxRetryAndOldStateMigration)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt10-login-lockout",
-      "command": "go test -count=1 -timeout 0 -run '^(TestLoginLockoutAndReset|TestUnknownLoginDoesPasswordWork)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt11-report-access-and-settings",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11AnonymousAndSignedInReports|TestMKT11ReportLimitsAreSettings|TestIPRateLimitAndTrustedProxyLastEntry|TestReportAndOperatorNewFormsRequireCSRF)$' ./marketplace/ -v",
-      "exit_code": 1
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt11-hide-close-restore",
-      "command": "go test -count=1 -timeout 0 -run '^(TestReportsHideRescanThresholdRestoreAndLimits|TestCleanReportRescanClosesAllReportsAndProtectsDigest|TestReportRestoresUnchangedFlagAndLimitsWindow|TestReportRescanComparesFlaggedFindings|TestReportThresholdCountsDistinctIPsWithinWindow)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt11-image-protection",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11CleanReportProtectionFollowsSameImage|TestMKT11LatestCleanTimeAndDistinctIPsFollowImage|TestReportProtectionRequiresSameImageDigest)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt11-hidden-rescan-retries",
-      "command": "go test -count=1 -timeout 0 -run '^(TestReportScanFailuresBackOffNotifyOnceAndKeepRetrying|TestReportRescanMalwareAndRejectedHistory)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt11-core-report-client",
-      "command": "go test -count=1 -timeout 0 -run '^(TestReportClientAnswersAndRefusals)$' ./internal/marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt12-hit-pulls",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMalwareHitOnlyPullsListing)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt12-database-verification",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMalwareVerificationWaitsForNewDatabase|TestMalwareVerificationChecksScanDatabase|TestMissingMalwareDatabaseFailsClosed|TestMalwareVerificationRejectsChangedArtifact|TestRescanTickRecoversPendingMalwareVerification)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt12-clean-or-error-recheck",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMalwareCleanRecheckRestores|TestMalwareVerificationErrorsKeepPulledAndRetry|TestOtherVersionReportScanCannotClearMalwareHit)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt12-ban-revoke-unban",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT12SameMalwareAfterDatabaseUpdateBans|TestRescanMalwareBansRevokesAndPullsAll|TestBanPullSurvivesOtherPendingListingClearingAfterUnban)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt12-installed-firm-alerts",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGMalwareAlertDelivery|TestPGMarketplaceMalwareBanReachesInstalledFirms|TestPGFlagAndPullAlertInstalledFirms|TestPGVersionFlagAndSchedule|TestPGCurrentVersionFlagStaysOnThatVersion)$' ./internal/marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt13-listing-surfaces",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT13ListingShowsPermissionsNetworkAndNotice|TestUploadAndListing|TestListingMailNetworkDescription|TestListingHTTPSNetworkDescription)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt-live-scanner-eicar",
-      "command": "go test -count=1 -timeout 0 -tags scanner_live -run '^(TestLiveEICAR)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt08-live-module-stack",
-      "command": "sh scripts/ci/test-module-stack.sh",
-      "exit_code": 127
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: mkt07-live-scanner-update-prerequisite",
-      "command": "sh -c 'command -v freshclam && command -v trivy && command -v crane'",
-      "exit_code": 127
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: marketplace-whole-package",
-      "command": "go test -count=1 -timeout 0 ./marketplace/ -v",
-      "exit_code": 1
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: scanner-whole-package",
-      "command": "go test -count=1 -timeout 0 ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: repository-gofmt",
-      "command": "gofmt -l .",
-      "exit_code": 0
-    },
-    {
-      "name": "Superseded dee61248620c10e5dca6bb63d8fc7f9a157d2428: repository-vet",
-      "command": "go vet ./...",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt05-no-module-billing",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT05NoBilling|TestMKT05NoModuleBillingSurfaceOrDependency|TestMKT03PriceEdit|TestMKT03PriceEditAccessAndValidation|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt05-author-checkout-webhook",
-      "command": "go test -count=1 -timeout 0 -run '^(TestStripeFeeAndSignedWebhook|TestStripeAsyncPayment|TestDummyFeeCheckout)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt06-sensitive-surfaces",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT06NoPaymentOrKeyData|TestMKT06DummyFeeDoesNotPersistCardOrSecrets|TestMKT06StripeErrorsKeepSecretsOutOfStateLogsAndResponses)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt06-fee-field-boundary",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT06FeeRecordFieldsAreLimited)$' ./marketplace/ -v",
-      "exit_code": 1
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-test-host-guard",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT07NoOutsideHost|TestMKT07HelpersRefuseOutsideRedirect|TestDomainVerificationUsesInjectedResolver)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-refresh-config",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMKT07DatabaseUpdateDefaults|TestHealthAndRefresh|TestPeriodicRefresh)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-tool-proxy",
-      "command": "go test -count=1 -timeout 0 -run '^(TestProxyRefusesRebindingAndRedirects|TestProxyCONNECTRefusesPrivateAnswers|TestToolProxyEnvironmentForRunAndStreaming|TestProxyForwardsPublicHTTPAndKeepsAuthority|TestToolEnvironmentRedirectClient|TestRegistryRedirectCannotReachLoopbackAPI|TestPlainProxyRequestTouchesNothing)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-public-registries",
-      "command": "go test -count=1 -timeout 0 -run '^(TestRegistryPolicy|TestPeerListenerRefusesBeforeRead)$' ./internal/netpolicy/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-publish-registry-gate",
-      "command": "go test -count=1 -timeout 0 -run '^(TestPublishRejectsUnsafeRegistryBeforeQueueing)$' ./marketplace/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-scanner-registry-gate",
-      "command": "go test -count=1 -timeout 0 -run '^(TestScannerRefusesUnsafeRegistryBeforeTools)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-fixed-host-proxy",
-      "command": "go test -count=1 -timeout 0 -run '^(TestProxyPolicyAndPlainHTTP|TestConnectTunnelsBufferedBytes|TestDestinationIPFilter)$' ./internal/egress/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-mail-setting-proxy",
-      "command": "go test -count=1 -timeout 0 -run '^(TestMailConnectPolicy|TestMailSettingChangesOnNextConnect|TestMailInterfaceAndMixedDNSFailuresRefuse)$' ./internal/egress/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-https-setting-proxy",
-      "command": "go test -count=1 -timeout 0 -run '^(TestHTTPSConnectPolicy|TestHTTPSSettingRequiresCONNECT)$' ./internal/egress/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-caller-refusals",
-      "command": "go test -count=1 -timeout 0 -run '^(TestNonModuleCallersNeverAuditAndLoadEgressSetOnce|TestUnknownPeerConnectionIsClosedWithoutAudit|TestCallerCacheCountsLookupsAndUsesCurrentPermissions|TestCallerCacheSharesConcurrentUnknownBurst|TestCallerCacheFailsClosedOnLookupAndSnapshotErrors)$' ./internal/egress/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-manifest-compatibility",
-      "command": "go test -count=1 -timeout 0 -run '^(TestNetworkManifestAndKit|TestNetworkMatches|TestMailNetworkValidationAndScopes)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-testpgnetworkapprovalupdateandrollback",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-testpgoptionalnetworkdecline",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGOptionalNetworkDecline)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-testpgnetworkmigrationbackfill",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGNetworkMigrationBackfill)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-testpgmailnetworkapprovalupdateandrollback",
-      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGMailNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-database-current-approvals",
+      "name": "mkt08-database-current-approvals",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGEgressSetReadsCurrentApprovalsAndDisabledModules)$' ./internal/modules/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-supervisor-isolation",
+      "name": "mkt08-supervisor-isolation",
       "command": "go test -count=1 -timeout 0 -run '^(TestModuleEgressPlacement|TestModuleDeploymentReplacesLegacyDefaultContainer|TestModuleDeployRejectsUnsafeRequests)$' ./internal/supervisor/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-kit-http",
+      "name": "mkt08-kit-http",
       "command": "go test -count=1 -timeout 0 -run '^(TestHTTPClientHonorsProxyEnvironment)$' ./pkg/modulekit/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-kit-tunnels",
+      "name": "mkt08-kit-tunnels",
       "command": "go test -count=1 -timeout 0 -run '^(TestDialProxyTunnelAndBufferedBanner|TestDialProxyConfigurationAndRefusal|TestDialProxyContextCancelsHandshake|TestDialProxyDialFailureAndMalformedResponse)$' ./pkg/modulekit/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-core-listener",
+      "name": "mkt08-core-listener",
       "command": "go test -count=1 -timeout 0 -run '^(TestModuleProxyHasFixedProtocolPort|TestModuleProxySelectsLocalModulesAddress|TestModuleListenerRejectsBeforeLookupOrDurableWrites|TestModuleListenerPeerSubnets)$' ./cmd/core/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-core-network-ui",
+      "name": "mkt08-core-network-ui",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestModulesNetworkAndReportAdminUI)$' ./internal/core/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-core-https-ui",
+      "name": "mkt08-core-https-ui",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestModulesHTTPSNetworkAdminUI)$' ./internal/core/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-legacy-install-ui",
+      "name": "mkt08-legacy-install-ui",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestMKT08LegacyNetworkInstallsAndShowsWarning)$' ./internal/core/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-publish-scan-gate",
+      "name": "mkt09-publish-scan-gate",
       "command": "go test -count=1 -timeout 0 -run '^(TestPublishAuthorGatesAndPendingVisibility|TestEachScanVerdict|TestUploadInstallChecksAndNetworkRequired)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-real-handler-tool-fixtures",
+      "name": "mkt09-real-handler-tool-fixtures",
       "command": "go test -count=1 -timeout 0 -run '^(TestScanWorkerAgainstScannerService|TestScannerDeploymentConfig)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-engine-failure-paths",
+      "name": "mkt09-engine-failure-paths",
       "command": "go test -count=1 -timeout 0 -run '^(TestVerdicts|TestEveryLinuxPlatformIsScanned|TestRegistryFailuresAreErrors|TestMissingToolIsError|TestExportDiskCap|TestEncryptedArchivesAreFindings|TestAuthAndRequestValidation)$' ./marketplace/scanner/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-durable-retry",
+      "name": "mkt09-durable-retry",
       "command": "go test -count=1 -timeout 0 -run '^(TestScannerErrorRetriesDurablyAndEmailsOnce|TestScannerUnavailableAndMailFailureKeepWork|TestUploadAndRescanBackoffCapsAndDoesNotRewriteWhileWaiting)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-periodic-rescan",
+      "name": "mkt09-periodic-rescan",
       "command": "go test -count=1 -timeout 0 -run '^(TestRescanCriticalFlagsExistingVersion|TestListedRescanErrorsFlagAndReset|TestMissingListedImageFlagsAndRotates|TestFlagRealertsOnlyForWorseFindingIDs|TestEncryptedArchiveFlagsWithoutBan|TestLegacyFlagDoesNotRealertSameFinding|TestPlatformFindingIsShownInMarketplace)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt09-scan-not-review",
+      "name": "mkt09-scan-not-review",
       "command": "go test -count=1 -timeout 0 -run '^(TestSafetyNoticeMatchesPRD|TestMarketplaceSafetyDecisionAndPRD|TestMKT05PriceChangeAndSubmissionSendNoApprovalOrSalesMail)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt10-email-and-legacy",
+      "name": "mkt10-email-and-legacy",
       "command": "go test -count=1 -timeout 0 -run '^(TestEmailVerificationExpiryResendAndProfile|TestEmailVerificationStartupRequiresSMTP|TestEmailVerificationRetiredConfigCannotDisableVerification|TestEmailVerificationLegacyMigrationPreservesNewAccounts|TestOutboxRetryAndOldStateMigration)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt10-login-lockout",
+      "name": "mkt10-login-lockout",
       "command": "go test -count=1 -timeout 0 -run '^(TestLoginLockoutAndReset|TestUnknownLoginDoesPasswordWork)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt11-report-access-and-settings",
+      "name": "mkt11-report-access-and-settings",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT11AnonymousAndSignedInReports|TestMKT11ReportLimitsAreSettings|TestIPRateLimitAndTrustedProxyLastEntry|TestReportAndOperatorNewFormsRequireCSRF)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt11-hide-close-restore",
+      "name": "mkt11-hide-close-restore",
       "command": "go test -count=1 -timeout 0 -run '^(TestReportsHideRescanThresholdRestoreAndLimits|TestCleanReportRescanClosesAllReportsAndProtectsDigest|TestReportRestoresUnchangedFlagAndLimitsWindow|TestReportRescanComparesFlaggedFindings|TestReportThresholdCountsDistinctIPsWithinWindow)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt11-image-protection",
+      "name": "mkt11-image-protection",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT11CleanReportProtectionFollowsSameImage|TestMKT11LatestCleanTimeAndDistinctIPsFollowImage|TestReportProtectionRequiresSameImageDigest)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt11-hidden-rescan-retries",
+      "name": "mkt11-hidden-rescan-retries",
       "command": "go test -count=1 -timeout 0 -run '^(TestReportScanFailuresBackOffNotifyOnceAndKeepRetrying|TestReportRescanMalwareAndRejectedHistory)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt11-core-report-client",
+      "name": "mkt11-core-report-client",
       "command": "go test -count=1 -timeout 0 -run '^(TestReportClientAnswersAndRefusals)$' ./internal/marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-hit-pulls",
+      "name": "mkt12-hit-pulls",
       "command": "go test -count=1 -timeout 0 -run '^(TestMalwareHitOnlyPullsListing)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-database-verification",
+      "name": "mkt12-database-verification",
       "command": "go test -count=1 -timeout 0 -run '^(TestMalwareVerificationWaitsForNewDatabase|TestMalwareVerificationChecksScanDatabase|TestMissingMalwareDatabaseFailsClosed|TestMalwareVerificationRejectsChangedArtifact|TestRescanTickRecoversPendingMalwareVerification)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-scanner-database-auth",
+      "name": "mkt12-scanner-database-auth",
       "command": "go test -count=1 -timeout 0 -run '^(TestDatabaseMetadataRequiresAuthentication)$' ./marketplace/scanner/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-clean-or-error-recheck",
+      "name": "mkt12-clean-or-error-recheck",
       "command": "go test -count=1 -timeout 0 -run '^(TestMalwareCleanRecheckRestores|TestMalwareVerificationErrorsKeepPulledAndRetry|TestOtherVersionReportScanCannotClearMalwareHit)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-ban-revoke-unban",
+      "name": "mkt12-ban-revoke-unban",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT12SameMalwareAfterDatabaseUpdateBans|TestRescanMalwareBansRevokesAndPullsAll|TestBanPullSurvivesOtherPendingListingClearingAfterUnban)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-installed-firm-alerts",
+      "name": "mkt12-installed-firm-alerts",
       "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestPGMalwareAlertDelivery|TestPGMarketplaceMalwareBanReachesInstalledFirms|TestPGFlagAndPullAlertInstalledFirms|TestPGVersionFlagAndSchedule|TestPGCurrentVersionFlagStaysOnThatVersion)$' ./internal/marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt13-listing-surfaces",
+      "name": "mkt13-listing-surfaces",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT13ListingShowsPermissionsNetworkAndNotice|TestUploadAndListing|TestListingMailNetworkDescription|TestListingHTTPSNetworkDescription)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt-live-scanner-eicar",
-      "command": "go test -count=1 -timeout 0 -tags scanner_live -run '^(TestLiveEICAR)$' ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt08-live-module-stack",
-      "command": "sh scripts/ci/test-module-stack.sh",
-      "exit_code": 127
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-live-scanner-update-prerequisite",
-      "command": "sh -c 'command -v freshclam && command -v trivy && command -v crane'",
-      "exit_code": 127
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: marketplace-whole-package",
-      "command": "go test -count=1 -timeout 0 ./marketplace/ -v",
-      "exit_code": 1
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: scanner-whole-package",
-      "command": "go test -count=1 -timeout 0 ./marketplace/scanner/ -v",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: repository-gofmt",
-      "command": "gofmt -l .",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: repository-vet",
-      "command": "go vet ./...",
-      "exit_code": 0
-    },
-    {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt07-smtp-config-and-mail-retry",
+      "name": "mkt07-smtp-config-and-mail-retry",
       "command": "go test -count=1 -timeout 0 -run '^(TestSMTPNeedsOperatorAndSender|TestDeploymentSafetyConfig|TestOutboxBackoffAndIdleState|TestOutboxBackoffIsPerMessageAndConfigurable)$' ./marketplace/ -v",
       "exit_code": 0
     },
     {
-      "name": "Final 46d82dba57e246cc13ecc1e7270c0480f98100e9: mkt12-live-installed-process-prerequisite",
-      "command": "docker info",
-      "exit_code": 127
+      "name": "mkt12-installed-runtime-continuity",
+      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestMKT12PullAndBanKeepInstalledModuleRunning|TestPGInstallFromMarketplace)$' ./internal/modules/ -v",
+      "exit_code": 0
     },
     {
-      "name": "Report consistency: initial shared-case acceptance mapping mismatch",
-      "command": "python3 /tmp/mkt-audit/validate-report.py",
-      "exit_code": 1
+      "name": "gofmt",
+      "command": "gofmt -l .",
+      "exit_code": 0
     },
     {
-      "name": "Report consistency after cross-acceptance case mapping corrected",
-      "command": "python3 /tmp/mkt-audit/validate-report.py",
+      "name": "go-vet",
+      "command": "go vet ./...",
+      "exit_code": 0
+    },
+    {
+      "name": "whole-marketplace",
+      "command": "go test -count=1 -timeout 0 ./marketplace/...",
+      "exit_code": 0
+    },
+    {
+      "name": "module-clean",
+      "command": "go test -count=1 -timeout 0 -run TestModuleClean ./internal/settings/",
+      "exit_code": 0
+    },
+    {
+      "name": "mkt-live-scanner-eicar (LawLab at 46d82db)",
+      "command": "go test -count=1 -timeout 0 -tags scanner_live -run '^(TestLiveEICAR)$' ./marketplace/scanner/ -v",
+      "exit_code": 0
+    },
+    {
+      "name": "mkt08-live-module-stack (LawLab at 46d82db)",
+      "command": "sh scripts/ci/test-module-stack.sh",
       "exit_code": 0
     }
   ],
   "passed_acceptance_ids": [
     "MKT-05",
-    "MKT-10",
-    "MKT-11",
-    "MKT-13"
-  ],
-  "pending_acceptance_ids": [
     "MKT-06",
     "MKT-07",
     "MKT-08",
     "MKT-09",
-    "MKT-12"
+    "MKT-10",
+    "MKT-11",
+    "MKT-12",
+    "MKT-13"
   ],
+  "pending_acceptance_ids": [],
   "phase_cases": [
     {
       "id": "mkt05-no-module-billing",
@@ -632,7 +301,8 @@
         "MKT-05",
         "MKT-09"
       ],
-      "covers": "No module checkout/subscription/renewal/refund/platform-fee/price-change-notice routes, state/settings/mail/dependencies; price edits and clean submissions send no approval or sales email. Positive and absent-route/access/validation failures."
+      "covers": "No module checkout/subscription/renewal/refund/platform-fee/price-change-notice routes, state/settings/mail/dependencies; price edits and clean submissions send no approval or sales email. Positive and absent-route/access/validation failures.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt05-author-checkout-webhook",
@@ -645,7 +315,8 @@
         "MKT-06",
         "MKT-07"
       ],
-      "covers": "Allowed one-time author Stripe Checkout (no recurring field), paid-author repeat checkout refusal, signed webhook timestamp/signature and author/session/checkout mismatch refusal, unpaid and async completion, event deduplication; dummy fixture payment decline and CSRF. Successful Stripe checkout also asserts operator secrets absent from persisted state and author responses."
+      "covers": "Allowed one-time author Stripe Checkout (no recurring field), paid-author repeat checkout refusal, signed webhook timestamp/signature and author/session/checkout mismatch refusal, unpaid and async completion, event deduplication; dummy fixture payment decline and CSRF. Successful Stripe checkout also asserts operator secrets absent from persisted state and author responses.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt06-sensitive-surfaces",
@@ -656,17 +327,19 @@
         "MKT-06",
         "MKT-07"
       ],
-      "covers": "Fee-off listing/state omit payment/license/provider secrets; dummy success/decline never persist card digits; operator Stripe credentials only in outgoing authorization, Stripe error body secrets never persist or appear in logs/HTTP error response."
+      "covers": "Fee-off listing/state omit payment/license/provider secrets; dummy success/decline never persist card digits; operator Stripe credentials only in outgoing authorization, Stripe error body secrets never persist or appear in logs/HTTP error response.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt06-fee-field-boundary",
-      "status": "fail",
+      "status": "pass",
       "command": "go test -count=1 -timeout 0 -run '^(TestMKT06FeeRecordFieldsAreLimited)$' ./marketplace/ -v",
-      "exit_code": 1,
+      "exit_code": 0,
       "acceptance_ids": [
         "MKT-06"
       ],
-      "covers": "Literal fee-record field restriction: session/event ids, amount, currency, status only. FAIL exposes id/author_id/mode/created_at; MKT-05 per-author checkout association versus MKT-06 only-fields needs a product ruling. Failed: TestMKT06FeeRecordFieldsAreLimited."
+      "covers": "Exact Dec 7 MKT-06 text in acceptance-batch2.json and CORE-CHANGES-2.md; Checkout declarations and serialization allow only author_id, session_id, amount_cents, currency, completed/status, mode, id and created_at. Any other declaration or serialized field fails, including fields hidden by omitempty. Stripe event records remain event-id strings separately. Checkout production code unchanged.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-test-host-guard",
@@ -676,7 +349,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Local test helper success; outside payment/other hosts refused before dial, including redirects; DNS fixture verifies domain challenges without outside DNS."
+      "covers": "Local test helper success; outside payment/other hosts refused before dial, including redirects; DNS fixture verifies domain challenges without outside DNS.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-refresh-config",
@@ -686,7 +360,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Six-hour database default and freshclam database.clamav.net configuration; periodic update and unhealthy/missing databases, refresh failure. Tools are fixtures; real mirror traffic and Trivy mirror.gcr.io then ghcr.io fallback are not proven."
+      "covers": "Six-hour refresh default and freshclam database.clamav.net configuration; both databases refreshed, periodic execution, missing/unhealthy databases and update failure. Trivy refresh delegates to pinned tool defaults via --download-db-only; no real download or fallback traffic is claimed.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-tool-proxy",
@@ -696,7 +371,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Tool run/streaming proxy and bypass-variable removal; public registry request, private redirect/rebinding/mixed DNS refusal and no loopback API access. Dial targets remain local fixtures."
+      "covers": "Tool run/streaming proxy and bypass-variable removal; public registry request, private redirect/rebinding/mixed DNS refusal and no loopback API access. Dial targets remain local fixtures.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-public-registries",
@@ -706,7 +382,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Public registry acceptance; private/reserved/mixed/empty/DNS-error destinations refused before dialing; explicit development insecure registry exceptions stay exact-host/port. Non-public listener peers refused before read."
+      "covers": "Public registry acceptance; private/reserved/mixed/empty/DNS-error destinations refused before dialing; explicit development insecure registry exceptions stay exact-host/port. Non-public listener peers refused before read.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-publish-registry-gate",
@@ -716,7 +393,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Marketplace refuses unsafe registry before queuing; injected public resolver permits public registry, no actual outside connection."
+      "covers": "Marketplace refuses unsafe registry before queuing; injected public resolver permits public registry, no actual outside connection.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-scanner-registry-gate",
@@ -726,7 +404,8 @@
       "acceptance_ids": [
         "MKT-07"
       ],
-      "covers": "Scanner refuses unsafe registry before executing tools; injected public registry success. No outside host reached."
+      "covers": "Scanner refuses unsafe registry before executing tools; injected public registry success. No outside host reached.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-fixed-host-proxy",
@@ -736,7 +415,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Approved exact/wildcard/public-only hosts and ports; HTTP and CONNECT forwarding; unapproved, disabled/unknown module, private/LAN/loopback/link-local/IPv6 destinations refused without dialing."
+      "covers": "Approved exact/wildcard/public-only hosts and ports; HTTP and CONNECT forwarding; unapproved, disabled/unknown module, private/LAN/loopback/link-local/IPv6 destinations refused without dialing.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-mail-setting-proxy",
@@ -746,7 +426,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Saved mail host on 25/465/587/143/993, public and LAN; setting changes apply next connection; wrong host/port, empty setting, loopback/link-local, mixed DNS and interface lookup failures refused."
+      "covers": "Saved mail host on 25/465/587/143/993, public and LAN; setting changes apply next connection; wrong host/port, empty setting, loopback/link-local, mixed DNS and interface lookup failures refused.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-https-setting-proxy",
@@ -756,7 +437,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Saved HTTPS address on 443, public/LAN, URL normalization; wrong host/port/scheme/malformed address, mixed/restricted local addresses and direct HTTP refusal."
+      "covers": "Saved HTTPS address on 443, public/LAN, URL normalization; wrong host/port/scheme/malformed address, mixed/restricted local addresses and direct HTTP refusal.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-caller-refusals",
@@ -766,7 +448,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Only known enabled module peers use proxy; current approvals reload; unknown bursts and failed identity/approval snapshots fail closed without durable denial amplification."
+      "covers": "Only known enabled module peers use proxy; current approvals reload; unknown bursts and failed identity/approval snapshots fail closed without durable denial amplification.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-manifest-compatibility",
@@ -776,7 +459,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Core/kit manifest validators agree; absent network becomes required public wildcard, empty remains empty, malformed host/settings/ports/duplicates refused; network scopes stay distinct from API scopes."
+      "covers": "Core/kit manifest validators agree; absent network becomes required public wildcard, empty remains empty, malformed host/settings/ports/duplicates refused; network scopes stay distinct from API scopes.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-testpgnetworkapprovalupdateandrollback",
@@ -786,7 +470,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Approved destination install; new hosts/wildcard update waits on old installed version and approvals; required decline and failed migration preserve old runtime/version/approvals."
+      "covers": "Approved destination install; new hosts/wildcard update waits on old installed version and approvals; required decline and failed migration preserve old runtime/version/approvals.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-testpgoptionalnetworkdecline",
@@ -796,7 +481,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Optional network decline installs with no approved destinations and proxy placement."
+      "covers": "Optional network decline installs with no approved destinations and proxy placement.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-testpgnetworkmigrationbackfill",
@@ -806,7 +492,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Pre-rule missing network migrates to approved public wildcard; explicit empty and scoped access retain their meanings."
+      "covers": "Pre-rule missing network migrates to approved public wildcard; explicit empty and scoped access retain their meanings.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-testpgmailnetworkapprovalupdateandrollback",
@@ -816,7 +503,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Setting-host mail and HTTPS approvals; added port needs approval; failed update/decline preserves old network/version."
+      "covers": "Setting-host mail and HTTPS approvals; added port needs approval; failed update/decline preserves old network/version.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-database-current-approvals",
@@ -826,7 +514,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Database-backed runtime egress snapshot contains only current admin-approved network entries and enabled state; changed permissions and disable are reflected immediately."
+      "covers": "Database-backed runtime egress snapshot contains only current admin-approved network entries and enabled state; changed permissions and disable are reflected immediately.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-supervisor-isolation",
@@ -836,7 +525,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Module joins isolated modules network only; proxy environment and NO_PROXY core bypass configured; direct/unspecified egress rejected; pre-rule direct-network container replaced. Docker API fixture only."
+      "covers": "Module joins isolated modules network only; proxy environment and NO_PROXY core bypass configured; direct/unspecified egress rejected; pre-rule direct-network container replaced. Docker API fixture only.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-kit-http",
@@ -846,7 +536,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Kit HTTP client routes through configured proxy with instrumented local-only dial; cannot dial external host directly."
+      "covers": "Kit HTTP client routes through configured proxy with instrumented local-only dial; cannot dial external host directly.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-kit-tunnels",
@@ -856,7 +547,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Kit TCP tunnel success including buffered banner, cancellation; missing/invalid proxy, connection/refusal and malformed replies fail closed."
+      "covers": "Kit TCP tunnel success including buffered banner, cancellation; missing/invalid proxy, connection/refusal and malformed replies fail closed.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-core-listener",
@@ -866,7 +558,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Core proxy listens on modules interface: protocol port fixed, ambiguous/missing/DNS-failed interface refused; outside subnet peers close before lookup or durable writes."
+      "covers": "Core proxy listens on modules interface: protocol port fixed, ambiguous/missing/DNS-failed interface refused; outside subnet peers close before lookup or durable writes.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-core-network-ui",
@@ -878,7 +571,8 @@
         "MKT-11",
         "MKT-12"
       ],
-      "covers": "Admin install screen lists network requests/reasons; real report handler and clean-rescan/duplicate limits reflected through core; staff and CSRF refused; malware warning reaches installed module which remains enabled."
+      "covers": "Admin install screen lists network requests/reasons; real report handler and clean-rescan/duplicate limits reflected through core; staff and CSRF refused; malware warning reaches installed module which remains enabled.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-core-https-ui",
@@ -888,7 +582,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Admin sees requested setting destination/port/reason and saved host; secret URL parts hidden; module REST/MCP writes denied/audited; old saved address persists while new network approval waits."
+      "covers": "Admin sees requested setting destination/port/reason and saved host; secret URL parts hidden; module REST/MCP writes denied/audited; old saved address persists while new network approval waits.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt08-legacy-install-ui",
@@ -898,7 +593,8 @@
       "acceptance_ids": [
         "MKT-08"
       ],
-      "covers": "Pre-rule package without network installs unchanged; install screen says addresses not listed; approval yields public wildcard and proxy runtime, module remains enabled."
+      "covers": "Pre-rule package without network installs unchanged; install screen says addresses not listed; approval yields public wildcard and proxy runtime, module remains enabled.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-publish-scan-gate",
@@ -909,7 +605,8 @@
         "MKT-09",
         "MKT-10"
       ],
-      "covers": "Unverified/unpaid/banned publication refused. Automatically queued new version invisible in listing/API/search/package until scan; rejection verdicts never downloadable, old listed version remains visible during pending upgrade; clean scan passes without approval."
+      "covers": "Unverified/unpaid/banned publication refused. Automatically queued new version invisible in listing/API/search/package until scan; rejection verdicts never downloadable, old listed version remains visible during pending upgrade; clean scan passes without approval.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-real-handler-tool-fixtures",
@@ -921,7 +618,8 @@
         "MKT-09",
         "MKT-12"
       ],
-      "covers": "Real scanner handler and parsers with fixture executables: clean, image/package ClamAV malware, vulnerability/secret and registry/engine/digest/port failures; missing scanner token keeps pending. No outside tool network calls."
+      "covers": "Real scanner handler and parsers with fixture executables: clean, image/package ClamAV malware, vulnerability/secret and registry/engine/digest/port failures; missing scanner token keeps pending. No outside tool network calls.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-engine-failure-paths",
@@ -932,7 +630,8 @@
         "MKT-09",
         "MKT-12"
       ],
-      "covers": "ClamAV image/package positives; dependency CVEs and secret redaction; every Linux architecture scanned; missing/crashing tools, invalid outputs, absent registry, resource bounds and malformed/auth requests fail closed."
+      "covers": "ClamAV image/package positives; dependency CVEs and secret redaction; every Linux architecture scanned; missing/crashing tools, invalid outputs, absent registry, resource bounds and malformed/auth requests fail closed.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-durable-retry",
@@ -942,7 +641,8 @@
       "acceptance_ids": [
         "MKT-09"
       ],
-      "covers": "Scanner unavailability/error keeps pending, durable retry/backoff after restart, queued notification retained on mail failure; no premature visibility."
+      "covers": "Scanner unavailability/error keeps pending, durable retry/backoff after restart, queued notification retained on mail failure; no premature visibility.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-periodic-rescan",
@@ -953,7 +653,8 @@
         "MKT-09",
         "MKT-12"
       ],
-      "covers": "Listed versions rescan on schedule; new vulnerable dependencies flag, missing image remains in rotation, engine failures recover/reset; operator/firm notices on changed/worse findings, no repeat same-finding spam."
+      "covers": "Listed versions rescan on schedule; new vulnerable dependencies flag, missing image remains in rotation, engine failures recover/reset; operator/firm notices on changed/worse findings, no repeat same-finding spam.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt09-scan-not-review",
@@ -965,7 +666,8 @@
         "MKT-13",
         "MKT-12"
       ],
-      "covers": "Listing scan disclaimer matches approved PRD; no review/test/warranty claim; clean submissions and price edits queue no operator approval. Source audit of server routes finds no submission approval route."
+      "covers": "Listing scan disclaimer matches approved PRD; no review/test/warranty claim; clean submissions and price edits queue no operator approval. Source audit of server routes finds no submission approval route.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt10-email-and-legacy",
@@ -975,7 +677,8 @@
       "acceptance_ids": [
         "MKT-10"
       ],
-      "covers": "Email verification required; token expiry/resend/replay and SMTP/config refusal; pre-verification authors migrated verified, explicitly unverified/pending newer accounts remain gated; outbox survives restart/failure."
+      "covers": "Email verification required; token expiry/resend/replay and SMTP/config refusal; pre-verification authors migrated verified, explicitly unverified/pending newer accounts remain gated; outbox survives restart/failure.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt10-login-lockout",
@@ -985,7 +688,8 @@
       "acceptance_ids": [
         "MKT-10"
       ],
-      "covers": "Repeated bad author passwords lock account; success resets failures, lockout expires, unknown account is indistinguishable and still does password work."
+      "covers": "Repeated bad author passwords lock account; success resets failures, lockout expires, unknown account is indistinguishable and still does password work.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt11-report-access-and-settings",
@@ -995,7 +699,8 @@
       "acceptance_ids": [
         "MKT-11"
       ],
-      "covers": "Anonymous and signed-in JSON/browser report access; defaults 30 days/10 daily/20 requests a minute are settings, configured window applies; minute/daily/duplicate refusals, trusted-proxy address attribution and CSRF failure paths."
+      "covers": "Anonymous and signed-in JSON/browser report access; defaults 30 days/10 daily/20 requests a minute are settings, configured window applies; minute/daily/duplicate refusals, trusted-proxy address attribution and CSRF failure paths.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt11-hide-close-restore",
@@ -1006,7 +711,8 @@
         "MKT-11",
         "MKT-12"
       ],
-      "covers": "First report hides search/package/listing, operator notified; clean rescan closes every report/restores; unchanged flags preserved, worse findings stay hidden; per-address limits count closed reports; threshold counts distinct addresses."
+      "covers": "First report hides search/package/listing, operator notified; clean rescan closes every report/restores; unchanged flags preserved, worse findings stay hidden; per-address limits count closed reports; threshold counts distinct addresses.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt11-image-protection",
@@ -1016,7 +722,8 @@
       "acceptance_ids": [
         "MKT-11"
       ],
-      "covers": "Cross-version same-image protection and availability with no extra rescan; latest matching clean time wins over expired older clean; repeated distinct IP count combines version names, notify once; expiry and changed image hide again."
+      "covers": "Cross-version same-image protection and availability with no extra rescan; latest matching clean time wins over expired older clean; repeated distinct IP count combines version names, notify once; expiry and changed image hide again.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt11-hidden-rescan-retries",
@@ -1026,7 +733,8 @@
       "acceptance_ids": [
         "MKT-11"
       ],
-      "covers": "Report rescan errors leave listing hidden, back off, persist/retry beyond initial failure streak and notify once; malware result and rejected-version history cannot restore."
+      "covers": "Report rescan errors leave listing hidden, back off, persist/retry beyond initial failure streak and notify once; malware result and rejected-version history cannot restore.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt11-core-report-client",
@@ -1036,7 +744,8 @@
       "acceptance_ids": [
         "MKT-11"
       ],
-      "covers": "Core report client accepts under-review response, preserves rate-limit error and refuses malformed/redirect responses."
+      "covers": "Core report client accepts under-review response, preserves rate-limit error and refuses malformed/redirect responses.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-hit-pulls",
@@ -1046,7 +755,8 @@
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "First upload, periodic and report image-malware hit automatically quarantines module, captures digest/database evidence and emails operator/author; does not prematurely ban/revoke unrelated author assets; package/search blocked and restart preserves evidence."
+      "covers": "First upload, periodic and report image-malware hit automatically quarantines module, captures digest/database evidence and emails operator/author; does not prematurely ban/revoke unrelated author assets; package/search blocked and restart preserves evidence.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-database-verification",
@@ -1057,7 +767,8 @@
         "MKT-12",
         "MKT-09"
       ],
-      "covers": "Verification waits for next malware DB revision, rejects missing/stale/unknown DB or changed package/image, binds scan metadata/artifact; pending verification recovered after restart; no person involved."
+      "covers": "Verification waits for next malware DB revision, rejects missing/stale/unknown DB or changed package/image, binds scan metadata/artifact; pending verification recovered after restart; no person involved.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-scanner-database-auth",
@@ -1067,7 +778,8 @@
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "Scanner database metadata requires authentication, rejects wrong HTTP method and returns the ClamAV database version used for automated verification."
+      "covers": "Scanner database metadata requires authentication, rejects wrong HTTP method and returns the ClamAV database version used for automated verification.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-clean-or-error-recheck",
@@ -1077,7 +789,8 @@
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "Clean post-update verification restores module and preceding flag/report/hidden state, not another version; engine failure stays pulled/unbanned, retries with backoff and recovers after restart."
+      "covers": "Clean post-update verification restores module and preceding flag/report/hidden state, not another version; engine failure stays pulled/unbanned, retries with backoff and recovers after restart.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-ban-revoke-unban",
@@ -1087,7 +800,8 @@
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "Same image malware after newer DB automatically bans author, revokes signing keys/sessions and pulls other listings; login/publish/restore refusal; operator unban allows login while verified pulls and revoked keys persist, unrelated clean listing requires explicit restore."
+      "covers": "Same image malware after newer DB automatically bans author, revokes signing keys/sessions and pulls other listings; login/publish/restore refusal; operator unban allows login while verified pulls and revoked keys persist, unrelated clean listing requires explicit restore.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt12-installed-firm-alerts",
@@ -1097,7 +811,8 @@
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "Installed firms ingest actual marketplace malware/flag/pull alerts once, dashboard/admin mail contains warning, installed copies remain; version-specific schedule/alert boundaries and pull behavior."
+      "covers": "Installed firms ingest actual marketplace malware/flag/pull alerts once, dashboard/admin mail contains warning, installed copies remain; version-specific schedule/alert boundaries and pull behavior.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt13-listing-surfaces",
@@ -1108,38 +823,8 @@
         "MKT-13",
         "MKT-09"
       ],
-      "covers": "Published listing renders requested permissions, declared destination/reason and no review/test/warranty notice; JSON listing contains permissions; mail/HTTPS setting-host descriptions use setting labels and exact ports."
-    },
-    {
-      "id": "mkt-live-scanner-eicar",
-      "status": "pending",
-      "command": "go test -count=1 -timeout 0 -tags scanner_live -run '^(TestLiveEICAR)$' ./marketplace/scanner/ -v",
-      "exit_code": 0,
-      "acceptance_ids": [
-        "MKT-09",
-        "MKT-12"
-      ],
-      "covers": "Real ClamAV EICAR hit with local-only signature DB; scanner_live requires clamscan, freshclam, trivy and crane. A skip is pending, never passed. SKIPPED: TestLiveEICAR (clamscan absent); exit zero is not a pass."
-    },
-    {
-      "id": "mkt08-live-module-stack",
-      "status": "pending",
-      "command": "sh scripts/ci/test-module-stack.sh",
-      "exit_code": 127,
-      "acceptance_ids": [
-        "MKT-08"
-      ],
-      "covers": "Real Docker module direct-egress denial, approved proxy route and core-call bypass/lifecycle. Missing Docker is pending with real shell exit code. Observed: scripts/ci/test-module-stack.sh:56: docker: not found (127)."
-    },
-    {
-      "id": "mkt07-live-scanner-update-prerequisite",
-      "status": "pending",
-      "command": "sh -c 'command -v freshclam && command -v trivy && command -v crane'",
-      "exit_code": 127,
-      "acceptance_ids": [
-        "MKT-07"
-      ],
-      "covers": "Live scanner update tools prerequisite for proving production update destinations and Trivy mirror.gcr.io to ghcr.io fallback. No live update attempted: marketplace tests must not contact outside hosts. Observed command -v freshclam fails with 127; freshclam/trivy/crane are unavailable."
+      "covers": "Published listing renders requested permissions, declared destination/reason and no review/test/warranty notice; JSON listing contains permissions; mail/HTTPS setting-host descriptions use setting labels and exact ports.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
       "id": "mkt07-smtp-config-and-mail-retry",
@@ -1150,17 +835,50 @@
         "MKT-07",
         "MKT-12"
       ],
-      "covers": "Configured SMTP readiness: missing operator/sender refused; deployment requires SMTP. Mail retry/backoff is configurable per message and does not block eligible notifications. Sender is injected; live SMTP/TLS delivery and destination exclusivity are not proven."
+      "covers": "Production deployment and default Stripe destination is https://api.stripe.com, fee mode off by default and no insecure registry exceptions. SMTP host/sender/operator required; configured injected delivery, per-message retry/backoff, new mail unaffected by another message's backoff, idle ticks do not rewrite state. Combined with Stripe-mode and registry/proxy cases for MKT-07 configured production paths; no external SMTP delivery or network capture.",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
     },
     {
-      "id": "mkt12-live-installed-process-prerequisite",
-      "status": "pending",
-      "command": "docker info",
-      "exit_code": 127,
+      "id": "mkt12-installed-runtime-continuity",
+      "command": "TOGAVSU_TEST_DATABASE_URL='postgres://togavsu:zzmkt@zz-mkt-pga-g:5432/togavsu_test?sslmode=disable' TOGAVSU_TEST_DATABASE_URL_B='postgres://togavsu:zzmkt@zz-mkt-pgb-g:5432/togavsu_test?sslmode=disable' go test -count=1 -timeout 0 -run '^(TestMKT12PullAndBanKeepInstalledModuleRunning|TestPGInstallFromMarketplace)$' ./internal/modules/ -v",
       "acceptance_ids": [
         "MKT-12"
       ],
-      "covers": "Live installed-container continuity after marketplace malware pull/ban requires Docker. docker info is a prerequisite check, not a malware scenario; no live process-continuity pass is claimed. Observed: docker: command not found (127)."
+      "covers": "Real signed marketplace install and approval on PostgreSQL; operator pull and automatic same-malware-after-database-update ban. Installed row/enabled state, runtime address, health and core-proxied widget response remain unchanged; no runtime Stop, Remove or redeploy; new install refused and alerts consumed twice without disabling.",
+      "exit_code": 0,
+      "status": "pass",
+      "tested_revision": "9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae"
+    },
+    {
+      "id": "mkt-live-scanner-eicar",
+      "status": "pass",
+      "command": "go test -count=1 -timeout 0 -tags scanner_live -run '^(TestLiveEICAR)$' ./marketplace/scanner/ -v",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "MKT-09",
+        "MKT-12"
+      ],
+      "covers": "Real ClamAV detects EICAR in a local archive, reports a finding and successfully invokes pinned Trivy/crane version commands. PASS, not skipped; paired with image-malware worker/state-machine tests for automatic pull and ban behavior.",
+      "tested_revision": "46d82dba57e246cc13ecc1e7270c0480f98100e9",
+      "evidence_host": "LawLab",
+      "evidence_log": "/work/zz-mkt-eicar.log",
+      "evidence_sha256": "7604a960d0cc95d60f8c6c49a8a4f69f8f59c70581808083b2380c5ac68a469b",
+      "notes": "Ran on the LawLab host at 46d82db inside an image built from marketplace/scanner.Dockerfile: ClamAV 1.4.6, Trivy 0.77.0, crane 0.22.1. EICAR-only local signature database; no registry or database download. Supplied host run, read and verified here; not rerun in this Docker-less worktree."
+    },
+    {
+      "id": "mkt08-live-module-stack",
+      "status": "pass",
+      "command": "sh scripts/ci/test-module-stack.sh",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "Unlisted host refused by proxy, no direct route, refusal recorded; module started from signed digest; install asked for events:read, matters:read, time:read; widget and tab served through core, event delivered, module uninstalled, one running core throughout.",
+      "tested_revision": "46d82dba57e246cc13ecc1e7270c0480f98100e9",
+      "evidence_host": "LawLab",
+      "evidence_log": "/work/zz-mkt-stack.log",
+      "evidence_sha256": "d810c356e5ca2755cde5304e0c43c57318417c77714afeb1ca9ecb863f6f9308",
+      "notes": "Ran on the LawLab host at 46d82db with Docker; compose image tags renamed to zz-mkt-*:pr121 in a scratch copy so host togavsu images were not retagged; project zz-mkt-modstack. Supplied host run, read and verified here; not rerun in this Docker-less worktree."
     }
   ],
   "clause_audit": [
@@ -1199,12 +917,12 @@
           "notes": "State/listing absence checks, dummy card success/decline persistence, Stripe success state/author responses and Stripe-error state/log/response redaction. No real card or credentials used."
         },
         {
-          "clause": "Fee records hold only session/event ids, amount, currency and status",
-          "status": "fail",
+          "clause": "Fee records hold only their author id, Stripe session and event ids, amount, currency, status, fee mode, own id and creation time",
+          "status": "pass",
           "phase_case_ids": [
             "mkt06-fee-field-boundary"
           ],
-          "notes": "Checkout JSON also has id, author_id, mode, created_at. Literal-only test fails. MKT-05 permits per-author checkout records; whether bookkeeping/association fields are part of MKT-06 fee payload needs clarification before redesigning state/correlation."
+          "notes": "Dec 7 owner ruling and control PR #123 applied verbatim. Test checks both requirement copies exactly and rejects any other Checkout field, including omitempty declarations. Event ids live in State.StripeEvents as []string; successful signed webhook/deduplication cases cover them."
         },
         {
           "clause": "Stripe keys are operator secrets",
@@ -1228,31 +946,30 @@
             "mkt07-tool-proxy",
             "mkt09-real-handler-tool-fixtures"
           ],
-          "notes": "Initial URL and every redirect round trip guarded; DNS and command runners are injected, proxy dials map to loopback fixtures. Real-tool test skipped before execution. Go dependencies resolved with GOPROXY=off/GOSUMDB=off."
+          "notes": "Test helpers refuse outside hosts before transport; DNS, registry and scanner tools use local/injected fixtures. Supplied real EICAR case uses a local signature database and archive, without downloads. Offline dependency environment used for all final local commands."
         },
         {
           "clause": "Production contacts only Stripe in stripe mode and configured SMTP",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt06-sensitive-surfaces",
             "mkt05-author-checkout-webhook",
-            "mkt07-smtp-config-and-mail-retry",
-            "mkt07-live-scanner-update-prerequisite"
+            "mkt07-smtp-config-and-mail-retry"
           ],
-          "notes": "Fee-off refuses before Stripe; Stripe mode uses local fake and configured secret. Source fees.go/outbox.go shows configured destinations, but validateConfig accepts arbitrary HTTP(S) StripeURL and no literal destination allowlist was tested. SMTP is injected; no live TLS/SMTP delivery trace. Supported defaults versus enforcement against operator URL changes needs a product ruling."
+          "notes": "Code/configuration coverage: TestDeploymentSafetyConfig asserts shipped/default Stripe URL and fee-off mode; TestStripeFeeAndSignedWebhook and TestStripeAsyncPayment exercise the Stripe-only application branch via a local server; fee-off/secret-error tests cover refusals. SMTP startup/sender/operator configuration and outbox delivery/retry tests exercise configured mail. This measures configured production paths, without a live payment or SMTP/network trace; no hardcoded allowlist against arbitrary operator URL overrides is claimed."
         },
         {
           "clause": "Scanner uses author public registry and only specified database update hosts, including Trivy mirror.gcr.io then ghcr.io fallback",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt07-public-registries",
             "mkt07-publish-registry-gate",
             "mkt07-scanner-registry-gate",
             "mkt07-tool-proxy",
             "mkt07-refresh-config",
-            "mkt07-live-scanner-update-prerequisite"
+            "mkt09-real-handler-tool-fixtures"
           ],
-          "notes": "Public registry and private/DNS-rebinding refusal proven. freshclam mirror pinned in Dockerfile. Refresh invokes Trivy --download-db-only, relying on the pinned external tool defaults; actual fallback/host trace unavailable. Scanner proxy permits public IPs rather than binding each tool operation to a host set; auth/CDN/redirect host treatment requires specification before narrowing it."
+          "notes": "Code/configuration coverage: registry policy and publish/scanner tests enforce public image registries and reject private/rebinding/redirect destinations; tool proxy tests cover run/streaming environment and bypass removal. TestMKT07DatabaseUpdateDefaults asserts database.clamav.net; TestHealthAndRefresh and TestPeriodicRefresh exercise both updater commands and error/health paths. scanner.Dockerfile pins Trivy 0.77.0; Refresh uses its default DB repository chain (mirror.gcr.io then ghcr.io) with --download-db-only. Tests do not execute a real Trivy mirror failover or capture update traffic."
         },
         {
           "clause": "Malware and vulnerability databases refresh every six hours",
@@ -1269,7 +986,7 @@
       "clauses": [
         {
           "clause": "Module has no direct outside route and uses core egress proxy",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt08-supervisor-isolation",
             "mkt08-kit-http",
@@ -1277,7 +994,7 @@
             "mkt08-core-listener",
             "mkt08-live-module-stack"
           ],
-          "notes": "Docker API/HTTP fixtures assert placement/proxy/protocol and failure paths. Real container route denial cannot run without Docker."
+          "notes": "Supplied LawLab module-stack run proves real route refusal, proxied denial and audit; supervisor/kit/core tests prove placement, approved proxy paths and refusal failure paths. Live evidence is at 46d82db, unchanged production code."
         },
         {
           "clause": "Only manifest-declared and admin-approved hosts are reachable",
@@ -1331,17 +1048,17 @@
             "mkt08-legacy-install-ui",
             "mkt08-supervisor-isolation"
           ],
-          "notes": "Absent versus empty preserved; old stored manifests backfilled; actual signed legacy install accepted, UI warning asserted and enabled proxy deployment verified. Physical container continuity is part of pending live case."
+          "notes": "Absent versus empty manifests preserved; legacy stored manifests backfilled; signed legacy install accepted, UI warning asserted and enabled proxy deployment verified. Supplied LawLab stack additionally proves sample container lifecycle; no legacy-container live soak claimed."
         },
         {
           "clause": "Module calls core on modules network without proxy",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt08-supervisor-isolation",
             "mkt08-core-listener",
             "mkt08-live-module-stack"
           ],
-          "notes": "NO_PROXY/core alias and modules interface placement asserted; live network path unproven without Docker."
+          "notes": "Supervisor/core tests assert core alias, NO_PROXY and modules interface placement; supplied LawLab stack serves widget/tab and delivers an event on one running core. No general production traffic capture is claimed."
         },
         {
           "clause": "New network on update waits for admin; old version keeps running meanwhile",
@@ -1360,7 +1077,7 @@
       "clauses": [
         {
           "clause": "Every new version automatically scanned for malware and known-vulnerable dependencies before listing; failed version never lists",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt09-publish-scan-gate",
             "mkt09-real-handler-tool-fixtures",
@@ -1368,7 +1085,7 @@
             "mkt09-durable-retry",
             "mkt-live-scanner-eicar"
           ],
-          "notes": "Queue/worker integration and parsers proven with fixtures; pending/rejected versions absent from search/HTML/API/packages, errors stay pending and retry. Real ClamAV/tools unavailable; live EICAR skipped."
+          "notes": "Queue/worker integration, multi-platform image checks, parsers and failure paths run with fixtures; pending/rejected versions absent from public surfaces, errors retry. Supplied non-skipped LawLab EICAR pass independently confirms real ClamAV archive detection; pinned Trivy/crane executables invoked. No live vulnerable-image registry scan is claimed."
         },
         {
           "clause": "Listed versions rescanned periodically",
@@ -1490,14 +1207,14 @@
       "clauses": [
         {
           "clause": "ClamAV image malware on first scan or rescan automatically pulls module",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt12-hit-pulls",
             "mkt09-real-handler-tool-fixtures",
             "mkt09-engine-failure-paths",
             "mkt-live-scanner-eicar"
           ],
-          "notes": "First/upload/periodic/report image hit parser/worker quarantine and artifact evidence proven with fixtures. Real ClamAV detection skipped because scanner tools absent."
+          "notes": "Image-malware first/upload/periodic/report worker and quarantine cases plus real scanner-service fixtures; supplied non-skipped LawLab EICAR pass confirms real ClamAV detection. EICAR is a local archive test; image-to-pull integration uses controlled scanner findings."
         },
         {
           "clause": "No person in verification loop; rescan only after next malware database update",
@@ -1527,13 +1244,13 @@
         },
         {
           "clause": "Installed copies keep running and admins receive malware warning",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt12-installed-firm-alerts",
             "mkt08-core-network-ui",
-            "mkt12-live-installed-process-prerequisite"
+            "mkt12-installed-runtime-continuity"
           ],
-          "notes": "13 total DB tests across audit ran, including dashboard/mail warning and deduplication, installed inventory/enabled retained. Physical installed-container continuity through remote malware ban is not proven; docker info exits 127."
+          "notes": "TestMKT12PullAndBanKeepInstalledModuleRunning installs the real signed sample from marketplace on PostgreSQL and approves it. Operator pull and automatic ban after newer DB/same malware leave install metadata, enabled state, runtime address/deployments, health and core-proxied widget response unchanged; any Stop/Remove/redeploy fails. Existing PG malware/flag/pull tests verify installed-firm admin dashboard/mail warnings and deduplication. This is code-level continuity with an in-process supervisor stand-in, not a live Docker malware-ban soak."
         },
         {
           "clause": "Operator can unban without restoring verified-malware pulls or revoked keys",
@@ -1545,7 +1262,7 @@
         },
         {
           "clause": "Operator emailed on flags/reports/hits/verification and never sent submission approval request",
-          "status": "pending",
+          "status": "pass",
           "phase_case_ids": [
             "mkt11-hide-close-restore",
             "mkt12-hit-pulls",
@@ -1554,7 +1271,7 @@
             "mkt09-scan-not-review",
             "mkt07-smtp-config-and-mail-retry"
           ],
-          "notes": "Correct queued recipients/subjects and injected sender/retry proven; clean submission generates no operator approval mail. Actual external SMTP/TLS delivery is unproven in this container."
+          "notes": "Flag/report/malware state-machine tests assert recipients/subjects and queued operator notices; SMTP config and outbox sender/retry tests prove delivery path/error recovery in code. Clean submissions generate no approval mail. No live external SMTP delivery is claimed."
         }
       ]
     },
@@ -1592,35 +1309,23 @@
     },
     {
       "acceptance_id": "MKT-06",
-      "status": "needs_product_decision",
-      "production_location": "marketplace/fees.go:22",
-      "requirement_clause": "Fee records hold only session/event ids, amount, currency and status.",
-      "actual": "Checkout persists id, author_id, mode and created_at in addition to allowed fee values; focused literal-only regression fails.",
-      "decision_needed": "Clarify whether only excludes necessary checkout/author association and lifecycle bookkeeping or restricts just payment payload. MKT-05 expressly permits per-author checkout records; removing/redesigning correlation/state without that clarification would choose product semantics.",
-      "fix_attempts": 0
-    },
-    {
-      "acceptance_id": "MKT-07",
-      "status": "unproven_and_needs_policy_clarification",
-      "production_location": "marketplace/config.go:155; marketplace/scanner/proxy.go:49; marketplace/scanner/scanner.go:282",
-      "actual": "Default service URLs and freshclam mirror are configured, but StripeURL accepts arbitrary HTTP(S) hosts; scanner proxy enforces public IPs, not operation-specific host sets. Trivy update uses pinned tool defaults and no installed tool is available to verify mirror fallback.",
-      "decision_needed": "Whether production only-hosts means supported default destinations or an enforced host allowlist, including registry auth/CDN/redirect authorities. No actual external payment/registry/mirror call was made and no host policy was invented.",
-      "fix_attempts": 0
+      "status": "resolved_by_owner_ruling",
+      "ruling": "Patrick, Dec 7, 2026, 1:09 AM CT; control PR #123",
+      "commit": "d63412146b1b7685d552e64a3808f3f202a3d07b",
+      "actual": "Exact owner-approved MKT-06 text and paragraph applied. Test permits precisely the named metadata and keeps unknown fields forbidden. Checkout production code was not changed."
     }
   ],
   "execution_notes": [
-    "Complete clause audit of amended MKT-05 through MKT-13. Final evidence is exclusively phase_cases on tested_revision; tests also preserves preparation and superseded-revision commands/exits, never counted as current passes.",
-    "Final execution: 56 commands: 50 passed, 2 failed (literal MKT-06 fee-field case and whole marketplace for the same sole failing test), 4 pending live/prerequisite cases. TestLiveEICAR exit 0 is a skip, not a pass. Module-stack script and docker info exit 127; scanner update-tool prerequisite exits 127.",
-    "Every test named by a final case appeared as RUN in its own output; no mapped case silently matched zero tests. The scanner redirect child helper has no standalone assertions without its environment; its parent TestRegistryRedirectCannotReachLoopbackAPI actually executes it against local fixtures.",
-    "Nine final DB commands ran all 13 named database-backed tests without SKIP. Both user-provided database environment variables were supplied. These selected tests use the primary zz-mkt-pga-g URL; no secondary-host or cross-database behavior is claimed merely because URL_B was set.",
-    "Final environment: PATH includes /usr/local/go/bin, GOCACHE=/work/.gocache-x, GOMODCACHE=/work/.gomod, GOPROXY=off, GOSUMDB=off. Exact DB URLs appear on each DB test command. All go test commands used -count=1 -timeout 0; no timeout, deadline or dependency was introduced.",
-    "Whole marketplace ran after the production fix: initial run exit 1 for a stale PRD phrase, corrected source assertion checks current automatic pull/recheck/clean restore/same-malware ban wording, then whole package exit 0 before further audit tests. Final whole package exit 1 solely for TestMKT06FeeRecordFieldsAreLimited; the original MKT-11 regression passes.",
-    "Existing report-abuse test incorrectly expected same-image version changes to re-hide; changed its assertion to enforce MKT-11. No test deleted/skipped/weakened to get green. Added rejected-version search/HTML/API absence assertions, responsive old runtime assertions and success/error secret checks.",
-    "Preparation fixture errors: listing-disclosure fixture initially requested zero permissions, corrected to sign a matters:read permission; report-access fixture initially reported a version still pending behind another report-rescan job, corrected by finishing its actual scan. One correction each. Stale PRD text check had one correction. MKT-11 had one production fix attempt; MKT-06/MKT-07 no speculative production fix.",
-    "Source inspection covered marketplace routes, Config/State/Checkout/Mail structures/imports, fee/webhook logic, worker visibility/retry and Start wiring, public-registry and scanner proxy/update configuration, module approvals/migration/placement and core/kit proxy behavior. Tests are assertions, not merely source mentions; live-tool/container/SMTP limits remain explicitly pending.",
-    "Simplification review: production change is one linear search over existing listing versions plus digest-based counting; existing structures and 30-day duration reused. Production net +7 lines; code/tests aggregate net +446 lines from dbd0c51, excluding this report. PONYTAIL-DEBT.md unchanged: 69 entries (numbered plus standalone ponytail entries); no debt added.",
-    "Local commits only. No push, GitHub interaction, remote modification, new dependencies or edits outside authorized owned code/test paths and this report. No code/test changes after tested_revision; final commit changes only this report.",
-    "Initial report consistency validation exited 1 because a shared executed case lacked its additional acceptance-id tag; corrected only the report mapping, then validation exited 0. No product or test changed."
+    "Final audit: 53 local commands on tested_revision 9ca1aae2b16ccfdfcdcdc1a16f3eb2b6ce75b7ae, all exit 0; plus two supplied LawLab live cases at 46d82dba57e246cc13ecc1e7270c0480f98100e9, both exit 0 and passed. No pseudo-prerequisite cases remain. tests contains only final local commands and the two explicitly attributed supplied runs, not superseded historical commands.",
+    "All 10 final DB-backed case commands ran 15 named tests without skips using both supplied URL environment variables. These tests use the primary zz-mkt-pga-g database; setting URL_B does not claim cross-database coverage.",
+    "Every explicitly mapped test name appeared as RUN in its case output. No skipped or zero-match case is counted as pass. Whole marketplace/... and TestModuleClean also passed; gofmt -l . produced no paths and go vet ./... produced no errors.",
+    "Local execution environment: PATH includes /usr/local/go/bin; GOCACHE=/work/.gocache-x, GOMODCACHE=/work/.gomod, GOPROXY=off, GOSUMDB=off. Every Go test command has -count=1 -timeout 0. No deadlines, timeouts or dependencies added.",
+    "Both supplied logs were read and checked against the success markers and the supplied exit-code files. LawLab commands were not re-executed locally or presented as final-revision runs. git diff from 46d82db to tested_revision contains only tests and docs; scanner code, scanner.Dockerfile, TestLiveEICAR and test-module-stack.sh are byte-identical.",
+    "MKT-07 clauses map to production deployment/scanner configuration, application-path and refresh tests. This report does not require or claim a live production network capture; no payment service or outside host is reached by marketplace tests. Arbitrary operator URL overrides are not claimed to be impossible.",
+    "Installed-module continuity is measured with the real marketplace, PostgreSQL core and running sample HTTP server under the existing in-process runtime stand-in. The separate supplied live module stack proves Docker isolation and normal lifecycle, not malware-ban container continuity.",
+    "Preparation: MKT-06 focused test exited 0. New continuity case initially failed because a direct widget request lacked a core context token; fix pass 1 added the authenticated core widget path. It then correctly returned an empty widget because no time entry existed; fix pass 2 added the synthetic time entry. Combined continuity/original marketplace-install command then exited 0, and passed again at tested_revision. No assertion was loosened. Initial unqualified gofmt invocation exited 127 because Go tools were outside PATH; absolute gofmt and final PATH corrected this.",
+    "Simplification review: reused original signed marketplace install fixture through a helper, existing runtime call records and existing configuration tests. This run changes docs/tests only; production code and Checkout unchanged. Net +131 test lines after the separate Dec 7 docs/test commit; PONYTAIL-DEBT.md unchanged at the prior audited count of 69 entries; no debt added.",
+    "Local commits only; no push, GitHub interaction, remote changes, new dependencies or controller/workflow changes. After tested_revision only this report changes."
   ],
   "production_changes": [
     {
@@ -1628,5 +1333,11 @@
       "commit": "f75280aece6d8a8109bc6ab0b44206e465d7bf27",
       "reason": "MKT-11 protection follows image digest across listing versions and uses latest clean report-rescan time; repeated distinct-IP count uses image, not version. No other production file changed."
     }
+  ],
+  "evidence_limits": [
+    "No live production network capture, Stripe payment, external SMTP/TLS delivery or six-hour soak.",
+    "Real Trivy mirror failure/fallback and a full real vulnerable-image registry scan were not exercised; refresh command/configuration and scanner verdict paths use controlled tools, while the supplied EICAR case uses real ClamAV with a local database.",
+    "Installed-module behavior through pull/ban is proven at code level with a running sample server, not a live Docker malware-ban test.",
+    "Two accepted live cases ran at 46d82db on LawLab, not at the final local test commit; production code and those test inputs are unchanged."
   ]
 }
