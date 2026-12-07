@@ -89,14 +89,38 @@
   },
   {
     "id": "MKT-05",
-    "requirement": "The marketplace has no checkout, subscription, renewal, refund, payment-service connection, platform fee or price-change notice: no route, setting, state record, email or dependency for any of them."
+    "requirement": "The marketplace has no module checkout, subscription, renewal, refund, platform fee on module sales or price-change notice: no route, setting, state record, email or dependency for any of them. Its one payment is the one-time author registration fee (Patrick, 2026-12-06): a Stripe Checkout session, Stripe's signed webhook, the fee settings and per-author fee checkout and Stripe event records."
   },
   {
     "id": "MKT-06",
-    "requirement": "No payment detail, license key or provider secret appears in marketplace state, logs or responses."
+    "requirement": "No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only Stripe session and event ids, amount, currency and status; the Stripe keys are operator secrets."
   },
   {
     "id": "MKT-07",
-    "requirement": "No marketplace test or code path reaches a payment service or any outside host; test helpers refuse any other host."
+    "requirement": "No marketplace test reaches a payment service or any outside host; test helpers refuse any other host. In production the marketplace reaches only Stripe (in stripe fee mode), its configured SMTP server and, through its scanner, the author's public image registry and the scanner's database updates: the ClamAV mirror database.clamav.net for freshclam and Trivy's vulnerability database (mirror.gcr.io, falling back to ghcr.io), refreshed every six hours."
+  },
+  {
+    "id": "MKT-08",
+    "requirement": "A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included, with one exception: a mail server entry names one of the module's settings instead of a host, and lets the module reach the server the admin types into that setting, on mail ports 25, 465, 587, 143 and 993, through the same proxy, even when that server is on the firm's LAN. The same kind of entry on port 443 reaches the server at the address the admin types into a setting, such as a firm's self-hosted DocuSeal, on the public internet or the firm's LAN. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile."
+  },
+  {
+    "id": "MKT-09",
+    "requirement": "Every new version is scanned automatically for malware and known-vulnerable dependencies before it lists, and a version that fails never lists; listed versions are rescanned periodically. No person reviews or approves a submission, and the listing calls the scan a scan, not a review or a warranty."
+  },
+  {
+    "id": "MKT-10",
+    "requirement": "An author can't publish until they verify their email and, when fee collection is on, pay the one-time registration fee, which completes only through Stripe's signed webhook and counts each Stripe event once; existing authors count as verified; repeated failed author logins lock the account."
+  },
+  {
+    "id": "MKT-11",
+    "requirement": "Anyone can report a listed version, signed in or not, within per-address limits that are marketplace settings (one report per module every 30 days, 10 a day, 20 report requests a minute). A report hides the listing until a rescan comes back clean, then closes the reports and restores the listing; failed rescans retry with backoff and keep the listing hidden; for 30 days after a clean report rescan, new reports on the same image don't hide it again."
+  },
+  {
+    "id": "MKT-12",
+    "requirement": "A malware hit by the scanner's malware check (ClamAV) in a version's image, on its first scan or a rescan, automatically pulls the module. The marketplace verifies the hit with no person in the loop by rescanning after the scanner's next malware database update: a clean rescan restores the module; the same malware again bans the author, revokes the author's marketplace signing keys and sessions and pulls their other listings. Installed copies keep running and their admins get the malware warning. The operator can lift a ban; modules pulled for verified malware stay pulled and revoked keys stay revoked. The operator is emailed on flags and reports, malware hits and verified malware included, and never receives a submission approval request."
+  },
+  {
+    "id": "MKT-13",
+    "requirement": "A listing shows the permissions and network access the module requests and the notice that the marketplace does not review, test or warrant modules."
   }
 ]
