@@ -1,11 +1,11 @@
 {
   "task_id": "alpha-marketplace-safety",
-  "status": "partial",
+  "status": "pass",
   "tested_revision": "30bb2668afe495b12b85d0d99877cf3c19651a9d",
   "baseline_revision": "1327efffec31d8c9d7eb4d125c069cd09b43e126",
-  "task_case_status": "partial",
+  "task_case_status": "pass",
   "head_differs_from_tested_revision_only_in_report_file": true,
-  "status_reason": "Partial: historical unrelated Stripe IDs cannot be safely pruned on load from the legacy ID-only state. Of 92 task cases, 91 pass and the legacy migration case is partial, even though its safe-retention test command passes. 90 task commands rerun at 30bb2668afe495b12b85d0d99877cf3c19651a9d; 2 historical live cases retained at their actual revisions. Separately, 11 broad checks ran: 10 pass; full-suite raw exit 1, named-environment-only=True.",
+  "status_reason": "Pass: all 92 task cases pass. New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change. The code is unchanged from 30bb2668afe495b12b85d0d99877cf3c19651a9d; 90 task command executions and 2 historical live cases retain their original evidence revisions. Separately, 11 broad checks: 10 pass; the full suite retains raw exit 1 with exactly the six named environment-only failures, verified against its recorded log. Three existing Stripe tests were rerun successfully during this report-only reassessment; no new task case or broad check is counted.",
   "tests": [
     {
       "name": "mkt05-no-module-billing",
@@ -2684,9 +2684,9 @@
       "acceptance_ids": [
         "MKT-06"
       ],
-      "covers": "Load drops proven unrelated scoped IDs and preserves our checkout IDs. Legacy unassociated IDs must remain deduplicated; historical unrelated IDs without provenance cannot safely be pruned (requirement remains partial).",
+      "covers": "Load drops proven unrelated scoped IDs, preserves marketplace checkout dedupe and keeps ambiguous pre-release test IDs for deduplication. New unrelated IDs are never stored; no deployed marketplace state exists.",
       "exit_code": 0,
-      "status": "partial",
+      "status": "pass",
       "tested_revision": "30bb2668afe495b12b85d0d99877cf3c19651a9d",
       "log": "/work/mkt-ak-final-mkt06-stripe-load-provenance.log",
       "started_at": "2026-12-07T14:34:24.620369+00:00",
@@ -2694,7 +2694,7 @@
       "skipped_tests": [],
       "missing_named_tests": [],
       "execution_status": "pass",
-      "reason": "Legacy StripeEvents from the starting revision contain only event ID strings, without checkout IDs or event payloads. They cannot be classified as marketplace versus unrelated from this state alone. New events retain their checkout association, unrelated deliveries store nothing, and load drops only proven unrelated scoped IDs. Unassociated legacy IDs remain to prevent duplicate own-event payment processing and banned-author emails. Automatic pruning of historical unrelated IDs without provenance remains unmet; a provider-verified event-to-checkout mapping is needed. No provider lookup or invented association is claimed."
+      "reason": "New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change."
     },
     {
       "id": "mkt10-banned-stripe-distinct-events",
@@ -2770,6 +2770,7 @@
   ],
   "passed_acceptance_ids": [
     "MKT-05",
+    "MKT-06",
     "MKT-07",
     "MKT-08",
     "MKT-09",
@@ -2778,9 +2779,7 @@
     "MKT-12",
     "MKT-13"
   ],
-  "pending_acceptance_ids": [
-    "MKT-06"
-  ],
+  "pending_acceptance_ids": [],
   "clause_audit": [
     {
       "acceptance_id": "MKT-05",
@@ -2822,7 +2821,7 @@
           "phase_case_ids": [
             "mkt06-fee-field-boundary"
           ],
-          "notes": "Checkout fields unchanged. StripeEvents remains []string; newly retained marketplace events have an event-ID to checkout-ID association in State.StripeEventCheckouts, containing only record IDs. No event payload or unrelated new event ID is persisted. Legacy unassociated IDs remain unresolved."
+          "notes": "Checkout fields unchanged. StripeEvents remains []string; newly retained marketplace events have an event-ID to checkout-ID association in State.StripeEventCheckouts, containing only record IDs. No event payload or unrelated new event ID is persisted. Ambiguous legacy IDs from pre-release test builds are retained only for deduplication; the owner confirms no deployed marketplace state exists."
         },
         {
           "clause": "Stripe keys are operator secrets",
@@ -2834,8 +2833,8 @@
           "notes": "Keys read from operator files, successful/error state and responses omit values; outgoing Stripe authorization verified against local fake."
         },
         {
-          "clause": "Retain dedupe IDs only for marketplace checkouts, acknowledging unrelated events without storing their IDs; safely drop pre-existing unrelated IDs on load without losing our own dedupe",
-          "status": "partial",
+          "clause": "Retain new dedupe IDs only for marketplace checkouts; acknowledge unrelated events without storing their IDs; drop proven unrelated scoped IDs on load and keep ambiguous pre-release test IDs to preserve deduplication",
+          "status": "pass",
           "phase_case_ids": [
             "mkt06-stripe-unrelated-no-growth",
             "mkt06-stripe-load-provenance",
@@ -2843,7 +2842,7 @@
             "mkt10-stripe-banned-paid",
             "mkt10-banned-stripe-distinct-events"
           ],
-          "notes": "Legacy StripeEvents from the starting revision contain only event ID strings, without checkout IDs or event payloads. They cannot be classified as marketplace versus unrelated from this state alone. New events retain their checkout association, unrelated deliveries store nothing, and load drops only proven unrelated scoped IDs. Unassociated legacy IDs remain to prevent duplicate own-event payment processing and banned-author emails. Automatic pruning of historical unrelated IDs without provenance remains unmet; a provider-verified event-to-checkout mapping is needed. No provider lookup or invented association is claimed."
+          "notes": "New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change."
         }
       ]
     },
@@ -3430,10 +3429,10 @@
     },
     {
       "id": "stripe-unrelated-event-retention",
-      "status": "partial",
+      "status": "pass",
       "commit": "30bb2668afe495b12b85d0d99877cf3c19651a9d",
       "actual": "Unrelated new events, including repeated deliveries, are HTTP 200 and leave complete state unchanged. Only matched checkout events enter StripeEvents, with checkout provenance. Existing signature/amount/currency refusal and banned-payment handling kept; each distinct matched event emails once. Load removes proven unrelated scoped records while retaining own records.",
-      "remaining": "Legacy StripeEvents from the starting revision contain only event ID strings, without checkout IDs or event payloads. They cannot be classified as marketplace versus unrelated from this state alone. New events retain their checkout association, unrelated deliveries store nothing, and load drops only proven unrelated scoped IDs. Unassociated legacy IDs remain to prevent duplicate own-event payment processing and banned-author emails. Automatic pruning of historical unrelated IDs without provenance remains unmet; a provider-verified event-to-checkout mapping is needed. No provider lookup or invented association is claimed."
+      "reason": "New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change."
     }
   ],
   "migrations_1900_1949_added_by_branch": [
@@ -3531,7 +3530,7 @@
     "API_GOFLAGS": "-modcacherw -timeout=0 (nested Go test inherits no timeout)"
   },
   "execution_notes": [
-    "Task evidence count is 92 (91 pass, 1 partial); broad check count is separately 11. There are 90 current task command executions plus 2 retained historical live cases. The migration test passes its safety assertions but cannot prove complete cleanup of unassociated legacy unrelated IDs, so its task coverage is partial. tests records raw command results; phase_cases records acceptance coverage.",
+    "Task evidence count is 92 (92 pass, 0 partial, 0 fail); broad check count is separately 11 (10 pass, 1 environment-only full-suite failure). There are 90 task command executions at tested_revision plus 2 retained historical live cases. P2 safe legacy retention passes with the owner-confirmed absence of any deployed state. tests records raw command results; phase_cases records acceptance coverage. The supplemental rerun repeats three existing cases and does not increase these counts.",
     "All 101 current commands rerun sequentially at the clean tested_revision; no skipped task tests or missing named tests. Both supplied PostgreSQL URLs set for every invocation; DB-backed tests actually ran. internal/egress and internal/marketplace ran normally and under race; all six new pull cases also ran under race.",
     "Every Go test uses -timeout 0; nested Python-driven Go tests use GOFLAGS=-modcacherw -timeout=0. No time limits, new dependencies, protected control-file edits, remotes, pushes or GitHub calls added.",
     "API checks include api/check.sh, all api Python tests, published schema validators and byte-for-byte regeneration of all seven generated outputs. Pre-commit contract.build and contract.stage1_check produced no diff.",
@@ -3539,7 +3538,7 @@
     "Historical scanner/stack evidence is retained at the actual recorded commits; current marketplace scan/verification and Stripe state changes are covered by new current-revision tests, with no claim of a fresh live run."
   ],
   "evidence_limits": [
-    "Legacy StripeEvents from the starting revision contain only event ID strings, without checkout IDs or event payloads. They cannot be classified as marketplace versus unrelated from this state alone. New events retain their checkout association, unrelated deliveries store nothing, and load drops only proven unrelated scoped IDs. Unassociated legacy IDs remain to prevent duplicate own-event payment processing and banned-author emails. Automatic pruning of historical unrelated IDs without provenance remains unmet; a provider-verified event-to-checkout mapping is needed. No provider lookup or invented association is claimed.",
+    "New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change.",
     "Historical LawLab module stack evidence remains at e38df435e1a91247bb74dc5db90861f0fd718c25 and EICAR at 46d82dba57e246cc13ecc1e7270c0480f98100e9. Both full logs read and SHA-256 verified. This run changes marketplace scan/verification/pull/ban/download and Stripe state logic, covered by current unit, HTTP, concurrency and race tests. Neither historical run is a current-revision end-to-end run. No new live run claimed.",
     "Scanner implementation and image are unchanged since EICAR: git diff --exit-code 46d82db HEAD -- marketplace/scanner/ marketplace/scanner.Dockerfile exits 0. Historical module-stack evidence does not cover earlier later-than-stack caller freshness/cache changes in internal/egress/proxy.go; current PostgreSQL, HTTP forwarding and race tests cover those. No current end-to-end image/quarantine/firm-alert run is claimed.",
     "Legacy malware-pending records did not retain the pre-hit pulled bit. On load, unknown prior state is conservatively kept pulled; after a clean recheck the normal operator Restore remains available. New records retain the exact prior live/pulled state, note and verified-malware marker.",
@@ -3618,7 +3617,7 @@
     "Read all supplied briefs and repository contributor/workflow/task/PRD instructions. Session rules, operating manual, MCP routing and Git policy read fully through Render-1 Hub (local session-memory paths absent). kb-query read compiled wiki index/open threads and five newest clean session articles on Desk; uniquely named session archive created. No local or Render-1 Togavsu codebase-memory index found. User local-only/no-remotes instructions override general push policy."
   ],
   "simplification_review": {
-    "result": "Existing state store, lock/commit, scanner queue, normal Restore and HTTP handler paths reused. One pull snapshot struct and a matched-event checkout association added. No dependencies, migrations, new timeout or debt introduced. Legacy provenance gap remains explicit rather than inferring unsafe ownership.",
+    "result": "Existing state store, lock/commit, scanner queue, normal Restore and HTTP handler paths reused. One pull snapshot struct and a matched-event checkout association added. No dependencies, migrations, new timeout or debt introduced. Ambiguous pre-release test IDs retain deduplication safely; the owner confirms no deployed state exists. This report-only reassessment changes no code.",
     "lines_added": 447,
     "lines_deleted": 31,
     "net_line_change": 416,
@@ -3718,7 +3717,9 @@
     "statement": "Final HEAD differs from tested_revision only in docs/build/reports/alpha-marketplace-safety.json.",
     "verification_command": "git diff --name-only 30bb2668afe495b12b85d0d99877cf3c19651a9d HEAD",
     "before_report_commit_exit_code": 0,
-    "before_report_commit_paths": [],
+    "before_report_commit_paths": [
+      "docs/build/reports/alpha-marketplace-safety.json"
+    ],
     "staged_verification_command": "git diff --cached --name-only",
     "staged_paths": [
       "docs/build/reports/alpha-marketplace-safety.json"
@@ -3726,17 +3727,31 @@
     "after_report_commit_expected_paths": [
       "docs/build/reports/alpha-marketplace-safety.json"
     ],
-    "procedure": "Assert clean HEAD=tested_revision before report write; verify sole staged report path; commit report alone; assert actual final HEAD diff has exactly the report path and tree is clean."
+    "procedure": "Verify the starting tree is clean and HEAD differs from tested_revision only in the report; stage and commit that report alone; assert final HEAD differs from tested_revision only in the report and the working tree is clean.",
+    "before_report_commit_head": "d5d64139a683590bfe5bbbf83a45b197e7521277"
   },
   "evidence_counts": {
     "task_cases": 92,
-    "task_cases_passed": 91,
-    "task_cases_partial": 1,
+    "task_cases_passed": 92,
+    "task_cases_partial": 0,
     "task_cases_failed": 0,
     "task_cases_executed_at_tested_revision": 90,
     "task_cases_retained_historical_live": 2,
     "broad_checks": 11,
     "broad_checks_passed": 10,
     "broad_checks_failed_environment_only": 1
+  },
+  "report_only_reassessment": {
+    "starting_head": "d5d64139a683590bfe5bbbf83a45b197e7521277",
+    "tested_revision": "30bb2668afe495b12b85d0d99877cf3c19651a9d",
+    "owner_provided_context": "New unrelated Stripe event IDs are never stored. Ambiguous legacy StripeEvents IDs from pre-release test builds are kept only to preserve deduplication of already processed payments and banned-author emails; load removes only IDs proven unrelated by their checkout association. Per the owner, the marketplace has never been deployed anywhere, marketplace.togavsu.com is not live, deployment is a later decision, and the fee has only run in dummy/test mode. No deployed state exists; legacy IDs can only come from local tests or a future upgrade from a pre-30bb266 test build. Safe legacy retention therefore passes P2 without a code change.",
+    "code_changed": false,
+    "command": "PATH=/work/zz-mkt-go/bin:$PATH GOCACHE=/work/.gocache-ac GOMODCACHE=/work/.gomod GOPROXY=off GOSUMDB=off go test -count=1 -timeout 0 -run '^(TestMKT06StripeLoadPrunesOnlyProvenUnrelatedIDs|TestMKT06UnrelatedStripeEventsDoNotAccumulate|TestMKT10StripeUnrelatedEventsAreAcknowledgedOnce)$' ./marketplace/ -v",
+    "exit_code": 0,
+    "log": "/work/mkt-al-legacy-stripe-check.log",
+    "passed_top_level_tests": 3,
+    "skipped_tests": [],
+    "full_suite_evidence": "Recorded /work/mkt-ak-final-full-suite.log inspected; exactly the six named environment-only failures confirmed. Full suite not rerun because code is unchanged.",
+    "counts_note": "Supplemental verification repeats existing cases; task-case count remains 92 and broad-check count remains 11."
   }
 }
