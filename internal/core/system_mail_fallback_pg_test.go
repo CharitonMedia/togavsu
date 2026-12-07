@@ -231,16 +231,29 @@ func TestCORE05HeldMailStaysHeldWhenRoutingOff(t *testing.T) {
 
 // TestCORE05HeldMailStaysHeldAfterFailureAnswer: a failure answer on a held mail does
 // not clear the hold, so a later refused connection still does not send it by SMTP.
-func TestCORE05HeldMailStaysHeldAfterFailureAnswer(t *testing.T) {
+// TestCORE05HeldMailReleasedByFailureAnswer: the module answers a repeated key with its
+// first answer, so a failure answer to a held mail means it did not send it. The mail
+// leaves the hold and goes the normal way: a later refused connection sends it by SMTP.
+func TestCORE05HeldMailReleasedByFailureAnswer(t *testing.T) {
 	x := newExt(t)
 	dropFirstThen(t, x, func() int { return http.StatusBadGateway })
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 5})
 	id, to := "018f1a00-7b3c-7d4e-8a11-mailheld5xx1", "held5xx@firm.example"
 	queueOutboxMail(t, x, id, to)
-	for _, when := range []string{"after the dropped connection", "after a 502 answer"} {
-		if _, err := x.app.DeliverMail(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		requireHeld(t, x, id, to, when)
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the dropped connection")
+
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, lastError := outboxRow(t, x, id)
+	if sent || len(x.smtp.to(to)) != 0 {
+		t.Fatal("a 502 answer sent the mail by SMTP before its tries ran out")
+	}
+	if strings.Contains(lastError, "may already have") {
+		t.Fatalf("last_error = %q: a 502 answer did not release the hold", lastError)
 	}
 
 	x.app.sysMail.HTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
@@ -249,7 +262,12 @@ func TestCORE05HeldMailStaysHeldAfterFailureAnswer(t *testing.T) {
 	if _, err := x.app.DeliverMail(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	requireHeld(t, x, id, to, "after the module went down")
+	if sent, _, _ := outboxRow(t, x, id); !sent || len(x.smtp.to(to)) != 1 {
+		t.Fatalf("released mail: sent=%v, SMTP copies=%d, want sent once by SMTP", sent, len(x.smtp.to(to)))
+	}
+	if got := heldAlerts(t, x, id, to); got != 0 {
+		t.Fatalf("admin held-mail alerts = %d, want 0", got)
+	}
 }
 
 // heldAlerts counts the admin notices about held mail id. A notice names only the mail
@@ -287,6 +305,11 @@ func TestCORE05HeldMailNoticeRetriedUntilSent(t *testing.T) {
 	if got := heldAlerts(t, x, id, to); got != 0 {
 		t.Fatalf("alerts while SMTP refused = %d, want 0", got)
 	}
+
+	// The module stays down, so the mail gets no answer and stays held.
+	x.app.sysMail.HTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	})}
 
 	for i := 0; i < 2; i++ {
 		if _, err := x.app.DeliverMail(context.Background()); err != nil {

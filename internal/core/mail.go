@@ -194,7 +194,10 @@ func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) 
 //     answers a repeated Idempotency-Key with its first answer. Queued mail is retried
 //     through the module up to api.webhook_attempts tries, then sent by SMTP.
 func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, err error) error {
-	if held(msg) || errors.As(err, &moduleUncertain{}) {
+	// No answer keeps a held mail held. Any answer from the module settles it, even on a
+	// held mail: the module answers a repeated Idempotency-Key with its first answer, so a
+	// failure answer means it did not send the mail, and the mail goes the normal way.
+	if errors.As(err, &moduleUncertain{}) || (held(msg) && errors.As(err, &moduleUnreached{})) {
 		return m.keepHeld(ctx, msg, err)
 	}
 	if errors.As(err, &moduleNotConfigured{}) {
@@ -235,7 +238,7 @@ func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) bool {
 	}
 	text := "A system mail is held.\n\n" +
 		"The email module may have sent it but gave no answer, so Togavsu will not send a second copy by SMTP. " +
-		"Togavsu keeps asking the email module about this mail, and the module's answer settles it. " +
+		"Togavsu keeps asking the email module about this mail. If the module answers that it sent it, nothing more is sent; if it answers that it did not, Togavsu sends it the normal way. " +
 		"Turning routing off or disabling the module does not release it.\n\n" +
 		"If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
 		"Mail id: " + msg.ID
