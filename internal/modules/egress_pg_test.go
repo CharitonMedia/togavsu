@@ -159,13 +159,23 @@ func TestPGEgressModuleDailyDigest(t *testing.T) {
 			t.Fatalf("unsafe or unbounded digest: %q", text)
 		}
 	}
-	// A sent email is never requeued; the in-app record can keep collecting hosts.
+	// A sent email stays immutable; new hosts start a separate pending batch.
 	if _, err := e.app.Pool.ExecContext(e.ctx, `UPDATE core.mail_outbox SET sent_at=1 WHERE kind='module_egress_denied'`); err != nil {
 		t.Fatal(err)
 	}
 	notify("digest-module", "i.example")
-	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`); n != 0 {
-		t.Fatal("sent daily mail was requeued")
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied' AND sent_at=1`); n != 1 {
+		t.Fatal("sent daily mail was changed")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`); n != 1 {
+		t.Fatal("newly refused host has no pending email")
+	}
+	var followup string
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM core.mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`).Scan(&followup); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(followup, "i.example") || strings.Contains(followup, "b.example") {
+		t.Fatal(followup)
 	}
 	notify("other-module", "other.example")
 	now = now.AddDate(0, 0, 1)

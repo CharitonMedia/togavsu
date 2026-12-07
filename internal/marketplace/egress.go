@@ -3,8 +3,12 @@ package marketplace
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -54,7 +58,6 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 			return err
 		}
 		hosts := []string{}
-		count := int(0)
 		var refusals int64
 		for rows.Next() {
 			var h string
@@ -63,26 +66,15 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 				rows.Close()
 				return err
 			}
-			count++
 			refusals += attempts
-			if len(hosts) < fixed.MaxEgressHosts {
-				hosts = append(hosts, SanitizeEgressHost(h))
-			}
+			hosts = append(hosts, SanitizeEgressHost(h))
 		}
 		err = rows.Err()
 		rows.Close()
 		if err != nil {
 			return err
 		}
-		summary := strings.Join(hosts, ", ")
-		if count > len(hosts) {
-			summary += fmt.Sprintf(" and %d more", count-len(hosts))
-		}
-		text := fmt.Sprintf("Module %s tried to reach %s, which it did not list. The connection was blocked.", name, summary)
-		// The unique module/host/day claim above updated exactly one notice.
-		if refusals > claimed {
-			text += fmt.Sprintf(" %d connections blocked today.", refusals)
-		}
+		text := egressNoticeText(name, hosts, refusals)
 		for _, u := range admins {
 			inApp, email, err := s.kindChannels(ctx, u.ID, EgressDeniedKind)
 			if err != nil {
@@ -96,9 +88,7 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 				}
 			}
 			if email && strings.TrimSpace(u.Email) != "" {
-				mid := egressNoticeID(module, day, string(u.ID), "mail")
-				_, err = q.ExecContext(ctx, `INSERT INTO core.mail_outbox (id,created_at,updated_at,created_by,kind,record_id,to_address,subject,body) VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO UPDATE SET body=EXCLUDED.body,updated_at=EXCLUDED.updated_at WHERE core.mail_outbox.sent_at=0`, string(mid), micro(now), string(domain.SystemUserID), EgressDeniedKind, module, u.Email, "Blocked module connection", text)
-				if err != nil {
+				if err := queueEgressMail(ctx, q, module, day, u, name, host, hosts, refusals, now); err != nil {
 					return err
 				}
 			}
@@ -127,4 +117,71 @@ func egressNoticeID(module, day, user, channel string) string {
 	stamp, _ := time.Parse(time.DateOnly, day) // day is produced by time.Format above.
 	id, _ := domain.ComposeV7(uint64(stamp.UnixMilli()), binary.BigEndian.Uint16(first[:])&((1<<12)-1), binary.BigEndian.Uint64(sum[len(first):])&((1<<62)-1))
 	return string(id)
+}
+
+func egressNoticeText(name string, hosts []string, refusals int64) string {
+	count := len(hosts)
+	if len(hosts) > fixed.MaxEgressHosts {
+		hosts = hosts[:fixed.MaxEgressHosts]
+	}
+	summary := strings.Join(hosts, ", ")
+	if count > len(hosts) {
+		summary += fmt.Sprintf(" and %d more", count-len(hosts))
+	}
+	text := fmt.Sprintf("Module %s tried to reach %s, which it did not list. The connection was blocked.", name, summary)
+	if refusals > 1 {
+		text += fmt.Sprintf(" %d connections blocked today.", refusals)
+	}
+	return text
+}
+
+// The caller holds the module/day advisory lock. Lock the outbox row too: the
+// sender holds that lock through delivery, preventing a host from being appended
+// after the sender has read the body but before it marks the email sent.
+func queueEgressMail(ctx context.Context, q audit.Querier, module, day string, u domain.User, name, host string, allHosts []string, refusals int64, now time.Time) error {
+	var id, raw string
+	err := q.QueryRowContext(ctx, `SELECT o.id,b.hosts FROM core.module_egress_mail_batches b
+JOIN core.mail_outbox o ON o.id=b.mail_id
+WHERE b.module_id=$1 AND b.day=$2 AND b.user_id=$3 AND o.sent_at=0
+FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
+	hosts := []string{host}
+	if err == nil {
+		if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
+			return err
+		}
+		hosts = append(hosts, host)
+	} else if errors.Is(err, sql.ErrNoRows) {
+		// Adopt an unsent pre-batch daily email on upgrade. Sent legacy emails stay
+		// untouched; only the newly claimed host belongs in a follow-up batch.
+		id = egressNoticeID(module, day, string(u.ID), "mail")
+		var sent int64
+		err = q.QueryRowContext(ctx, `SELECT sent_at FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&sent)
+		if err == nil && sent == 0 {
+			hosts = allHosts
+		} else if err == nil {
+			fresh, err := domain.NewID()
+			if err != nil {
+				return err
+			}
+			id = string(fresh)
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	} else {
+		return err
+	}
+	sort.Strings(hosts)
+	body := egressNoticeText(name, hosts, refusals)
+	if _, err := q.ExecContext(ctx, `INSERT INTO core.mail_outbox (id,created_at,updated_at,created_by,kind,record_id,to_address,subject,body)
+VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8)
+ON CONFLICT (id) DO UPDATE SET body=EXCLUDED.body,updated_at=EXCLUDED.updated_at`, id, micro(now), string(domain.SystemUserID), EgressDeniedKind, module, u.Email, "Blocked module connection", body); err != nil {
+		return err
+	}
+	encoded, err := json.Marshal(hosts)
+	if err != nil {
+		return err
+	}
+	_, err = q.ExecContext(ctx, `INSERT INTO core.module_egress_mail_batches (mail_id,module_id,day,user_id,hosts)
+VALUES ($1,$2,$3,$4,$5) ON CONFLICT (mail_id) DO UPDATE SET hosts=EXCLUDED.hosts`, id, module, day, string(u.ID), string(encoded))
+	return err
 }
