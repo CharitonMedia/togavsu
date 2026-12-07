@@ -141,6 +141,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		Dir:            cfg.BackupDir,
 		Dump:           supervisor.DumpCommand("pg_dump", cfg.DatabaseURL),
 		FileBytes:      coreFiles.Export,
+		FieldKey:       supervisor.DatabaseFieldKey("psql", cfg.DatabaseURL, cfg.FieldKey),
 		Book:           &supervisor.DestinationBook{Path: filepath.Join(cfg.DataDir, "destinations.json"), Key: cfg.FieldKey},
 		Outbox:         outbox,
 		MaxImportBytes: cfg.RestoreMaxBytes,
@@ -203,7 +204,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		Passphrase:    cfg.ReloadPassphrase,
 		RestoreFiles:  coreFiles.Import,
 		ApplyRestore: func(ctx context.Context, payload supervisor.RestorePayload) error {
-			return supervisor.ApplyProductRestore(ctx, "psql", cfg.AdminDatabaseURL, cfg.DatabaseURL, payload)
+			return supervisor.ApplyProductRestore(ctx, "psql", cfg.AdminDatabaseURL, cfg.DatabaseURL, cfg.FieldKey, payload)
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}

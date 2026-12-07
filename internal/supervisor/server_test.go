@@ -323,7 +323,7 @@ func TestFileBearingArchiveDoesNotReplaceTheDatabase(t *testing.T) {
 		},
 		ApplyRestore: func(ctx context.Context, payload RestorePayload) error {
 			marker = 2
-			return ApplyProductRestore(ctx, "psql", "postgres://togavsu@127.0.0.1/postgres", "postgres://togavsu@127.0.0.1/togavsu", payload)
+			return ApplyProductRestore(ctx, "psql", "postgres://togavsu@127.0.0.1/postgres", "postgres://togavsu@127.0.0.1/togavsu", nil, payload)
 		},
 		Runtime: &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}},
 	}
@@ -345,7 +345,7 @@ func TestFileBearingArchiveDoesNotReplaceTheDatabase(t *testing.T) {
 		if !bytes.Equal(got, body) {
 			t.Fatalf("bytes %q", got)
 		}
-		return ApplyProductRestore(context.Background(), "/bin/false", "postgres://example/postgres", "postgres://example/togavsu", payload)
+		return ApplyProductRestore(context.Background(), "/bin/false", "postgres://example/postgres", "postgres://example/togavsu", nil, payload)
 	})
 	if !errors.Is(err, ErrFileRestoreUnsupported) {
 		t.Fatalf("shipped restore %v", err)
