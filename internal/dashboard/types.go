@@ -29,16 +29,25 @@ type LayoutWidget struct {
 	W        int               `json:"w"`
 	H        int               `json:"h"`
 	Filters  map[string]string `json:"filters,omitempty"`
+	// Hidden keeps a panel of a page layout in its place but not shown. Home widgets are
+	// shown or removed, so a home layout never sets it.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
-// Layout is a named saved layout (home_layouts). Slot keeps the per-user cap race free:
-// each saved layout holds one slot number below the cap, unique per user.
+// HomePage is the page id of the home screen's layouts. Every other page that shows
+// information keeps its layouts under its own page id (internal/pagelayout).
+const HomePage = "home"
+
+// Layout is a named saved layout (home_layouts) of one page. Slot keeps the per-user
+// cap race free: each saved layout holds one slot number below the cap, unique per
+// user and page.
 type Layout struct {
 	ID        domain.ID      `json:"id"`
 	CreatedAt time.Time      `json:"created_at"`
 	CreatedBy domain.ID      `json:"created_by"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	UserID    domain.ID      `json:"-"`
+	Page      string         `json:"page"`
 	Name      string         `json:"name"`
 	Default   bool           `json:"default"`
 	Slot      int            `json:"-"`
@@ -105,16 +114,20 @@ type ProblemReport struct {
 
 // Store persists the ui records. Implementations: Memory and PG.
 type Store interface {
-	Working(ctx context.Context, user domain.ID) ([]LayoutWidget, bool, error)
-	PutWorking(ctx context.Context, user domain.ID, widgets []LayoutWidget, at time.Time) error
-	Layouts(ctx context.Context, user domain.ID) ([]Layout, error)
-	// InsertLayout stores l in l.Slot. It returns ErrSlotTaken if another layout of the
-	// same user holds that slot already.
+	// Working is the layout a user works in on one page.
+	Working(ctx context.Context, user domain.ID, page string) ([]LayoutWidget, bool, error)
+	PutWorking(ctx context.Context, user domain.ID, page string, widgets []LayoutWidget, at time.Time) error
+	// Layouts lists a user's saved layouts of one page in slot order; page "" lists
+	// every page's.
+	Layouts(ctx context.Context, user domain.ID, page string) ([]Layout, error)
+	// InsertLayout stores l in l.Slot of l.Page. It returns ErrSlotTaken if another
+	// layout of the same user and page holds that slot already.
 	InsertLayout(ctx context.Context, l Layout) error
 	UpdateLayout(ctx context.Context, l Layout) error
 	DeleteLayout(ctx context.Context, user, id domain.ID) error
-	// SetDefault marks id as the user's only default layout; the zero id clears it.
-	SetDefault(ctx context.Context, user, id domain.ID, at time.Time) error
+	// SetDefault marks id as the user's only default layout of page; the zero id
+	// clears it.
+	SetDefault(ctx context.Context, user domain.ID, page string, id domain.ID, at time.Time) error
 	RoleLayout(ctx context.Context, role domain.Role) (RoleLayout, bool, error)
 	PutRoleLayout(ctx context.Context, l RoleLayout) error
 	Prefs(ctx context.Context, user domain.ID) (Prefs, bool, error)

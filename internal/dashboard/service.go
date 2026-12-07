@@ -116,8 +116,9 @@ type Deps struct {
 type Service struct {
 	d Deps
 	// lmu serializes one process's layout writes; the slot constraint guards the rest.
-	lmu  sync.Mutex
-	navs *navRegistry
+	lmu   sync.Mutex
+	navs  *navRegistry
+	pages *pageRegistry
 }
 
 // New checks dependencies.
@@ -137,7 +138,7 @@ func New(d Deps) (*Service, error) {
 	if d.IDs == nil {
 		d.IDs = domain.NewID
 	}
-	return &Service{d: d, navs: newNavRegistry()}, nil
+	return &Service{d: d, navs: newNavRegistry(), pages: newPageRegistry()}, nil
 }
 
 // SetModuleNotifyKinds wires enabled-module notification kinds after the module
@@ -201,7 +202,13 @@ func PrimaryRole(p domain.Principal) domain.Role {
 	return domain.RoleClient
 }
 
-// --- Layouts (PRD 8.6) ---
+// --- Layouts (PRD 8.6, on every page) ---
+//
+// Home and every other page that presents information share one layout system: a
+// working layout per user and page, and up to home.max_saved_layouts named layouts
+// ("setups") per user and page, one of them the default. Home places catalog widgets on
+// a 12-column grid; other pages place their own panels (internal/pagelayout) in a main
+// and a side column, shown or hidden.
 
 func (s *Service) validateWidgets(viewer domain.Principal, ws []LayoutWidget) error {
 	if len(ws) > fixed.MaxWidgetsPerLayout {
@@ -222,12 +229,58 @@ func (s *Service) validateWidgets(viewer domain.Principal, ws []LayoutWidget) er
 	return nil
 }
 
+// validate checks a layout for page: catalog widgets on home, the page's own panels
+// (or module panels) elsewhere.
+func (s *Service) validate(viewer domain.Principal, page string, ws []LayoutWidget) error {
+	if page == HomePage {
+		return s.validateWidgets(viewer, ws)
+	}
+	def, ok := s.pages.get(page)
+	if !ok {
+		return domain.Invalid("page", "unknown page: "+page)
+	}
+	if len(ws) > fixed.MaxWidgetsPerLayout {
+		return domain.Invalid("widgets", fmt.Sprintf("a layout holds at most %d panels", fixed.MaxWidgetsPerLayout))
+	}
+	seen := map[string]bool{}
+	for i, w := range ws {
+		field := fmt.Sprintf("widgets[%d]", i)
+		if !def.has(w.WidgetID) {
+			return domain.Invalid(field+".widget_id", "unknown panel on this page: "+w.WidgetID)
+		}
+		if seen[w.WidgetID] {
+			return domain.Invalid(field+".widget_id", "panel is placed twice: "+w.WidgetID)
+		}
+		seen[w.WidgetID] = true
+		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns || w.Y < fixed.GridOrigin || w.H < fixed.MinWidgetSize {
+			return domain.Invalid(field, "panel place is out of range")
+		}
+	}
+	return nil
+}
+
 // visible drops widgets p can no longer see (role change, module removed); the rest
 // keep their places.
 func (s *Service) visible(p domain.Principal, ws []LayoutWidget) []LayoutWidget {
 	out := []LayoutWidget{}
 	for _, w := range ws {
 		if s.d.Catalog.Visible(p, w.WidgetID) {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// visibleOn is visible for any page: on other pages it drops panels the page no
+// longer declares. Which panels a viewer may read is the page's call when it arranges.
+func (s *Service) visibleOn(p domain.Principal, page string, ws []LayoutWidget) []LayoutWidget {
+	if page == HomePage {
+		return s.visible(p, ws)
+	}
+	def, _ := s.pages.get(page)
+	out := []LayoutWidget{}
+	for _, w := range ws {
+		if def.has(w.WidgetID) {
 			out = append(out, w)
 		}
 	}
@@ -274,6 +327,23 @@ func (s *Service) RoleDefault(ctx context.Context, role domain.Role) (RoleLayout
 	return l, nil
 }
 
+// standard is the layout a page starts with: the role default on home, the page's own
+// declared arrangement elsewhere.
+func (s *Service) standard(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
+	if page == HomePage {
+		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
+		if err != nil {
+			return nil, err
+		}
+		return rl.Widgets, nil
+	}
+	def, ok := s.pages.get(page)
+	if !ok {
+		return nil, domain.Invalid("page", "unknown page: "+page)
+	}
+	return def.standard(), nil
+}
+
 // GetRoleLayout is the admin read of a role's default layout.
 func (s *Service) GetRoleLayout(ctx context.Context, p domain.Principal, role string) (RoleLayout, error) {
 	if err := admin(p); err != nil {
@@ -308,75 +378,113 @@ func (s *Service) SetRoleLayout(ctx context.Context, p domain.Principal, role st
 	return l, nil
 }
 
-// Working is the layout the home screen shows: the user's own, else their role default.
-// Widgets the user can no longer see drop out; the rest stay where they were.
-func (s *Service) Working(ctx context.Context, p domain.Principal) ([]LayoutWidget, error) {
+// pageOK is the staff check plus a known page id.
+func (s *Service) pageOK(p domain.Principal, page string) error {
 	if err := staff(p); err != nil {
+		return err
+	}
+	if page == HomePage {
+		return nil
+	}
+	if _, ok := s.pages.get(page); !ok {
+		return domain.NotFound("page")
+	}
+	return nil
+}
+
+// Working is the home screen's layout; WorkingOn is any page's.
+func (s *Service) Working(ctx context.Context, p domain.Principal) ([]LayoutWidget, error) {
+	return s.WorkingOn(ctx, p, HomePage)
+}
+
+// WorkingOn is the layout a page shows: the user's own working layout, else their
+// default saved layout of the page, else the page's standard one (the role default on
+// home). Widgets the user can no longer see drop out; the rest stay where they were.
+func (s *Service) WorkingOn(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
+	if err := s.pageOK(p, page); err != nil {
 		return nil, err
 	}
-	ws, ok, err := s.d.Store.Working(ctx, p.UserID)
+	ws, ok, err := s.d.Store.Working(ctx, p.UserID, page)
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
+		ls, err := s.d.Store.Layouts(ctx, p.UserID, page)
 		if err != nil {
 			return nil, err
 		}
-		ws = rl.Widgets
+		for _, l := range ls {
+			if l.Default {
+				ws, ok = l.Widgets, true
+			}
+		}
 	}
-	return s.visible(p, ws), nil
+	if !ok {
+		if ws, err = s.standard(ctx, p, page); err != nil {
+			return nil, err
+		}
+	}
+	return s.visibleOn(p, page, ws), nil
 }
 
-// PutWorking saves the user's current layout (move, resize, add, remove).
+// PutWorking saves the user's current home layout (move, resize, add, remove).
 func (s *Service) PutWorking(ctx context.Context, p domain.Principal, ws []LayoutWidget) ([]LayoutWidget, error) {
-	if err := staff(p); err != nil {
+	return s.PutWorkingOn(ctx, p, HomePage, ws)
+}
+
+// PutWorkingOn saves the user's current layout of page.
+func (s *Service) PutWorkingOn(ctx context.Context, p domain.Principal, page string, ws []LayoutWidget) ([]LayoutWidget, error) {
+	if err := s.pageOK(p, page); err != nil {
 		return nil, err
 	}
-	if err := s.validateWidgets(p, ws); err != nil {
+	if err := s.validate(p, page, ws); err != nil {
 		return nil, err
 	}
 	if ws == nil {
 		ws = []LayoutWidget{}
 	}
-	if err := s.d.Store.PutWorking(ctx, p.UserID, ws, s.d.Now().UTC()); err != nil {
+	if err := s.d.Store.PutWorking(ctx, p.UserID, page, ws, s.d.Now().UTC()); err != nil {
 		return nil, err
 	}
 	return cloneWidgets(ws), nil
 }
 
-// Layouts lists the user's saved layouts, default first is not implied: slot order.
+// Layouts lists the user's saved home layouts in slot order.
 func (s *Service) Layouts(ctx context.Context, p domain.Principal) ([]Layout, error) {
-	if err := staff(p); err != nil {
+	return s.LayoutsOn(ctx, p, HomePage)
+}
+
+// LayoutsOn lists the user's saved layouts of page in slot order.
+func (s *Service) LayoutsOn(ctx context.Context, p domain.Principal, page string) ([]Layout, error) {
+	if err := s.pageOK(p, page); err != nil {
 		return nil, err
 	}
-	ls, err := s.d.Store.Layouts(ctx, p.UserID)
+	ls, err := s.d.Store.Layouts(ctx, p.UserID, page)
 	if err != nil {
 		return nil, err
 	}
 	for i := range ls {
-		ls[i].Widgets = s.visible(p, ls[i].Widgets)
+		ls[i].Widgets = s.visibleOn(p, page, ls[i].Widgets)
 	}
 	return ls, nil
 }
 
-// Layout returns one of the user's saved layouts.
+// Layout returns one of the user's saved layouts, of any page.
 func (s *Service) Layout(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
-	ls, err := s.Layouts(ctx, p)
+	l, err := s.raw(ctx, p, id)
 	if err != nil {
 		return Layout{}, err
 	}
-	for _, l := range ls {
-		if l.ID == id {
-			return l, nil
-		}
-	}
-	return Layout{}, domain.NotFound("layout")
+	l.Widgets = s.visibleOn(p, l.Page, l.Widgets)
+	return l, nil
 }
 
 // raw returns a saved layout exactly as stored, for apply.
 func (s *Service) raw(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
-	ls, err := s.d.Store.Layouts(ctx, p.UserID)
+	if err := staff(p); err != nil {
+		return Layout{}, err
+	}
+	ls, err := s.d.Store.Layouts(ctx, p.UserID, "")
 	if err != nil {
 		return Layout{}, err
 	}
@@ -399,22 +507,27 @@ func cleanName(name string) (string, error) {
 	return name, nil
 }
 
-// LayoutLimit is the per-user cap, home.max_saved_layouts (default 10).
+// LayoutLimit is the per-user cap on each page, home.max_saved_layouts (default 10).
 func (s *Service) LayoutLimit(ctx context.Context) int {
 	return s.intSetting(ctx, "home.max_saved_layouts")
 }
 
-// SaveLayout saves widgets under a new name. Past the cap it is refused with
-// layout_limit and nothing is written.
+// SaveLayout saves home widgets under a new name.
 func (s *Service) SaveLayout(ctx context.Context, p domain.Principal, name string, ws []LayoutWidget) (Layout, error) {
-	if err := staff(p); err != nil {
+	return s.SaveLayoutOn(ctx, p, HomePage, name, ws)
+}
+
+// SaveLayoutOn saves a layout of page under a new name. Past the cap it is refused
+// with layout_limit and nothing is written.
+func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, name string, ws []LayoutWidget) (Layout, error) {
+	if err := s.pageOK(p, page); err != nil {
 		return Layout{}, err
 	}
 	name, err := cleanName(name)
 	if err != nil {
 		return Layout{}, err
 	}
-	if err := s.validateWidgets(p, ws); err != nil {
+	if err := s.validate(p, page, ws); err != nil {
 		return Layout{}, err
 	}
 	if ws == nil {
@@ -429,7 +542,7 @@ func (s *Service) SaveLayout(ctx context.Context, p domain.Principal, name strin
 	}
 	now := s.d.Now().UTC()
 	for attempt := 0; attempt < fixed.SaveAttempts; attempt++ {
-		existing, err := s.d.Store.Layouts(ctx, p.UserID)
+		existing, err := s.d.Store.Layouts(ctx, p.UserID, page)
 		if err != nil {
 			return Layout{}, err
 		}
@@ -444,7 +557,7 @@ func (s *Service) SaveLayout(ctx context.Context, p domain.Principal, name strin
 		if !free || len(existing) >= limit {
 			return Layout{}, &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("you can save up to %d layouts; delete or overwrite one first", limit)}
 		}
-		l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
+		l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
 		err = s.d.Store.InsertLayout(ctx, l)
 		if errors.Is(err, ErrSlotTaken) {
 			continue
@@ -467,11 +580,8 @@ func freeSlot(used map[int]bool, limit int) (int, bool) {
 	return limit, false
 }
 
-// UpdateLayout renames and/or overwrites a saved layout.
+// UpdateLayout renames and/or overwrites a saved layout of any page.
 func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domain.ID, name *string, ws *[]LayoutWidget) (Layout, error) {
-	if err := staff(p); err != nil {
-		return Layout{}, err
-	}
 	l, err := s.raw(ctx, p, id)
 	if err != nil {
 		return Layout{}, err
@@ -481,7 +591,7 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 		if err != nil {
 			return Layout{}, err
 		}
-		others, err := s.d.Store.Layouts(ctx, p.UserID)
+		others, err := s.d.Store.Layouts(ctx, p.UserID, l.Page)
 		if err != nil {
 			return Layout{}, err
 		}
@@ -493,7 +603,7 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 		l.Name = n
 	}
 	if ws != nil {
-		if err := s.validateWidgets(p, *ws); err != nil {
+		if err := s.validate(p, l.Page, *ws); err != nil {
 			return Layout{}, err
 		}
 		l.Widgets = cloneWidgets(*ws)
@@ -525,12 +635,14 @@ func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domai
 	return nil
 }
 
-// SetDefaultLayout marks one saved layout as the user's default.
+// SetDefaultLayout marks one saved layout as the user's default for its page: the
+// layout the page opens with when the user has no working layout of it.
 func (s *Service) SetDefaultLayout(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
-	if err := staff(p); err != nil {
+	l, err := s.raw(ctx, p, id)
+	if err != nil {
 		return Layout{}, err
 	}
-	if err := s.d.Store.SetDefault(ctx, p.UserID, id, s.d.Now().UTC()); err != nil {
+	if err := s.d.Store.SetDefault(ctx, p.UserID, l.Page, id, s.d.Now().UTC()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return Layout{}, domain.NotFound("layout")
 		}
@@ -539,44 +651,75 @@ func (s *Service) SetDefaultLayout(ctx context.Context, p domain.Principal, id d
 	return s.Layout(ctx, p, id)
 }
 
-// RoleOptionID is the reset option id that stands for the role default layout.
+// RoleOptionID is the reset option id that stands for the role default layout on home
+// and the standard layout on other pages.
 const RoleOptionID domain.ID = "00000000-0000-0000-0000-000000000000"
 
-// ApplyLayout copies a saved layout, or the role default for RoleOptionID, into the
-// working layout exactly as it was saved.
+// ApplyLayout copies a saved layout into its page's working layout exactly as it was
+// saved; RoleOptionID applies the home role default.
 func (s *Service) ApplyLayout(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
-	if err := staff(p); err != nil {
+	return s.ApplyLayoutOn(ctx, p, HomePage, id)
+}
+
+// ApplyLayoutOn is ApplyLayout for page: RoleOptionID applies that page's standard
+// layout, and a saved layout must belong to the page.
+func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page string, id domain.ID) (Layout, error) {
+	if err := s.pageOK(p, page); err != nil {
 		return Layout{}, err
 	}
 	var l Layout
 	if id == RoleOptionID {
-		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
-		if err != nil {
+		var err error
+		if l, err = s.standardOption(ctx, p, page); err != nil {
 			return Layout{}, err
 		}
-		l = s.roleOption(p, rl)
 	} else {
 		var err error
 		if l, err = s.raw(ctx, p, id); err != nil {
 			return Layout{}, err
 		}
+		// The home API names a layout by id alone; the id says which page it is of.
+		if page != HomePage && l.Page != page {
+			return Layout{}, domain.NotFound("layout")
+		}
+		page = l.Page
 	}
-	if err := s.d.Store.PutWorking(ctx, p.UserID, l.Widgets, s.d.Now().UTC()); err != nil {
+	if err := s.d.Store.PutWorking(ctx, p.UserID, page, l.Widgets, s.d.Now().UTC()); err != nil {
 		return Layout{}, err
 	}
-	l.Widgets = s.visible(p, l.Widgets)
+	l.Widgets = s.visibleOn(p, page, l.Widgets)
 	return l, nil
 }
 
-func (s *Service) roleOption(p domain.Principal, rl RoleLayout) Layout {
-	return Layout{ID: RoleOptionID, Name: "Role default (" + capitalize(string(rl.Role)) + ")", CreatedBy: "", UserID: p.UserID, Widgets: cloneWidgets(rl.Widgets), CreatedAt: rl.UpdatedAt, UpdatedAt: rl.UpdatedAt}
+func (s *Service) standardOption(ctx context.Context, p domain.Principal, page string) (Layout, error) {
+	if page == HomePage {
+		rl, err := s.RoleDefault(ctx, PrimaryRole(p))
+		if err != nil {
+			return Layout{}, err
+		}
+		return s.roleOption(p, rl), nil
+	}
+	ws, err := s.standard(ctx, p, page)
+	if err != nil {
+		return Layout{}, err
+	}
+	return Layout{ID: RoleOptionID, Page: page, Name: "Standard layout", UserID: p.UserID, Widgets: ws}, nil
 }
 
-// ResetOptions is the Reset list: the user's default saved layout first, then their
-// other saved layouts, then the role default. With no saved layouts it is the role
-// default alone, which Reset applies straight away.
+func (s *Service) roleOption(p domain.Principal, rl RoleLayout) Layout {
+	return Layout{ID: RoleOptionID, Page: HomePage, Name: "Role default (" + capitalize(string(rl.Role)) + ")", CreatedBy: "", UserID: p.UserID, Widgets: cloneWidgets(rl.Widgets), CreatedAt: rl.UpdatedAt, UpdatedAt: rl.UpdatedAt}
+}
+
+// ResetOptions is the home screen's Reset list.
 func (s *Service) ResetOptions(ctx context.Context, p domain.Principal) ([]Layout, error) {
-	ls, err := s.Layouts(ctx, p)
+	return s.ResetOptionsOn(ctx, p, HomePage)
+}
+
+// ResetOptionsOn is a page's Reset list: the user's default saved layout first, then
+// their other saved layouts, then the standard layout (the role default on home). With
+// no saved layouts it is the standard layout alone, which Reset applies straight away.
+func (s *Service) ResetOptionsOn(ctx context.Context, p domain.Principal, page string) ([]Layout, error) {
+	ls, err := s.LayoutsOn(ctx, p, page)
 	if err != nil {
 		return nil, err
 	}
@@ -591,12 +734,11 @@ func (s *Service) ResetOptions(ctx context.Context, p domain.Principal) ([]Layou
 			out = append(out, l)
 		}
 	}
-	rl, err := s.RoleDefault(ctx, PrimaryRole(p))
+	opt, err := s.standardOption(ctx, p, page)
 	if err != nil {
 		return nil, err
 	}
-	opt := s.roleOption(p, rl)
-	opt.Widgets = s.visible(p, opt.Widgets)
+	opt.Widgets = s.visibleOn(p, page, opt.Widgets)
 	return append(out, opt), nil
 }
 

@@ -1,0 +1,131 @@
+// Package pagelayout is the contract between a staff page and the per-user layouts
+// the dashboard keeps (PRD 8.6, on every page). A page declares its panels and their
+// default arrangement; each user can show, hide and reorder them, move them between
+// the main and side columns, and keep named setups of the page, one of them the
+// default. The dashboard stores the arrangement and draws the setup controls, so an
+// area (practice, billing, trust) never imports the dashboard: it asks a Layouts
+// value the core hands it, the way it asks frame for the shell.
+//
+// Access never lives here. A page puts only the panels its viewer may read into the
+// Page it passes, and each panel's data still comes from the domain service called as
+// the viewer.
+package pagelayout
+
+import (
+	"html/template"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Panel is one block of information a page can show.
+type Panel struct {
+	ID    string
+	Title string
+	// Tab is the page tab the panel sits on; empty on a page without tabs.
+	Tab string
+	// Side starts the panel in the narrow side column.
+	Side bool
+	// Hidden starts the panel hidden.
+	Hidden bool
+	// Module is the contributing module's id; empty for core panels.
+	Module string
+}
+
+// Tab is one tab of a page. Path, when set, is a page of its own the tab opens (a
+// module's framed matter tab) instead of a set of panels.
+type Tab struct {
+	ID     string
+	Title  string
+	Path   string
+	Module string
+}
+
+// Page declares a page's tabs and panels, in their default order.
+type Page struct {
+	// ID is the layout key, such as "matter". "home" is the home screen's grid.
+	ID     string
+	Title  string
+	Tabs   []Tab
+	Panels []Panel
+}
+
+// Placed is a panel as the viewer has arranged it.
+type Placed struct {
+	Panel
+	// Order is the panel's place in its column.
+	Order int
+}
+
+// Arrangement is the viewer's layout of one page and the controls to change it.
+type Arrangement struct {
+	// Panels are every panel of the page in display order, side column after main,
+	// hidden ones included (Hidden set).
+	Panels []Placed
+	// Editing is true while the viewer customizes the page (?edit=1).
+	Editing bool
+	// Base is where the panel and setup forms post, such as /pages/matter.
+	Base string
+	// Back is the page path the forms return to.
+	Back string
+	// Tools is the setup bar: setup picker, Customize, Save as, Reset and Manage setups.
+	Tools template.HTML
+}
+
+// Visible reports whether the panel is shown.
+func (a Arrangement) Visible(id string) bool {
+	for _, p := range a.Panels {
+		if p.ID == id {
+			return !p.Hidden
+		}
+	}
+	return false
+}
+
+// In lists the panels of one tab and column, shown ones only unless hidden is true.
+func (a Arrangement) In(tab string, side, hidden bool) []Placed {
+	var out []Placed
+	for _, p := range a.Panels {
+		if p.Tab == tab && p.Side == side && p.Hidden == hidden {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// HiddenIn lists the hidden panels of one tab, in order.
+func (a Arrangement) HiddenIn(tab string) []Placed {
+	var out []Placed
+	for _, p := range a.Panels {
+		if p.Tab == tab && p.Hidden {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Layouts is what the core gives an area: the viewer's arrangement of a page with its
+// setup controls. back is the path the setup forms return to.
+type Layouts interface {
+	Arrange(r *http.Request, p domain.Principal, page Page, back string) (Arrangement, error)
+}
+
+var slug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+
+// ModulePanelID is the panel id of a module's panel on a page: "module.<module>.<id>".
+func ModulePanelID(module, id string) string { return "module." + module + "." + id }
+
+// IsModulePanel reports a well-formed module panel id.
+func IsModulePanel(id string) bool {
+	rest, ok := strings.CutPrefix(id, "module.")
+	if !ok {
+		return false
+	}
+	mod, item, ok := strings.Cut(rest, ".")
+	return ok && slug.MatchString(mod) && item != "" && len(item) <= 128 && !strings.ContainsAny(item, "/?#&")
+}
+
+// ValidPageID reports a page id a layout may be stored under.
+func ValidPageID(id string) bool { return slug.MatchString(id) }
