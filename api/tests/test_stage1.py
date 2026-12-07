@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import re
 import unittest
 from pathlib import Path
 
@@ -76,6 +77,13 @@ def _imports(path: Path) -> set[str]:
 
 
 class Stage1InventoryTest(unittest.TestCase):
+    def test_marketplace_alert_kinds_match_runtime(self):
+        source = (ROOT / "internal" / "marketplace" / "wire.go").read_text()
+        kinds = re.findall(r'\bKind\w+\s*=\s*"([a-z_]+)"', source)
+        self.assertTrue(kinds)
+        enum = build_marketplace()["components"]["schemas"]["Alert"]["properties"]["kind"]["enum"]
+        self.assertEqual(set(enum), set(kinds))
+
     @classmethod
     def setUpClass(cls):
         cls.inventory = _load(INVENTORY_PATH)

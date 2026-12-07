@@ -169,7 +169,7 @@ def build_marketplace() -> dict:
                         "created_at": {"type": "string", "format": "date-time"},
                         "module_id": {"type": "string"},
                         "version": {"type": "string"},
-                        "kind": {"type": "string", "enum": ["flag", "pull", "malware"]},
+                        "kind": {"type": "string", "enum": ["flag", "pull", "malware", "restore"]},
                         "note": {"type": "string"},
                     },
                 },
