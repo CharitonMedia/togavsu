@@ -49,6 +49,8 @@ type pdfLayout struct {
 	HeadingSize   float64 `json:"heading_size"`
 	BodySize      float64 `json:"body_size"`
 	SmallSize     float64 `json:"small_size"`
+	HeadingDrop   float64 `json:"heading_drop"`
+	BalanceGap    float64 `json:"balance_gap"`
 }
 
 //go:embed pdf_layout.json
@@ -126,9 +128,9 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	hy := L.Top - L.TitleSize*0.75
 	page.textRight(L.Right, hy, fontBold, L.TitleSize, accentColor, "INVOICE")
 	hy -= L.TitleSize*0.5 + L.Line
-	for _, kv := range [][2]string{{"Number", inv.Number}, {"Date", longDate(inv.IssuedOn)}, {"Due", longDate(inv.DueOn)}, {"Status", statusLabel(inv.Status)}} {
-		page.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv[0])
-		page.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, kv[1])
+	for _, kv := range []struct{ label, value string }{{"Number", inv.Number}, {"Date", longDate(inv.IssuedOn)}, {"Due", longDate(inv.DueOn)}, {"Status", statusLabel(inv.Status)}} {
+		page.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv.label)
+		page.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, kv.value)
 		hy -= L.Line
 	}
 	y = min(y, hy) - L.Gap
@@ -182,7 +184,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	}
 	heading := func(title string) {
 		page.text(itemX, y, fontBold, L.HeadingSize, accentColor, title)
-		y -= 5
+		y -= L.HeadingDrop
 		page.rule(L.Margin, y, L.Right, 0.75, accentColor)
 		y -= L.Line + 1
 	}
@@ -193,7 +195,8 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			header()
 		}
 		heading(sec.title)
-		for i, row := range sec.rows {
+		ruled := false
+		for _, row := range sec.rows {
 			meta := strings.Join(nonEmpty(row.date, row.who), " · ")
 			lines := wrapText(row.text, fontRegular, L.BodySize, L.ItemWidth)
 			var metaLines []string
@@ -205,7 +208,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 				newPage()
 				header()
 				heading(sec.title + " (continued)")
-			} else if i > 0 {
+			} else if ruled {
 				page.rule(itemX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
 			}
 			page.textRight(L.UnitX, y, fontRegular, L.BodySize, inkColor, row.unit)
@@ -220,6 +223,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 				y -= L.SmallLine
 			}
 			y -= L.RowGap
+			ruled = true
 		}
 		page.rule(L.TotalsX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
 		page.textRight(L.RateX, y, fontBold, L.SmallSize+0.5, mutedColor, sec.title+" subtotal")
@@ -257,7 +261,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		page.textRight(totalX, y, f, L.BodySize, inkColor, row.amount)
 		y -= L.Line + 2
 	}
-	y -= 4
+	y -= L.BalanceGap
 	page.rect(L.TotalsX, y-7, L.Right-L.TotalsX, L.HeadingSize+12, bandColor)
 	page.text(L.TotalsX+L.Inset, y, fontBold, L.HeadingSize+0.5, accentColor, "Balance due")
 	page.textRight(totalX, y, fontBold, L.HeadingSize+0.5, accentColor, dollars(inv.BalanceDueCents))
@@ -320,7 +324,7 @@ func wrapText(s string, f pdfFont, size, width float64) []string {
 		for _, w := range strings.Fields(para) {
 			for textWidth(w, f, size) > width {
 				cut := len(w)
-				for cut > 1 && textWidth(w[:cut], f, size) > width {
+				for len(w[:cut-1]) >= 1 && textWidth(w[:cut], f, size) > width {
 					cut--
 				}
 				if line != "" {
@@ -353,37 +357,46 @@ const (
 	fontBold
 )
 
-// Advance widths in 1/1000 em of Helvetica and Helvetica-Bold for ASCII 32 to 126, from the
-// standard Adobe font metrics. Other Latin-1 characters use 556, the digit width.
-var helveticaWidths = [2][95]uint16{
-	{278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278,
-		556, 556, 556, 556, 556, 556, 556, 556, 556, 556,
-		278, 278, 584, 584, 584, 556, 1015,
-		667, 667, 722, 722, 667, 611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-		278, 278, 278, 469, 556, 333,
-		556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500, 222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500,
-		334, 260, 334, 584},
-	{278, 333, 474, 556, 556, 889, 722, 238, 333, 333, 389, 584, 278, 333, 278, 278,
-		556, 556, 556, 556, 556, 556, 556, 556, 556, 556,
-		333, 333, 584, 584, 584, 611, 975,
-		722, 722, 722, 722, 667, 611, 778, 722, 278, 556, 722, 611, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667, 667, 611,
-		333, 278, 333, 584, 556, 333,
-		556, 611, 556, 611, 556, 333, 611, 611, 278, 278, 556, 278, 889, 611, 611, 611, 611, 389, 556, 333, 611, 556, 778, 556, 556, 500,
-		389, 280, 389, 584},
+// pdfFonts holds the advance widths, in 1/1000 em, of Helvetica and Helvetica-Bold for ASCII
+// space to tilde, from the standard Adobe font metrics, plus the width used for the middle dot
+// and for other Latin-1 characters (the digit width). Font metrics, not firm settings.
+type pdfFonts struct {
+	Regular   []int `json:"regular"`
+	Bold      []int `json:"bold"`
+	Other     int   `json:"other"`
+	MiddleDot int   `json:"middle_dot"`
 }
+
+//go:embed pdf_fonts.json
+var pdfFontsJSON []byte
+
+var loadFonts = sync.OnceValue(func() pdfFonts {
+	var f pdfFonts
+	dec := json.NewDecoder(bytes.NewReader(pdfFontsJSON))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil || len(f.Regular) != len(f.Bold) || len(f.Regular) <= int('~'-' ') {
+		panic(fmt.Sprintf("billing: pdf font metrics: %v", err))
+	}
+	return f
+})
 
 // textWidth is the printed width of s in points.
 func textWidth(s string, f pdfFont, size float64) float64 {
+	fonts := loadFonts()
+	widths := fonts.Regular
+	if f == fontBold {
+		widths = fonts.Bold
+	}
 	var units int
 	for _, r := range s {
 		switch {
-		case r >= 32 && r <= 126:
-			units += int(helveticaWidths[f][r-32])
+		case r >= ' ' && r <= '~':
+			units += widths[r-' ']
 		case r == '·':
-			units += 278
+			units += fonts.MiddleDot
 		case unicode.IsControl(r):
 		default:
-			units += 556
+			units += fonts.Other
 		}
 	}
 	return float64(units) * size / 1000

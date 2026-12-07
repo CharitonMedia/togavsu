@@ -22,5 +22,7 @@
   "firm_size": 15,
   "heading_size": 10.5,
   "body_size": 10,
-  "small_size": 8.5
+  "small_size": 8.5,
+  "heading_drop": 5,
+  "balance_gap": 4
 }
