@@ -46,7 +46,7 @@ func TestPublicDemoProduct(t *testing.T) {
 	var adminCSRF, clientCSRF string
 	for _, role := range []string{"Admin", "Attorney", "Staff", "Accountant", "Client"} {
 		w := demoRequest(a, "POST", "/demo/sign-in/"+role, "", nil, "")
-		want := "/practice/matters"
+		want := "/home"
 		if role == "Accountant" {
 			want = "/billing/invoices"
 		}
@@ -71,6 +71,16 @@ func TestPublicDemoProduct(t *testing.T) {
 		page := demoRequest(a, "GET", want, "", cookies, "")
 		if page.Code != 200 || !strings.Contains(page.Body.String(), "Public demo.") {
 			t.Fatalf("%s landing %d %s", role, page.Code, page.Body.String())
+		}
+		for _, path := range []string{"/", "/home"} { // the brand link and sign-out Cancel
+			w := demoRequest(a, "GET", path, "", cookies, "")
+			loc := w.Header().Get("Location")
+			if role == "Client" && (w.Code != 303 || loc != "/portal") {
+				t.Fatalf("client GET %s: %d %s", path, w.Code, loc)
+			}
+			if role != "Client" && (w.Code == 404 || loc == "/portal") {
+				t.Fatalf("%s GET %s: %d %s", role, path, w.Code, loc)
+			}
 		}
 		if role == "Admin" {
 			adminCookies, adminCSRF = cookies, csrf
@@ -362,7 +372,7 @@ func TestPublicDemoPrintedLogin(t *testing.T) {
 	}
 	for _, login := range [][2]string{{"Demo", "Demo"}, {"demo", "demo"}, {" Demo ", "DEMO"}} {
 		w := post(url.Values{"email": {login[0]}, "password": {login[1]}}, map[string]string{"Sec-Fetch-Site": "same-origin"})
-		if w.Code != 303 || w.Header().Get("Location") != "/practice/matters" {
+		if w.Code != 303 || w.Header().Get("Location") != "/home" {
 			t.Fatalf("%q/%q: %d %s %s", login[0], login[1], w.Code, w.Header().Get("Location"), w.Body.String())
 		}
 		var raw, csrf string
@@ -425,6 +435,28 @@ func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
 	} {
 		if w := post(h); w.Code != http.StatusSeeOther {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+}
+
+// Staff land on Home; a client still lands on the portal, or on the password page
+// when a temporary password is due.
+func TestStaffLandOnHome(t *testing.T) {
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		p    domain.Principal
+		want string
+	}{
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleStaff}}, "/home"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin, domain.RoleClient}}, "/home"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleClient}}, "/portal"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleClient}, MustChangePassword: true}, "/portal/security"},
+	} {
+		if got := afterSignInPath(c.p); got != c.want {
+			t.Fatalf("%v lands on %q, want %q", c.p.Roles, got, c.want)
 		}
 	}
 }
