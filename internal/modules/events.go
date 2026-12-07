@@ -372,10 +372,11 @@ func contactEvent(ev domain.Event) bool {
 // other child reads, as a staff service principal with no user, so outside every wall).
 // A record that is gone or hidden is not readable.
 func (s *Service) contactReadable(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
-	key := [2]string{m.ID, ev.RecordType + ":" + string(ev.RecordID)}
+	record := ev.RecordType + ":" + string(ev.RecordID)
 	if !contactChildren[ev.RecordType] {
-		key[1] = "contact:" + string(ev.RecordID)
+		record = "contact:" + string(ev.RecordID)
 	}
+	key := [2]string{m.ID, record}
 	if ok, seen := cache.contacts[key]; seen {
 		return ok, nil
 	}
