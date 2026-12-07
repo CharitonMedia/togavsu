@@ -76,7 +76,7 @@ Until the settings table exists, these environment values carry the PRD defaults
 | `LOG_RETENTION_DAYS` | `400` | Application and access log retention |
 | `RESTORE_MAX_BYTES` | `68719476736` (64 GiB) | Not a PRD setting: the size bound for an uploaded or destination-fetched restore archive |
 
-Database URL, admin URL, field key, domain, and the supervisor token stay in Docker secrets. They are not settings. The supervisor reads the field key from `FIELD_KEY` or `FIELD_KEY_FILE` and uses it only to seal destination credentials. A 64-character hex field key and standard base64 of the same 32 bytes are both accepted. The secret file is not rewritten.
+Database URL, admin URL, field key, domain, and the supervisor token stay in Docker secrets. They are not settings. The supervisor reads the field key from `FIELD_KEY` or `FIELD_KEY_FILE`. It uses it to seal destination credentials and, on backup and restore, to read and write the firm's field key in `core.core_field_key` ([backup format](backup-format.md#field-key)). The core reads `core.core_field_key` at startup and uses the key there when the row exists. A 64-character hex field key and standard base64 of the same 32 bytes are both accepted. The secret file is not rewritten.
 
 ## Core migrate contract
 

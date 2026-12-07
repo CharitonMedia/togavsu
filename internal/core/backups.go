@@ -140,6 +140,7 @@ type supRestore struct {
 	Error    string    `json:"error,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
+	Reenter  []string  `json:"reenter,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -886,8 +887,12 @@ func restoreJSON(rec supRestore, by string) map[string]any {
 	if rec.BackupID != "" {
 		backup = rec.BackupID
 	}
-	return map[string]any{"id": rec.ID, "created_at": rec.Started.UTC(), "created_by": by, "backup_id": backup,
+	out := map[string]any{"id": rec.ID, "created_at": rec.Started.UTC(), "created_by": by, "backup_id": backup,
 		"status": status, "error": rec.Error, "interrupts_users": true}
+	if len(rec.Reenter) > 0 {
+		out["reenter"] = rec.Reenter
+	}
+	return out
 }
 
 func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {

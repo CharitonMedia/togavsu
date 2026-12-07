@@ -22,6 +22,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/fieldkey"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 )
 
@@ -161,6 +162,10 @@ func RegenerateSetupCode(ctx context.Context, dsn string, key []byte, out io.Wri
 		return err
 	}
 	defer pool.Close()
+	key, err = fieldkey.Resolve(ctx, pool, key)
+	if err != nil {
+		return fmt.Errorf("core: field key: %w", err)
+	}
 	return rotateSetupCode(ctx, pool, out, false, key)
 }
 
@@ -257,6 +262,10 @@ func PrintSetupLink(ctx context.Context, dsn string, key []byte, domain string, 
 		return err
 	}
 	defer pool.Close()
+	key, err = fieldkey.Resolve(ctx, pool, key)
+	if err != nil {
+		return fmt.Errorf("core: field key: %w", err)
+	}
 	tx, hash, _, complete, err := lockSetupCode(ctx, pool)
 	if err != nil {
 		return err
