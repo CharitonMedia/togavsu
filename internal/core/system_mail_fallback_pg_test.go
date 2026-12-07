@@ -180,3 +180,80 @@ func TestCORE05SystemMailResetIsNotSentTwice(t *testing.T) {
 		t.Fatalf("module posts for the mail = %d, want 2", accepted[id])
 	}
 }
+
+// dropFirstThen installs a mail router whose first post for a key is taken and the
+// connection dropped before the answer; later posts get status.
+func dropFirstThen(t *testing.T, x *ext, status func() int) {
+	t.Helper()
+	var mu sync.Mutex
+	seen := map[string]int{}
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		key := r.Header.Get("Idempotency-Key")
+		mu.Lock()
+		seen[key]++
+		first := seen[key] == 1
+		mu.Unlock()
+		if first {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		w.WriteHeader(status())
+	})
+}
+
+func requireHeld(t *testing.T, x *ext, id, to, when string) {
+	t.Helper()
+	sent, _, lastError := outboxRow(t, x, id)
+	if sent || len(x.smtp.to(to)) != 0 {
+		t.Fatalf("%s: held mail was sent by SMTP", when)
+	}
+	if !strings.Contains(lastError, "may already have") {
+		t.Fatalf("%s: last_error = %q, want the held message", when, lastError)
+	}
+}
+
+// TestCORE05HeldMailStaysHeldWhenRoutingOff: turning routing off does not release a
+// held mail to SMTP, since the module may already have sent it.
+func TestCORE05HeldMailStaysHeldWhenRoutingOff(t *testing.T) {
+	x := newExt(t)
+	dropFirstThen(t, x, func() int { return http.StatusAccepted })
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailheldoff01", "heldoff@firm.example"
+	queueOutboxMail(t, x, id, to)
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the dropped connection")
+
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.route_through_email_module", map[string]any{"value": false})
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after routing was turned off")
+}
+
+// TestCORE05HeldMailStaysHeldAfterFailureAnswer: a failure answer on a held mail does
+// not clear the hold, so a later refused connection still does not send it by SMTP.
+func TestCORE05HeldMailStaysHeldAfterFailureAnswer(t *testing.T) {
+	x := newExt(t)
+	dropFirstThen(t, x, func() int { return http.StatusBadGateway })
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailheld5xx1", "held5xx@firm.example"
+	queueOutboxMail(t, x, id, to)
+	for _, when := range []string{"after the dropped connection", "after a 502 answer"} {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireHeld(t, x, id, to, when)
+	}
+
+	x.app.sysMail.HTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	})}
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the module went down")
+}

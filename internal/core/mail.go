@@ -126,7 +126,7 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 		msg.Kind = "system"
 	}
 	if demo.Enabled {
-		return m.sendSMTP(ctx, msg)
+		return m.smtpUnlessHeld(ctx, msg)
 	}
 	forceSMTP := m.aboutRoutingModule(ctx, msg)
 	routeOn, _ := m.Settings.Get(ctx, "mail.route_through_email_module")
@@ -143,42 +143,64 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 			return m.afterModuleFailure(ctx, msg, err)
 		}
 	}
+	return m.smtpUnlessHeld(ctx, msg)
+}
+
+// held reports queued mail that an earlier try left with the module possibly holding
+// it. It stays held until the module answers the same Idempotency-Key.
+func held(msg systemMail) bool {
+	return msg.Retried && strings.HasPrefix(msg.LastError, moduleUncertainPrefix)
+}
+
+// smtpUnlessHeld sends msg by SMTP unless it is held. A held mail is never sent by
+// SMTP, even when routing is turned off or the module is disabled or removed, because
+// the module may already have sent it.
+func (m *systemMailer) smtpUnlessHeld(ctx context.Context, msg systemMail) error {
+	if held(msg) {
+		return m.keepHeld(ctx, msg, errors.New("email module routing is off or the module is unavailable"))
+	}
 	return m.sendSMTP(ctx, msg)
 }
 
+// keepHeld returns the held error for msg, so the outbox row or supervisor notice keeps
+// the held marker. The admins are told once, on the try that uses up api.webhook_attempts.
+func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) error {
+	if !errors.As(err, &moduleUncertain{}) {
+		err = moduleUncertain{err: err}
+	}
+	if !msg.Retried {
+		return err
+	}
+	limit := m.attemptLimit(ctx)
+	if msg.Attempts+1 >= limit && !(held(msg) && msg.Attempts >= limit) {
+		m.alertHeld(ctx, msg)
+	}
+	return err
+}
+
 // afterModuleFailure decides what a failed module POST means for msg (CORE-05):
+//   - No answer after the request went out (timeout, dropped connection): the module
+//     may have sent it. It is held: never sent by SMTP, retried with the same key until
+//     the module answers, and the admins are told once it has used up its attempts.
+//     A held mail stays held through any later failure, answered or not, until the
+//     module answers it with 2xx or 422.
 //   - 503 not_configured, or the module not running (the request never left): SMTP now.
 //   - The module answered with another failure: it did not take the mail, since it
 //     answers a repeated Idempotency-Key with its first answer. Queued mail is retried
 //     through the module up to api.webhook_attempts tries, then sent by SMTP.
-//   - No answer after the request went out (timeout, dropped connection): the module
-//     may have sent it. It is never sent by SMTP; it is retried with the same key until
-//     the module answers, and the admins are told once it has used up its attempts.
-//     The same holds while the module is down after such a try.
 func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, err error) error {
+	if held(msg) || errors.As(err, &moduleUncertain{}) {
+		return m.keepHeld(ctx, msg, err)
+	}
 	if errors.As(err, &moduleNotConfigured{}) {
 		return m.sendSMTP(ctx, msg)
 	}
 	// Mail sent once for a caller gets one module try; queued mail gets attemptLimit.
 	last := !msg.Retried
-	var limit int
 	if msg.Retried {
-		limit = m.attemptLimit(ctx)
-		last = msg.Attempts+1 >= limit
+		last = msg.Attempts+1 >= m.attemptLimit(ctx)
 	}
-	wasUncertain := strings.HasPrefix(msg.LastError, moduleUncertainPrefix)
-	answered := errors.As(err, &moduleFailed{})
-	uncertain := errors.As(err, &moduleUncertain{})
-	if !answered && !uncertain && wasUncertain {
-		err, uncertain = moduleUncertain{err: err}, true
-	}
-	if uncertain {
-		if msg.Retried && last && !(wasUncertain && msg.Attempts >= limit) {
-			m.alertHeld(ctx, msg)
-		}
-		return err
-	}
-	if last || (!answered && isModuleUnreachable(err)) {
+	if last || (!errors.As(err, &moduleFailed{}) && isModuleUnreachable(err)) {
 		return m.sendSMTP(ctx, msg)
 	}
 	return err
@@ -208,7 +230,7 @@ func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) {
 	text := "A system mail to " + strings.Join(msg.To, ", ") + " with the subject \"" + oneLine(msg.Subject) + "\" is held.\n\n" +
 		"The email module may have sent it but gave no answer, so Togavsu will not send a second copy by SMTP. " +
 		"Togavsu keeps asking the email module about this mail, and the module's answer settles it.\n\n" +
-		"If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
+		"Turning routing off or disabling the module does not release it. If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
 		"Mail id: " + msg.ID
 	_ = m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail held: " + oneLine(msg.Subject), Text: text})
 }
