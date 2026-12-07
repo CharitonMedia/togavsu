@@ -3306,7 +3306,7 @@ SCHEMAS = _register(
             "A marketplace listing as the core shows it. The notice states that the marketplace does not review modules.",
         ),
         "ModuleAlert": _meta(
-            {"module_id": {"type": "string"}, "kind": _enum(["flag", "pull", "malware"]), "note": {"type": "string"}},
+            {"module_id": {"type": "string"}, "kind": _enum(["flag", "pull", "malware", "restore"]), "note": {"type": "string"}},
             ["module_id", "kind", "note"],
             "An alert delivered to admins by dashboard and email.",
         ),
