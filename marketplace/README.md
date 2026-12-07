@@ -140,8 +140,12 @@ A ban records a reason and time, pulls all the author's listings, revokes all th
 and drops all their sessions. The malware version emits a `malware` alert; the author's
 other listings emit `pull`. Revoked keys disappear from `/v1/signing-keys` and cannot sign
 new uploads. Unbanning permits sign-in again. It does not restore keys or pulled listings;
-the author must register a new key. The operator can restore other pulled listings
-one at a time. Restore refuses pending or verified malware listings.
+the author must register a new key. Every listing pulled by a verified-malware ban
+is permanently marked in saved state and cannot be restored, including listings
+without their own malware hit and pending hits that later clear. Unban never clears
+that marker. New listings created after unban are unaffected. Pending-only pulls
+still clear after a clean recheck. Listings pulled by a manual operator ban remain
+restorable after unban; Restore also refuses while malware verification is pending.
 
 The operator page shows reports, unsent mail, hidden listings, and banned authors.
 Restore and unban forms use the same session and CSRF checks as flag and pull forms.
@@ -215,7 +219,7 @@ Operator API endpoints require the operator bearer token:
 | --- | --- | --- |
 | POST | `/v1/operator/listings/{id}/flag` | `{note, version?}`. |
 | POST | `/v1/operator/listings/{id}/pull` | `{note?}`. |
-| POST | `/v1/operator/listings/{id}/restore` | Restores a hidden listing. |
+| POST | `/v1/operator/listings/{id}/restore` | Restores a hidden or pulled listing unless permanently pulled by a verified-malware ban, awaiting malware verification, or its author is banned. |
 | POST | `/v1/operator/authors/{id}/unban` | Unbans an author; keys stay revoked. |
 
 Pages are `/` (search), `/listings/{id}` (listing and report form), and `/operator`.

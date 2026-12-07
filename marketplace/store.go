@@ -102,6 +102,8 @@ type MalwareHit struct {
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
+	// VerifiedMalwarePull survives unban and clean rechecks of other pending hits.
+	VerifiedMalwarePull   bool         `json:"verified_malware_pull,omitempty"`
 	MalwareHits           []MalwareHit `json:"malware_hits,omitempty"`
 	MalwarePending        bool         `json:"malware_pending,omitempty"`
 	BeforeMalwarePullNote string       `json:"before_malware_pull_note,omitempty"`

@@ -675,9 +675,11 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	if !strings.Contains(string(e.do("POST", "/v1/operator/listings/infected/restore", opToken, nil).body), "verified malware") {
 		t.Fatal("restore error lacks cause")
 	}
-	expectCode(t, e.do("POST", "/v1/operator/listings/other/restore", opToken, nil), 200, "")
-	if snapshot(e).Listings[1].Pulled || !snapshot(e).Listings[0].Pulled {
-		t.Fatal("individual restore changed wrong listing")
+	expectCode(t, e.do("POST", "/v1/operator/listings/other/restore", opToken, nil), 400, "validation")
+	for _, l := range snapshot(e).Listings {
+		if !l.Pulled || !l.VerifiedMalwarePull {
+			t.Fatal("verified ban pull was restored or unmarked", l)
+		}
 	}
 	expectCode(t, e.do("POST", "/v1/sessions", "", map[string]string{"email": "banned@example.test", "password": "synthetic author password"}), 201, "")
 }

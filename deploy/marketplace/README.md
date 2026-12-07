@@ -154,16 +154,20 @@ bans the author, revokes their marketplace signing keys, ends their sessions and
 pulls their other listings. Firms with the affected version installed get the
 malware alert. The operator and author get the ban emails. No human check is needed.
 
-A clean recheck clears the malware pull and emails the operator and author.
+A clean recheck clears a pending-only malware pull and emails the operator and author.
 Existing flags and other reasons to keep the listing hidden still apply. Report
 rescans must finish before a report-hidden listing returns. An error keeps the
 listing pulled. It retries with the existing scan backoff. A scan of another
 version cannot clear the hit.
 
 Unban allows the author to sign in again. It does not restore keys or listings.
-Restore other pulled listings one at a time on the operator page or restore API.
-Restore refuses a listing pulled for verified malware. It also refuses a listing
-still waiting for automatic verification.
+Every listing pulled by a verified-malware ban stays pulled permanently, including
+the author's other listings without a verified hit and pending hits that later clear.
+The saved listing marker survives restart and unban. Both the operator page and
+restore API refuse these listings, as well as listings awaiting verification.
+A manual operator ban keeps its existing behavior: after unban, its listings can
+be restored individually. New listings created after unban are unaffected; the
+author must register a new signing key because revoked keys stay revoked.
 
 The safety settings and defaults are:
 

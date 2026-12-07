@@ -391,6 +391,12 @@ func (m *Market) ban(st *State, authorID, malwareListing, malwareVersion, note s
 		if l.AuthorID != authorID {
 			continue
 		}
+		// A verified-malware ban permanently pulls every existing author listing,
+		// including ones already quarantined. Manual operator bans (no malwareListing)
+		// retain their existing restore behavior after unban.
+		if malwareListing != "" {
+			l.VerifiedMalwarePull = true
+		}
 		if l.MalwarePending {
 			l.PullNote = note
 		}
@@ -428,6 +434,9 @@ func (m *Market) Restore(id string) error {
 		for i := range st.Listings {
 			l := &st.Listings[i]
 			if l.ID == id {
+				if l.VerifiedMalwarePull {
+					return invalid("listing", "This listing was pulled for verified malware and cannot be restored, even after the author's ban is lifted.")
+				}
 				for _, hit := range l.MalwareHits {
 					if hit.Verified {
 						return invalid("listing", "This listing was pulled for verified malware and cannot be restored.")

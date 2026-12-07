@@ -1,8 +1,8 @@
 {{template "head" "Operator"}}
 <h1>Flag and pull</h1>
 <p>Flagging shows a warning on the listing and alerts every firm that runs the module; installs stay possible. Pulling takes the module out of search and stops installs from the marketplace; firms keep what they have. Nothing is switched off remotely.</p>
-<p>One malware hit pulls only that listing. It stays pulled pending an automatic recheck with a newer scanner database. Verified malware bans the author and alerts firms with that version installed. A clean recheck clears the pull.</p>
-<p>Unbanning allows sign-in again. Keys stay revoked and listings stay pulled. Restore other listings one at a time. Listings pulled for verified malware cannot be restored.</p>
+<p>One malware hit pulls only that listing. It stays pulled pending an automatic recheck with a newer scanner database. Verified malware bans the author and alerts firms with that version installed. A clean recheck clears a pending-only pull.</p>
+<p>Unbanning allows sign-in again. Keys stay revoked. Every listing pulled by a verified-malware ban stays pulled permanently, including the author's other listings and pending hits that later clear. Restore refuses all of them, even after unban. New listings created after unban are unaffected. Listings pulled by a manual operator ban can be restored individually after unban.</p>
 {{if .Done}}<p class="done" role="status">Saved: {{.Done}}.</p>{{end}}
 <form method="post" action="/operator/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
 {{range .Listings}}
