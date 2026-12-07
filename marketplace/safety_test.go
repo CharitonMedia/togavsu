@@ -627,7 +627,7 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	}
 	scanOne(t, e)
 	pending := snapshot(e)
-	if !pending.Listings[0].Pulled || pending.Listings[1].Pulled || pending.Authors[0].Banned || pending.Keys[0].Revoked || len(pending.Tokens) == 0 || len(pending.Alerts) != 0 || len(pending.Outbox) != 2 {
+	if !pending.Listings[0].Pulled || pending.Listings[1].Pulled || pending.Authors[0].Banned || pending.Keys[0].Revoked || len(pending.Tokens) == 0 || len(pending.Alerts) != 1 || len(pending.Outbox) != 2 {
 		t.Fatal("hit must quarantine only the infected listing", pending)
 	}
 	if len(e.m.Search("")) != 1 {
@@ -867,7 +867,7 @@ func TestReportRescanMalwareAndRejectedHistory(t *testing.T) {
 		}
 		scanOne(t, e)
 		st := snapshot(e)
-		if !st.Listings[0].Pulled || st.Authors[0].Banned || len(st.Alerts) != 0 || !st.Listings[0].MalwarePending || len(st.Outbox) != 3 {
+		if !st.Listings[0].Pulled || st.Authors[0].Banned || len(st.Alerts) != 1 || !st.Listings[0].MalwarePending || len(st.Outbox) != 3 {
 			t.Fatal("reported malware did not quarantine and mail")
 		}
 	})

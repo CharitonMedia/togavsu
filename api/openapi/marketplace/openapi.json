@@ -619,7 +619,8 @@
             "enum": [
               "flag",
               "pull",
-              "malware"
+              "malware",
+              "restore"
             ]
           },
           "note": {

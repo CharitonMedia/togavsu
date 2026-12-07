@@ -157,7 +157,7 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 			}
 			if st.Listings[0].MalwarePending {
 				hit := st.Listings[0].MalwareHits[0]
-				if hit.Database != "27800/Dec 6 2026" || hit.Version != v.Version || hit.ImageDigest != imageDigest(v) || hit.PackageDigest != v.Digest || len(hit.Findings) == 0 || !st.Listings[0].Pulled || len(st.Alerts) != 0 {
+				if hit.Database != "27800/Dec 6 2026" || hit.Version != v.Version || hit.ImageDigest != imageDigest(v) || hit.PackageDigest != v.Digest || len(hit.Findings) == 0 || !st.Listings[0].Pulled || len(st.Alerts) != 1 {
 					t.Fatalf("hit evidence: %+v", hit)
 				}
 			}

@@ -78,7 +78,7 @@ with the bearer token from `scanner_token_file`. It sends `package_base64`, `ima
 - A malware hit pulls only that listing pending automatic verification and emails the
   operator and author. The hit keeps the version, package and image digests, findings
   and scanner database version. Accounts, keys and sessions stay unchanged. Firms get
-  no malware alert until verification.
+  a version-specific `pull` alert immediately, stating that verification is pending.
 - A CRITICAL vulnerability or secret finding rejects a new version and emails the author.
   The operator does not receive ordinary rejection mail.
 - An unavailable image, wrong digest, or exposed port other than `container.port` rejects
@@ -130,9 +130,15 @@ because its scan cannot run. The retry schedule and notification survive restart
 
 The existing worker checks authenticated `GET {scanner_url}/v1/database`. It waits for
 an increased ClamAV database sequence before rescanning the hit's package and pinned
-image. The scan response must also report a newer database. A malware finding on the
-same version and image verifies the hit and automatically bans the author. A clean
+image. The scan response must also report a newer database. The same ClamAV signature at the same where/path location in the
+same version and image verifies the hit and automatically bans the author. A different
+detection starts a new pending hit and emails the operator and author again; the listing
+stays pulled until that detection clears or returns after a further database update. A clean
 recheck clears the pull, preserves existing flags and emails the operator and author.
+When the listing is restored, a listing-wide `restore` alert supersedes the pending
+pull notices. The core shows this clearance as the newest dashboard/history entry and
+notifies admins through the usual alert channels; previous alerts remain as history.
+Installed copies keep running throughout.
 An error keeps the listing pulled and retries with the existing scan backoff. Scans
 of other versions cannot clear the hit. No human check is needed.
 
@@ -188,7 +194,7 @@ Public endpoints:
 | GET | `/v1/listings/{id}` | Cleared versions, with flags and pull state. Hidden listings remain readable. |
 | GET | `/v1/listings/{id}/versions/{version}/package` | Signed package. Pending/rejected: 404. Hidden: 410 `under_review`. Pulled: 410 `yanked`. |
 | GET | `/v1/signing-keys` | Verified keys that have not been revoked. |
-| GET | `/v1/alerts?module_id=&since=` | Flag, pull, and malware alerts. Repeat `module_id` to filter multiple modules. |
+| GET | `/v1/alerts?module_id=&since=` | Flag, pull, malware, and restore alerts. Repeat `module_id` to filter multiple modules. |
 | POST | `/v1/reports` | `{module_id, version?, reason, contact_email?, source?}`; HTTP 202 with `hidden: true`, `status: rescan_queued`, or `hidden: false`, `status: received_protected` during clean-image protection. Source may be `firm` or `web`. |
 | GET/POST | `/fee/{checkout_id}` | Checkout return page and local dummy payment form. |
 | POST | `/v1/stripe/webhook` | Signed Stripe events; enabled only in Stripe mode. |

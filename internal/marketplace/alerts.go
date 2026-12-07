@@ -106,7 +106,7 @@ func (s *Service) check(ctx context.Context) (CheckResult, error) {
 	sort.SliceStable(alerts, func(i, j int) bool { return alerts[i].CreatedAt.Before(alerts[j].CreatedAt) })
 	for _, a := range alerts {
 		m, ok := byID[a.ModuleID]
-		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull && a.Kind != KindMalware) {
+		if !ok || !applies(a, m) || strings.TrimSpace(a.ID) == "" || (a.Kind != KindFlag && a.Kind != KindPull && a.Kind != KindMalware && a.Kind != KindRestore) {
 			continue
 		}
 		got, delivered, err := s.deliver(ctx, a, m)
@@ -195,6 +195,9 @@ func alertText(a ModuleAlert) (title, subject, body string) {
 	what := "flagged"
 	if a.Kind == KindPull || a.Kind == KindMalware {
 		what = "pulled from the marketplace"
+	}
+	if a.Kind == KindRestore {
+		what = "restored to its state before the malware pull"
 	}
 	name := a.ModuleID
 	if a.Version != "" {

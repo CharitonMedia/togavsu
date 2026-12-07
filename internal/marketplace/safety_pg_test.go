@@ -3,6 +3,7 @@ package marketplace_test
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	service "github.com/CharitonMedia/togavsu/marketplace"
 	"net/http"
@@ -58,10 +59,22 @@ func TestPGMalwareAlertDelivery(t *testing.T) {
 // A real marketplace report rescan bans the author and emits alerts which the
 // core ingests through /v1/alerts, preserving firm control of installed modules.
 func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
+	testMarketplaceMalwareAlerts(t, false)
+}
+
+func TestPGMarketplacePendingMalwareAlertClearsOnRestore(t *testing.T) {
+	testMarketplaceMalwareAlerts(t, true)
+}
+
+func testMarketplaceMalwareAlerts(t *testing.T, clear bool) {
 	w := newWorld(t)
 	w.publish("matter-clock", "1.0.0")
 	w.publish("other-module", "1.0.0")
 	w.inst.m = []marketplace.InstalledModule{{ID: "matter-clock", Version: "1.0.0"}, {ID: "other-module", Version: "1.0.0"}}
+	if _, err := w.db.ExecContext(w.ctx, `DELETE FROM notification_preferences WHERE kind='module_alert'`); err != nil {
+		t.Fatal(err)
+	}
+	var clean atomic.Bool
 	var database atomic.Uint64
 	database.Store(27800)
 	scanner := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
@@ -75,6 +88,10 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 		}
 		if r.URL.Path != "/v1/scan" || r.Method != http.MethodPost {
 			t.Error("bad scanner request")
+		}
+		if clean.Load() {
+			fmt.Fprintf(out, `{"verdict":"clean","engine":{"clamav_db":"%d/new"},"image":{"available":true,"digest_matches":true,"user":"65532","exposed_ports":["8080/tcp"]}}`, database.Load())
+			return
 		}
 		fmt.Fprintf(out, `{"verdict":"malware","engine":{"clamav_db":"%d/Dec 7 2026"},"malware":[{"where":"image","path":"app/fixture","signature":"Test.Malware"}],"image":{"available":true,"digest_matches":true}}`, database.Load())
 	}))
@@ -104,9 +121,10 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := w.svc.Check(w.ctx)
-	if err != nil || len(result.New) != 0 {
-		t.Fatalf("unverified hit alerted firms: %+v %v", result, err)
+	if err != nil || len(result.New) != 1 || result.New[0].Kind != marketplace.KindPull || result.New[0].Version != "1.0.0" || !strings.Contains(result.New[0].Warning, "pending automatic verification") {
+		t.Fatalf("unverified hit must alert firms immediately: %+v %v", result, err)
 	}
+	assertPendingMalwareDashboardAndMail(t, w)
 	if code, _ := w.call("GET", "/v1/listings/matter-clock/versions/1.0.0/package", "", nil); code != http.StatusGone {
 		t.Fatal("hit package still served")
 	}
@@ -121,10 +139,27 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 	}
 	// An updated database automatically confirms the hit and reaches installed firms.
 	database.Store(27801)
+	clean.Store(clear)
 	if err := w.marketService.ScanTick(w.ctx); err != nil {
 		t.Fatal(err)
 	}
 	result, err = w.svc.Check(w.ctx)
+	if clear {
+		if err != nil || len(result.New) != 1 || result.New[0].Kind != marketplace.KindRestore {
+			t.Fatalf("clearance alert: %+v %v", result, err)
+		}
+		widget, err := w.svc.WidgetSource()(w.ctx, w.admin, nil)
+		if err != nil || len(widget.Rows) != 2 || !strings.Contains(widget.Rows[0].Title, "restored") || !strings.Contains(widget.Rows[0].Subtitle, "cleared") || strings.Contains(widget.Rows[0].Subtitle, "Disable it now") {
+			t.Fatalf("dashboard did not show clearance first: %+v %v", widget, err)
+		}
+		if code, _ := w.call("GET", "/v1/listings/matter-clock/versions/1.0.0/package", "", nil); code != http.StatusOK || len(w.inst.m) != 2 {
+			t.Fatal("clean recheck did not restore listing or changed installed modules")
+		}
+		if again, err := w.svc.Check(w.ctx); err != nil || len(again.New) != 0 {
+			t.Fatalf("duplicate clearance: %+v %v", again, err)
+		}
+		return
+	}
 	if err != nil || len(result.New) != 2 {
 		t.Fatalf("marketplace alerts: %+v %v", result, err)
 	}
@@ -159,5 +194,18 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 	again, err := w.svc.Check(w.ctx)
 	if err != nil || len(again.New) != 0 {
 		t.Fatalf("duplicate alerts: %+v %v", again, err)
+	}
+}
+
+func assertPendingMalwareDashboardAndMail(t *testing.T, w *world) {
+	t.Helper()
+	widget, err := w.svc.WidgetSource()(w.ctx, w.admin, nil)
+	if err != nil || len(widget.Rows) != 1 || !strings.Contains(widget.Rows[0].Subtitle, "pending automatic verification") || strings.Contains(widget.Rows[0].Subtitle, "banned") {
+		t.Fatalf("missing pending dashboard warning: %+v %v", widget, err)
+	}
+	for _, u := range []domain.User{w.adminA, w.adminB} {
+		if w.count(`SELECT count(*) FROM notifications WHERE user_id=$1 AND kind='module_alert'`, string(u.ID)) != 1 || w.count(`SELECT count(*) FROM mail_outbox WHERE to_address=$1 AND kind='module_alert' AND body LIKE '%pending automatic verification%' AND body LIKE '%Nothing has been switched off%'`, u.Email) != 1 {
+			t.Fatalf("admin %s did not get immediate pending notification and email", u.ID)
+		}
 	}
 }

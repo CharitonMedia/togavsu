@@ -24,7 +24,7 @@ import (
 var migrationFS embed.FS
 
 // Migrations returns marketplace migrations: 1100 from the marketplace block and
-// 1850 from the alpha-release block and 1901/1904 from the safety block. They run in schema core under the core owner.
+// 1850 from the alpha-release block and 1901/1904/1905 from the safety block. They run in schema core under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // Settings is the part of the settings registry the service reads on every call, so a

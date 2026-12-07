@@ -21,6 +21,7 @@ const (
 	KindFlag    = "flag"
 	KindPull    = "pull"
 	KindMalware = "malware"
+	KindRestore = "restore"
 )
 
 // Warning is the text shown for an alert of kind with the operator's note.
@@ -31,6 +32,9 @@ func Warning(kind, note string) string {
 	}
 	if kind == KindMalware {
 		head = "A security scan found malware in this module. The marketplace pulled it and banned its author. Disable it now."
+	}
+	if kind == KindRestore {
+		head = "This listing was restored to its state before the malware pull; that pending pull was cleared."
 	}
 	if note == "" {
 		return head
