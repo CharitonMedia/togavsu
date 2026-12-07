@@ -68,7 +68,26 @@ func expectCode(t *testing.T, r resp, status int, code string) {
 }
 func scannerFake(t *testing.T, e *env, reply string) {
 	t.Helper()
+	var result map[string]any
+	if err := json.Unmarshal([]byte(reply), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["engine"] == nil {
+		result["engine"] = map[string]any{"clamav_db": "27800/Dec 6 2026"}
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply = string(raw)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/v1/database" {
+			if r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+				t.Error("database auth")
+			}
+			writeJSON(w, 200, result["engine"])
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
 			t.Error("scanner contract headers")
 		}
@@ -497,8 +516,8 @@ func TestEachScanVerdict(t *testing.T) {
 		flag                bool
 	}{
 		{"clean", cleanScan, "passed", 0, 0, false, false},
-		{"malware", `{"verdict":"malware","malware":[{"where":"package","path":"bad","signature":"test"}]}`, "rejected", 1, 1, true, false},
-		{"partial malware", `{"verdict":"error","malware":[{"where":"image","path":"payload","signature":"test"}]}`, "rejected", 1, 1, true, false},
+		{"malware", `{"verdict":"malware","malware":[{"where":"package","path":"bad","signature":"test"}]}`, "rejected", 1, 1, false, false},
+		{"partial malware", `{"verdict":"error","malware":[{"where":"image","path":"payload","signature":"test"}]}`, "rejected", 1, 1, false, false},
 		{"critical", `{"verdict":"clean","vulnerabilities":[{"id":"CVE-test","severity":"CRITICAL","package":"x"}],"image":{"available":true,"digest_matches":true}}`, "rejected", 0, 1, false, false},
 		{"high", `{"verdict":"clean","vulnerabilities":[{"id":"CVE-high","severity":"HIGH","package":"x"}],"image":{"available":true,"digest_matches":true}}`, "flagged", 1, 1, false, true},
 		{"port", `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["9090/tcp"]}}`, "rejected", 0, 1, false, false},
@@ -517,7 +536,7 @@ func TestEachScanVerdict(t *testing.T) {
 			scanOne(t, e)
 			st := snapshot(e)
 			v := st.Listings[0].Versions[0]
-			if v.ScanStatus != tc.status || st.Authors[0].Banned != tc.ban || v.Flagged != tc.flag || len(st.ScanQueue) != 0 {
+			if v.ScanStatus != tc.status || st.Authors[0].Banned != tc.ban || v.Flagged != tc.flag || len(st.ScanQueue) != expectedScanJobs(st.Listings[0]) {
 				t.Fatalf("verdict state %+v %+v", v, st.Authors[0])
 			}
 			operator, author := 0, 0
@@ -588,6 +607,21 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanOne(t, e)
+	pending := snapshot(e)
+	if !pending.Listings[0].Pulled || pending.Listings[1].Pulled || pending.Authors[0].Banned || pending.Keys[0].Revoked || len(pending.Tokens) == 0 || len(pending.Alerts) != 0 || len(pending.Outbox) != 2 {
+		t.Fatal("hit must quarantine only the infected listing", pending)
+	}
+	if len(e.m.Search("")) != 1 {
+		t.Fatal("quarantine search")
+	}
+	// The other queued periodic scan cannot settle the infected version's verification.
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	if !snapshot(e).Listings[0].MalwarePending {
+		t.Fatal("other scan skipped verification")
+	}
+	scannerFake(t, e, withDatabase(t, strings.ReplaceAll(malwareScan, "Test.Malware", "Different.Malware"), "27801/Dec 7 2026"))
+	scanOne(t, e)
 	st := snapshot(e)
 	if !st.Authors[0].Banned || st.Authors[0].BanReason == "" || st.Authors[0].BannedAt.IsZero() || len(st.Tokens) != 0 {
 		t.Fatal("ban incomplete")
@@ -612,6 +646,19 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	expectCode(t, e.do("POST", "/v1/operator/authors/"+st.Authors[0].ID+"/unban", opToken, nil), 200, "")
 	if len(e.m.SigningKeys()) != 0 || !snapshot(e).Keys[0].Revoked {
 		t.Fatal("unban restored revoked keys")
+	}
+	for _, l := range snapshot(e).Listings {
+		if !l.Pulled {
+			t.Fatal("unban restored listing")
+		}
+	}
+	expectCode(t, e.do("POST", "/v1/operator/listings/infected/restore", opToken, nil), 400, "validation")
+	if !strings.Contains(string(e.do("POST", "/v1/operator/listings/infected/restore", opToken, nil).body), "verified malware") {
+		t.Fatal("restore error lacks cause")
+	}
+	expectCode(t, e.do("POST", "/v1/operator/listings/other/restore", opToken, nil), 200, "")
+	if snapshot(e).Listings[1].Pulled || !snapshot(e).Listings[0].Pulled {
+		t.Fatal("individual restore changed wrong listing")
 	}
 	expectCode(t, e.do("POST", "/v1/sessions", "", map[string]string{"email": "banned@example.test", "password": "synthetic author password"}), 201, "")
 }
@@ -789,8 +836,8 @@ func TestReportRescanMalwareAndRejectedHistory(t *testing.T) {
 		}
 		scanOne(t, e)
 		st := snapshot(e)
-		if !st.Listings[0].Pulled || !st.Authors[0].Banned || len(st.Alerts) != 1 || st.Alerts[0].Kind != shared.KindMalware || len(st.Outbox) != 3 {
-			t.Fatal("reported malware did not ban, pull and mail")
+		if !st.Listings[0].Pulled || st.Authors[0].Banned || len(st.Alerts) != 0 || !st.Listings[0].MalwarePending || len(st.Outbox) != 3 {
+			t.Fatal("reported malware did not quarantine and mail")
 		}
 	})
 	t.Run("historical rejection", func(t *testing.T) {

@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -630,6 +631,7 @@ func (s *Server) pageOperator(w http.ResponseWriter, r *http.Request) {
 	var outbox []Message
 	var banned []AuthorView
 	var hidden []string
+	var malware []ListingRecord
 	s.M.read(func(st *State) {
 		reports = append(reports, st.Reports...)
 		outbox = append(outbox, st.Outbox...)
@@ -639,12 +641,16 @@ func (s *Server) pageOperator(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, l := range st.Listings {
-			if l.Hidden {
+			if len(l.MalwareHits) > 0 {
+				l.MalwareHits = slices.Clone(l.MalwareHits)
+				malware = append(malware, l)
+			}
+			if l.Hidden || l.Pulled {
 				hidden = append(hidden, l.ID)
 			}
 		}
 	})
-	s.render(w, http.StatusOK, "operator.html", map[string]any{"Listings": s.M.All(), "CSRF": o.csrf, "Done": r.URL.Query().Get("done"), "Reports": reports, "Outbox": outbox, "Banned": banned, "Hidden": hidden})
+	s.render(w, http.StatusOK, "operator.html", map[string]any{"Listings": s.M.All(), "CSRF": o.csrf, "Done": r.URL.Query().Get("done"), "Reports": reports, "Outbox": outbox, "Banned": banned, "Hidden": hidden, "Malware": malware})
 }
 
 func (s *Server) formLogin(w http.ResponseWriter, r *http.Request) {

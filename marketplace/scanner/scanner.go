@@ -209,13 +209,30 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok\n")
 		return
 	}
-	if r.URL.Path != "/v1/scan" {
+	if r.URL.Path != "/v1/scan" && r.URL.Path != "/v1/database" {
 		http.NotFound(w, r)
 		return
 	}
 	if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.token)) != 1 {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		http.Error(w, "authentication required", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == "/v1/database" {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", "GET")
+			http.Error(w, "use GET", http.StatusMethodNotAllowed)
+			return
+		}
+		s.mu.Lock()
+		database, err := s.clamDatabase(r.Context())
+		s.mu.Unlock()
+		if err != nil {
+			http.Error(w, "ClamAV database metadata unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(Engine{ClamAVDB: database})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -573,6 +590,19 @@ func (s *Service) clamscan(ctx context.Context, path, tempDir, where string) ([]
 		}
 	}
 	return found, nil
+}
+
+// ClamAV's version output includes the daily database sequence and build date.
+func (s *Service) clamDatabase(ctx context.Context) (string, error) {
+	clam, err := s.run(ctx, s.settings.Clamscan, "--database="+s.settings.ClamDBDir, "--version")
+	if err != nil {
+		return "", err
+	}
+	parts := strings.SplitN(strings.TrimSpace(string(clam)), "/", 2)
+	if len(parts) != 2 || parts[1] == "" {
+		return "", errors.New("invalid ClamAV version or missing database version")
+	}
+	return parts[1], nil
 }
 
 func (s *Service) engine(ctx context.Context, engine *Engine) error {

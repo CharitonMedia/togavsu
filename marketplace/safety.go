@@ -330,7 +330,7 @@ func (m *Market) Report(ip string, in Report) error {
 func addAlert(st *State, id, version, kind, note string, now time.Time) {
 	st.Alerts = append(st.Alerts, AlertRecord{ID: hashToken(fmt.Sprint(now, id, version, kind, len(st.Alerts))), ModuleID: id, Version: version, Kind: kind, Note: note, CreatedAt: now})
 }
-func (m *Market) ban(st *State, authorID, malwareListing, note string) {
+func (m *Market) ban(st *State, authorID, malwareListing, malwareVersion, note string) {
 	a := findAuthor(st, authorID)
 	if a == nil {
 		return
@@ -349,6 +349,9 @@ func (m *Market) ban(st *State, authorID, malwareListing, note string) {
 		if l.AuthorID != authorID {
 			continue
 		}
+		if l.MalwarePending {
+			l.PullNote = note
+		}
 		kind := shared.KindPull
 		if l.ID == malwareListing {
 			kind = shared.KindMalware
@@ -356,7 +359,11 @@ func (m *Market) ban(st *State, authorID, malwareListing, note string) {
 		if !l.Pulled || l.ID == malwareListing {
 			l.Pulled = true
 			l.PullNote = note
-			addAlert(st, l.ID, "", kind, note, m.now())
+			version := ""
+			if kind == shared.KindMalware {
+				version = malwareVersion
+			}
+			addAlert(st, l.ID, version, kind, note, m.now())
 		}
 	}
 }
@@ -379,9 +386,19 @@ func (m *Market) Restore(id string) error {
 		for i := range st.Listings {
 			l := &st.Listings[i]
 			if l.ID == id {
+				for _, hit := range l.MalwareHits {
+					if hit.Verified {
+						return invalid("listing", "This listing was pulled for verified malware and cannot be restored.")
+					}
+				}
+				if l.MalwarePending {
+					return invalid("listing", "This listing is pulled pending automatic malware verification.")
+				}
 				if a := findAuthor(st, l.AuthorID); a != nil && a.Banned {
 					return ErrAuthorBanned
 				}
+				l.Pulled = false
+				l.PullNote = ""
 				l.Hidden = false
 				l.ReportScanVersions = nil
 				l.ReportScanBefore = nil

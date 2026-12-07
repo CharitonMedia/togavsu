@@ -2,6 +2,7 @@ package marketplace_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	service "github.com/CharitonMedia/togavsu/marketplace"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -60,12 +62,21 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 	w.publish("matter-clock", "1.0.0")
 	w.publish("other-module", "1.0.0")
 	w.inst.m = []marketplace.InstalledModule{{ID: "matter-clock", Version: "1.0.0"}, {ID: "other-module", Version: "1.0.0"}}
+	var database atomic.Uint64
+	database.Store(27800)
 	scanner := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
-			t.Error("bad scanner request")
+		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+			t.Error("bad scanner authorization")
 		}
 		out.Header().Set("Content-Type", "application/json")
-		out.Write([]byte(`{"verdict":"malware","malware":[{"where":"image","path":"app/fixture","signature":"Test.Malware"}],"image":{"available":true,"digest_matches":true}}`))
+		if r.URL.Path == "/v1/database" && r.Method == http.MethodGet {
+			fmt.Fprintf(out, `{"clamav_db":"%d/Dec 7 2026"}`, database.Load())
+			return
+		}
+		if r.URL.Path != "/v1/scan" || r.Method != http.MethodPost {
+			t.Error("bad scanner request")
+		}
+		fmt.Fprintf(out, `{"verdict":"malware","engine":{"clamav_db":"%d/Dec 7 2026"},"malware":[{"where":"image","path":"app/fixture","signature":"Test.Malware"}],"image":{"available":true,"digest_matches":true}}`, database.Load())
 	}))
 	defer scanner.Close()
 	cfg := service.Defaults()
@@ -93,6 +104,27 @@ func TestPGMarketplaceMalwareBanReachesInstalledFirms(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := w.svc.Check(w.ctx)
+	if err != nil || len(result.New) != 0 {
+		t.Fatalf("unverified hit alerted firms: %+v %v", result, err)
+	}
+	if code, _ := w.call("GET", "/v1/listings/matter-clock/versions/1.0.0/package", "", nil); code != http.StatusGone {
+		t.Fatal("hit package still served")
+	}
+	if code, _ := w.call("GET", "/v1/listings/other-module/versions/1.0.0/package", "", nil); code != http.StatusOK {
+		t.Fatal("hit pulled another listing")
+	}
+	if code, b := w.call("GET", "/v1/signing-keys", "", nil); code != http.StatusOK || !strings.Contains(string(b), w.keyID) {
+		t.Fatal("hit revoked key")
+	}
+	if len(w.inst.m) != 2 {
+		t.Fatal("hit removed installed module")
+	}
+	// An updated database automatically confirms the hit and reaches installed firms.
+	database.Store(27801)
+	if err := w.marketService.ScanTick(w.ctx); err != nil {
+		t.Fatal(err)
+	}
+	result, err = w.svc.Check(w.ctx)
 	if err != nil || len(result.New) != 2 {
 		t.Fatalf("marketplace alerts: %+v %v", result, err)
 	}

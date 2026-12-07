@@ -75,8 +75,10 @@ One scan worker processes one durable queue at a time through `POST {scanner_url
 with the bearer token from `scanner_token_file`. It sends `package_base64`, `image`, and
 `digest`. A restart resumes queued work. Verdicts work as follows:
 
-- Malware rejects the version, pulls the author's listings, bans the author, and queues
-  mail to the operator and author.
+- A malware hit pulls only that listing pending automatic verification and emails the
+  operator and author. The hit keeps the version, package and image digests, findings
+  and scanner database version. Accounts, keys and sessions stay unchanged. Firms get
+  no malware alert until verification.
 - A CRITICAL vulnerability or secret finding rejects a new version and emails the author.
   The operator does not receive ordinary rejection mail.
 - An unavailable image, wrong digest, or exposed port other than `container.port` rejects
@@ -88,8 +90,8 @@ with the bearer token from `scanner_token_file`. It sends `package_base64`, `ima
   on a version, the operator gets one email. Later ticks keep retrying.
 
 Listed versions are rescanned every 24 hours by default. Old state files without
-`scan_status` count as passed and are queued on the first rescan pass. New malware causes
-a malware alert, pull, and ban. A new reject-level vulnerability in an already listed
+`scan_status` count as passed and are queued on the first rescan pass. New malware pulls
+only that listing pending verification. A new reject-level vulnerability in an already listed
 version raises a version flag and emails both parties. Image and secret rejections stay
 unavailable. Firms decide what to do with installed modules. There is no remote disable.
 
@@ -109,19 +111,28 @@ report count. The operator gets `rescan clean; listing restored`. For 30 days af
 that scan, reports on the same version and image digest are recorded without hiding
 it again. Three distinct IPs reporting again (the default `report_threshold`) email
 the operator once during that period. A new version or image digest gets no inherited
-protection. Worsened scan findings keep a listing hidden; malware pulls it and bans
-its author.
+protection. Worsened scan findings keep a listing hidden. Malware pulls it pending
+automatic verification.
 
 A failed report rescan stays queued and keeps the listing hidden. Retries back off
 from one minute, doubling to a one-hour cap, and continue indefinitely. After three
 failed attempts, the operator gets one notice that the listing is still hidden
 because its scan cannot run. The retry schedule and notification survive restarts.
 
+The existing worker checks authenticated `GET {scanner_url}/v1/database`. It waits for
+an increased ClamAV database sequence before rescanning the hit's package and pinned
+image. The scan response must also report a newer database. A malware finding on the
+same version and image verifies the hit and automatically bans the author. A clean
+recheck clears the pull, preserves existing flags and emails the operator and author.
+An error keeps the listing pulled and retries with the existing scan backoff. Scans
+of other versions cannot clear the hit. No human check is needed.
+
 A ban records a reason and time, pulls all the author's listings, revokes all their keys,
-and drops all their sessions. The malware listing emits a `malware` alert; the author's
+and drops all their sessions. The malware version emits a `malware` alert; the author's
 other listings emit `pull`. Revoked keys disappear from `/v1/signing-keys` and cannot sign
 new uploads. Unbanning permits sign-in again. It does not restore keys or pulled listings;
-the author must register a new key. Restoring a hidden listing does not reverse a pull.
+the author must register a new key. The operator can restore other pulled listings
+one at a time. Restore refuses pending or verified malware listings.
 
 The operator page shows reports, unsent mail, hidden listings, and banned authors.
 Restore and unban forms use the same session and CSRF checks as flag and pull forms.
