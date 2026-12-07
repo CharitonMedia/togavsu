@@ -168,3 +168,30 @@ var usE164 = regexp.MustCompile(`^\+1(\d{3})(\d{3})(\d{4})$`)
 func usPhone(e164 string) string {
 	return usE164.ReplaceAllString(strings.TrimSpace(e164), "($1) $2-$3")
 }
+
+// mailingLines prints a contact's current mailing address: the primary current address, else
+// one labeled mailing, else the first current one. A US address prints without its country.
+func mailingLines(rows []domain.ContactAddress) []string {
+	var pick *domain.ContactAddress
+	for i := range rows {
+		r := &rows[i]
+		if r.EffectiveTo != "" || strings.TrimSpace(r.Line1+r.City) == "" {
+			continue
+		}
+		switch {
+		case pick == nil, r.Primary && !pick.Primary,
+			!pick.Primary && strings.EqualFold(r.Label, "mailing") && !strings.EqualFold(pick.Label, "mailing"):
+			pick = r
+		}
+	}
+	if pick == nil {
+		return nil
+	}
+	cityLine := strings.TrimSpace(strings.Join(nonEmpty(pick.City, strings.TrimSpace(pick.Region+" "+pick.PostalCode)), ", "))
+	country := strings.TrimSpace(pick.Country)
+	switch strings.ToUpper(country) {
+	case "", "US", "USA", "UNITED STATES", "UNITED STATES OF AMERICA":
+		country = ""
+	}
+	return nonEmpty(strings.TrimSpace(pick.Line1), strings.TrimSpace(pick.Line2), cityLine, country)
+}

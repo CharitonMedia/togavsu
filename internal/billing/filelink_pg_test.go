@@ -462,3 +462,38 @@ func TestRealFilesInvoiceLogo(t *testing.T) {
 		t.Fatalf("a trashed logo still prints: %v", err)
 	}
 }
+
+// The logo read passes every wall, so a matter file or an attorney-only file named as the
+// logo prints no logo, on the client's copy or anyone else's.
+func TestRealFilesInvoiceLogoOnlyLibrary(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Walled logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	other, _ := r.matterPG("Exhibit estate")
+	logo := pngLogo(t)
+	cases := []struct {
+		name string
+		nf   files.NewFile
+	}{
+		{"matter file", files.NewFile{Name: "exhibit.png", MatterID: other.ID, MediaType: "image/png"}},
+		{"attorney-only library file", files.NewFile{Name: "private.png", Library: true, AttorneyOnly: true, MediaType: "image/png"}},
+	}
+	for _, c := range cases {
+		fv, err := r.files.Create(r.ctx, r.admin, c.nf, bytes.NewReader(logo), int64(len(logo)))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if _, err := r.link.Logo(r.ctx, fv.ID); err == nil {
+			t.Fatalf("%s: read as the logo", c.name)
+		}
+		restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+		pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+		restore()
+		if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+			t.Fatalf("%s: printed on the client's invoice: %v", c.name, err)
+		}
+	}
+}

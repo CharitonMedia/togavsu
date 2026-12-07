@@ -25,6 +25,7 @@ type Practice interface {
 	Contact(ctx context.Context, id domain.ID) (domain.Contact, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	Emails(contact domain.ID) []domain.ContactEmail
+	Addresses(contact domain.ID) []domain.ContactAddress
 	User(ctx context.Context, id domain.ID) (domain.User, error)
 	MatterMarkers(matter domain.ID) []practice.MatterMarker
 }

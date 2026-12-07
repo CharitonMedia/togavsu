@@ -234,3 +234,87 @@ func TestInvoicePDFPageBreaks(t *testing.T) {
 		t.Fatalf("page count footer:\n%s", strings.Join(got, "\n"))
 	}
 }
+
+// Bill To prints each client's name and current mailing address, preferring the primary
+// address over an older or non-primary one, and leaves the matter name to the Matter block.
+func TestInvoicePDFBillToMailingAddress(t *testing.T) {
+	f := newFx(t)
+	m, client := f.matter("Quill estate", "hourly", 0, 0)
+	for _, a := range []domain.ContactAddress{
+		{Line1: "9 Old Rd.", City: "Macon", Region: "MO", PostalCode: "63552", Primary: true, EffectiveTo: "2025-01-01"},
+		{Label: "home", Line1: "55 Side St.", City: "Kirksville", Region: "MO", PostalCode: "63501"},
+		{Label: "mailing", Line1: "PO Box 12", Line2: "Attn: Cora", City: "Kirksville", Region: "MO", PostalCode: "63501", Country: "US", Primary: true},
+	} {
+		a.ID, a.ContactID = f.id(), client
+		if err := f.pm.InsertAddress(f.ctx, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rate, five, day, desc := domain.Cents(250_00), 5, "2026-11-17", "Research"
+	if _, err := f.svc.CreateTime(f.ctx, f.attorney, TimeInput{MatterID: &m.ID, WorkedOn: &day, Increments: &five,
+		Description: &desc, ActivityTypeID: &f.activity, RateCents: &rate}); err != nil {
+		t.Fatal(err)
+	}
+	inv := f.sent(m.ID)
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := pdfStrings(pdf)
+	if !inOrder(got, "BILL TO", "Cora Client Quill estate", "PO Box 12", "Attn: Cora", "Kirksville, MO 63501", "MATTER") {
+		t.Fatalf("bill to block:\n%s", strings.Join(got, "\n"))
+	}
+	text := strings.Join(got, "\n")
+	for _, not := range []string{"9 Old Rd.", "55 Side St.", "US"} {
+		if strings.Contains(text, "\n"+not+"\n") {
+			t.Fatalf("bill to printed %q:\n%s", not, text)
+		}
+	}
+}
+
+// A description taller than a page continues on the next page instead of running off the
+// bottom, and a long unbroken word wraps in linear time.
+func TestInvoicePDFLongRowContinues(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Long", "hourly", 0, 0)
+	rate, five, day := domain.Cents(250_00), 5, "2026-11-17"
+	desc := strings.Repeat("WWWW ", 400) + "LASTWORD"
+	if _, err := f.svc.CreateTime(f.ctx, f.attorney, TimeInput{MatterID: &m.ID, WorkedOn: &day, Increments: &five,
+		Description: &desc, ActivityTypeID: &f.activity, RateCents: &rate}); err != nil {
+		t.Fatal(err)
+	}
+	inv := f.sent(m.ID)
+	pdf, _, err := f.svc.InvoicePDF(f.ctx, f.staff, inv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkXref(t, pdf)
+	got := pdfStrings(pdf)
+	first, cont, last := -1, -1, -1
+	for i, g := range got {
+		switch {
+		case first < 0 && strings.HasPrefix(g, "WWWW"):
+			first = i
+		case g == "Time (continued)":
+			cont = i
+		case strings.HasSuffix(g, "LASTWORD"):
+			last = i
+		}
+	}
+	if first < 0 || cont < first || last < cont || !inOrder(got[last:], "Time subtotal") {
+		t.Fatalf("long row did not continue on a new page:\n%s", strings.Join(got, "\n"))
+	}
+	for _, y := range regexp.MustCompile(`(-?[0-9.]+) Td \(`).FindAllSubmatch(pdf, -1) {
+		var v float64
+		fmt.Sscan(string(y[1]), &v)
+		if v < 0 {
+			t.Fatalf("text drawn below the page at y=%v", v)
+		}
+	}
+
+	long := strings.Repeat("x", 20000)
+	lines := wrapText(long, fontRegular, 10, 286)
+	if len(lines) < 2 || strings.Join(lines, "") != long {
+		t.Fatalf("long word wrap lost text: %d lines", len(lines))
+	}
+}

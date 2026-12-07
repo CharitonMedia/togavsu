@@ -258,7 +258,8 @@ const maxLogoBytes = 8 << 20
 
 // Logo implements Deps.Logo: the current version of the firm logo file named by
 // firm.logo_file_id. Every invoice reader, a client included, sees the firm's logo, so it is
-// read as the system for rendering and is not logged as a download.
+// read as the system for rendering and is not logged as a download. It must be a firm library
+// file that is not attorney-only; any other file prints no logo.
 func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
 	sys := domain.SystemPrincipal()
 	f, err := l.Svc.Get(ctx, sys, fileID)
@@ -266,6 +267,11 @@ func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
 		return nil, err
 	}
 	if f.TrashedAt != nil || f.CurrentVersionID == nil || f.CurrentVersionID.IsZero() {
+		return nil, domain.NotFound("logo file")
+	}
+	// The system read passes every wall, so only a firm library file may be the logo:
+	// never a matter or contact file, and never an attorney-only one.
+	if !f.Library || f.MatterID != nil || f.ContactID != nil || f.AttorneyOnly {
 		return nil, domain.NotFound("logo file")
 	}
 	d, err := l.Svc.OpenForProcessing(ctx, sys, fileID, *f.CurrentVersionID)

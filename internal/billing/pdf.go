@@ -139,19 +139,25 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 
 	// Bill to, left; matter, right.
 	by, my := y, y
-	var clients []string
-	for _, c := range s.clientParties(inv.MatterID) {
-		if contact, err := s.d.Practice.Contact(ctx, c); err == nil {
-			clients = append(clients, contact.FullName)
-		}
-	}
+	clients := s.clientParties(inv.MatterID)
 	if len(clients) > 0 {
 		page.text(L.Margin, by, fontBold, L.SmallSize, mutedColor, "BILL TO")
 		by -= L.Line + 1
-		for _, name := range clients {
-			for _, part := range wrapText(name, fontBold, L.BodySize, L.MatterX-L.Margin-L.Gap) {
+		width := L.MatterX - L.Margin - L.Gap
+		for _, c := range clients {
+			contact, err := s.d.Practice.Contact(ctx, c)
+			if err != nil {
+				continue
+			}
+			for _, part := range wrapText(contact.FullName, fontBold, L.BodySize, width) {
 				page.text(L.Margin, by, fontBold, L.BodySize, inkColor, part)
 				by -= L.Line
+			}
+			for _, line := range mailingLines(s.d.Practice.Addresses(c)) {
+				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
+					page.text(L.Margin, by, fontRegular, L.BodySize, inkColor, part)
+					by -= L.Line
+				}
 			}
 		}
 	}
@@ -203,11 +209,18 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			if meta != "" {
 				metaLines = wrapText(meta, fontRegular, L.SmallSize, L.ItemWidth)
 			}
+			// A row that fits on a fresh page moves there whole; a longer one starts here
+			// and continues on the next page line by line.
 			height := float64(len(lines))*L.Line + float64(len(metaLines))*L.SmallLine + L.RowGap
-			if y-height < L.BodyBottom {
+			continued := func() {
 				newPage()
 				header()
 				heading(sec.title + " (continued)")
+			}
+			if y-height < L.BodyBottom && height <= L.Top-L.BodyBottom-L.Section*3 {
+				continued()
+			} else if y-L.Line < L.BodyBottom {
+				continued()
 			} else if ruled {
 				page.rule(itemX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
 			}
@@ -215,10 +228,16 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 			page.textRight(L.RateX, y, fontRegular, L.BodySize, inkColor, row.rate)
 			page.textRight(totalX, y, fontRegular, L.BodySize, inkColor, row.total)
 			for _, part := range lines {
+				if y-L.Line < L.BodyBottom {
+					continued()
+				}
 				page.text(itemX, y, fontRegular, L.BodySize, inkColor, part)
 				y -= L.Line
 			}
 			for _, part := range metaLines {
+				if y-L.SmallLine < L.BodyBottom {
+					continued()
+				}
 				page.text(itemX, y-1, fontRegular, L.SmallSize, mutedColor, part)
 				y -= L.SmallLine
 			}
@@ -323,10 +342,7 @@ func wrapText(s string, f pdfFont, size, width float64) []string {
 		line := ""
 		for _, w := range strings.Fields(para) {
 			for textWidth(w, f, size) > width {
-				cut := len(w)
-				for len(w[:cut-1]) >= 1 && textWidth(w[:cut], f, size) > width {
-					cut--
-				}
+				cut := fitPrefix(w, f, size, width)
 				if line != "" {
 					out = append(out, line)
 					line = ""
@@ -379,6 +395,21 @@ var loadFonts = sync.OnceValue(func() pdfFonts {
 	}
 	return f
 })
+
+// fitPrefix is the byte length of the longest prefix of w, at least one character, that fits
+// in width. It measures each character once.
+func fitPrefix(w string, f pdfFont, size, width float64) int {
+	var cut int
+	var used float64
+	for i, r := range w {
+		used += textWidth(string(r), f, size)
+		if used > width && i > cut {
+			return cut
+		}
+		cut = i + len(string(r))
+	}
+	return cut
+}
 
 // textWidth is the printed width of s in points.
 func textWidth(s string, f pdfFont, size float64) float64 {
