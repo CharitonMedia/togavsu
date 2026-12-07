@@ -387,6 +387,9 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
 		// The module answers 202; any 2xx means it took the mail, as for module events.
 		return nil
+	case resp.StatusCode == http.StatusConflict:
+		// The module is still working on the first request with this key: no answer yet.
+		return moduleUncertain{err: fmt.Errorf("module answered %s: the first request with this key is still in progress", resp.Status)}
 	case resp.StatusCode == http.StatusUnprocessableEntity:
 		return trust.PermanentMailError{Msg: permanentMessage(body, "module rejected the message")}
 	case resp.StatusCode == http.StatusServiceUnavailable && problemCode(body) == "not_configured":

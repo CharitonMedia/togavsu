@@ -229,8 +229,6 @@ func TestCORE05HeldMailStaysHeldWhenRoutingOff(t *testing.T) {
 	requireHeld(t, x, id, to, "after routing was turned off")
 }
 
-// TestCORE05HeldMailStaysHeldAfterFailureAnswer: a failure answer on a held mail does
-// not clear the hold, so a later refused connection still does not send it by SMTP.
 // TestCORE05HeldMailReleasedByFailureAnswer: the module answers a repeated key with its
 // first answer, so a failure answer to a held mail means it did not send it. The mail
 // leaves the hold and goes the normal way: a later refused connection sends it by SMTP.
@@ -270,8 +268,6 @@ func TestCORE05HeldMailReleasedByFailureAnswer(t *testing.T) {
 	}
 }
 
-// heldAlerts counts the admin notices about held mail id. A notice names only the mail
-// id: the held mail's subject and recipient stay out, since it may be a walled matter's.
 // TestCORE05HeldMailStaysHeldWhenRouteLookupFails: an error looking up the module route
 // must not replace the hold marker, or a later drain with routing off would send by SMTP.
 func TestCORE05HeldMailStaysHeldWhenRouteLookupFails(t *testing.T) {
@@ -300,6 +296,24 @@ func TestCORE05HeldMailStaysHeldWhenRouteLookupFails(t *testing.T) {
 	requireHeld(t, x, id, to, "after routing was turned off")
 }
 
+// TestCORE05HeldMailStaysHeldWhileKeyInProgress: a 409 means the module is still working
+// on the first request with this key, so there is no answer yet and the mail stays held.
+func TestCORE05HeldMailStaysHeldWhileKeyInProgress(t *testing.T) {
+	x := newExt(t)
+	dropFirstThen(t, x, func() int { return http.StatusConflict })
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailheld4091", "held409@firm.example"
+	queueOutboxMail(t, x, id, to)
+	for _, when := range []string{"after the dropped connection", "after a 409 answer", "after a second 409 answer"} {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireHeld(t, x, id, to, when)
+	}
+}
+
+// heldAlerts counts the admin notices about held mail id. A notice names only the mail
+// id: the held mail's subject and recipient stay out, since it may be a walled matter's.
 func heldAlerts(t *testing.T, x *ext, id, to string) int {
 	t.Helper()
 	var n int
