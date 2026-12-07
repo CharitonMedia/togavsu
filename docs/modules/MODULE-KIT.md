@@ -538,10 +538,21 @@ togavsu-module verify -file served.json -pub signing.pub
 
 A listing has a public report form. Firm admins can also use "Report this module"
 on Admin > Modules, with a required reason. Core sends the installed version and
-reason to `POST /v1/reports` with source `firm`. A report hides the listing at once
-and requests a rescan. A clean rescan can restore it automatically. Malware pulls
-the author's listings and bans the author. Installed modules keep running until
-the firm decides what to do; malware alerts tell admins to disable the module.
+reason to `POST /v1/reports` with source `firm`. A report hides the listing and
+requests an automatic rescan, except during the 30-day protection after a clean
+report rescan of the same image. HTTP 202 returns `status` (`rescan_queued` or
+`received_protected`), boolean `hidden`, and an optional `message`. A rescan that
+clears the findings closes the reports and lifts the hold. Worse non-malware
+findings keep it hidden while automatic rescans continue; new uploads and operator
+Restore cannot clear a report hold.
+
+A malware hit pulls that listing and immediately alerts installed firms with a
+version-specific pending-verification `pull` warning. The same detection after a
+newer ClamAV database verifies it, bans the author, revokes their keys and sessions,
+and pulls their other listings. A complete clean verification clears a pending-only
+pull and sends a listing-wide `restore` alert; verified-ban pulls stay permanent,
+even after unban. Installed modules keep running until the firm decides what to do;
+verified malware alerts tell admins to disable the module.
 
 A firm's admin then installs it from the marketplace (`POST /api/v1/modules` with
 `{"source": "marketplace", "listing_id": "documents"}`). Over https or loopback the firm

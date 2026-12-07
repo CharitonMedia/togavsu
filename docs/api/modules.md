@@ -446,9 +446,16 @@ on updates use the existing pending approval and rollback behavior.
 bearer tokens, and session CSRF for cookie writes. The body is `{"reason":"..."}`.
 The installed module must come from the marketplace. Core forwards its id,
 installed version, reason and source `firm` to the marketplace, returns the
-marketplace's JSON answer, and audits the report as `module.reported`.
+marketplace's JSON answer with HTTP 200, and audits the report as `module.reported`.
+The marketplace's HTTP 202 answer includes `status` (`rescan_queued` or `received_protected`), boolean `hidden`, and
+an optional `message`. The 30-day clean-image protection records a report without
+hiding the listing again. Core still accepts the legacy `under_review` response
+from older marketplaces.
 
-Marketplace alerts accept `flag`, `pull` and `malware`. A malware alert tells the
-admin to disable the module and includes the existing decision sentence. No alert
+Marketplace alerts accept `flag`, `pull`, `malware` and `restore`. An initial malware
+hit sends a version-specific `pull` warning immediately while automatic verification
+is pending. A verified hit sends `malware`, telling the admin to disable the module
+with the existing decision sentence. A clean verification sends a listing-wide
+`restore` clearance that supersedes pending pull notices; history stays available. No alert
 switches off a module automatically. Blocked internet connections use notification
 kind `module_egress_denied`, with one notification per module and host per UTC day.

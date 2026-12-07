@@ -103,15 +103,18 @@ unavailable. Firms decide what to do with installed modules. There is no remote 
 ## Reports, hidden listings, and bans
 
 Anyone can report a module through the public API or its listing-page form. A report
-needs a reason and can include a version and contact email. It immediately hides the
-listing from search and stops package downloads with HTTP 410 code `under_review`.
+needs a reason and can include a version and contact email. Unless the same image
+is in its 30-day clean-report-rescan protection, it immediately hides the listing
+from search and stops package downloads with HTTP 410 code `under_review`.
 While the rescan is pending, its page says `Hidden while an automatic rescan runs after a report`.
 After a worse result, the page explains that the last automatic rescan found new security issues
 and the listing returns when a rescan clears them. Hiding sends no firm alert.
 
-Each report queues a rescan and emails the operator the module, version, reason, and
-contact. Only one open report is allowed per client IP per module. The default daily
-limit is ten reports per IP, including reports already closed.
+Outside that protection, each report queues a rescan and emails the operator the
+module, version, reason, and contact. One report is allowed per client IP per module
+every `report_window_days` (default 30), including reports already closed. The default
+daily limit is ten reports per IP. The separate `report_requests_per_minute` setting
+limits report requests to 20 per address per minute; sign-in traffic uses its own counter.
 
 A clean report rescan closes those reports and restores the listing regardless of
 report count. The operator gets `rescan clean; listing restored`. For 30 days after

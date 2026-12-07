@@ -71,7 +71,7 @@ ClamAV defaults here are 2048M per file, 8192M aggregate scan size, one million
 archive members and 64 levels of nesting. They allow a 2 GB decimal image archive.
 ClamAV has a hard per-file ceiling just below 2 GiB regardless of settings. A larger
 image or a decompression limit cannot receive a clean verdict. The scanner enables
-`--alert-encrypted=yes` so encrypted archives flag the version for review. They do
+`--alert-encrypted=yes` so encrypted archives flag the version with a warning. They do
 not count as malware. It also enables `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and limit warnings as
 errors. Image exports stream through a disk size cap equal to the aggregate scan
 size by default. An export over the cap is an error. Raise archive settings when needed, within the engine's limits.
@@ -142,22 +142,31 @@ capped at 60 minutes.
 A malware hit pulls only that listing. It disappears from search and cannot be
 installed from the marketplace. The hit record keeps the version, package digest,
 image digest, findings and `engine.clamav_db` from the scan. The operator and author
-get an email. The author keeps their account, signing keys and sessions. Firms get
-no malware alert yet.
+get an email. The author keeps their account, signing keys and sessions. Firms with
+the affected version installed get an immediate version-specific `pull` alert:
+`Malware hit; pulled pending automatic verification`, delivered by the core through
+its dashboard and email channels. Installed copies keep running.
 
 The existing scan worker checks authenticated `GET /v1/database` for the ClamAV
 database sequence. It waits for a higher sequence than the hit used. The scanner
 already refreshes its databases on its normal schedule. The worker then rescans
 the same package and pinned image. It also checks the database in that response.
-Any malware finding on that version and image verifies the hit. This automatically
-bans the author, revokes their marketplace signing keys, ends their sessions and
+The same ClamAV signature at the same location (where/path), on that version and
+image, verifies the hit. A different detection starts a new pending hit and requires
+its own verification after another database update. A generic malware verdict alone
+cannot verify a hit. Verification automatically bans the author, revokes their
+marketplace signing keys, ends their sessions and
 pulls their other listings. Firms with the affected version installed get the
 malware alert. The operator and author get the ban emails. No human check is needed.
 
 A clean recheck clears a pending-only malware pull and emails the operator and author.
 Existing flags and other reasons to keep the listing hidden still apply. Report
-rescans must finish before a report-hidden listing returns. An error keeps the
-listing pulled. It retries with the existing scan backoff. A scan of another
+rescans must finish before a report-hidden listing returns. A listing-wide `restore`
+alert supersedes pending pull notices and reaches firm admins through the core;
+previous alerts stay in history. An error or incomplete image scan (unavailable
+image, wrong digest, or no completed image scan) keeps the listing pulled and retries
+with the existing scan backoff. Waiting for a newer database also backs off instead
+of polling every worker tick. A scan of another
 version cannot clear the hit.
 
 Unban allows the author to sign in again. It does not restore keys or listings.
@@ -168,6 +177,14 @@ restore API refuse these listings, as well as listings awaiting verification.
 A manual operator ban keeps its existing behavior: after unban, its listings can
 be restored individually. New listings created after unban are unaffected; the
 author must register a new signing key because revoked keys stay revoked.
+
+A report hides the listing and queues an automatic rescan unless the same image is
+within 30 days of a clean report rescan. The API answers HTTP 202 with
+`status: rescan_queued, hidden: true` or `status: received_protected, hidden: false`,
+plus an optional message. Worse non-malware findings keep the hold and reports open;
+automatic rescans continue until findings are no worse than the pre-report baseline.
+A new upload or operator Restore cannot clear that hold. Report-only holds offer no
+Restore action.
 
 The safety settings and defaults are:
 
@@ -186,7 +203,8 @@ The safety settings and defaults are:
 | `scanner_url`, `scanner_token_file` | Internal scanner URL and shared token path, as above. |
 | `rescan_hours` | Periodic marketplace rescan interval: `24`. |
 | `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. A malware hit pulls the listing pending an automatic recheck. |
-| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct repeat IPs for a once-only operator email during the 30-day clean-rescan protection; `30` days between reports from one IP on one module; `10` reports per IP per day. Clean report rescans always restore the listing. |
+| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct repeat IPs for a once-only operator email during the 30-day clean-rescan protection; `30` days between reports from one IP on one module, even after closure; `10` reports per IP per day. Report rescans that clear the findings close reports and lift the report hold; other pull reasons still apply. |
+| `report_requests_per_minute` | `20` report requests per address per minute, counted separately from sign-in and registration. |
 | `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
 | `email_token_hours` | Email verification lifetime: `48`. |
 
