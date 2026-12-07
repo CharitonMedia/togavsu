@@ -66,7 +66,7 @@ if (setupAddress.searchParams.has('code')) {
 {{define "recovery"}}{{template "top" .}}
 <p>Two-factor is on. Save these recovery codes now; each works once and they are not shown again.</p>
 <ul class="card">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
-<p><a href="/practice/matters">Continue to matters</a></p>
+<p><a href="/">Continue</a></p>
 {{template "bottom" .}}{{end}}
 
 {{define "login"}}{{template "top" .}}{{if .Demo}}
@@ -115,7 +115,7 @@ if (setupAddress.searchParams.has('code')) {
 {{template "bottom" .}}{{end}}
 {{define "logout"}}{{template "top" .}}
 <form class="card" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<p>Sign out of Togavsu on this browser?</p><p><button type="submit">Sign out</button> <a href="/practice/matters">Cancel</a></p></form>
+<p>Sign out of Togavsu on this browser?</p><p><button type="submit">Sign out</button> <a href="/">Cancel</a></p></form>
 {{template "bottom" .}}{{end}}
 
 {{define "settings"}}{{template "top" .}}
@@ -190,8 +190,9 @@ func csrfOf(r *http.Request) string {
 	return ""
 }
 
-// afterSignInPath is where a signed-in user lands: /portal for client-only users (CORE-10),
-// or /portal/security when a temporary password must be changed (CORE-14).
+// afterSignInPath is where a signed-in user lands: Home (/home) for the firm's people,
+// /portal for client-only users (CORE-10), or /portal/security when a temporary
+// password must be changed (CORE-14).
 func afterSignInPath(p domain.Principal) string {
 	if modules.ClientOnly(p) {
 		if p.MustChangePassword {
@@ -199,7 +200,7 @@ func afterSignInPath(p domain.Principal) string {
 		}
 		return "/portal"
 	}
-	return "/practice/matters"
+	return "/home"
 }
 
 func (a *App) home(w http.ResponseWriter, r *http.Request) {
