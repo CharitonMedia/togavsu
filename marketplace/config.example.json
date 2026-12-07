@@ -7,5 +7,11 @@
   "operator_session_minutes": 60,
   "currency_code_length": 3,
   "cents_per_major_unit": 100,
-  "max_sales_url_runes": 2048
+  "max_sales_url_runes": 2048,
+  "mail_retry_minutes": 1,
+  "mail_retry_max_minutes": 60,
+  "smtp_host": "smtp.example.invalid",
+  "mail_from": "marketplace@example.invalid",
+  "operator_email": "operator@example.invalid",
+  "allowed_insecure_registries": []
 }

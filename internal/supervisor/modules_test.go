@@ -34,6 +34,7 @@ type fakeContainer struct {
 	files    map[string]*tar.Header
 	data     map[string]string
 	state    string
+	networks map[string]any
 }
 
 func newFakeEngine() *fakeEngine {
@@ -79,7 +80,7 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				labels[k], _ = v.(string)
 			}
 		}
-		e.containers[id] = &fakeContainer{id: id, name: name, body: body, labels: labels, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created"}
+		e.containers[id] = &fakeContainer{id: id, name: name, body: body, labels: labels, files: map[string]*tar.Header{}, data: map[string]string{}, state: "created", networks: body["NetworkingConfig"].(map[string]any)["EndpointsConfig"].(map[string]any)}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": id})
 	case r.Method == http.MethodGet && p == "/containers/json":
 		var filters map[string][]string
@@ -93,12 +94,34 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					match = false
 				}
 			}
+			for _, network := range filters["network"] {
+				if _, ok := c.networks[network]; !ok {
+					match = false
+				}
+			}
 			if match {
 				out = append(out, map[string]any{"Id": c.id, "Names": []string{"/" + c.name}, "Labels": c.labels, "State": c.state,
-					"NetworkSettings": map[string]any{"Networks": map[string]any{"togavsu_default": map[string]any{}}}})
+					"NetworkSettings": map[string]any{"Networks": c.networks}})
 			}
 		}
 		_ = json.NewEncoder(w).Encode(out)
+	case r.Method == http.MethodPost && strings.HasPrefix(p, "/networks/") && strings.HasSuffix(p, "/connect"):
+		var body struct {
+			Container      string
+			EndpointConfig map[string]any
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		c := e.containers[body.Container]
+		if c == nil {
+			http.NotFound(w, r)
+			return
+		}
+		network := strings.TrimSuffix(strings.TrimPrefix(p, "/networks/"), "/connect")
+		c.networks[network] = body.EndpointConfig
+		w.WriteHeader(http.StatusOK)
 	case strings.HasPrefix(p, "/containers/"):
 		rest := strings.TrimPrefix(p, "/containers/")
 		id, action, _ := strings.Cut(rest, "/")
@@ -173,7 +196,7 @@ func moduleAPI(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.Buffe
 	t.Helper()
 	docker := httptest.NewServer(engine)
 	t.Cleanup(docker.Close)
-	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default"}
+	rt := &DockerRuntime{Client: docker.Client(), BaseURL: docker.URL, Network: "togavsu_default", ModuleNetwork: "togavsu_modules"}
 	var logs bytes.Buffer
 	log := slog.New(ScrubHandler{Next: slog.NewTextHandler(&logs, nil)})
 	srv := httptest.NewServer(NewMux("local-token", &Operations{Runtime: rt}, log))
@@ -182,7 +205,7 @@ func moduleAPI(t *testing.T, engine *fakeEngine) (*httptest.Server, *bytes.Buffe
 }
 
 func clockDeployment(token string) string {
-	raw, _ := json.Marshal(ModuleDeployment{Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: testModuleDigest,
+	raw, _ := json.Marshal(ModuleDeployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: testModuleDigest,
 		Port: 8080, Secrets: map[string]string{"togavsu_api_token": token, "togavsu_db_password": "synthetic-db-pass", "togavsu_db_role": "togavsu_mod_matter_clock"}})
 	return string(raw)
 }
@@ -205,7 +228,7 @@ func TestModuleDeployCreatesPinnedContainerWithSecretFiles(t *testing.T) {
 	}
 	body, _ := json.Marshal(c.body)
 	for _, want := range []string{`"Image":"` + ref + `"`, `"User":"65532:65532"`, `"Aliases":["togavsu-mod-matter-clock"]`,
-		`"NetworkMode":"togavsu_default"`, `"togavsu.role":"module"`, `"togavsu.module.version":"1.0.0"`, `"CapDrop":["ALL"]`, `"8080/tcp"`} {
+		`"NetworkMode":"togavsu_modules"`, `"togavsu.role":"module"`, `"togavsu.module.version":"1.0.0"`, `"CapDrop":["ALL"]`, `"8080/tcp"`} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("create body lacks %s: %s", want, body)
 		}
@@ -258,13 +281,15 @@ func TestModuleDeployCreatesPinnedContainerWithSecretFiles(t *testing.T) {
 func TestModuleDeployRejectsUnsafeRequests(t *testing.T) {
 	engine := newFakeEngine()
 	srv, _ := moduleAPI(t, engine)
-	valid := ModuleDeployment{Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: testModuleDigest, Port: 8080,
+	valid := ModuleDeployment{Egress: "proxy", Module: "matter-clock", Version: "1.0.0", Image: "ghcr.io/example/matter-clock", Digest: testModuleDigest, Port: 8080,
 		Secrets: map[string]string{"togavsu_api_token": "x"}}
 	cases := map[string]func(d *ModuleDeployment){
 		"name mismatch":   func(d *ModuleDeployment) { d.Module = "other" },
 		"tag only":        func(d *ModuleDeployment) { d.Digest = "latest" },
 		"short digest":    func(d *ModuleDeployment) { d.Digest = "sha256:abc" },
 		"digest in image": func(d *ModuleDeployment) { d.Image = "ghcr.io/x@" + testModuleDigest },
+		"no egress":       func(d *ModuleDeployment) { d.Egress = "" },
+		"bad egress":      func(d *ModuleDeployment) { d.Egress = "internet" },
 		"no port":         func(d *ModuleDeployment) { d.Port = 0 },
 		"path secret":     func(d *ModuleDeployment) { d.Secrets = map[string]string{"../etc/passwd": "x"} },
 		"slash secret":    func(d *ModuleDeployment) { d.Secrets = map[string]string{"a/b": "x"} },
@@ -322,5 +347,60 @@ func TestModuleRoutesNeedAModuleRuntime(t *testing.T) {
 	}
 	if res, _ := authJSON(t, srv.URL, http.MethodDelete, "/v1/modules/matter-clock", ""); res.StatusCode != http.StatusNotFound {
 		t.Fatalf("delete %d", res.StatusCode)
+	}
+}
+
+func TestModuleEgressPlacement(t *testing.T) {
+	for _, egress := range []string{"proxy", "direct"} {
+		t.Run(egress, func(t *testing.T) {
+			engine := newFakeEngine()
+			srv, _ := moduleAPI(t, engine)
+			var dep ModuleDeployment
+			if err := json.Unmarshal([]byte(clockDeployment("token")), &dep); err != nil {
+				t.Fatal(err)
+			}
+			dep.Egress = egress
+			body, _ := json.Marshal(dep)
+			res, raw := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", string(body))
+			if egress == "direct" {
+				if res.StatusCode != http.StatusBadRequest || len(engine.containers) != 0 {
+					t.Fatalf("direct placement was accepted: %d %s", res.StatusCode, raw)
+				}
+				return
+			}
+			if res.StatusCode != http.StatusOK {
+				t.Fatalf("%d %s", res.StatusCode, raw)
+			}
+			c := engine.only(t, "matter-clock")
+			_, isolated := c.networks["togavsu_modules"]
+			_, direct := c.networks["togavsu_default"]
+			if !isolated || direct {
+				t.Fatalf("networks: %v", c.networks)
+			}
+			created, _ := json.Marshal(c.body)
+			if egress == "proxy" {
+				for _, want := range []string{"HTTPS_PROXY=http://core:3128", "HTTP_PROXY=http://core:3128", "NO_PROXY=core,postgres,localhost,127.0.0.1", "https_proxy=http://core:3128", "http_proxy=http://core:3128", "no_proxy=core,postgres,localhost,127.0.0.1"} {
+					if !strings.Contains(string(created), want) {
+						t.Errorf("missing %s", want)
+					}
+				}
+			} else if strings.Contains(string(created), "PROXY") {
+				t.Fatalf("proxy environment for direct egress: %s", created)
+			}
+		})
+	}
+}
+
+func TestModuleDeploymentReplacesLegacyDefaultContainer(t *testing.T) {
+	engine := newFakeEngine()
+	engine.containers["legacy"] = &fakeContainer{id: "legacy", name: "togavsu-mod-matter-clock", labels: map[string]string{"togavsu.module": "matter-clock"}, state: "running", networks: map[string]any{"togavsu_default": map[string]any{}}}
+	srv, _ := moduleAPI(t, engine)
+	res, raw := authJSON(t, srv.URL, http.MethodPut, "/v1/modules/matter-clock", clockDeployment("new-token"))
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("upgrade: %d %s", res.StatusCode, raw)
+	}
+	c := engine.only(t, "matter-clock")
+	if c.id == "legacy" || len(c.networks) != 1 || c.networks["togavsu_modules"] == nil {
+		t.Fatalf("replacement networks: %v", c.networks)
 	}
 }

@@ -2,9 +2,11 @@ package compose
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,16 +192,57 @@ func twoDigits(n int) string {
 	return string(rune('0'+n/10)) + string(rune('0'+n%10))
 }
 
+// TestQCMarketplaceUploads exercises the visual QC upload and catalog fixtures with
+// Postgres even when browser tooling is unavailable.
+func TestQCMarketplaceUploads(t *testing.T) {
+	e := newEnv(t)
+	seedMarketplaceListings(t, e)
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	for _, id := range []string{"qc-mod-one", "qc-mod-two", "qc-mod-three"} {
+		if !strings.Contains(page.body, `id="listing-`+id+`"`) {
+			t.Fatalf("QC listing %s missing from Modules page", id)
+		}
+	}
+}
+
 // seedMarketplaceListings publishes three synthetic listings and points the firm at that
 // in-process marketplace so the Modules tab QC page has a browsable catalog.
 func seedMarketplaceListings(t *testing.T, e *env) {
 	t.Helper()
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+			t.Error("unexpected scanner request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte("synthetic-scanner-token-0123456789abcdef"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := m.ApplyConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	var verificationToken string
+	m.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if msg.To == "qc-author@example.test" && strings.Contains(msg.Body, "token=") {
+			verificationToken = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
 	srv, err := service.NewServer(m, cfg, "synthetic-operator-token-0123456789abcdef", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -225,6 +269,13 @@ func seedMarketplaceListings(t *testing.T, e *env) {
 		return b
 	}
 	call("POST", "/v1/authors", "", map[string]any{"name": "QC Author", "email": "qc-author@example.test", "password": "synthetic author password"})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if verificationToken == "" {
+		t.Fatal("missing author verification email")
+	}
+	call("GET", "/verify-email?token="+url.QueryEscape(verificationToken), "", nil)
 	var tok struct{ Token string }
 	_ = json.Unmarshal(call("POST", "/v1/sessions", "", map[string]any{"email": "qc-author@example.test", "password": "synthetic author password"}), &tok)
 	pub, priv, _ := ed25519.GenerateKey(nil)
@@ -236,11 +287,22 @@ func seedMarketplaceListings(t *testing.T, e *env) {
 		if i == 0 {
 			price = "$1 for QC"
 		}
-		man, _ := json.Marshal(map[string]any{
-			"id": id, "name": "QC Module " + id, "version": "1.0.0",
-			"permissions": []string{"matters:read", "notes:write"},
-			"price":       price,
-		})
+		man := []byte(fmt.Sprintf(`id: %s
+name: QC Module %s
+version: "1.0.0"
+author: QC Author
+container:
+  image: example.test/module
+  digest: sha256:%s
+  port: 8080
+network: []
+permissions:
+  - scope: matters:read
+    reason: Read synthetic matters.
+  - scope: notes:write
+    reason: Write synthetic notes.
+price: %q
+`, id, id, strings.Repeat("a", 64), price))
 		pkg, err := marketplace.BuildPackage(man, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -251,6 +313,9 @@ func seedMarketplaceListings(t *testing.T, e *env) {
 			"key_id":         k.KeyID,
 		}
 		call("POST", "/v1/authors/me/packages", tok.Token, body)
+		if err := m.ScanTick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.marketplace_address", map[string]any{"value": market.URL})
 }

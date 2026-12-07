@@ -33,6 +33,7 @@ type Config struct {
 	CaddyAdminSocket   string
 	UpstreamFile       string
 	DockerSocket       string
+	ModuleNetwork      string
 	DockerNetwork      string
 	AppSecretsVolume   string
 	AdminSecretsVolume string
@@ -68,6 +69,7 @@ func LoadFrom(getenv func(string) string) (Config, error) {
 		MailOutboxDir:      envDefault(getenv, "SUPERVISOR_MAIL_OUTBOX", MailOutboxDir),
 		CaddyAdminSocket:   envDefault(getenv, "CADDY_ADMIN_SOCKET", "/run/caddy-admin/admin.sock"),
 		DockerSocket:       envDefault(getenv, "DOCKER_SOCKET", "/var/run/docker.sock"),
+		ModuleNetwork:      envDefault(getenv, "TOGAVSU_MODULE_NETWORK", "togavsu_modules"),
 		DockerNetwork:      envDefault(getenv, "TOGAVSU_DOCKER_NETWORK", "togavsu_default"),
 		AppSecretsVolume:   envDefault(getenv, "TOGAVSU_APPSECRETS_VOLUME", "togavsu_appsecrets"),
 		AdminSecretsVolume: envDefault(getenv, "TOGAVSU_ADMINSECRETS_VOLUME", "togavsu_adminsecrets"),

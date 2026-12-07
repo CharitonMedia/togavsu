@@ -19,10 +19,11 @@ type modulesAdmin struct{ x *extensions }
 // adminModule is one installed module on the tab.
 type adminModule struct {
 	modules.View
-	Replaces  string
-	Undecided bool
-	Settings  []modules.SettingValue
-	HasBanner bool
+	Replaces   string
+	Undecided  bool
+	Settings   []modules.SettingValue
+	HasNetwork bool
+	HasBanner  bool
 }
 
 // marketListing is one browsable marketplace listing on the tab, with the install /
@@ -95,6 +96,9 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 			}
 		}
 		for _, perm := range mv.Permissions {
+			if perm.Network != nil {
+				row.HasNetwork = true
+			}
 			if perm.Decision == "pending" {
 				row.Undecided = true
 			}
@@ -232,6 +236,21 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return v.Name + " was not installed: a required permission was declined.", nil
 		}
 		return v.Name + " permissions saved.", nil
+	case "report":
+		answer, err := svc.Report(ctx, p, id, r.FormValue("reason"))
+		if err != nil {
+			return "", err
+		}
+		if message, ok := answer["message"].(string); ok && strings.TrimSpace(message) != "" {
+			return message, nil
+		}
+		if hidden, _ := answer["hidden"].(bool); hidden {
+			return "Report sent. The listing is hidden while the marketplace rescans it.", nil
+		}
+		if answer["status"] == "received_protected" {
+			return "Report sent. This version passed a recent report rescan, so it stays listed.", nil
+		}
+		return "The marketplace accepted your report.", nil
 	case "enable":
 		v, err := svc.Enable(ctx, p, id)
 		if err != nil {

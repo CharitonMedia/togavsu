@@ -444,6 +444,7 @@ It does not claim the handlers or the MCP server are implemented.
 | modules | `GET` | `/api/v1/modules` | `listModules` | required:listModules | admin | modules:read |
 | modules, marketplace | `POST` | `/api/v1/modules` | `installModule` | required:installModule | admin | modules:write |
 | modules | `GET` | `/api/v1/modules/{module_id}` | `getModule` | required:getModule | admin | modules:read |
+| modules, marketplace | `POST` | `/api/v1/modules/{module_id}/report` | `reportModule` | required:reportModule | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/permissions` | `decideModulePermissions` | required:decideModulePermissions | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/enable` | `enableModule` | required:enableModule | admin | modules:write |
 | modules | `POST` | `/api/v1/modules/{module_id}/disable` | `disableModule` | required:disableModule | admin | modules:write |
@@ -493,4 +494,4 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 487.
+Operations: 488.

@@ -29,11 +29,12 @@ type PublishRequest struct {
 	HTTP *http.Client
 }
 
-// Published is one file's result: listed now, or already listed with the same digest.
+// Published is one file's result: pending a scan, listed, or already listed.
 type Published struct {
 	ModuleID string
 	Version  string
 	Already  bool
+	Pending  bool
 }
 
 // Publish creates or signs in the author, registers and proves the key when needed, and
@@ -212,6 +213,16 @@ func (c marketClient) upload(tok string, file []byte) (Published, error) {
 		}
 	}
 	switch code {
+	case http.StatusAccepted:
+		var accepted struct {
+			ListingID  string `json:"listing_id"`
+			Version    string `json:"version"`
+			ScanStatus string `json:"scan_status"`
+		}
+		if err := json.Unmarshal(raw, &accepted); err != nil || accepted.ListingID != id || accepted.Version != ver || accepted.ScanStatus != "pending" {
+			return Published{}, errors.New("modulekit: marketplace returned an invalid pending upload")
+		}
+		return Published{ModuleID: id, Version: ver, Pending: true}, nil
 	case http.StatusCreated:
 		return Published{ModuleID: id, Version: ver}, nil
 	case http.StatusConflict:

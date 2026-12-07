@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
 	"github.com/CharitonMedia/togavsu/internal/core"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // listen is the container port Caddy proxies to (deploy/caddy/Caddyfile CORE_UPSTREAM).
@@ -115,7 +117,18 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer app.Close()
 	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
-	done := make(chan error, 1)
+	proxyListener, err := initializeModuleEgress(ctx, app, moduleProxyListener, stdout)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	proxyServer := &http.Server{Handler: app.EgressProxy(), BaseContext: func(net.Listener) context.Context { return ctx }}
+	done := make(chan error, 2)
+	if proxyListener != nil {
+		defer proxyListener.Close()
+		go func() { done <- proxyServer.Serve(proxyListener) }()
+	}
+	defer proxyServer.Close()
 	go func() { done <- srv.ListenAndServe() }()
 	fmt.Fprintf(stdout, "togavsu core: serving domain=%s on %s\n", cfg.Domain, listen)
 	select {
@@ -126,6 +139,10 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	shut, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if err := proxyServer.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if err := srv.Shutdown(shut); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		fmt.Fprintln(stderr, err.Error())
 		return 1
@@ -159,3 +176,6 @@ func setupLink(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	return 0
 }
+
+// Fixed container protocol; the supervisor configures this same proxy port.
+const moduleProxyListen = ":" + domain.ModuleEgressProxyPort

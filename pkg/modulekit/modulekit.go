@@ -431,9 +431,9 @@ func ReadDir(dir string) (map[string][]byte, error) { return Files(os.DirFS(dir)
 // fixed headers, so the same files always give the same bytes.
 func Archive(files map[string][]byte) ([]byte, error) { return modules.Archive(files) }
 
-// BuildPackage writes the marketplace's plain (uncompressed) tar of manifest plus extra
-// files, which ReadManifest reads. The core installs only gzip packages: ship Archive's
-// output, and use BuildPackage for marketplace listing tests.
+// BuildPackage writes the gzip tar the marketplace accepts, holding the manifest plus
+// extra files. ReadManifest reads its listing manifest; ReadPackage applies the core's
+// package bounds, file-name rules and manifest checks.
 func BuildPackage(manifest []byte, extra map[string][]byte) ([]byte, error) {
 	return marketplace.BuildPackage(manifest, extra)
 }
@@ -565,3 +565,14 @@ func VerifyFile(file []byte, trusted []TrustedKey) (Verified, []Migration, error
 // literal outside a setting, as the core's own check does. Test files, vendor and
 // testdata are skipped.
 func CheckSource(root string) error { return settings.CheckModule(root) }
+
+// NetworkEntry is one declared internet destination and its reason.
+type NetworkEntry = modules.NetworkEntry
+
+// Network returns declared access, or legacy unrestricted access when absent.
+func Network(m Manifest) []NetworkEntry { return m.EffectiveNetwork() }
+
+// HTTPClient honors the supervisor's HTTP_PROXY and HTTPS_PROXY environment.
+func HTTPClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+}

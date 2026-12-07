@@ -1,6 +1,7 @@
 package modules
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -25,6 +26,7 @@ type Manifest struct {
 	License           string             `json:"license"`
 	Price             ManifestPrice      `json:"price"`
 	Container         Container          `json:"container"`
+	Network           []NetworkEntry     `json:"network"`
 	Permissions       []Permission       `json:"permissions"`
 	Widgets           []Widget           `json:"widgets"`
 	Help              HelpGuide          `json:"help"`
@@ -324,6 +326,10 @@ func CoreTable(record string) (string, bool) {
 func ParseManifest(src []byte) (Manifest, error) {
 	var m Manifest
 	if err := decodeYAML(src, &m); err != nil {
+		var api *domain.APIError
+		if errors.As(err, &api) && api.Field == "network" {
+			return Manifest{}, api
+		}
 		return Manifest{}, invalid("manifest", err.Error())
 	}
 	if err := m.Validate(); err != nil {
@@ -392,6 +398,9 @@ func (m Manifest) validate(report func(error) bool) {
 		if !c() {
 			return
 		}
+	}
+	if !ok(ValidateNetwork(m.Network, m.Settings...)) {
+		return
 	}
 	seen := map[string]bool{}
 	for i, p := range m.Permissions {

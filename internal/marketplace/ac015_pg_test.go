@@ -11,12 +11,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +33,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
 	service "github.com/CharitonMedia/togavsu/marketplace"
+	"github.com/CharitonMedia/togavsu/pkg/modulekit"
 )
 
 // appDB is a migrated database owned by a fresh non-superuser role, connected as that
@@ -162,24 +165,25 @@ func (i *installed) InstalledModules(context.Context) ([]marketplace.InstalledMo
 const opToken = "synthetic-operator-token-0123456789abcdef"
 
 type world struct {
-	t        *testing.T
-	ctx      context.Context
-	db       *sql.DB
-	svc      *marketplace.Service
-	set      *settingsMap
-	inst     *installed
-	market   *httptest.Server
-	now      time.Time
-	admin    domain.Principal
-	admin2   domain.Principal
-	staff    domain.Principal
-	author   string
-	priv     ed25519.PrivateKey
-	keyID    string
-	adminA   domain.User
-	adminB   domain.User
-	staffU   domain.User
-	inactive domain.User
+	t             *testing.T
+	ctx           context.Context
+	db            *sql.DB
+	svc           *marketplace.Service
+	set           *settingsMap
+	inst          *installed
+	market        *httptest.Server
+	marketService *service.Market
+	now           time.Time
+	admin         domain.Principal
+	admin2        domain.Principal
+	staff         domain.Principal
+	author        string
+	priv          ed25519.PrivateKey
+	keyID         string
+	adminA        domain.User
+	adminB        domain.User
+	staffU        domain.User
+	inactive      domain.User
 }
 
 func (w *world) clock() time.Time { return w.now }
@@ -189,11 +193,30 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, ctx: context.Background(), db: appDB(t), now: time.Date(2026, 11, 11, 9, 0, 0, 0, time.UTC)}
 	// The marketplace service runs separately, on its own data directory.
 	cfg := service.Defaults()
+	// Synthetic mail and registry fixtures retain the real verification gate.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+			t.Error("bad scanner request")
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
+	if err := os.WriteFile(cfg.ScannerTokenFile, []byte("synthetic-scanner-token-0123456789abcdef"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	m, err := service.Open(t.TempDir(), cfg.AuthorSession(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.marketService = m
 	srv, err := service.NewServer(m, cfg, opToken, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -266,7 +289,25 @@ func (w *world) call(method, path, token string, body any) (int, []byte) {
 }
 
 func (w *world) registerAuthor() {
-	w.call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"})
+	if code, b := w.call("POST", "/v1/authors", "", map[string]any{"name": "Synthetic Author", "email": "author@example.test", "password": "synthetic author password"}); code != http.StatusCreated {
+		w.t.Fatalf("signup %d %s", code, b)
+	}
+	var verification string
+	w.marketService.SetMailSender(func(_ context.Context, msg service.Message) error {
+		if msg.To == "author@example.test" && strings.Contains(msg.Body, "token=") {
+			verification = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := w.marketService.MailTick(w.ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	if verification == "" {
+		w.t.Fatal("verification email missing")
+	}
+	if code, b := w.call("GET", "/verify-email?token="+verification, "", nil); code != http.StatusOK {
+		w.t.Fatalf("verify email %d %s", code, b)
+	}
 	_, b := w.call("POST", "/v1/sessions", "", map[string]any{"email": "author@example.test", "password": "synthetic author password"})
 	var tok struct{ Token string }
 	json.Unmarshal(b, &tok)
@@ -280,8 +321,22 @@ func (w *world) registerAuthor() {
 }
 
 func modulePackage(t *testing.T, id, version string) []byte {
-	man, _ := json.Marshal(map[string]any{"id": id, "name": "Module " + id, "version": version, "permissions": []string{"matters:read", "time:read"}})
-	p, err := marketplace.BuildPackage(man, nil)
+	man := fmt.Sprintf(`id: %s
+name: Module %s
+version: %s
+author: Synthetic Author
+permissions:
+  - scope: matters:read
+    reason: Read matters.
+  - scope: time:read
+    reason: Read time.
+network: []
+container:
+  image: example.test/module
+  digest: sha256:%s
+  port: 8080
+`, id, id, version, strings.Repeat("a", 64))
+	p, err := modulekit.Archive(map[string][]byte{modulekit.ManifestFile: []byte(man)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,8 +346,22 @@ func modulePackage(t *testing.T, id, version string) []byte {
 func (w *world) publish(id, version string) []byte {
 	p := modulePackage(w.t, id, version)
 	code, b := w.call("POST", "/v1/authors/me/packages", w.author, map[string]any{"package_base64": base64.StdEncoding.EncodeToString(p), "signature": marketplace.Sign(w.priv, p), "key_id": w.keyID})
-	if code != http.StatusCreated {
+	if code != http.StatusAccepted {
 		w.t.Fatalf("publish %d %s", code, b)
+	}
+	var accepted struct {
+		ListingID  string `json:"listing_id"`
+		Version    string `json:"version"`
+		ScanStatus string `json:"scan_status"`
+	}
+	if err := json.Unmarshal(b, &accepted); err != nil || accepted.ListingID != id || accepted.Version != version || accepted.ScanStatus != "pending" {
+		w.t.Fatalf("pending upload: %s %v", b, err)
+	}
+	if err := w.marketService.ScanTick(w.ctx); err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := w.marketService.Listing(id); err != nil {
+		w.t.Fatalf("scanned listing: %v", err)
 	}
 	return p
 }

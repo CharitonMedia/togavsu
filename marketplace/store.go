@@ -21,6 +21,16 @@ import (
 
 // Author is a publisher account.
 type Author struct {
+	EmailVerified     bool      `json:"email_verified"`
+	EmailTokenHash    string    `json:"email_token_hash,omitempty"`
+	EmailTokenExpires time.Time `json:"email_token_expires,omitempty"`
+	FeePaid           bool      `json:"fee_paid"`
+	Banned            bool      `json:"banned"`
+	BanReason         string    `json:"ban_reason,omitempty"`
+	BannedAt          time.Time `json:"banned_at,omitempty"`
+	LoginFailures     int       `json:"login_failures"`
+	LockedUntil       time.Time `json:"locked_until,omitempty"`
+
 	ID           string    `json:"id"`
 	Name         string    `json:"name"`
 	Email        string    `json:"email"`
@@ -38,6 +48,7 @@ type Token struct {
 // Key is a signing key an author registered. It signs packages only once Verified: the
 // author proved they hold the private key by signing the challenge.
 type Key struct {
+	Revoked      bool      `json:"revoked"`
 	KeyID        string    `json:"key_id"`
 	AuthorID     string    `json:"author_id"`
 	PublicKeyPEM string    `json:"public_key_pem"`
@@ -49,6 +60,16 @@ type Key struct {
 
 // Version is one immutable upload.
 type Version struct {
+	ReportCleanAt          time.Time `json:"report_clean_at,omitempty"`
+	ReportCleanImageDigest string    `json:"report_clean_image_digest,omitempty"`
+	ReportRepeatNotified   bool      `json:"report_repeat_notified,omitempty"`
+	ScanFindingIDs         []string  `json:"scan_finding_ids,omitempty"`
+	ScanStatus             string    `json:"scan_status,omitempty"`
+	ScanReasons            []string  `json:"scan_reasons,omitempty"`
+	ScanErrors             int       `json:"scan_errors,omitempty"`
+	ScanErrorNotified      bool      `json:"scan_error_notified,omitempty"`
+	LastScanned            time.Time `json:"last_scanned,omitempty"`
+
 	Version     string         `json:"version"`
 	Name        string         `json:"name"`
 	Permissions []string       `json:"permissions"`
@@ -62,13 +83,47 @@ type Version struct {
 	FlagNote    string         `json:"flag_note"`
 }
 
+// MalwareHit retains the evidence and the version's state before quarantine.
+// Version and image digests bind a later recheck to the original artifact.
+type MalwareHit struct {
+	Version       string   `json:"version"`
+	PackageDigest string   `json:"package_digest"`
+	ImageDigest   string   `json:"image_digest"`
+	Database      string   `json:"database"`
+	Findings      []string `json:"findings"`
+	Before        Version  `json:"before"`
+	Verified      bool     `json:"verified"`
+	Cleared       bool     `json:"cleared"`
+}
+
+// MalwarePullState is the independent pull that a temporary malware hold covers.
+// A pointer distinguishes a known live state from legacy records with no snapshot.
+type MalwarePullState struct {
+	Pulled          bool   `json:"pulled"`
+	Note            string `json:"note"`
+	VerifiedMalware bool   `json:"verified_malware"`
+}
+
 // ListingRecord is one module's listing. Its id is the module id in the signed manifest.
 // Price and SalesURL are the author's information; Togavsu never sells or bills the module.
 type ListingRecord struct {
-	ID        string       `json:"id"`
-	AuthorID  string       `json:"author_id"`
-	PriceNote string       `json:"price_note"`
-	Price     ListingPrice `json:"price"`
+	// VerifiedMalwarePull survives unban and clean rechecks of other pending hits.
+	VerifiedMalwarePull   bool              `json:"verified_malware_pull,omitempty"`
+	MalwareHits           []MalwareHit      `json:"malware_hits,omitempty"`
+	MalwarePending        bool              `json:"malware_pending,omitempty"`
+	BeforeMalwarePull     *MalwarePullState `json:"before_malware_pull,omitempty"`
+	BeforeMalwarePullNote string            `json:"before_malware_pull_note,omitempty"`
+	// Report baselines retain severity-bearing risk IDs until every report rescan finishes.
+	ReportScanFindingIDs    map[string][]string `json:"report_scan_finding_ids,omitempty"`
+	ReportScanWorse         bool                `json:"report_scan_worse,omitempty"`
+	ReportScanErrorNotified bool                `json:"report_scan_error_notified,omitempty"`
+	ReportScanBefore        map[string]string   `json:"report_scan_before,omitempty"`
+	ReportScanVersions      []string            `json:"report_scan_versions,omitempty"`
+	Hidden                  bool                `json:"hidden"`
+	ID                      string              `json:"id"`
+	AuthorID                string              `json:"author_id"`
+	PriceNote               string              `json:"price_note"`
+	Price                   ListingPrice        `json:"price"`
 	// SalesURL is an optional link to the author's own sales page (not a Togavsu checkout).
 	SalesURL  string    `json:"sales_url,omitempty"`
 	Versions  []Version `json:"versions"`
@@ -90,9 +145,15 @@ type AlertRecord struct {
 }
 
 // State is everything the service stores apart from package bytes.
-// It holds listings, authors, keys and alerts only — never subscriptions, licenses,
-// payments, cards, Stripe ids, platform fees or mail queues (Patrick 2026-11-17).
+// It also holds the durable scan queue, author registration checkouts and mail outbox.
 type State struct {
+	Outbox               []Message         `json:"outbox,omitempty"`
+	ScanQueue            []ScanJob         `json:"scan_queue,omitempty"`
+	Reports              []Report          `json:"reports,omitempty"`
+	Checkouts            []Checkout        `json:"checkouts,omitempty"`
+	StripeEventCheckouts map[string]string `json:"stripe_event_checkouts,omitempty"`
+	StripeEvents         []string          `json:"stripe_events,omitempty"`
+
 	Authors  []Author        `json:"authors"`
 	Tokens   []Token         `json:"tokens"`
 	Keys     []Key           `json:"keys"`
@@ -120,6 +181,48 @@ func (f fileStore) load() (State, error) {
 	}
 	if err := json.Unmarshal(b, &st); err != nil {
 		return st, fmt.Errorf("marketplace: %s: %w", stateName, err)
+	}
+	// Pre-verification authors have no verification fields at all. An explicit
+	// false or a pending/expired token belongs to a newer account and stays unverified.
+	var document struct {
+		Authors []map[string]json.RawMessage `json:"authors"`
+	}
+	if err := json.Unmarshal(b, &document); err != nil {
+		return st, err
+	}
+	for i, fields := range document.Authors {
+		_, hasVerified := fields["email_verified"]
+		_, hasToken := fields["email_token_hash"]
+		_, hasExpiry := fields["email_token_expires"]
+		if !hasVerified && !hasToken && !hasExpiry {
+			st.Authors[i].EmailVerified = true
+		}
+	}
+	// New records identify their marketplace checkout so scoped IDs can be
+	// pruned safely. Legacy IDs have no provenance: retaining them is necessary
+	// to avoid replaying an already counted payment or banned-author email.
+	checkouts := map[string]bool{}
+	for _, c := range st.Checkouts {
+		if c.Mode == "stripe" {
+			checkouts[c.ID] = true
+		}
+	}
+	kept := st.StripeEvents[:0]
+	for _, id := range st.StripeEvents {
+		checkout, scoped := st.StripeEventCheckouts[id]
+		if scoped && !checkouts[checkout] {
+			delete(st.StripeEventCheckouts, id)
+			continue
+		}
+		kept = append(kept, id)
+	}
+	st.StripeEvents = kept
+
+	for i := range st.Listings {
+		l := &st.Listings[i]
+		if l.MalwarePending && l.BeforeMalwarePull == nil {
+			l.BeforeMalwarePull = &MalwarePullState{Pulled: true, Note: l.BeforeMalwarePullNote, VerifiedMalware: l.VerifiedMalwarePull}
+		}
 	}
 	return st, nil
 }

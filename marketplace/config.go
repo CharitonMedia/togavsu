@@ -6,17 +6,57 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"net"
+	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/netpolicy"
 )
 
 // Config is the service's own configuration, read from a JSON file named on the command
 // line (config.example.json). Fields left out keep the defaults in fixed.json. The
 // operator token is read from a file, a Docker secret, never from the config itself.
-// There is no Stripe, license, SMTP, platform-fee or payment setting: selling and
-// licensing belong to each module's provider (Patrick 2026-11-17).
+// Mail and the one-time author fee are separate from module sales and licensing.
+// docs/decisions/2026-12-06-marketplace-safety.md supersedes the Nov 17, 2026
+// no-Stripe/SMTP/platform-fee note.
 type Config struct {
+	AllowedInsecureRegistries []string `json:"allowed_insecure_registries"`
+	PublicURL                 string   `json:"public_url"`
+	TrustedProxies            []string `json:"trusted_proxies"`
+	MailRetryMinutes          int      `json:"mail_retry_minutes"`
+	MailRetryMaxMinutes       int      `json:"mail_retry_max_minutes"`
+	SMTPHost                  string   `json:"smtp_host"`
+	SMTPPort                  int      `json:"smtp_port"`
+	SMTPUser                  string   `json:"smtp_user"`
+	SMTPPasswordFile          string   `json:"smtp_password_file"`
+	MailFrom                  string   `json:"mail_from"`
+	OperatorEmail             string   `json:"operator_email"`
+	AuthorFeeCents            int64    `json:"author_fee_cents"`
+	AuthorFeeCurrency         string   `json:"author_fee_currency"`
+	AuthorFeePeriod           string   `json:"author_fee_period"`
+	FeeMode                   string   `json:"fee_mode"`
+	StripeURL                 string   `json:"stripe_url"`
+	StripeSecretFile          string   `json:"stripe_secret_file"`
+	StripeWebhookSecretFile   string   `json:"stripe_webhook_secret_file"`
+	StripeWebhookSkewSeconds  int      `json:"stripe_webhook_skew_seconds"`
+	ScannerURL                string   `json:"scanner_url"`
+	ScannerTokenFile          string   `json:"scanner_token_file"`
+	RescanHours               int      `json:"rescan_hours"`
+	RejectSeverities          []string `json:"reject_severities"`
+	FlagSeverities            []string `json:"flag_severities"`
+	RejectSecrets             bool     `json:"reject_secrets"`
+	ReportThreshold           int      `json:"report_threshold"`
+	ReportWindowDays          int      `json:"report_window_days"`
+	ReportsPerIPPerDay        int      `json:"reports_per_ip_per_day"`
+	LoginMaxFailures          int      `json:"login_max_failures"`
+	LoginLockoutMinutes       int      `json:"login_lockout_minutes"`
+	ReportRequestsPerMinute   int      `json:"report_requests_per_minute"`
+	IPRequestsPerMinute       int      `json:"ip_requests_per_minute"`
+	EmailTokenHours           int      `json:"email_token_hours"`
+
 	Listen                   string `json:"listen"`
 	DataDir                  string `json:"data_dir"`
 	OperatorTokenFile        string `json:"operator_token_file"`
@@ -46,8 +86,8 @@ func Defaults() Config {
 	return c
 }
 
-// LoadConfig reads path over the defaults. Unknown fields are refused so a typo is not
-// silently ignored.
+// LoadConfig reads path over the defaults. The retired email verification switch is
+// ignored with a log message; other unknown fields are refused so a typo is not ignored.
 func LoadConfig(path string) (Config, error) {
 	c := Defaults()
 	b, err := os.ReadFile(path)
@@ -56,17 +96,59 @@ func LoadConfig(path string) (Config, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	legacy := struct {
+		*Config
+		RequireEmailVerification json.RawMessage `json:"require_email_verification"`
+	}{Config: &c}
+	if err := dec.Decode(&legacy); err != nil {
 		return c, fmt.Errorf("marketplace: %s: %w", path, err)
 	}
 	if err := validateConfig(c); err != nil {
 		return c, err
+	}
+	if legacy.RequireEmailVerification != nil {
+		log.Print("marketplace: require_email_verification is ignored; author email verification is always required")
 	}
 	return c, nil
 }
 
 // validateConfig refuses incomplete session settings and non-positive price/sales tunables.
 func validateConfig(c Config) error {
+	if err := netpolicy.ValidateInsecureRegistries(c.AllowedInsecureRegistries); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.SMTPHost) == "" {
+		return errors.New("marketplace: author email verification needs SMTP; configure smtp_host")
+	}
+	for _, cidr := range c.TrustedProxies {
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			return fmt.Errorf("marketplace: invalid trusted proxy: %w", err)
+		}
+	}
+	if c.FeeMode != "off" && c.FeeMode != "dummy" && c.FeeMode != "stripe" {
+		return errors.New("marketplace: fee_mode must be off, dummy or stripe")
+	}
+	if c.AuthorFeePeriod != "once" || c.AuthorFeeCents < 0 || len(c.AuthorFeeCurrency) != 3 {
+		return errors.New("marketplace: the author fee needs a currency, nonnegative cents and period once")
+	}
+	if c.SMTPHost != "" && (c.SMTPPort != 465 && c.SMTPPort != 587 || strings.TrimSpace(c.MailFrom) == "" || strings.TrimSpace(c.OperatorEmail) == "") {
+		return errors.New("marketplace: mail needs operator_email, mail_from and port 465 or 587")
+	}
+	for _, address := range []string{c.PublicURL, c.ScannerURL, c.StripeURL} {
+		if address != "" {
+			u, e := url.Parse(address)
+			if e != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") {
+				return errors.New("marketplace: service URLs must be absolute HTTP or HTTPS addresses")
+			}
+		}
+	}
+	if c.MailRetryMinutes <= 0 || c.MailRetryMaxMinutes < c.MailRetryMinutes {
+		return errors.New("marketplace: mail retry minutes must be positive and the cap must be at least the initial delay")
+	}
+	if c.RescanHours <= 0 || c.ReportThreshold <= 0 || c.ReportWindowDays <= 0 || c.ReportsPerIPPerDay <= 0 || c.LoginMaxFailures <= 0 || c.LoginLockoutMinutes <= 0 || c.IPRequestsPerMinute <= 0 || c.ReportRequestsPerMinute <= 0 || c.EmailTokenHours <= 0 || c.StripeWebhookSkewSeconds <= 0 {
+		return errors.New("marketplace: safety settings must be positive")
+	}
+
 	if c.DataDir == "" || c.Listen == "" || c.AuthorSessionHours <= int(0) || c.OperatorSessionMinutes <= int(0) {
 		return errors.New("marketplace: listen, data_dir and positive session lengths are required")
 	}

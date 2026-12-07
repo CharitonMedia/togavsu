@@ -21,6 +21,7 @@ import (
 // Deployment is what the supervisor needs to run one module container. Secrets are
 // mounted as Docker secrets; the core never touches the Docker socket (PRD 6).
 type Deployment struct {
+	Egress  string            `json:"egress"`
 	Module  string            `json:"module"`
 	Version string            `json:"version"`
 	Image   string            `json:"image"`

@@ -14,9 +14,11 @@ services:
       - adminsecrets:/adminsecrets
       - backupkey:/backupkey
       - marketsecrets:/marketsecrets
+      - scannersecrets:/scannersecrets
     restart: "no"
 
   postgres:
+    networks: [default, modules]
     image: postgres:17
     environment:
       POSTGRES_USER: togavsu
@@ -116,6 +118,7 @@ services:
       CADDY_ADMIN_SOCKET: /run/caddy-admin/admin.sock
       UPSTREAM_FILE: /runtime/upstream
       DOCKER_SOCKET: /var/run/docker.sock
+      TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules
       TOGAVSU_DOCKER_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_default
       TOGAVSU_APPSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_appsecrets
       TOGAVSU_ADMINSECRETS_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_adminsecrets
@@ -158,6 +161,10 @@ services:
   # Caddy. It logs in as togavsu_app (dbinit), not the Postgres superuser.
   # togavsu.role=core is how the supervisor finds this container.
   core:
+    networks:
+      default: {}
+      modules:
+        aliases: [togavsu-core-modules]
     labels:
       togavsu.role: core
     build:
@@ -198,6 +205,7 @@ services:
   # local signing keys, set Marketplace Address to http://togavsu-marketplace:8090, and
   # publish with togavsu-module publish -market http://togavsu-marketplace:8090.
   togavsu-marketplace:
+    networks: [default, marketplace_scanner]
     profiles: ["marketplace"]
     build:
       context: .
@@ -207,12 +215,36 @@ services:
     volumes:
       - ./deploy/marketplace/config.json:/etc/togavsu-marketplace/config.json:ro
       - marketsecrets:/marketsecrets:ro
+      - scannersecrets:/scannersecrets:ro
       - marketdata:/var/lib/togavsu-marketplace
     depends_on:
       bootstrap:
         condition: service_completed_successfully
     expose:
       - "8090"
+    restart: unless-stopped
+
+  togavsu-marketplace-scanner:
+    networks: [marketplace_scanner]
+    profiles: ["marketplace"]
+    build:
+      context: .
+      dockerfile: marketplace/scanner.Dockerfile
+    image: togavsu-marketplace-scanner:local
+    user: "65532:65532"
+    environment:
+      TOKEN_FILE: /scannersecrets/scanner_token
+      CLAMAV_DB_DIR: /var/lib/clamav
+      TRIVY_CACHE_DIR: /var/cache/trivy
+    volumes:
+      - scannersecrets:/scannersecrets:ro
+      - scannerdb:/var/lib/clamav
+      - scannercache:/var/cache/trivy
+    depends_on:
+      bootstrap:
+        condition: service_completed_successfully
+    expose:
+      - "8091"
     restart: unless-stopped
 
 volumes:
@@ -229,4 +261,12 @@ volumes:
   mail_outbox:
   core_data:
   marketsecrets:
+  scannersecrets:
   marketdata:
+  scannerdb:
+  scannercache:
+
+networks:
+  modules:
+    internal: true
+  marketplace_scanner: {}

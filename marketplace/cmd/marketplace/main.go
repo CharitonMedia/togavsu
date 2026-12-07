@@ -39,6 +39,7 @@ func main() {
 	hs := &http.Server{Addr: cfg.Listen, Handler: srv.Handler(), ReadHeaderTimeout: cfg.ReadHeaderTimeout()}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	m.Start(ctx)
 	go func() {
 		<-ctx.Done()
 		_ = hs.Shutdown(context.WithoutCancel(ctx))

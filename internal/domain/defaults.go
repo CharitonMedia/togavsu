@@ -1,5 +1,10 @@
 package domain
 
+import (
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"time"
+)
+
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"
@@ -124,7 +129,7 @@ const DefaultRetrySchedule = `["0s","0s","15m0s","2h0m0s","12h0m0s","24h0m0s"]`
 
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.
-const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`
+const DefaultNotificationPrefs = `{"email":["trust_flag","deadline_reminder","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`
 
 // HighTierCategories are the categories that need two agreeing models.
 func HighTierCategories() []string {
@@ -141,4 +146,34 @@ const (
 	PaymentErrorContextMaxChars = 1000
 	LawPayErrorCodeChars        = 10
 	LawPayChargeStatusChars     = 8
+)
+
+// Module network protocol bounds and defaults.
+const (
+	ModuleNetworkMaxEntries  = 32
+	ModuleNetworkDefaultPort = 443
+	ModuleNetworkMaxPort     = 65535
+	DNSLabelMaxBytes         = 63
+	DNSNameMaxBytes          = 253
+)
+
+const ModuleHTTPPort = 80
+
+// ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
+const ModuleEgressProxyPort = moduleproxy.Port
+
+// ModuleCallerRebuildInterval bounds Docker DNS rebuilds after a miss or failure.
+// Cached identities are still checked on every request before policy is applied.
+const ModuleCallerRebuildInterval = 5 * time.Second
+
+// ModuleCoreAlias exists only on the modules Docker network, for listener binding.
+const ModuleCoreAlias = moduleproxy.CoreAlias
+
+// Mail protocol ports supported by setting-based module egress, not firm tunables.
+const (
+	ModuleSMTPPort           = 25
+	ModuleSMTPSPort          = 465
+	ModuleSMTPSubmissionPort = 587
+	ModuleIMAPPort           = 143
+	ModuleIMAPSPort          = 993
 )

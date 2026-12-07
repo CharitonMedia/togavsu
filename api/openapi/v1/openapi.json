@@ -64314,6 +64314,9 @@
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem"
           }
         },
         "x-togavsu-features": [
@@ -64383,7 +64386,8 @@
           "tampered_module",
           "validation_failed",
           "migration_refused",
-          "marketplace_unconfigured"
+          "marketplace_unconfigured",
+          "under_review"
         ],
         "requestBody": {
           "required": true,
@@ -64496,6 +64500,141 @@
             "bearerAuth": []
           }
         ]
+      }
+    },
+    "/api/v1/modules/{module_id}/report": {
+      "post": {
+        "operationId": "reportModule",
+        "summary": "Report an installed module",
+        "description": "An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "module_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            },
+            "description": "Path parameter module_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModuleReportAnswer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "modules",
+          "marketplace"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin"
+          ],
+          "scopes": [
+            "modules:write"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "module.reported"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "reportModule",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "body": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "body"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed",
+          "marketplace_unconfigured",
+          "unavailable",
+          "rate_limited"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleReport"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/modules/{module_id}/permissions": {
@@ -65259,7 +65398,7 @@
       "put": {
         "operationId": "putModuleSettings",
         "summary": "Update module settings",
-        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         "tags": [
           "Modules"
         ],
@@ -65389,7 +65528,7 @@
       "put": {
         "operationId": "putOwnModuleSettings",
         "summary": "Update module settings",
-        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        "description": "Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         "tags": [
           "Modules"
         ],
@@ -71607,6 +71746,7 @@
               "permission_declined",
               "migration_refused",
               "marketplace_unconfigured",
+              "under_review",
               "duplicate_active",
               "quarantine_confirmation_required",
               "setup_required",
@@ -84557,6 +84697,114 @@
         "properties": {},
         "description": "Starts an update now. A scheduled run stays inside the window. This admin action may run outside the window."
       },
+      "ManifestNetworkEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."
+          },
+          "host_setting": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Key of a string setting in the same manifest. Only a firm admin may save or change this setting through Admin > Modules or the admin settings API; module-credential writes are refused and audited regardless of network approval. Its saved admin address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."
+          },
+          "port": {
+            "type": "integer",
+            "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "required": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Declared internet access. Exactly one of host or host_setting. A wildcard excludes its apex. Host * ignores its port.",
+        "oneOf": [
+          {
+            "required": [
+              "host"
+            ],
+            "not": {
+              "required": [
+                "host_setting"
+              ]
+            }
+          },
+          {
+            "required": [
+              "host_setting",
+              "port"
+            ],
+            "not": {
+              "required": [
+                "host"
+              ]
+            },
+            "properties": {
+              "port": {
+                "enum": [
+                  25,
+                  465,
+                  587,
+                  143,
+                  993,
+                  443
+                ]
+              }
+            }
+          }
+        ],
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "host": {
+                  "not": {
+                    "const": "*"
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "port": {
+                  "minimum": 1,
+                  "maximum": 65535
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ModuleReport": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "description": "Reports an installed marketplace module to its marketplace."
+      },
+      "ModuleReportAnswer": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "The marketplace's answer to the firm's report."
+      },
       "Module": {
         "type": "object",
         "additionalProperties": false,
@@ -84591,6 +84839,9 @@
                 },
                 "approved": {
                   "type": "boolean"
+                },
+                "network": {
+                  "$ref": "#/components/schemas/ManifestNetworkEntry"
                 }
               },
               "required": [
@@ -84672,7 +84923,7 @@
           "permissions",
           "status"
         ],
-        "description": "An installed module."
+        "description": "An installed module. permissions includes network approvals named network:{host}:{port} or network-setting:{key}:{port}; * uses port 0. Network approvals never become API token scopes."
       },
       "ModuleContractLink": {
         "type": "object",
@@ -84830,7 +85081,7 @@
         "required": [
           "decisions"
         ],
-        "description": "Approves or declines scopes from the signed manifest. required on this request is ignored. A declined required permission cancels the install. Declining an optional permission leaves it off the token. The previous version keeps running when a new version asks for more."
+        "description": "Approves or declines scopes and network entries from the signed manifest. Network decisions use the scope key returned in Module.permissions. required on this request is ignored. A declined required permission cancels the install. Declining an optional permission leaves it off the token. The previous version keeps running when a new version asks for more."
       },
       "ModuleUninstall": {
         "type": "object",
@@ -85003,6 +85254,13 @@
             },
             "description": "Scopes the module requests."
           },
+          "network": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Plain-language internet destinations with their signed reasons."
+          },
           "version_history": {
             "type": "array",
             "items": {
@@ -85087,7 +85345,9 @@
             "type": "string",
             "enum": [
               "flag",
-              "pull"
+              "pull",
+              "malware",
+              "restore"
             ]
           },
           "note": {
@@ -85707,6 +85967,14 @@
               "reference",
               "digest"
             ]
+          },
+          "network": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestNetworkEntry"
+            },
+            "maxItems": 32,
+            "description": "Absent means legacy unrestricted access; [] means no internet. Required for marketplace uploads."
           },
           "permissions": {
             "type": "array",
@@ -92959,6 +93227,9 @@
     "module.install_requested": [
       "modules:read"
     ],
+    "module.reported": [
+      "modules:read"
+    ],
     "module.permissions_decided": [
       "modules:read"
     ],
@@ -93902,6 +94173,11 @@
           "email_required": false
         },
         "module.alert": {
+          "in_app": true,
+          "email": true,
+          "email_required": false
+        },
+        "module_egress_denied": {
           "in_app": true,
           "email": true,
           "email_required": false
@@ -95427,7 +95703,7 @@
     },
     {
       "scope": "module_settings:write",
-      "description": "Save only the calling module settings, with an admin setup viewer."
+      "description": "Save only the calling module settings, with an admin setup viewer; host_setting network keys require a direct firm admin."
     },
     {
       "scope": "modules:read",
@@ -95682,6 +95958,7 @@
     "module.installed",
     "module.permissions_decided",
     "module.removed",
+    "module.reported",
     "module.update_requested",
     "module.updated",
     "module_device.created",

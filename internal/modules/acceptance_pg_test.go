@@ -548,6 +548,7 @@ func TestPGPublishedViewNeedsApproval(t *testing.T) {
 			}
 			f[modules.ManifestFile] = []byte(`id: target-reader
 name: Target Reader
+network: []
 version: "` + version + `"
 author: Synthetic author
 container:

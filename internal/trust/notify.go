@@ -440,6 +440,16 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 			// Shutting down: the rows not yet tried stay as they are for the next run.
 			return sent, ctx.Err()
 		}
+		if m.Kind == "module_egress_denied" {
+			ok, err := s.deliverEgressMail(ctx, sender, m)
+			if err != nil {
+				return sent, err
+			}
+			if ok {
+				sent++
+			}
+			continue
+		}
 		now := micro(s.now())
 		var sendErr error
 		if os, ok := sender.(OutboxSender); ok {

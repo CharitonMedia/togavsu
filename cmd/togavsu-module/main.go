@@ -414,6 +414,8 @@ func publishCmd(args []string, stdout io.Writer, code *int) error {
 		status := "listed"
 		if p.Already {
 			status = "already listed"
+		} else if p.Pending {
+			status = "pending scan"
 		}
 		fmt.Fprintf(stdout, "%s %s %s\n", p.ModuleID, p.Version, status)
 	}

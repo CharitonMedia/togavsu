@@ -29,6 +29,12 @@ import sys
 
 root, work = map(Path, sys.argv[1:])
 source = (root / "compose.yaml").read_text()
+scanner = re.search(r"^  togavsu-marketplace-scanner:\n(?:(?!^  \S|^\S)[^\n]*\n)*", source, re.M)[0]
+assert "scannersecrets:/scannersecrets:ro" in scanner
+assert "marketsecrets" not in scanner
+assert "TOKEN_FILE: /scannersecrets/scanner_token" in scanner
+assert "networks: [marketplace_scanner]" in scanner
+assert "  marketplace_scanner: {}" in source
 for channel in ("public", "candidate"):
     rendered = (work / (channel + ".yaml")).read_text()
     expected = source
@@ -54,8 +60,15 @@ for channel in ("public", "candidate"):
         assert ":local" not in block and "    build:" not in block, service
         assert ":" + record["tag"] + "@sha256:" in block, service
     assert index_line in rendered
+    assert "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules" in rendered
+    assert "networks:\n  modules:\n    internal: true" in rendered
+    for service in ("core", "postgres"):
+        block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+        expected_networks = "networks: [default, modules]" if service == "postgres" else "networks:\n      default: {}\n      modules:\n        aliases: [togavsu-core-modules]"
+        assert expected_networks in block, service
     # The source-built marketplace service and its comment block are left out of a release.
     assert "togavsu-marketplace:\n" not in rendered
+    assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
 for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag"):

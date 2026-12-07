@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,8 +34,9 @@ type Server struct {
 	pages         *template.Template
 	now           func() time.Time
 
-	mu       sync.Mutex
-	sessions map[string]opSession
+	mu        sync.Mutex
+	sessions  map[string]opSession
+	ipWindows map[string]ipWindow
 }
 
 type opSession struct {
@@ -56,13 +58,17 @@ func NewServer(m *Market, cfg Config, operatorToken string, now func() time.Time
 	if err != nil {
 		return nil, err
 	}
+	if err := m.ApplyConfig(cfg); err != nil {
+		return nil, err
+	}
 	return &Server{M: m, operatorHash: sha256.Sum256([]byte(operatorToken)), secureCookies: cfg.SecureCookies,
-		opLife: cfg.OperatorSession(), maxJSON: cfg.MaxJSONBytes, pages: t, now: now, sessions: map[string]opSession{}}, nil
+		opLife: cfg.OperatorSession(), maxJSON: cfg.MaxJSONBytes, pages: t, now: now, sessions: map[string]opSession{}, ipWindows: map[string]ipWindow{}}, nil
 }
 
 // Handler routes every request.
 func (s *Server) Handler() http.Handler {
 	m := http.NewServeMux()
+	s.safetyRoutes(m)
 	// Read API (the core).
 	m.HandleFunc("GET /v1/listings", s.apiSearch)
 	m.HandleFunc("GET /v1/listings/{listing_id}", s.apiListing)
@@ -90,7 +96,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /operator/listings/{listing_id}/pull", s.formPull)
 	m.HandleFunc("GET /static/site.css", s.css)
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	return headers(m)
+	return headers(s.rateLimits(m))
 }
 
 // headers sets the security headers on every response.
@@ -99,6 +105,7 @@ func headers(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
 		h.Set("Referrer-Policy", "no-referrer")
 		next.ServeHTTP(w, r)
 	})
@@ -122,9 +129,22 @@ func writeErr(w http.ResponseWriter, err error) {
 	var inv *InvalidError
 	switch {
 	case errors.As(err, &inv):
-		problem(w, http.StatusBadRequest, "validation", inv.Error())
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(struct {
+			shared.Problem
+			Field string `json:"field"`
+		}{Problem: shared.Problem{Status: http.StatusBadRequest, Code: "validation", Detail: inv.Error()}, Field: inv.Field})
 	case errors.Is(err, shared.ErrDigestMismatch):
 		problem(w, http.StatusBadRequest, "digest_mismatch", "the digest does not match the package bytes")
+	case errors.Is(err, ErrEmailUnverified), errors.Is(err, ErrFeeUnpaid), errors.Is(err, ErrAuthorBanned):
+		problem(w, http.StatusForbidden, err.Error(), err.Error())
+	case errors.Is(err, ErrUploadPulled):
+		problem(w, http.StatusForbidden, "listing_pulled", err.Error())
+	case errors.Is(err, ErrRateLimited):
+		problem(w, http.StatusTooManyRequests, "rate_limited", "too many requests; try again later")
+	case errors.Is(err, ErrUnderReview):
+		problem(w, http.StatusGone, "under_review", reportHoldMessage(errors.Is(err, errReportWorse)))
 	case errors.Is(err, ErrNotFound):
 		problem(w, http.StatusNotFound, "not_found", "not found")
 	case errors.Is(err, ErrPulled):
@@ -242,7 +262,7 @@ func (s *Server) apiRegister(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, a)
+	writeJSON(w, http.StatusCreated, map[string]string{"id": a.ID, "name": a.Name, "email": a.Email})
 }
 
 func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
@@ -360,7 +380,7 @@ func (s *Server) apiUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, s.listingBody(l))
+	writeJSON(w, http.StatusAccepted, map[string]string{"listing_id": l.ID, "version": l.Version, "scan_status": "pending"})
 }
 
 // checkUploadPackageMeta refuses a signed-file body whose listing_id, version, immutable
@@ -523,12 +543,15 @@ func (s *Server) css(w http.ResponseWriter, _ *http.Request) {
 }
 
 type listingPage struct {
-	L          shared.Listing
-	Warning    string
-	Notice     string
-	Disclaimer string
-	SalesURL   string
-	PriceNote  string
+	L           shared.Listing
+	Warning     string
+	Notice      string
+	Disclaimer  string
+	SalesURL    string
+	PriceNote   string
+	Hidden      bool
+	HoldMessage string
+	CSRF        string
 }
 
 type searchListing struct {
@@ -552,13 +575,29 @@ func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusNotFound, "notfound.html", nil)
 		return
 	}
+	var hidden bool
+	var holdMessage string
+	s.M.read(func(st *State) {
+		for _, rec := range st.Listings {
+			if rec.ID == l.ID {
+				hidden = rec.Hidden
+				holdMessage = reportHoldMessage(rec.ReportScanWorse)
+			}
+		}
+	})
+	csrf, err := randomText()
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: reportCookie, Value: csrf, Path: "/listings", HttpOnly: true, Secure: s.secureCookies, SameSite: http.SameSiteStrictMode})
 	sales, _ := s.M.ListingSalesURL(l.ID)
 	price := l.PriceNote
 	if price == "" {
 		price = "Free"
 	}
 	s.render(w, http.StatusOK, "listing.html", listingPage{
-		L: l, Warning: l.FlagText(), Notice: shared.Notice,
+		L: l, Hidden: hidden, HoldMessage: holdMessage, CSRF: csrf, Warning: l.FlagText(), Notice: shared.Notice,
 		Disclaimer: ProviderDisclaimer(l.Author), SalesURL: sales, PriceNote: price,
 	})
 }
@@ -588,7 +627,30 @@ func (s *Server) pageOperator(w http.ResponseWriter, r *http.Request) {
 		s.render(w, http.StatusOK, "operator_login.html", nil)
 		return
 	}
-	s.render(w, http.StatusOK, "operator.html", map[string]any{"Listings": s.M.All(), "CSRF": o.csrf, "Done": r.URL.Query().Get("done")})
+	var reports []Report
+	var outbox []Message
+	var banned []AuthorView
+	var hidden []ListingRecord
+	var malware []ListingRecord
+	s.M.read(func(st *State) {
+		reports = append(reports, st.Reports...)
+		outbox = append(outbox, st.Outbox...)
+		for _, a := range st.Authors {
+			if a.Banned {
+				banned = append(banned, authorView(a))
+			}
+		}
+		for _, l := range st.Listings {
+			if len(l.MalwareHits) > 0 {
+				l.MalwareHits = slices.Clone(l.MalwareHits)
+				malware = append(malware, l)
+			}
+			if l.Hidden || l.Pulled {
+				hidden = append(hidden, l)
+			}
+		}
+	})
+	s.render(w, http.StatusOK, "operator.html", map[string]any{"Listings": s.M.All(), "CSRF": o.csrf, "Done": r.URL.Query().Get("done"), "Reports": reports, "Outbox": outbox, "Banned": banned, "Hidden": hidden, "Malware": malware})
 }
 
 func (s *Server) formLogin(w http.ResponseWriter, r *http.Request) {

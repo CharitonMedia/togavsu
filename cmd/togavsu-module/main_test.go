@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -577,8 +580,22 @@ func TestPublishSubmitsSignedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := marketplace.Defaults()
+	// SMTP is synthetic; verification still gates publishing and the tests consume the outbox.
+	cfg.SMTPHost = "smtp.example.test"
+	cfg.MailFrom = "market@example.test"
+	cfg.OperatorEmail = "operator@example.test"
+	cfg.AllowedInsecureRegistries = []string{"ghcr.io"}
 	cfg.DataDir = mktDir
 	cfg.SecureCookies = false
+	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+			t.Error("bad scanner request")
+		}
+		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+	}))
+	t.Cleanup(scanner.Close)
+	cfg.ScannerURL = scanner.URL
+	cfg.ScannerTokenFile = write(t, "scanner-token", strings.Repeat("s", 32))
 	tok := strings.Repeat("y", 32)
 	srv, err := marketplace.NewServer(m, cfg, tok, nil)
 	if err != nil {
@@ -592,8 +609,36 @@ func TestPublishSubmitsSignedFiles(t *testing.T) {
 	}
 	code, stdout, errs := cli("publish", "-market", hs.URL, "-key", seed, "-name", "CLI Author",
 		"-email", "cli@example.test", "-password-file", pass, out)
-	if code != exitOK || !strings.Contains(stdout, "matter-clock 1.0.0 listed") {
+	if code != exitRefused || !strings.Contains(errs, "email_unverified") {
+		t.Fatalf("unverified: %d %s %s", code, stdout, errs)
+	}
+	var verification string
+	m.SetMailSender(func(_ context.Context, msg marketplace.Message) error {
+		if msg.To == "cli@example.test" && strings.Contains(msg.Body, "token=") {
+			verification = strings.TrimSpace(strings.SplitN(msg.Body, "token=", 2)[1])
+		}
+		return nil
+	})
+	if err := m.MailTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if verification == "" {
+		t.Fatal("verification email missing")
+	}
+	res, err := hs.Client().Get(hs.URL + "/verify-email?token=" + verification)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("verification: %d", res.StatusCode)
+	}
+	code, stdout, errs = cli("publish", "-market", hs.URL, "-key", seed, "-name", "CLI Author", "-email", "cli@example.test", "-password-file", pass, out)
+	if code != exitOK || !strings.Contains(stdout, "matter-clock 1.0.0 pending scan") {
 		t.Fatalf("publish: %d %s %s", code, stdout, errs)
+	}
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	code, stdout, errs = cli("publish", "-market", hs.URL, "-key", seed, "-name", "CLI Author",
 		"-email", "cli@example.test", "-password-file", pass, out)

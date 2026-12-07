@@ -413,3 +413,49 @@ A contact subsequently placed only on a matter the viewer cannot read hides its
 existing payment's module rows; an allowed viewer retains access and removing the
 wall restores the rows on the next read. Matter-bound payments retain their own
 matter's policy.
+
+## Network approval and module reports
+
+Manifest `network` entries declare exactly one of `host` or `host_setting`, a
+required reason, and an optional `required` flag (true by default). A fixed DNS
+host has an optional port (443 by default). A `host_setting` names a string setting
+in the same manifest and requires port 25, 465, 587, 143, 993 or 443. Port 443
+accepts a bare host or an `https` URL with no port or port 443; mail ports accept
+a bare host or `host:port` only when that port matches the entry. It permits only the current saved host, including private,
+CGNAT and IPv6 ULA addresses, through CONNECT;
+core's interface subnets and unsafe addresses stay refused. Only a direct firm admin
+may save a `host_setting` key through Admin > Modules or the admin settings API.
+Module writes to these keys return `403 forbidden` and are audited, even with an
+admin viewer and whether the network permission is pending, approved or declined.
+A mixed request saves no settings. Other module settings retain their existing
+write behavior. The approval and detail screens show the saved destination host;
+manifest defaults confer no access. An absent network key
+means legacy public internet access. `network: []` declares no internet access.
+See [Network access](../modules/MODULE-KIT.md#network-access) for validation and
+proxy enforcement.
+
+`GET /api/v1/modules/{module_id}` includes network decisions beside scope decisions
+in `permissions`. A network row has a `network` object and a decision key in
+`scope`, such as `network:api.example.com:443`, `network:*:0`, or
+`network-setting:imap_host:993`. Send that key to
+`POST /api/v1/modules/{module_id}/permissions` with `approve` or `decline`, just as
+for an API scope. These reserved keys never enter an API token. New network entries
+on updates use the existing pending approval and rollback behavior.
+
+`POST /api/v1/modules/{module_id}/report` requires an admin, `modules:write` for
+bearer tokens, and session CSRF for cookie writes. The body is `{"reason":"..."}`.
+The installed module must come from the marketplace. Core forwards its id,
+installed version, reason and source `firm` to the marketplace, returns the
+marketplace's JSON answer with HTTP 200, and audits the report as `module.reported`.
+The marketplace's HTTP 202 answer includes `status` (`rescan_queued` or `received_protected`), boolean `hidden`, and
+an optional `message`. The 30-day clean-image protection records a report without
+hiding the listing again. Core still accepts the legacy `under_review` response
+from older marketplaces.
+
+Marketplace alerts accept `flag`, `pull`, `malware` and `restore`. An initial malware
+hit sends a version-specific `pull` warning immediately while automatic verification
+is pending. A verified hit sends `malware`, telling the admin to disable the module
+with the existing decision sentence. A clean verification sends a listing-wide
+`restore` clearance that supersedes pending pull notices; history stays available. No alert
+switches off a module automatically. Blocked internet connections use notification
+kind `module_egress_denied`, with one notification per module and host per UTC day.

@@ -17,8 +17,12 @@ else
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   mkdir -p "$work/internal"
+  # Match supervisor-build's internal packages in the root Dockerfile.
   cp -a "$root/internal/supervisor" "$work/internal/supervisor"
   cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
+  cp -a "$root/internal/demo" "$work/internal/demo"
+  cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
+  cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
   printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
   cd "$work"
 fi

@@ -35,6 +35,7 @@ PROBLEM_CODES = [
     "permission_declined",
     "migration_refused",
     "marketplace_unconfigured",
+    "under_review",
     "duplicate_active",
     "quarantine_confirmation_required",
     "setup_required",
@@ -3154,13 +3155,36 @@ SCHEMAS = _register(
             {},
             description="Starts an update now. A scheduled run stays inside the window. This admin action may run outside the window.",
         ),
+        "ManifestNetworkEntry": {
+            **_obj(
+                {
+                    "host": {"type": "string", "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."},
+                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Only a firm admin may save or change this setting through Admin > Modules or the admin settings API; module-credential writes are refused and audited regardless of network approval. Its saved admin address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."},
+                    "port": {"type": "integer", "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."},
+                    "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+                    "required": {"type": "boolean", "default": True},
+                },
+                ["reason"],
+                "Declared internet access. Exactly one of host or host_setting. A wildcard excludes its apex. Host * ignores its port.",
+            ),
+            "oneOf": [{"required": ["host"], "not": {"required": ["host_setting"]}}, {"required": ["host_setting", "port"], "not": {"required": ["host"]}, "properties": {"port": {"enum": [25, 465, 587, 143, 993, 443]}}}],
+            "allOf": [{
+                "if": {"properties": {"host": {"not": {"const": "*"}}}},
+                "then": {"properties": {"port": {"minimum": 1, "maximum": 65535}}},
+            }],
+        },
+        "ModuleReport": _obj(
+            {"reason": {"type": "string", "minLength": 1, "maxLength": 500}},
+            ["reason"], "Reports an installed marketplace module to its marketplace.",
+        ),
+        "ModuleReportAnswer": {"type":"object","additionalProperties":True,"description":"The marketplace's answer to the firm's report."},
         "Module": _obj(
             {
                 "id": {"type": "string"},
                 "name": {"type": "string"},
                 "version": {"type": "string"},
                 "enabled": {"type": "boolean"},
-                "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string", "description": "Declared reason from the signed manifest being approved."}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}}, ["scope", "reason", "required", "approved"])),
+                "permissions": _arr(_obj({"scope": {"type": "string"}, "reason": {"type": "string", "description": "Declared reason from the signed manifest being approved."}, "required": {"type": "boolean"}, "approved": {"type": "boolean"}, "network": _ref("ManifestNetworkEntry")}, ["scope", "reason", "required", "approved"])),
                 "replaces": _null(_enum(["time", "trust", "calendar"])),
                 "status": _enum(["awaiting_approval", "installed", "disabled", "uninstalling"]),
                 "price": {
@@ -3183,7 +3207,7 @@ SCHEMAS = _register(
                 },
             },
             ["id", "name", "version", "enabled", "permissions", "status"],
-            "An installed module.",
+            "An installed module. permissions includes network approvals named network:{host}:{port} or network-setting:{key}:{port}; * uses port 0. Network approvals never become API token scopes.",
         ),
         "ModuleContractLink": _obj(
             {
@@ -3231,7 +3255,7 @@ SCHEMAS = _register(
         "ModulePermissions": _obj(
             {"decisions": _arr(_obj({"scope": {"type": "string"}, "decision": _enum(["approve", "decline"])}, ["scope", "decision"]))},
             ["decisions"],
-            "Approves or declines scopes from the signed manifest. required on this request is ignored. "
+            "Approves or declines scopes and network entries from the signed manifest. Network decisions use the scope key returned in Module.permissions. required on this request is ignored. "
             "A declined required permission cancels the install. Declining an optional permission leaves it off the token. "
             "The previous version keeps running when a new version asks for more.",
         ),
@@ -3265,6 +3289,7 @@ SCHEMAS = _register(
                 "version": {"type": "string"},
                 "signing_key": {"type": "string", "minLength": 1, "description": "Author's verified signing key."},
                 "permissions": _arr({"type": "string"}, "Scopes the module requests."),
+                "network": _arr({"type": "string"}, "Plain-language internet destinations with their signed reasons."),
                 "version_history": _arr(
                     _obj(
                         {"version": {"type": "string"}, "released_at": _dt()},
@@ -3281,7 +3306,7 @@ SCHEMAS = _register(
             "A marketplace listing as the core shows it. The notice states that the marketplace does not review modules.",
         ),
         "ModuleAlert": _meta(
-            {"module_id": {"type": "string"}, "kind": _enum(["flag", "pull"]), "note": {"type": "string"}},
+            {"module_id": {"type": "string"}, "kind": _enum(["flag", "pull", "malware", "restore"]), "note": {"type": "string"}},
             ["module_id", "kind", "note"],
             "An alert delivered to admins by dashboard and email.",
         ),
@@ -3466,6 +3491,7 @@ SCHEMAS = _register(
                 "license": {"type": "string"},
                 "price_note": {"type": "string"},
                 "image": _obj({"reference": {"type": "string"}, "digest": {"type": "string"}}, ["reference", "digest"]),
+                "network": {"type":"array","items":_ref("ManifestNetworkEntry"),"maxItems":32,"description":"Absent means legacy unrestricted access; [] means no internet. Required for marketplace uploads."},
                 "permissions": _arr(_ref("ManifestPermission"), "Requested scopes. A string means required. An object may set required false."),
                 "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows; requires contacts:read. Module paths are framed with a viewer context.")),
                 "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Per-hook Authorization forwarding requires approved webhooks:authorization. Provider credentials are never core auth.")),

@@ -67,6 +67,8 @@ module_alerts
 module_contract_links
 module_deliveries
 module_devices
+module_egress_mail_batches
+module_egress_notices
 module_event_cursor
 module_packages
 module_permissions

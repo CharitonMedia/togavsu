@@ -5001,7 +5001,8 @@ def _modules(api: Contract) -> None:
         response="Module",
         success="202",
         events=["module.install_requested"],
-        error_codes=["unsigned_module", "tampered_module", "validation_failed", "migration_refused", "marketplace_unconfigured"],
+        error_codes=["unsigned_module", "tampered_module", "validation_failed", "migration_refused", "marketplace_unconfigured", "under_review"],
+        extra_responses={"410": {"$ref": "#/components/responses/Problem"}},
     )
     api.add(
         "get",
@@ -5015,6 +5016,13 @@ def _modules(api: Contract) -> None:
         scopes=["modules:read"],
         response="Module",
         writes=False,
+    )
+    api.add(
+        "post", "/api/v1/modules/{module_id}/report",
+        operation_id="reportModule", summary="Report an installed module",
+        description="An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
+        tag="Modules", features=["modules","marketplace"], roles=ADMIN, scopes=["modules:write"],
+        body="ModuleReport",response="ModuleReportAnswer", events=["module.reported"], error_codes=["validation_failed","marketplace_unconfigured","unavailable","rate_limited"],
     )
     api.add(
         "post",
@@ -5122,7 +5130,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/settings",
         operation_id="putModuleSettings",
         summary="Update module settings",
-        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5136,7 +5144,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/own-settings",
         operation_id="putOwnModuleSettings",
         summary="Update module settings",
-        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules.",
+        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,

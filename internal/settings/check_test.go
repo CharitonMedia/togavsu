@@ -182,6 +182,13 @@ func TestModuleSupervisorBoundary(t *testing.T) {
 		bad  bool
 	}{
 		{"cmd/supervisor/config.go", false},
+		{"marketplace/config.go", false},
+		{"marketplace/scanner/config.go", false},
+		{"marketplace/cmd/marketplace-scanner/main.go", false},
+		{"internal/marketplace/config.go", true},
+		{"internal/core/marketplace/config.go", true},
+		{"other/marketplace/config.go", true},
+		{"marketplace-extra/config.go", true},
 		{"internal/supervisor/config.go", false},
 		{"internal/supervisor/nested/config.go", false},
 		{"internal/practice/internal/supervisor/config.go", true},

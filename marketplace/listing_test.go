@@ -18,12 +18,12 @@ import (
 
 func pkgWithPrice(t *testing.T, id, version string, price any, perms ...string) []byte {
 	t.Helper()
-	man := map[string]any{"id": id, "name": id + " Module", "version": version, "permissions": perms}
+	man := map[string]any{"id": id, "name": id + " Module", "version": version, "permissions": fixturePermissions(perms), "author": "Synthetic provider", "container": map[string]any{"image": "example.test/module", "digest": "sha256:" + strings.Repeat("a", 64), "port": 8080}, "network": []any{}}
 	if price != nil {
 		man["price"] = price
 	}
-	raw, _ := json.Marshal(man)
-	b, err := shared.BuildPackage(raw, map[string][]byte{"migrations/0001_init.sql": []byte("-- synthetic\n")})
+	raw := fixtureManifest(man)
+	b, err := modulekit.Archive(map[string][]byte{shared.ManifestName: raw})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func (e *env) publishPriced(a author, id, version string, price any) []byte {
 	e.t.Helper()
 	pkg := pkgWithPrice(e.t, id, version, price, "matters:read")
 	r := e.do("POST", "/v1/authors/me/packages", a.token, kitSignedFile(e.t, a, pkg))
-	if r.code != http.StatusCreated {
+	if r.code != http.StatusAccepted {
 		e.t.Fatalf("publish %d %s", r.code, r.body)
 	}
 	return pkg
@@ -126,7 +126,7 @@ func TestMKT02SignedUpload(t *testing.T) {
 	if err := json.Unmarshal(raw, &good); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.do("POST", "/v1/authors/me/packages", a.token, good); r.code != http.StatusCreated {
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, good); r.code != http.StatusAccepted {
 		t.Fatalf("kit SignFile upload: %d %s", r.code, r.body)
 	}
 
@@ -176,7 +176,7 @@ func TestMKT02SignedUpload(t *testing.T) {
 	_ = json.Unmarshal(man.Raw, &pkgMan)
 	okMeta["immutable"] = true
 	okMeta["manifest"] = pkgMan
-	if r := e.do("POST", "/v1/authors/me/packages", a.token, okMeta); r.code != http.StatusCreated {
+	if r := e.do("POST", "/v1/authors/me/packages", a.token, okMeta); r.code != http.StatusAccepted {
 		t.Fatalf("matching immutable+manifest: %d %s", r.code, r.body)
 	}
 }
@@ -371,10 +371,12 @@ func TestFractionalAmountCentsRefused(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Frac Author", "frac@example.test")
 	man := map[string]any{
-		"id": "frac-mod", "name": "Frac", "version": "1.0.0", "permissions": []string{"matters:read"},
-		"price": map[string]any{"amount_cents": 49.99, "currency": "USD", "interval": "month"},
+		"id": "frac-mod", "name": "Frac", "version": "1.0.0", "permissions": fixturePermissions([]string{"matters:read"}),
+		"author": "Synthetic provider", "network": []any{},
+		"container": map[string]any{"image": "example.test/module", "digest": "sha256:" + strings.Repeat("a", 64), "port": 8080},
+		"price":     map[string]any{"amount_cents": 49.99, "currency": "USD", "interval": "month"},
 	}
-	raw, _ := json.Marshal(man)
+	raw := fixtureManifest(man)
 	pkg, err := shared.BuildPackage(raw, map[string][]byte{"migrations/0001_init.sql": []byte("-- synthetic\n")})
 	if err != nil {
 		t.Fatal(err)
@@ -402,6 +404,9 @@ func TestConfigOverridesPriceAndSalesURL(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.SecureCookies = false
+	cfg.ScannerURL = e.m.config().ScannerURL
+	cfg.ScannerTokenFile = e.m.config().ScannerTokenFile
+	cfg.AllowedInsecureRegistries = []string{"example.test"}
 	cfg.CentsPerMajorUnit = 10 // example default is 100; 100 cents → "10.0" with unit 10
 	cfg.MaxSalesURLRunes = 40
 	cfg.CurrencyCodeLength = 3
@@ -436,7 +441,7 @@ func TestLoadConfigRefusesBadTunables(t *testing.T) {
 	write := func(name string, overlay map[string]any) string {
 		t.Helper()
 		base := map[string]any{
-			"listen": ":0", "data_dir": dir, "operator_token_file": filepath.Join(dir, "tok"),
+			"smtp_host": "smtp.example.test", "mail_from": "market@example.test", "operator_email": "operator@example.test", "listen": ":0", "data_dir": dir, "operator_token_file": filepath.Join(dir, "tok"),
 			"author_session_hours": 1, "operator_session_minutes": 1,
 			"cents_per_major_unit": 100, "currency_code_length": 3, "max_sales_url_runes": 2048,
 		}
@@ -468,6 +473,9 @@ func TestLoadConfigRefusesBadTunables(t *testing.T) {
 			t.Fatalf("%s: want error naming %q, got %v", tc.name, tc.want, err)
 		}
 		cfg := Defaults()
+		cfg.SMTPHost = "smtp.example.test"
+		cfg.MailFrom = "market@example.test"
+		cfg.OperatorEmail = "operator@example.test"
 		cfg.DataDir = dir
 		cfg.Listen = ":0"
 		cfg.AuthorSessionHours = 1
@@ -526,14 +534,13 @@ func TestMKT04KeylessInstall(t *testing.T) {
 	}
 }
 
-// MKT-05: no checkout, subscription, renewal, refund, payment-service, platform-fee or license-key
-// route, setting or state record.
+// MKT-05: module selling and licensing stay with providers. The Dec 6 contract
+// adds author registration fees and mail, separate from module purchases.
 func TestMKT05NoBilling(t *testing.T) {
 	e := newEnv(t)
 	forbiddenPaths := []string{
 		"/v1/listings/x/checkout",
 		"/v1/stripe/checkout/complete",
-		"/v1/stripe/webhook",
 		"/v1/subscriptions/cancel",
 		"/v1/subscriptions/renew",
 		"/v1/licenses/renew",
@@ -553,12 +560,15 @@ func TestMKT05NoBilling(t *testing.T) {
 		}
 	}
 	cfg := Defaults()
+	if cfg.FeeMode != "off" || cfg.AuthorFeeCents != 2000 || cfg.AuthorFeePeriod != "once" {
+		t.Fatal("registration fee defaults changed")
+	}
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	low := strings.ToLower(string(raw))
-	for _, bad := range []string{"stripe", "license", "platform_fee", "smtp", "checkout", "subscription", "webhook", "refund"} {
+	for _, bad := range []string{"license", "platform_fee", "subscription", "refund"} {
 		if strings.Contains(low, bad) {
 			t.Fatalf("config defaults mention %q: %s", bad, raw)
 		}
@@ -567,7 +577,7 @@ func TestMKT05NoBilling(t *testing.T) {
 	for i := 0; i < st.NumField(); i++ {
 		name := strings.ToLower(st.Field(i).Name)
 		tag := strings.ToLower(st.Field(i).Tag.Get("json"))
-		for _, bad := range []string{"subscription", "license", "stripe", "mail", "payment", "fee", "refund", "invoice"} {
+		for _, bad := range []string{"subscription", "license", "payment", "refund", "invoice"} {
 			if strings.Contains(name, bad) || strings.Contains(tag, bad) {
 				t.Fatalf("state field %s looks like billing", st.Field(i).Name)
 			}

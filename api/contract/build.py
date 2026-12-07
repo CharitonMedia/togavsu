@@ -125,6 +125,7 @@ def build_marketplace() -> dict:
                         "signing_key": {"type": "string", "minLength": 1},
                         "version": {"type": "string"},
                         "permissions": {"type": "array", "items": {"type": "string"}},
+                        "network": {"type": "array", "items": {"type": "string"}, "description": "Internet destinations and their signed reasons."},
                         "version_history": {
                             "type": "array",
                             "items": {
@@ -164,10 +165,32 @@ def build_marketplace() -> dict:
                     "additionalProperties": False,
                     "required": ["module_id", "kind", "note"],
                     "properties": {
+                        "id": {"type": "string"},
+                        "created_at": {"type": "string", "format": "date-time"},
                         "module_id": {"type": "string"},
                         "version": {"type": "string"},
-                        "kind": {"type": "string", "enum": ["flag", "pull"]},
+                        "kind": {"type": "string", "enum": ["flag", "pull", "malware", "restore"]},
                         "note": {"type": "string"},
+                    },
+                },
+                "Report": {
+                    "type": "object", "additionalProperties": False,
+                    "required": ["module_id", "reason"],
+                    "properties": {
+                        "module_id": {"type": "string", "minLength": 1},
+                        "version": {"type": "string"},
+                        "reason": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "contact_email": {"type": "string"},
+                        "source": {"type": "string"},
+                    },
+                },
+                "ReportAnswer": {
+                    "type": "object", "additionalProperties": False,
+                    "required": ["status", "hidden"],
+                    "properties": {
+                        "status": {"type": "string", "enum": ["rescan_queued", "received_protected"]},
+                        "hidden": {"type": "boolean"},
+                        "message": {"type": "string"},
                     },
                 },
                 "Problem": {
@@ -224,6 +247,7 @@ def build_marketplace() -> dict:
         (
             "Signed package for one listing version. The core asks with the listing id and that version. "
             "Missing listing or version is not_found. A pulled listing or a yanked version is yanked and returns no bytes. "
+            "A listing hidden after a report returns 410 under_review and no bytes. "
             "A digest mismatch, an invalid signature, or an untrusted key_id is a verification failure and returns no bytes. "
             "A network failure is unavailable. The body is the manifest, digest, signature, and key id. "
             "It is not a URL, and the core does not run it until those checks pass."
@@ -236,13 +260,19 @@ def build_marketplace() -> dict:
         "before_execution": ["digest", "signature", "trusted_key", "immutable_version"],
         "missing": "not_found",
         "yanked_or_pulled": "yanked",
+        "hidden_after_report": "under_review",
         "digest_mismatch": "digest_mismatch",
         "signature_invalid": "signature_invalid",
         "untrusted_key": "untrusted_key",
         "network_failure": "unavailable",
         "artifact_url_is_install": False,
     }
-    add("get", "/v1/alerts", "listAlerts", "Flags and pulls for module ids the core asks about.", auth=True, response="Alert")
+    package["responses"]["410"] = {"description": "under_review after a report, or yanked after a pull.", "content": problem}
+    add("post", "/v1/reports", "reportListing", "Report a module. Hides the listing and queues an automatic rescan, except during the 30-day clean-image protection when it stays listed. Firm reports use source firm.", auth=False, response="ReportAnswer", body="Report")
+    report = spec["paths"]["/v1/reports"]["post"]
+    report["responses"]["202"] = report["responses"].pop("200")
+    report["responses"]["429"] = {"description": "rate_limited. One report per IP per module every report_window_days (including closed reports), plus reports_per_ip_per_day and the separate per-address report_requests_per_minute setting.", "content": problem}
+    add("get", "/v1/alerts", "listAlerts", "Flags, pulls, malware and restore alerts for module ids the core asks about.", auth=True, response="Alert")
     spec["paths"]["/v1/alerts"]["get"]["parameters"] = [
         {"name": "module_id", "in": "query", "required": False, "schema": {"type": "string"}},
         {"name": "since", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"}},

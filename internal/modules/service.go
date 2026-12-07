@@ -114,13 +114,15 @@ func (s *Service) MailAuthKey() []byte { return s.subkey("mail-task-auth") }
 
 // Installed is an installed module as the runtime serves it.
 type Installed struct {
-	ID       string
-	Version  string
-	Status   string
-	Enabled  bool
-	Manifest Manifest
-	Approved map[string]bool
-	TokenID  string
+	ID              string
+	Version         string
+	Status          string
+	Enabled         bool
+	Manifest        Manifest
+	ApprovedNetwork []NetworkEntry
+	NetworkSettings map[string]string // saved values for approved setting-based destinations only
+	Approved        map[string]bool
+	TokenID         string
 }
 
 // New checks dependencies.
@@ -143,7 +145,7 @@ func (s *Service) Schemas() *Schemas { return s.schemas }
 
 func (s *Service) now() time.Time { return s.d.Now().UTC() }
 
-// Migrate applies the module runtime's own core migrations (range 1000-1099) to plain,
+// Migrate applies the module runtime's own core migrations in the allocated module and safety blocks to plain,
 // a pool without a search_path, as files and billing do.
 func Migrate(ctx context.Context, plain *sql.DB) error {
 	ms, err := Migrations()
@@ -320,11 +322,13 @@ func (s *Service) loadPackage(ctx context.Context, id string) (pkgRow, error) {
 
 // Permission is one requested scope with the admin's decision.
 type PermissionView struct {
-	Scope    string `json:"scope"`
-	Reason   string `json:"reason"`
-	Required bool   `json:"required"`
-	Approved bool   `json:"approved"`
-	Decision string `json:"-"`
+	Scope        string        `json:"scope"`
+	Reason       string        `json:"reason"`
+	Required     bool          `json:"required"`
+	Approved     bool          `json:"approved"`
+	Network      *NetworkEntry `json:"network,omitempty"`
+	NetworkLabel string        `json:"-"`
+	Decision     string        `json:"-"`
 }
 
 func (s *Service) permissions(ctx context.Context, module string) ([]PermissionView, error) {
@@ -421,6 +425,7 @@ func (s *Service) commit(ctx context.Context, fn func(ctx context.Context) error
 // View is the API contract's Module.
 type View struct {
 	ID          string           `json:"id"`
+	Source      string           `json:"-"`
 	Name        string           `json:"name"`
 	Version     string           `json:"version"`
 	Enabled     bool             `json:"enabled"`
@@ -445,17 +450,24 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	v := View{ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
+	var settingSpecs []SettingSpec
+	v := View{Source: r.Source, ID: r.ID, Name: r.Name, Version: r.Version, Enabled: r.Enabled, Permissions: perms, Status: r.Status, LastError: r.LastError,
 		Price: r.Price, PriceDisplay: r.Price.Display()}
 	if r.PackageID != "" {
 		pkg, err := s.loadPackage(ctx, r.PackageID)
 		if err != nil {
 			return View{}, err
 		}
-		for _, declared := range pkg.Manifest.Permissions {
+		settingSpecs = append(settingSpecs, pkg.Manifest.Settings...)
+		for _, declared := range pkg.Manifest.requests() {
 			for i := range v.Permissions {
 				if v.Permissions[i].Scope == declared.Scope {
 					v.Permissions[i].Reason = declared.Reason
+					v.Permissions[i].Required = declared.IsRequired()
+					if entry, ok := networkRequest(declared.Scope, declared.Reason, declared.Required); ok {
+						v.Permissions[i].Network = &entry
+						v.Permissions[i].NetworkLabel = entry.Description(pkg.Manifest.Settings)
+					}
 				}
 			}
 		}
@@ -482,13 +494,54 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 		if err != nil {
 			return View{}, err
 		}
-		for _, declared := range candidate.Manifest.Permissions {
+		settingSpecs = append(settingSpecs, candidate.Manifest.Settings...)
+		for _, declared := range candidate.Manifest.requests() {
 			for i := range v.Permissions {
 				if v.Permissions[i].Scope == declared.Scope {
 					v.Permissions[i].Reason = declared.Reason
+					v.Permissions[i].Required = declared.IsRequired()
+					if entry, ok := networkRequest(declared.Scope, declared.Reason, declared.Required); ok {
+						v.Permissions[i].Network = &entry
+						v.Permissions[i].NetworkLabel = entry.Description(candidate.Manifest.Settings)
+					}
 				}
 			}
 		}
+	}
+	var stored map[string]string
+	for i := range v.Permissions {
+		permission := &v.Permissions[i]
+		if permission.Network == nil || permission.Network.HostSetting == "" {
+			continue
+		}
+		if stored == nil {
+			stored, err = s.settingsOf(ctx, r.ID)
+			if err != nil {
+				return View{}, err
+			}
+		}
+		key := permission.Network.HostSetting
+		value, saved := stored[key]
+		if saved {
+			for _, spec := range settingSpecs {
+				if spec.Key == key {
+					if spec.Secret {
+						value, err = s.open(value)
+						if err != nil {
+							return View{}, err
+						}
+					}
+					break
+				}
+			}
+		}
+		address := permission.Network.SettingHost(value)
+		if address == "" {
+			address = "none"
+		}
+		// NetworkLabel is admin UI only. Show the same host the proxy compares,
+		// without URL credentials, paths or query strings, even for sealed settings.
+		permission.NetworkLabel += "; saved address: " + address
 	}
 	return v, nil
 }
@@ -682,7 +735,7 @@ func (s *Service) install(ctx context.Context, p domain.Principal, v marketplace
 		if _, err := s.q(ctx).ExecContext(ctx, `DELETE FROM core.module_permissions WHERE module_id = $1`, m.ID); err != nil {
 			return err
 		}
-		for _, perm := range m.Permissions {
+		for _, perm := range m.requests() {
 			if err := s.putPermission(ctx, p, m.ID, perm.Scope, perm.IsRequired(), "pending"); err != nil {
 				return err
 			}
@@ -761,7 +814,7 @@ func (s *Service) DecidePermissions(ctx context.Context, p domain.Principal, id 
 		if err != nil {
 			return View{}, err
 		}
-		for _, perm := range pkg.Manifest.Permissions {
+		for _, perm := range pkg.Manifest.requests() {
 			required[perm.Scope] = perm.IsRequired()
 		}
 	}
@@ -880,7 +933,7 @@ func (s *Service) approvedScopes(ctx context.Context, module string) ([]string, 
 	}
 	var out []string
 	for _, pv := range perms {
-		if pv.Approved {
+		if pv.Approved && !isNetworkScope(pv.Scope) {
 			out = append(out, pv.Scope)
 		}
 	}
@@ -1033,7 +1086,7 @@ func (s *Service) deployment(ctx context.Context, r modRow, m Manifest) (Deploym
 	if err != nil {
 		return Deployment{}, err
 	}
-	return Deployment{Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
+	return Deployment{Egress: "proxy", Module: r.ID, Version: m.Version, Image: m.Container.Image, Digest: m.Container.Digest, Port: m.Container.Port,
 		Secrets: map[string]string{"togavsu_api_token": token, "togavsu_webhook_secret": webhook, "togavsu_db_role": r.DBRole,
 			"togavsu_db_password": pass, "togavsu_db_schema": SchemaFor(r.ID)}}, nil
 }
@@ -1275,7 +1328,7 @@ func (s *Service) update(ctx context.Context, p domain.Principal, id string, v m
 		}
 	}
 	var fresh []Permission
-	for _, perm := range m.Permissions {
+	for _, perm := range m.requests() {
 		if !approved[perm.Scope] {
 			fresh = append(fresh, perm)
 		}
@@ -1433,7 +1486,7 @@ func (s *Service) keepPrevious(ctx context.Context, p domain.Principal, r *modRo
 		return none, err
 	}
 	required := map[string]bool{}
-	for _, perm := range running.Manifest.Permissions {
+	for _, perm := range running.Manifest.requests() {
 		required[perm.Scope] = perm.IsRequired()
 	}
 	narrowed := false
@@ -1498,7 +1551,7 @@ func (s *Service) keepPrevious(ctx context.Context, p domain.Principal, r *modRo
 // version declares (PRD 9.3). Each removal is audited.
 func (s *Service) dropUnrequested(ctx context.Context, p domain.Principal, id string, m Manifest) error {
 	want := map[string]bool{}
-	for _, perm := range m.Permissions {
+	for _, perm := range m.requests() {
 		want[perm.Scope] = true
 	}
 	current, err := s.permissions(ctx, id)
@@ -1722,6 +1775,10 @@ func (s *Service) Installed(ctx context.Context, id string) (*Installed, error) 
 	in = &Installed{ID: r.ID, Version: r.Version, Status: r.Status, Enabled: r.Enabled, Manifest: pkg.Manifest, Approved: map[string]bool{}, TokenID: r.TokenID}
 	for _, sc := range scopes {
 		in.Approved[sc] = true
+	}
+	in.ApprovedNetwork, err = s.approvedNetwork(ctx, id, pkg.Manifest)
+	if err != nil {
+		return nil, err
 	}
 	s.cacheMu.Lock()
 	s.cache[id] = in

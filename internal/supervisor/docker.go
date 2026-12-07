@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 const dockerAPI = "/v1.44"
@@ -43,9 +45,10 @@ var errDockerNotModified = errors.New("container already running")
 // DockerRuntime talks to the engine over the socket. The core container does
 // not get this client.
 type DockerRuntime struct {
-	Client  *http.Client
-	BaseURL string
-	Network string
+	Client        *http.Client
+	BaseURL       string
+	ModuleNetwork string
+	Network       string
 	// Volumes are the installer volumes a replacement core and the update migrator
 	// mount (CoreBinds, MigrateBinds); empty names take the togavsu project defaults.
 	Volumes CoreVolumes
@@ -240,6 +243,36 @@ func (d *DockerRuntime) withAliases(ctx context.Context, cores []ContainerInfo) 
 
 func (d *DockerRuntime) list(ctx context.Context, filters map[string][]string, runningOnly bool) ([]ContainerInfo, error) {
 	network := strings.TrimSpace(d.Network)
+	module := false
+	for _, label := range filters["label"] {
+		if strings.HasPrefix(label, "togavsu.module=") {
+			module = true
+			network = strings.TrimSpace(d.ModuleNetwork)
+		}
+	}
+	found, err := d.listOnNetwork(ctx, filters, runningOnly, network)
+	if err != nil || !module || network == strings.TrimSpace(d.Network) {
+		return found, err
+	}
+	// Pre-upgrade modules ran only on default. Keep them manageable until the
+	// next deployment replaces them on modules; both lookups remain project-scoped.
+	legacy, err := d.listOnNetwork(ctx, filters, runningOnly, strings.TrimSpace(d.Network))
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	for _, c := range found {
+		seen[c.ID] = true
+	}
+	for _, c := range legacy {
+		if !seen[c.ID] {
+			found = append(found, c)
+		}
+	}
+	return found, nil
+}
+
+func (d *DockerRuntime) listOnNetwork(ctx context.Context, filters map[string][]string, runningOnly bool, network string) ([]ContainerInfo, error) {
 	if network == "" {
 		return nil, errors.New("docker network is not configured")
 	}
@@ -445,6 +478,10 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 			},
 		},
 	}
+	if d.ModuleNetwork != "" {
+		body["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{d.Network: map[string]any{}, d.ModuleNetwork: map[string]any{"Aliases": []string{"core", moduleproxy.CoreAlias}}}}
+	}
+
 	var created struct {
 		ID string `json:"Id"`
 	}

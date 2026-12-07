@@ -1,4 +1,5 @@
 {{template "head" .L.Name}}
+{{if .Hidden}}<p class="warning" role="alert">{{.HoldMessage}}</p>{{end}}
 <h1>{{.L.Name}} <span class="version">{{.L.Version}}</span></h1>
 {{if .L.Pulled}}<p class="warning pulled" role="alert">This module was pulled from the marketplace. It can't be installed from here. Firms that already have it keep it and can still install it from a local file.</p>{{end}}
 {{if .Warning}}<p class="warning" role="alert" id="flag-warning">{{.Warning}}</p>{{end}}
@@ -9,6 +10,7 @@
 <dt>Verified signing key</dt><dd><code>{{.L.SigningKey}}</code>{{if .L.SigningKeyPEM}}<pre class="key">{{.L.SigningKeyPEM}}</pre>{{end}}</dd>
 <dt>Price</dt><dd>{{.PriceNote}} <span class="provider-disclaimer" id="provider-disclaimer">{{.Disclaimer}}</span>{{if .SalesURL}} · <a href="{{.SalesURL}}" rel="noopener noreferrer">Author sales page</a>{{end}}</dd>
 <dt>Permissions requested</dt><dd>{{if .L.Permissions}}<ul class="perms">{{range .L.Permissions}}<li><code>{{.}}</code></li>{{end}}</ul>{{else}}None{{end}}</dd>
+<dt>Internet access</dt><dd>{{if .L.Network}}<ul>{{range .L.Network}}<li>{{.}}</li>{{end}}</ul>{{else}}None{{end}}</dd>
 </dl>
 <h2>Version history</h2>
 <table class="history">
@@ -18,4 +20,6 @@
 {{end}}
 </tbody>
 </table>
+<h2>Report this module</h2>
+<form method="post" action="/listings/{{.L.ID}}/report"><input type="hidden" name="csrf" value="{{.CSRF}}"><label>Reason <textarea name="reason" required maxlength="500"></textarea></label><label>Contact email (optional) <input name="contact_email" type="email"></label><button>Report this module</button></form>
 {{template "foot"}}

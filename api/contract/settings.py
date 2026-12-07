@@ -227,6 +227,7 @@ SETTINGS: list[dict] = [
             "matter.assigned": {"in_app": True, "email": False, "email_required": False},
             "update.failed": {"in_app": True, "email": True, "email_required": False},
             "module.alert": {"in_app": True, "email": True, "email_required": False},
+ "module_egress_denied": {"in_app": True, "email": True, "email_required": False},
         },
         "Firm default channel for each core notification kind. trust.flag_raised email to admins and the responsible attorney stays on.",
     ),

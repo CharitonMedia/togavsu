@@ -54,7 +54,7 @@ and its `package` subcommand, as Matter Clock does), and `pkg/modulekit/coretest
 | Update checksum rule (no migration that ran may change or go missing) | `CheckUpdate(shipped, next)` against the previous release's shipped package, `CheckUpgrade(prev, next)`, `CheckChecksums(applied, ms)`, `Applied(ms)` |
 | The package inside a signed package file | `ReadSignedFile(file)` |
 | Installable package (gzip tar) | `Archive(files)` |
-| Marketplace listing tar and its manifest | `BuildPackage(manifest, extra)`, `ReadManifest(pkg)` |
+| Marketplace package (gzip tar) and its listing manifest | `BuildPackage(manifest, extra)`, `ReadManifest(pkg)` |
 | Signed package file | `Build(priv, files)` (checks first), `SignFile(priv, pkg)` (signs bytes unchecked) |
 | Keys | `ParseSeed(text)`, `KeyID(pub)`, `PublicKeyPEM(pub)`, `ParsePublicKeyPEM(text)`, `Trust(pub)`; `ProveKey(priv, proofMessage)` signs the marketplace's key proof (see [Submitting to the marketplace](#submitting-to-the-marketplace)) |
 | Verification | `Digest(pkg)`, `Verify(pkg, digest, sig, keyID, trusted)`, `VerifyFile(file, trusted)` |
@@ -128,10 +128,10 @@ never by listing the embed FS yourself, and build what ships with `Installable` 
 would carry the pending list and the parts it holds back.
 
 `VerifyFile` is the whole local-install check: the file's form and digest, signature and
-signer, the signed manifest, then the install checks. Only `Archive` output installs, and
-the marketplace takes the same signed bytes (see
-[Submitting to the marketplace](#submitting-to-the-marketplace)); `BuildPackage` writes a
-plain tar for marketplace listing tests only.
+signer, the signed manifest, then the install checks. `Archive` and `BuildPackage` write
+the gzip tar format the core and marketplace accept; its contents must still pass the
+install checks. The marketplace takes the same signed bytes (see
+[Submitting to the marketplace](#submitting-to-the-marketplace)).
 
 ## cmd/togavsu-module
 
@@ -356,13 +356,146 @@ signed, ip, err := modulekit.BuildInstallable(priv, files)
 c.Install(signed)
 ```
 
+## Network access
+
+Declare the internet addresses the module uses in `togavsu-module.yaml`:
+
+```yaml
+network:
+  - host: api.example.com
+    port: 443
+    reason: Sync invoices.
+  - host: "*.example.net"
+    reason: Sign in to the provider.
+    required: false
+```
+
+Use lower-case DNS names with at least two labels. IP literals, schemes, paths and
+ports inside `host` are refused. One leading wildcard matches subdomains but does
+not match the apex. The port defaults to 443 and must be between 1 and 65535.
+A reason is required and may contain at most 500 characters. At most 32 entries
+are allowed, with no repeated host and port pair. `required` defaults to true.
+Declining a required entry cancels installation or drops a pending update.
+
+Use `network: []` when the module makes no internet calls. An absent key keeps
+legacy modules working as `host: "*"`, with the reason "This module does not list
+the internet addresses it uses." Marketplace uploads must include the key.
+A declared `host: "*"` means any public internet address reached through the
+core's HTTP proxy and requires an explicit warning approval. Its port is ignored.
+Ordinary host entries refuse private and LAN addresses. Name the specific host
+whenever it is known.
+
+For an admin-entered mail server, use `host_setting` instead of `host`. It must
+name a string setting in this manifest and include port 25, 465, 587, 143 or 993.
+A key named by any `host_setting` entry can be saved only by a direct firm admin
+through Admin > Modules or the admin settings API. A module's own-settings write
+to that key is refused and audited, even with an admin viewer or without network
+approval. A mixed request saves nothing; other setting keys keep their usual
+behavior. The approval and detail screens show the saved destination host, and
+manifest defaults do not grant network access.
+For example, an IMAP/SMTP module declares:
+
+```yaml
+settings:
+  - key: imap_host
+    label: IMAP server
+    type: string
+  - key: smtp_host
+    label: SMTP server
+    type: string
+network:
+  - host_setting: imap_host
+    port: 993
+    reason: Read the firm's mail.
+  - host_setting: smtp_host
+    port: 587
+    reason: Send the firm's mail.
+```
+
+An HTTPS `host_setting` uses port 443 and accepts a bare host or `https` URL.
+The URL port must be absent or 443; the mail entries' LAN and refusal rules apply.
+
+```yaml
+settings:
+  - key: signature_server_url
+    label: E-signature server
+    type: string
+network:
+  - host_setting: signature_server_url
+    port: 443
+    reason: Send agreements to the firm's self-hosted e-signature server.
+```
+
+Each entry has exactly one of `host` or `host_setting`, with a reason and optional
+`required` flag. The approval screen names the setting and port. Its scope is
+`network-setting:<key>:<port>`, separate from fixed host approvals.
+For mail entries, save a DNS name or IP literal, optionally with the entry's port
+(`host:port` or `[IPv6]:port`); URLs and different ports are refused.
+Only that saved host, compared after trimming and ignoring case, is allowed
+on the approved port. Missing or empty values refuse connections. A saved change
+applies on the next connection without reinstalling.
+
+These setting-based entries allow firm LAN addresses, IPv6 ULA and CGNAT through the same
+proxy. Loopback, link-local, metadata, unspecified, multicast and broadcast
+addresses stay refused, as do all subnets on core's own interfaces, including the
+module and database networks.
+
+Admins approve network entries beside API scopes. Updates that add entries wait
+in the same approval screen while the previous version keeps running. Approvals
+are stored per installation. Existing installations are backfilled from their
+stored manifest during upgrade, including legacy public internet access.
+
+Modules run on the internal `modules` Docker network with the core and Postgres.
+All modules, including those approved for `*`, use `http://core:3128` as their
+HTTP and HTTPS proxy for public internet access. The supervisor sets `HTTP_PROXY`,
+`HTTPS_PROXY`, and their lower-case copies, plus `NO_PROXY=core,postgres,localhost,127.0.0.1` and its lower-case copy.
+Secrets remain files. The core proxy listens on port `3128` only at core's
+modules-network address; it is not an admin setting.
+
+Use `modulekit.Network(manifest)` for the effective declarations and
+`modulekit.HTTPClient()` for a client that honors those proxy variables. Use this
+client for outbound requests in place of constructing a transport that bypasses
+the environment. Local calls to core and Postgres stay on the internal network.
+
+For SMTP or IMAP, open a raw TCP tunnel with `modulekit.DialProxy`:
+
+```go
+conn, err := modulekit.DialProxy(ctx, &net.Dialer{}, net.JoinHostPort(imapHost, "993"))
+if err != nil {
+    return err
+}
+defer conn.Close()
+// Wrap conn in TLS for IMAP on 993, or let your mail library perform STARTTLS
+// for the appropriate SMTP/IMAP port.
+```
+
+The helper uses `HTTPS_PROXY`, always goes through the proxy even for LAN hosts,
+and returns a `net.Conn`. It performs no TLS and adds no time limit. The caller's
+context and dialer control establishment; the caller owns the connection.
+
+The proxy accepts HTTP forwarding and HTTPS CONNECT tunnels. It checks the
+module's source IP against Docker DNS and permits only enabled modules and
+approved host and port pairs. It resolves and pins the destination IP itself.
+Ordinary entries refuse private addresses even when DNS resolves to one; only a
+matching approved server setting gets the exception above. Every resolved address
+is checked before dialing that exact IP. A refusal returns 403, is
+audited once per module, host and UTC day, with repeat refusals counted separately.
+Admins receive one daily `module_egress_denied` digest per module; each new host
+can refresh it once that day. Notification preferences apply.
+
 ## Submitting to the marketplace
 
-The marketplace (`marketplace/`, API in `marketplace/README.md`) lists signed packages. It
-runs no install check and its operator reviews nothing: it checks only that a verified key
-of yours signed the exact bytes and that the manifest has `id`, `name`, `version` and
-`permissions`. `package` refuses to sign what the core would refuse, so submit only what
-`package` built. The listing is named by the manifest's `id`; the first author to list an
+The marketplace (`marketplace/`, API in `marketplace/README.md`) lists signed packages
+after an automatic scan. No person reviews or authorizes a submission. Verify your
+author email using the emailed link and pay the $20 one-time author registration
+fee before publishing, when the marketplace has fees enabled. This fee registers
+the author; Togavsu never sells or bills a module.
+
+The marketplace runs the core's package checks and requires an explicit `network`
+list. Submit only what `package` built. Upload answers 202 with a pending scan.
+Malware, rejected vulnerabilities, leaked secrets and invalid image configuration
+keep a version unlisted. A clean or flagged result becomes listed; a flagged
+result shows a warning. The listing is named by the manifest's `id`; the first author to list an
 id owns it, and a listed version never changes, so ship a fix as a new version. The first listing takes the manifest's string or structured `price` as provider information.
 The legacy `price_note` is only a fallback when the manifest has no price; later packages
 preserve the author's listed price. The author can change it using the price endpoint.
@@ -380,7 +513,11 @@ with `{"listen": "127.0.0.1:8090", "data_dir": "<dir>", "operator_token_file": "
 `publish` is the one-command path: it creates the author account if needed (or signs in),
 registers and proves the key, and uploads each signed package file. A version already
 listed with the same digest prints `already listed`; different bytes for that version is
-an error.
+an error. If publishing is refused with `email_unverified` or `fee_unpaid`, finish
+email verification or open the checkout URL from `POST /v1/authors/me/fee`, then
+publish again. `POST /v1/authors/me/verify-email` resends the verification link.
+Check `GET /v1/authors/me/listings/{id}/versions/{version}` for the scan status
+before expecting a download to be available.
 
 ```sh
 M=http://127.0.0.1:8090                       # or http://togavsu-marketplace:8090 on the Compose network
@@ -397,6 +534,24 @@ curl -s $M/v1/listings/documents
 curl -s $M/v1/listings/documents/versions/1.0.0/package > served.json
 togavsu-module verify -file served.json -pub signing.pub
 ```
+
+A listing has a public report form. Firm admins can also use "Report this module"
+on Admin > Modules, with a required reason. Core sends the installed version and
+reason to `POST /v1/reports` with source `firm`. A report hides the listing and
+requests an automatic rescan, except during the 30-day protection after a clean
+report rescan of the same image. HTTP 202 returns `status` (`rescan_queued` or
+`received_protected`), boolean `hidden`, and an optional `message`. A rescan that
+clears the findings closes the reports and lifts the hold. Worse non-malware
+findings keep it hidden while automatic rescans continue; new uploads and operator
+Restore cannot clear a report hold.
+
+A malware hit pulls that listing and immediately alerts installed firms with a
+version-specific pending-verification `pull` warning. The same detection after a
+newer ClamAV database verifies it, bans the author, revokes their keys and sessions,
+and pulls their other listings. A complete clean verification clears a pending-only
+pull and sends a listing-wide `restore` alert; verified-ban pulls stay permanent,
+even after unban. Installed modules keep running until the firm decides what to do;
+verified malware alerts tell admins to disable the module.
 
 A firm's admin then installs it from the marketplace (`POST /api/v1/modules` with
 `{"source": "marketplace", "listing_id": "documents"}`). Over https or loopback the firm

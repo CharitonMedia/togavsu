@@ -7,7 +7,7 @@ import "time"
 // contract does not list yet are marked; the PR proposes them for the contract.
 
 // Notice is the text every listing shows (PRD 10.2).
-const Notice = "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk."
+const Notice = "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk. An automated malware scan is not a review or a warranty."
 
 // FlagWarning opens the warning a flagged listing, an install and a firm alert show
 // (PRD 10.3).
@@ -18,8 +18,10 @@ const PullWarning = "This module was pulled from the Togavsu marketplace. It can
 
 // Alert kinds.
 const (
-	KindFlag = "flag"
-	KindPull = "pull"
+	KindFlag    = "flag"
+	KindPull    = "pull"
+	KindMalware = "malware"
+	KindRestore = "restore"
 )
 
 // Warning is the text shown for an alert of kind with the operator's note.
@@ -27,6 +29,12 @@ func Warning(kind, note string) string {
 	head := FlagWarning
 	if kind == KindPull {
 		head = PullWarning
+	}
+	if kind == KindMalware {
+		head = "A security scan found malware in this module. The marketplace pulled it and banned its author. Disable it now."
+	}
+	if kind == KindRestore {
+		head = "This listing was restored to its state before the malware pull; that pending pull was cleared."
 	}
 	if note == "" {
 		return head
@@ -59,6 +67,7 @@ type Listing struct {
 	SigningKeyPEM  string         `json:"signing_key_pem,omitempty"`
 	Version        string         `json:"version"`
 	Permissions    []string       `json:"permissions"`
+	Network        []string       `json:"network,omitempty"`
 	VersionHistory []VersionEntry `json:"version_history"`
 	PriceNote      string         `json:"price_note"`
 	// Flagged is true when the listing is flagged or its current version is.

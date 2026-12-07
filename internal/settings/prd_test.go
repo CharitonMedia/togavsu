@@ -98,7 +98,7 @@ func TestPRDDefaults(t *testing.T) {
 		"activity.page_size":                                   "100",
 		"notes.page_size":                                      "25",
 		"mail.problem_recipients":                              "admins",
-		"notifications.defaults":                               `{"email":["trust_flag","deadline_reminder","update_failure","module_alert"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`,
+		"notifications.defaults":                               `{"email":["trust_flag","deadline_reminder","update_failure","module_alert","module_egress_denied"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert","module_egress_denied"]}`,
 		"appearance.staff_portal_label":                        "Staff portal",
 		"appearance.mode":                                      "device",
 		"ai.timeout":                                           "30s",

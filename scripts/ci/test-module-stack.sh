@@ -43,9 +43,9 @@ cleanup() {
   if [ "$status" -ne 0 ]; then
     compose ps -a || true
     compose logs --no-color --tail 60 core supervisor || true
-    "$docker" ps -a --filter label=togavsu.module=matter-clock --filter network=${project}_default || true
+    "$docker" ps -a --filter label=togavsu.module=matter-clock --filter network=${project}_modules || true
   fi
-  "$docker" ps -aq --filter label=togavsu.module=matter-clock --filter network=${project}_default | xargs -r "$docker" rm -f >/dev/null 2>&1 || true
+  "$docker" ps -aq --filter label=togavsu.module=matter-clock --filter network=${project}_modules | xargs -r "$docker" rm -f >/dev/null 2>&1 || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   "$docker" rm -f "$reg" >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -80,23 +80,40 @@ driver=$!
 # While the driver waits for the widget, the module's container must appear, run the
 # pushed digest and sit on the stack's network.
 i=0
-until [ -n "$("$docker" ps -q --filter label=togavsu.module=matter-clock --filter network=${project}_default)" ]; do
+until [ -n "$("$docker" ps -q --filter label=togavsu.module=matter-clock --filter network=${project}_modules)" ]; do
   i=$((i + 1))
   if [ "$i" -gt 120 ]; then echo "no matter-clock container started" >&2; kill "$driver" 2>/dev/null || true; exit 1; fi
   sleep 1
 done
-mod=$("$docker" ps -q --filter label=togavsu.module=matter-clock --filter network=${project}_default | head -n1)
+mod=$("$docker" ps -q --filter label=togavsu.module=matter-clock --filter network=${project}_modules | head -n1)
 image=$("$docker" inspect -f '{{.Config.Image}}' "$mod")
 case "$image" in
   *"$digest"*) ;;
   *) echo "module container runs $image, not $digest" >&2; exit 1 ;;
 esac
-"$docker" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$mod" | grep -q "${project}_default" || {
-  echo "module container is not on ${project}_default" >&2; exit 1; }
+nets=$("$docker" inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$mod")
+echo "$nets" | grep -q "${project}_modules" || {
+  echo "module container is not on ${project}_modules" >&2; exit 1; }
+# Matter Clock lists no internet addresses (network: []), so it must not sit on the
+# stack's default network, must have no direct route out, and the core's egress proxy
+# must refuse it. A probe container shares the module's network namespace, so the proxy
+# sees the module's own source address.
+if echo "$nets" | grep -q "${project}_default"; then
+  echo "module with network: [] is on ${project}_default" >&2; exit 1
+fi
+probe() { "$docker" run --rm --network "container:$mod" curlimages/curl:8.11.1 "$@"; }
+code=$(probe -s -o /dev/null -w '%{http_connect}' -x http://core:3128 https://example.com/ || true)
+[ "$code" = "403" ] || { echo "egress proxy answered $code for an unlisted host, not 403" >&2; exit 1; }
+if probe -s -o /dev/null --noproxy '*' https://1.1.1.1/ >/dev/null 2>&1; then
+  echo "module with network: [] reached the internet directly" >&2; exit 1
+fi
+denied=$(compose exec -T postgres psql -U togavsu -d togavsu -Atc "SELECT count(*) FROM core.module_egress_notices WHERE module_id = 'matter-clock' AND host = 'example.com'")
+[ "$denied" = "1" ] || { echo "blocked connection left no notice record ($denied)" >&2; exit 1; }
+echo "egress: unlisted host refused by the proxy, no direct route, refusal recorded"
 echo "supervisor started the module container $mod from $image"
 wait "$driver"
 i=0
-while [ -n "$("$docker" ps -aq --filter label=togavsu.module=matter-clock --filter network=${project}_default)" ]; do
+while [ -n "$("$docker" ps -aq --filter label=togavsu.module=matter-clock --filter network=${project}_modules)" ]; do
   i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the module container stayed after uninstall" >&2; exit 1; }; sleep 1
 done
 after=$("$docker" inspect -f '{{.State.StartedAt}} {{.RestartCount}}' "$core")

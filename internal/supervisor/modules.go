@@ -11,12 +11,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
 )
 
 // ModuleDeployment is the core's PUT /v1/modules/{name} body (internal/modules.Deployment).
 // Secrets become files under ModuleSecretsDir in the module container; they are never
 // placed in the container environment, labels or the supervisor's disk.
 type ModuleDeployment struct {
+	Egress  string            `json:"egress"`
 	Module  string            `json:"module"`
 	Version string            `json:"version"`
 	Image   string            `json:"image"`
@@ -56,6 +59,9 @@ func ModuleImageRef(image, digest string) string { return image + "@" + digest }
 func (d ModuleDeployment) Validate(name string) error {
 	if err := safeModule(name); err != nil {
 		return err
+	}
+	if d.Egress != "proxy" {
+		return fmt.Errorf("%w: egress must be proxy", ErrBadRequest)
 	}
 	if d.Module != name {
 		return fmt.Errorf("%w: module %q does not match the path", ErrBadRequest, d.Module)
@@ -130,7 +136,7 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 	if err := dep.Validate(dep.Module); err != nil {
 		return err
 	}
-	if strings.TrimSpace(d.Network) == "" {
+	if strings.TrimSpace(d.Network) == "" || strings.TrimSpace(d.ModuleNetwork) == "" {
 		return errors.New("docker network is not configured")
 	}
 	ref := ModuleImageRef(dep.Image, dep.Digest)
@@ -152,16 +158,20 @@ func (d *DockerRuntime) DeployModule(ctx context.Context, dep ModuleDeployment) 
 		},
 		"ExposedPorts": map[string]any{port: map[string]any{}},
 		"HostConfig": map[string]any{
-			"NetworkMode":   d.Network,
+			"NetworkMode":   d.ModuleNetwork,
 			"CapDrop":       []string{"ALL"},
 			"SecurityOpt":   []string{"no-new-privileges:true"},
 			"RestartPolicy": map[string]any{"Name": "unless-stopped"},
 		},
 		"NetworkingConfig": map[string]any{
 			"EndpointsConfig": map[string]any{
-				d.Network: map[string]any{"Aliases": []string{name}},
+				d.ModuleNetwork: map[string]any{"Aliases": []string{name}},
 			},
 		},
+	}
+
+	if dep.Egress == "proxy" {
+		body["Env"] = []string{"HTTPS_PROXY=http://core:" + moduleproxy.Port, "HTTP_PROXY=http://core:" + moduleproxy.Port, "NO_PROXY=core,postgres,localhost,127.0.0.1", "https_proxy=http://core:" + moduleproxy.Port, "http_proxy=http://core:" + moduleproxy.Port, "no_proxy=core,postgres,localhost,127.0.0.1"}
 	}
 	var created struct {
 		ID string `json:"Id"`

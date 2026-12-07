@@ -35,13 +35,14 @@ func CheckModule(root string) error {
 		}
 		if d.IsDir() {
 			// These exact module-relative packages belong to the separate
-			// supervisor executable, the AC-016 load-test client or the module stack run's test packer, not the core
+			// supervisor executable, the separate marketplace and scanner services,
+			// the AC-016 load-test client or the module stack run's test packer, not the core
 			// checked by AC-030.
 			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
-			if rel == filepath.Join("cmd", "supervisor") || rel == filepath.Join("internal", "supervisor") || rel == filepath.Join("tests", "update", "loadgen") || rel == filepath.Join("tests", "e2e", "modpack") {
+			if rel == "marketplace" || rel == filepath.Join("cmd", "supervisor") || rel == filepath.Join("internal", "supervisor") || rel == filepath.Join("tests", "update", "loadgen") || rel == filepath.Join("tests", "e2e", "modpack") {
 				return filepath.SkipDir
 			}
 			switch d.Name() {
