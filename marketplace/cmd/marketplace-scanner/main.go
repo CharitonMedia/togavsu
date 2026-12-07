@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -63,10 +64,15 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	go service.RunRefresh(ctx, func(err error) { log.Printf("database refresh: %v", err) })
-	server := &http.Server{Addr: *listen, Handler: service}
+	listener, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer listener.Close()
+	server := &http.Server{Handler: service}
 	go func() { <-ctx.Done(); _ = server.Shutdown(context.Background()) }()
 	log.Printf("marketplace scanner listening on %s", *listen)
-	if err = server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	if err = server.Serve(scanner.APIListener(listener)); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 }

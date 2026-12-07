@@ -127,7 +127,8 @@ func (p networkProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		<-sent
 		return
 	}
-	if r.URL.Scheme != "http" || r.URL.Host == "" || r.URL.User != nil {
+	// Origin-form requests are direct tool requests, never proxy traffic.
+	if !strings.HasPrefix(r.RequestURI, "http://") || r.URL.Scheme != "http" || r.URL.Host == "" || r.URL.User != nil {
 		http.Error(w, "Absolute HTTP URL required", http.StatusBadRequest)
 		return
 	}

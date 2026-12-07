@@ -83,6 +83,10 @@ Registry image hosts must be explicit public DNS names. Single-label names such 
 resolved address must be public; mixed public/private DNS answers are refused.
 The scanner and marketplace apply the same address classification as the core
 module proxy, including metadata, CGNAT and IPv6 transition addresses.
+The scanner API refuses loopback peers before reading requests, and its local
+proxy accepts only CONNECT or absolute-form HTTP proxy requests.
+The image runs no other listeners: ClamAV, freshclam, crane and Trivy run as
+commands, without clamd, a freshclam daemon or a Trivy server.
 
 For isolated tests/dev only, `allowed_insecure_registries` is an exact list of
 registry host[:port] entries, default `[]`, in marketplace JSON. Configure the
