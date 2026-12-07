@@ -122,6 +122,47 @@ func (s *Service) Pages() []pagelayout.Page {
 	return out
 }
 
+// LayoutPage is a page that keeps per-user layouts, as GET /api/v1/layout-pages lists
+// it. A panel's place in a layout is a LayoutWidget: x 0 and w 8 for the main column,
+// x 8 and w 4 for the side column, y its order, h 1. Module panels are named
+// module.<module>.<item> and come and go with the modules a matter shows.
+type LayoutPage struct {
+	ID     string        `json:"id"`
+	Title  string        `json:"title"`
+	Tabs   []LayoutTab   `json:"tabs"`
+	Panels []LayoutPanel `json:"panels"`
+}
+
+// LayoutTab is one tab of a LayoutPage.
+type LayoutTab struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// LayoutPanel is one core panel of a LayoutPage, with its standard place.
+type LayoutPanel struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Tab    string `json:"tab"`
+	Side   bool   `json:"side"`
+	Hidden bool   `json:"hidden"`
+}
+
+func layoutPages(pages []pagelayout.Page) []LayoutPage {
+	out := make([]LayoutPage, 0, len(pages))
+	for _, pg := range pages {
+		lp := LayoutPage{ID: pg.ID, Title: pg.Title, Tabs: []LayoutTab{}, Panels: []LayoutPanel{}}
+		for _, t := range pg.Tabs {
+			lp.Tabs = append(lp.Tabs, LayoutTab{ID: t.ID, Title: t.Title})
+		}
+		for _, p := range pg.Panels {
+			lp.Panels = append(lp.Panels, LayoutPanel{ID: p.ID, Title: p.Title, Tab: p.Tab, Side: p.Side, Hidden: p.Hidden})
+		}
+		out = append(out, lp)
+	}
+	return out
+}
+
 // Arrange places the panels of pg (only those the viewer may read, module panels
 // included) as p's working layout of the page has them. Panels the layout does not
 // name, such as one a module added since, take their declared place after the rest.

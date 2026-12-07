@@ -647,7 +647,7 @@ func fieldPatch(key, value string) (MatterPatch, string, error) {
 			var zero domain.Cents
 			return &zero, nil
 		}
-		c, err := domain.ParseCents(strings.TrimPrefix(v, "$"))
+		c, err := domain.ParseCents(strings.ReplaceAll(strings.TrimPrefix(v, "$"), ",", ""))
 		if err != nil {
 			return nil, domain.Invalid(key, "enter an amount such as 1500.00")
 		}

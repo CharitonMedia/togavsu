@@ -16537,6 +16537,42 @@
       }
     },
     {
+      "name": "listLayoutPages",
+      "method": "GET",
+      "path": "/api/v1/layout-pages",
+      "features": [
+        "layouts"
+      ],
+      "scopes": [
+        "layouts:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff",
+        "accountant"
+      ],
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "listLayoutResetOptions",
       "method": "GET",
       "path": "/api/v1/me/layout-reset-options",

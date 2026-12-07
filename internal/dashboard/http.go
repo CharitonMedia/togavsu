@@ -105,6 +105,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("POST /api/v1/me/layouts/{layout_id}/default", h.defaultLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/apply", h.applyLayoutJSON)
 	api("GET /api/v1/me/layout-reset-options", h.resetOptionsJSON)
+	api("GET /api/v1/layout-pages", h.layoutPagesJSON)
 	api("GET /api/v1/role-layouts/{role}", h.roleLayoutJSON)
 	api("PUT /api/v1/role-layouts/{role}", h.putRoleLayoutJSON)
 	api("GET /api/v1/settings/appearance", h.appearanceJSON)
@@ -125,6 +126,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, rows any) {
 	case []WidgetDef:
 		help.ListPage(w, r, h.Svc.d.Settings, v)
 	case []ProblemReport:
+		help.ListPage(w, r, h.Svc.d.Settings, v)
+	case []LayoutPage:
 		help.ListPage(w, r, h.Svc.d.Settings, v)
 	}
 }
@@ -252,6 +255,16 @@ func pageParam(r *http.Request) string {
 		return v
 	}
 	return HomePage
+}
+
+// layoutPagesJSON lists the pages other than home that keep per-user layouts, with
+// their tabs and core panels, so a script can name panels in PUT /me/layout?page=.
+func (h *Handler) layoutPagesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	if err := staff(p); err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	h.list(w, r, layoutPages(h.Svc.Pages()))
 }
 
 func (h *Handler) workingJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

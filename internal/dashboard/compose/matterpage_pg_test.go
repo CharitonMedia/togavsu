@@ -1,0 +1,252 @@
+package compose
+
+import (
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// idInput finds a form field that takes a raw user or contact id.
+var idInput = regexp.MustCompile(`name="[^"]*(user_id|contact_id)[^"]*"`)
+
+func has(t *testing.T, body string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(body, w) {
+			t.Fatalf("page lacks %q:\n%.6000s", w, body)
+		}
+	}
+}
+
+func lacks(t *testing.T, body string, nots ...string) {
+	t.Helper()
+	for _, n := range nots {
+		if strings.Contains(body, n) {
+			t.Fatalf("page has %q:\n%.6000s", n, body)
+		}
+	}
+}
+
+// The matter page on the Unified layout: header, actions, tabs and panels; Details
+// saved one field at a time; people chosen by name; and no raw id inputs anywhere.
+func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
+	e := newEnv(t)
+	id, number, clientID := e.matter("Estate of Penrose", nil)
+	path := "/practice/matters/" + id
+	e.invoice(id)
+	e.admin.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{"trust_account_id": e.account, "client_id": clientID, "matter_id": id,
+		"entry_type": "deposit", "amount_cents": 1250_00, "method": "check", "description": "Synthetic retainer"})
+	start := time.Now().Truncate(time.Hour).Add(48 * time.Hour).UTC()
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Hearing on accounts", "kind": "court_date", "matter_id": id,
+		"starts_at": start.Format(time.RFC3339), "ends_at": start.Add(time.Hour).Format(time.RFC3339), "all_day": false, "attendee_user_ids": []string{e.atty.id}})
+
+	// Inline edit: the paralegal is chosen by name and saved on its own, audited like the
+	// full edit form.
+	r := e.atty.form(path+"/field", url.Values{"field": {"paralegal"}, "value": {e.staff.id}})
+	if !strings.Contains(r.loc, "tab=overview") || !strings.Contains(r.loc, "notice=") {
+		t.Fatalf("field save went to %s", r.loc)
+	}
+	e.atty.form(path+"/field", url.Values{"field": {"flat_fee"}, "value": {"1,500.00"}})
+	if bad := e.atty.do("POST", path+"/field", url.Values{"csrf": {e.atty.csrf}, "field": {"flat_fee"}, "value": {"lots"}}); bad.code < 400 || bad.code >= 500 {
+		t.Fatalf("a bad amount saved: %d", bad.code)
+	}
+	if bad := e.atty.do("POST", path+"/field", url.Values{"csrf": {e.atty.csrf}, "field": {"number"}, "value": {"X"}}); bad.code < 400 || bad.code >= 500 {
+		t.Fatalf("an unknown field saved: %d", bad.code)
+	}
+	hist := e.atty.must(http.StatusOK, "GET", "/api/v1/matters/"+id+"/history", nil)
+	has(t, hist.body, "assigned_staff_id", "flat_fee_cents")
+
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	has(t, page,
+		// Header: number, name, type, billing, opened, lead attorney and paralegal.
+		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Paralegal <b>Sam Staff</b>",
+		// Actions, each to an existing page.
+		`href="/calendar?matter_id=`+id+`" id="act-event"`, `href="/practice/matters/`+id+`/files" id="act-document"`,
+		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time?matter_id=`+id+`&amp;new=1" id="act-time"`,
+		`href="/practice/matters/`+id+`/close" id="act-close"`,
+		// Tabs and the overview's panels.
+		">Overview<", ">People<", ">Notes<", ">Documents<", ">Time and billing<", ">Trust<", ">Calendar<", ">Conflicts<", ">Timeline<",
+		`data-panel="glance"`, `data-panel="details"`, `data-panel="upcoming"`, `data-panel="description"`, `data-panel="activity"`,
+		`data-panel="people"`, `data-panel="trust-balance"`, `data-panel="custom-fields"`, `data-panel="markers"`,
+		"Hearing on accounts", "$1,250.00", "$1,500.00", `id="page-setups"`, `id="edit-layout"`)
+	for _, tab := range []struct {
+		tab   string
+		wants []string
+	}{
+		{"people", []string{`data-panel="parties"`, `name="party_contact"`, "Client Penrose"}},
+		{"notes", []string{`data-panel="notes"`, `id="note-form"`}},
+		{"documents", []string{`data-panel="documents"`, "Open files"}},
+		{"time", []string{`data-panel="time-entries"`, `data-panel="invoices"`, "Synthetic drafting"}},
+		{"trust", []string{`data-panel="trust-activity"`, "Synthetic retainer", "$1,250.00"}},
+		{"calendar", []string{`data-panel="events"`, "Hearing on accounts"}},
+		{"conflicts", []string{`data-panel="conflicts"`, "Run conflict check"}},
+		{"timeline", []string{`data-panel="timeline"`, `data-panel="history"`, "Edit history"}},
+	} {
+		has(t, e.atty.must(http.StatusOK, "GET", path+"?tab="+tab.tab, nil).body, tab.wants...)
+	}
+
+	// People are added by name: find narrows the list, the picker posts the person.
+	pat := str(t, e.admin.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{"kind": "person", "given_name": "Pat", "family_name": "Witness"}).json, "id")
+	found := e.atty.must(http.StatusOK, "GET", path+"?tab=people&find=witness", nil).body
+	has(t, found, `<option value="`+pat+`">Pat Witness</option>`)
+	lacks(t, found, ">Client Penrose</option>")
+	r = e.atty.form(path+"/parties", url.Values{"party_contact": {pat}, "role": {"witness"}})
+	if r.loc != path+"?tab=people" {
+		t.Fatalf("party add went to %s", r.loc)
+	}
+	has(t, e.atty.must(http.StatusOK, "GET", path+"?tab=people", nil).body, `>Pat Witness</a>`)
+
+	// No raw user or contact id input on any tab, in either mode, for any staff role.
+	for _, c := range []*client{e.atty, e.staff, e.admin} {
+		for _, tab := range []string{"", "people", "notes", "documents", "time", "trust", "calendar", "conflicts", "timeline"} {
+			for _, mode := range []string{"", "&edit=1"} {
+				body := c.must(http.StatusOK, "GET", path+"?tab="+tab+mode, nil).body
+				if m := idInput.FindString(body); m != "" {
+					t.Fatalf("tab %q%s has an id input %s", tab, mode, m)
+				}
+			}
+		}
+	}
+}
+
+// A client-only user never loads the staff matter page, even for a matter they are on,
+// and cannot read or change a page's layout.
+func TestMatterPageRefusesClientUsers(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Quill", nil)
+	e.createUser("Cora Client", "cora@client.example", "", domain.RoleClient)
+	cl := e.signIn("Cora Client", "cora@client.example")
+	for _, p := range []string{"/practice/matters/" + id, "/practice/matters/" + id + "?tab=trust"} {
+		if r := cl.do("GET", p, nil); r.code != http.StatusNotFound {
+			t.Fatalf("client GET %s: %d %.300s", p, r.code, r.body)
+		}
+	}
+	for _, p := range []string{"/api/v1/me/layout?page=matter", "/api/v1/me/layouts?page=matter"} {
+		if r := cl.do("GET", p, nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
+			t.Fatalf("client GET %s: %d %.300s", p, r.code, r.body)
+		}
+	}
+	if r := cl.do("POST", "/pages/matter/panels/details/hide", url.Values{"csrf": {cl.csrf}, "back": {"/practice/matters/" + id}}); r.code != http.StatusNotFound {
+		t.Fatalf("client changed the matter layout: %d", r.code)
+	}
+	lacks(t, cl.do("GET", "/practice/matters/"+id, nil).body, "Estate of Quill")
+}
+
+// Each user's arrangement of the matter page is kept per user, survives a reload, and
+// named setups can be saved, opened, renamed, deleted and made the default. Home keeps
+// its own layouts.
+func TestMatterPageArrangementAndNamedSetups(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Rowe", nil)
+	path := "/practice/matters/" + id
+	back := url.Values{"back": {path + "?tab=overview"}}
+	formBack := func(c *client, p string, extra url.Values) resp {
+		t.Helper()
+		v := url.Values{"back": back["back"]}
+		for k, vs := range extra {
+			v[k] = vs
+		}
+		r := c.form(p, v)
+		if !strings.HasPrefix(r.loc, path+"?") {
+			t.Fatalf("POST %s went to %s", p, r.loc)
+		}
+		return r
+	}
+
+	// Customize: hide Markers, move Recent activity up. A reload keeps both.
+	r := formBack(e.atty, "/pages/matter/panels/markers/hide", nil)
+	if !strings.Contains(r.loc, "edit=1") {
+		t.Fatalf("panel change left Customize: %s", r.loc)
+	}
+	formBack(e.atty, "/pages/matter/panels/activity/up", nil)
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	lacks(t, page, `data-panel="markers"`)
+	if strings.Index(page, `data-panel="activity"`) > strings.Index(page, `data-panel="description"`) {
+		t.Fatal("Recent activity did not move up")
+	}
+	edit := e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body
+	has(t, edit, `id="hidden-panels"`, "Markers", `action="/pages/matter/panels/markers/show"`, `id="edit-done"`, `id="customize-hint"`)
+	// Another user's page is untouched.
+	has(t, e.staff.must(http.StatusOK, "GET", path, nil).body, `data-panel="markers"`)
+
+	// Two named setups.
+	formBack(e.atty, "/pages/matter/layouts", url.Values{"name": {"Hearing prep"}})
+	formBack(e.atty, "/pages/matter/panels/markers/show", nil)
+	formBack(e.atty, "/pages/matter/panels/glance/hide", nil)
+	formBack(e.atty, "/pages/matter/layouts", url.Values{"name": {"Billing review"}})
+	setups := items(t, e.atty.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=matter", nil))
+	if len(setups) != 2 {
+		t.Fatalf("setups %v", setups)
+	}
+	ids := map[string]string{}
+	for _, s := range setups {
+		if s["page"] != "matter" {
+			t.Fatalf("setup page %v", s)
+		}
+		ids[s["name"].(string)] = s["id"].(string)
+	}
+	page = e.atty.must(http.StatusOK, "GET", path, nil).body
+	has(t, page, `<option value="`+ids["Hearing prep"]+`">Hearing prep</option>`, `<option value="`+ids["Billing review"]+`" selected>Billing review</option>`, "Showing Billing review")
+
+	// Switch with the picker, then with Open in Manage setups.
+	formBack(e.atty, "/pages/matter/reset", url.Values{"layout_id": {ids["Hearing prep"]}})
+	page = e.atty.must(http.StatusOK, "GET", path, nil).body
+	lacks(t, page, `data-panel="markers"`)
+	has(t, page, `data-panel="glance"`, "Showing Hearing prep")
+	formBack(e.atty, "/pages/matter/layouts/"+ids["Billing review"]+"/apply", nil)
+	page = e.atty.must(http.StatusOK, "GET", path, nil).body
+	lacks(t, page, `data-panel="glance"`)
+	has(t, page, `data-panel="markers"`)
+
+	// Rename and delete.
+	formBack(e.atty, "/pages/matter/layouts/"+ids["Billing review"]+"/rename", url.Values{"name": {"Fees view"}})
+	formBack(e.atty, "/pages/matter/layouts/"+ids["Hearing prep"]+"/delete", nil)
+	setups = items(t, e.atty.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=matter", nil))
+	if len(setups) != 1 || setups[0]["name"] != "Fees view" {
+		t.Fatalf("after rename and delete %v", setups)
+	}
+	// Staff cannot touch the attorney's setup.
+	if r := e.staff.do("POST", "/pages/matter/layouts/"+ids["Billing review"]+"/delete", url.Values{"csrf": {e.staff.csrf}, "back": {path}}); r.code == http.StatusSeeOther && !strings.Contains(r.loc, "error=") {
+		t.Fatalf("staff deleted the attorney's setup: %d %s", r.code, r.loc)
+	}
+
+	// The default opens on load: make a fresh setup the default, change the page, and
+	// the default is what Reset and the picker offer first; choosing it opens it now.
+	formBack(e.atty, "/pages/matter/reset", url.Values{"layout_id": {string(dashboard.RoleOptionID)}})
+	formBack(e.atty, "/pages/matter/panels/description/hide", nil)
+	formBack(e.atty, "/pages/matter/layouts", url.Values{"name": {"Quiet"}})
+	setups = items(t, e.atty.must(http.StatusOK, "GET", "/api/v1/me/layouts?page=matter", nil))
+	quiet := ""
+	for _, s := range setups {
+		if s["name"] == "Quiet" {
+			quiet = s["id"].(string)
+		}
+	}
+	formBack(e.atty, "/pages/matter/layouts/"+ids["Billing review"]+"/apply", nil)
+	r = formBack(e.atty, "/pages/matter/layouts/"+quiet+"/default", nil)
+	if !strings.Contains(r.loc, "notice=") {
+		t.Fatalf("make default: %s", r.loc)
+	}
+	page = e.atty.must(http.StatusOK, "GET", path, nil).body
+	has(t, page, "Showing Quiet", "Quiet (default)", `data-panel="glance"`)
+	lacks(t, page, `data-panel="description"`)
+	// An agent reads the same arrangement through the API.
+	working := e.atty.must(http.StatusOK, "GET", "/api/v1/me/layout?page=matter", nil)
+	if !strings.Contains(working.body, `"widget_id":"description"`) || !strings.Contains(working.body, `"hidden":true`) {
+		t.Fatalf("working layout API %s", working.body)
+	}
+
+	// Home is unchanged: its own layouts, none of the matter page's setups.
+	home := e.atty.must(http.StatusOK, "GET", "/", nil).body
+	has(t, home, `id="save-as"`, `id="saved-h"`)
+	lacks(t, home, "Quiet", "Fees view")
+	if ls := items(t, e.atty.must(http.StatusOK, "GET", "/api/v1/me/layouts", nil)); len(ls) != 0 {
+		t.Fatalf("home lists matter setups: %v", ls)
+	}
+}

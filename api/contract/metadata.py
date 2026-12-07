@@ -380,6 +380,7 @@ CORE_EXTENSION_EXCLUSIONS = {
         'computed view. PRD 8.6 lists each core widget with "the page each opens", for example "my time today and this week '
         '(time entries for that user and period)". The underlying records are targets.',
     ),
+    "LayoutPage": ("layout pages", 'computed list. PRD 8.6: "The admin sets the default layout for each role." It lists pages and their declared panels, not stored rows.'),
     "WidgetCatalogItem": ("widget catalog", 'computed list. PRD 8.6: "The admin sets the default layout for each role." It lists placeable widgets, not stored rows.'),
     "EditorCommand": (
         "editor commands",

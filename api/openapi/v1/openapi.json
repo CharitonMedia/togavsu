@@ -55059,11 +55059,23 @@
       "get": {
         "operationId": "getCurrentLayout",
         "summary": "Get the working layout",
-        "description": "The layout on the home screen. A widget the user can no longer see is dropped when this is loaded.",
+        "description": "The layout of a page: the home screen by default, or the page that page= names. A widget or panel the user can no longer see is dropped when this is loaded. Off home, a user with no working layout gets their default setup of the page, else its standard layout.",
         "tags": [
           "Shell"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success.",
@@ -55149,6 +55161,17 @@
           "Shell"
         ],
         "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+          },
           {
             "$ref": "#/components/parameters/idempotencyKey"
           },
@@ -55264,7 +55287,7 @@
       "get": {
         "operationId": "listHomeLayout",
         "summary": "List saved layouts",
-        "description": "Cursor-paginated saved layouts the caller is allowed to see.",
+        "description": "Cursor-paginated saved layouts the caller is allowed to see. page= picks the page; home is the default.",
         "tags": [
           "Shell"
         ],
@@ -55289,6 +55312,17 @@
               "default": 50
             },
             "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
           }
         ],
         "responses": {
@@ -55399,6 +55433,17 @@
           },
           {
             "$ref": "#/components/parameters/csrfToken"
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
           }
         ],
         "responses": {
@@ -55855,6 +55900,17 @@
             "description": "Path parameter layout_id."
           },
           {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+          },
+          {
             "$ref": "#/components/parameters/idempotencyKey"
           },
           {
@@ -55969,6 +56025,17 @@
             "description": "Path parameter layout_id."
           },
           {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
+          },
+          {
             "$ref": "#/components/parameters/idempotencyKey"
           },
           {
@@ -56064,6 +56131,133 @@
         ]
       }
     },
+    "/api/v1/layout-pages": {
+      "get": {
+        "operationId": "listLayoutPages",
+        "summary": "Pages with per-user layouts",
+        "description": "The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Use a page's id as page= on the layout endpoints.",
+        "tags": [
+          "Shell"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LayoutPage"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "layouts"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant"
+          ],
+          "scopes": [
+            "layouts:read"
+          ],
+          "public": false,
+          "matter_wall": false,
+          "client": "deny",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listLayoutPages",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/me/layout-reset-options": {
       "get": {
         "operationId": "listLayoutResetOptions",
@@ -56093,6 +56287,17 @@
               "default": 50
             },
             "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "default": "home"
+            },
+            "description": "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter."
           }
         ],
         "responses": {
@@ -82742,6 +82947,10 @@
             "format": "date-time",
             "description": "UTC timestamp."
           },
+          "page": {
+            "type": "string",
+            "description": "The page the layout is for: home, or a page such as matter."
+          },
           "name": {
             "type": "string"
           },
@@ -82760,11 +82969,12 @@
           "created_at",
           "created_by",
           "updated_at",
+          "page",
           "name",
           "default",
           "widgets"
         ],
-        "description": "A named layout. The cap is home.saved_layouts_per_user, starting at 10. The working layout is a different resource and does not count."
+        "description": "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, across all pages. The working layout is a different resource and does not count."
       },
       "HomeLayoutWrite": {
         "type": "object",
@@ -82814,6 +83024,10 @@
           "filters": {
             "type": "object",
             "additionalProperties": true
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead."
           }
         },
         "required": [
@@ -82823,6 +83037,75 @@
           "w",
           "h"
         ]
+      },
+      "LayoutPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tabs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "title"
+              ]
+            }
+          },
+          "panels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "tab": {
+                  "type": "string"
+                },
+                "side": {
+                  "type": "boolean"
+                },
+                "hidden": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "tab",
+                "side",
+                "hidden"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "tabs",
+          "panels"
+        ],
+        "description": "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>."
       },
       "RoleLayout": {
         "type": "object",
