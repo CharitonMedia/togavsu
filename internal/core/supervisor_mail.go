@@ -11,7 +11,8 @@ import (
 // drainSupervisorMail sends each notice in the supervisor outbox through systemMailer
 // (CORE-05). Update-related subjects use kind update_failure so aboutRoutingModule
 // forces SMTP when the notice is about the email routing module itself.
-// Each notice keeps a stable ID used as Idempotency-Key across 5xx/timeout retries.
+// Each notice keeps a stable ID used as Idempotency-Key across 5xx/timeout retries, and
+// its attempt count and last error, which bound the module retries before SMTP.
 // Take leaves a .draining file until finishDrain Acks it so a crash mid-send cannot
 // orphan the batch.
 func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
@@ -56,7 +57,10 @@ func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
 		}
 		if err := a.sysMail.deliver(ctx, systemMail{
 			ID: id, Kind: kind, To: to, Subject: n.Subject, Text: n.Body,
+			Retried: true, Attempts: n.Attempts, LastError: n.LastError,
 		}); err != nil {
+			n.Attempts++
+			n.LastError = err.Error()
 			failed = append(failed, n)
 			continue
 		}

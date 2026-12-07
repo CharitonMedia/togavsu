@@ -50,6 +50,9 @@ type Notice struct {
 	Time    time.Time `json:"time"`
 	Subject string    `json:"subject"`
 	Body    string    `json:"body"`
+	// Attempts and LastError are the core's delivery record for the notice (CORE-05).
+	Attempts  int    `json:"attempts,omitempty"`
+	LastError string `json:"last_error,omitempty"`
 }
 
 type Outbox struct {

@@ -37,6 +37,8 @@ type systemMailer struct {
 	HTTP        *http.Client
 	Now         func() time.Time
 	alertModule func(ctx context.Context, kind, recordID string) (string, error)
+	// admins lists the addresses that get the held-mail notice (alertHeld).
+	admins func(ctx context.Context) ([]string, error)
 }
 
 // systemMail is one message for the router and the module POST body.
@@ -47,6 +49,12 @@ type systemMail struct {
 	Subject     string
 	Text        string
 	Attachments []billing.Attachment
+	// Retried is set for queued mail (the outbox and the supervisor notices), which is
+	// tried again on the next drain; Attempts and LastError are its record so far.
+	// Mail sent once for a caller is not retried, so it gets one module attempt.
+	Retried   bool
+	Attempts  int
+	LastError string
 }
 
 // Send implements billing.Mailer.
@@ -79,6 +87,7 @@ func (s systemMailSender) SendOutbox(ctx context.Context, mail trust.Mail) error
 	return s.deliver(ctx, systemMail{
 		ID: string(mail.ID), Kind: mail.Kind, To: []string{mail.To},
 		Subject: mail.Subject, Text: mail.Body,
+		Retried: true, Attempts: mail.Attempts, LastError: mail.Error,
 	})
 }
 
@@ -128,22 +137,79 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 		}
 		if ok {
 			err := m.postModule(ctx, route, msg)
-			switch {
-			case err == nil:
-				return nil
-			case errors.As(err, &trust.PermanentMailError{}):
-				return err
-			case errors.As(err, &moduleNotConfigured{}):
-				return m.sendSMTP(ctx, msg)
-			case isModuleUnreachable(err):
-				return m.sendSMTP(ctx, msg)
-			default:
-				// 5xx / timeout: retry with the same Idempotency-Key.
+			if err == nil || errors.As(err, &trust.PermanentMailError{}) {
 				return err
 			}
+			return m.afterModuleFailure(ctx, msg, err)
 		}
 	}
 	return m.sendSMTP(ctx, msg)
+}
+
+// afterModuleFailure decides what a failed module POST means for msg (CORE-05):
+//   - 503 not_configured, or the module not running (the request never left): SMTP now.
+//   - The module answered with another failure: it did not take the mail, since it
+//     answers a repeated Idempotency-Key with its first answer. Queued mail is retried
+//     through the module up to api.webhook_attempts tries, then sent by SMTP.
+//   - No answer after the request went out (timeout, dropped connection): the module
+//     may have sent it. It is never sent by SMTP; it is retried with the same key until
+//     the module answers, and the admins are told once it has used up its attempts.
+//     The same holds while the module is down after such a try.
+func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, err error) error {
+	if errors.As(err, &moduleNotConfigured{}) {
+		return m.sendSMTP(ctx, msg)
+	}
+	limit := 1
+	if msg.Retried {
+		limit = m.attemptLimit(ctx)
+	}
+	last := msg.Attempts+1 >= limit
+	wasUncertain := strings.HasPrefix(msg.LastError, moduleUncertainPrefix)
+	answered := errors.As(err, &moduleFailed{})
+	uncertain := errors.As(err, &moduleUncertain{})
+	if !answered && !uncertain && wasUncertain {
+		err, uncertain = moduleUncertain{err: err}, true
+	}
+	if uncertain {
+		if msg.Retried && last && !(wasUncertain && msg.Attempts >= limit) {
+			m.alertHeld(ctx, msg)
+		}
+		return err
+	}
+	if last || (!answered && isModuleUnreachable(err)) {
+		return m.sendSMTP(ctx, msg)
+	}
+	return err
+}
+
+// attemptLimit is how many tries queued mail gets through the module before SMTP:
+// api.webhook_attempts, the count core uses for module event delivery.
+func (m *systemMailer) attemptLimit(ctx context.Context) int {
+	v, _ := m.Settings.Get(ctx, "api.webhook_attempts")
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		return 1
+	}
+	return n
+}
+
+// alertHeld tells the admins by SMTP that msg is held. It names the recipient and
+// subject only, never the body.
+func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) {
+	if m.admins == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	to, err := m.admins(ctx)
+	if err != nil || len(to) == 0 {
+		return
+	}
+	text := "A system mail to " + strings.Join(msg.To, ", ") + " with the subject \"" + oneLine(msg.Subject) + "\" is held.\n\n" +
+		"The email module may have sent it but gave no answer, so Togavsu will not send a second copy by SMTP. " +
+		"Togavsu keeps asking the email module about this mail, and the module's answer settles it.\n\n" +
+		"If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
+		"Mail id: " + msg.ID
+	_ = m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail held: " + oneLine(msg.Subject), Text: text})
 }
 
 func (m *systemMailer) aboutRoutingModule(ctx context.Context, msg systemMail) bool {
@@ -173,21 +239,46 @@ type moduleNotConfigured struct{ msg string }
 
 func (e moduleNotConfigured) Error() string { return e.msg }
 
+// moduleFailed is a failure answer from the module other than 422 and 503
+// not_configured: the module did not take the mail.
+type moduleFailed struct{ msg string }
+
+func (e moduleFailed) Error() string { return e.msg }
+
+// moduleUncertainPrefix starts the error of a mail the module may already have taken.
+// The outbox keeps the error as the row's last_error (a supervisor notice keeps it as
+// its own), so the next try knows not to send that mail by SMTP.
+const moduleUncertainPrefix = "held: the email module may already have this mail"
+
+// moduleUncertain is a module POST that went out with no answer back (timeout or
+// dropped connection), or a later try of such a mail that did not reach the module.
+type moduleUncertain struct{ err error }
+
+func (e moduleUncertain) Error() string { return moduleUncertainPrefix + ": " + e.err.Error() }
+func (e moduleUncertain) Unwrap() error { return e.err }
+
+// isModuleUnreachable reports a POST that never reached the module (refused or unknown
+// host while connecting), so the module cannot have the mail. A timeout or a connection
+// dropped after the request went out does not count: the module may have sent the mail,
+// and SMTP would deliver a second copy.
 func isModuleUnreachable(err error) bool {
 	if err == nil {
 		return false
 	}
-	// Timeouts and deadline exceeded are retried with the same Idempotency-Key (CORE-05),
-	// not treated as "module not running" SMTP fallback (which would double-deliver).
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return false
 	}
+	var op *net.OpError
+	if errors.As(err, &op) {
+		return op.Op == "dial" && !op.Timeout()
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return !dns.Timeout()
+	}
 	var ne net.Error
-	if errors.As(err, &ne) {
-		if ne.Timeout() {
-			return false
-		}
-		return true
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
 	}
 	s := err.Error()
 	if strings.Contains(s, "context deadline exceeded") || strings.Contains(s, "Client.Timeout") {
@@ -247,24 +338,23 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 	}
 	resp, err := m.client().Do(req)
 	if err != nil {
-		return err
+		if isModuleUnreachable(err) {
+			return err
+		}
+		return moduleUncertain{err: err}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	switch {
-	case resp.StatusCode == http.StatusAccepted:
+	case resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices:
+		// The module answers 202; any 2xx means it took the mail, as for module events.
 		return nil
 	case resp.StatusCode == http.StatusUnprocessableEntity:
 		return trust.PermanentMailError{Msg: permanentMessage(body, "module rejected the message")}
-	case resp.StatusCode == http.StatusServiceUnavailable:
-		if problemCode(body) == "not_configured" {
-			return moduleNotConfigured{msg: "email module is not configured for system mail"}
-		}
-		return fmt.Errorf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
-	case resp.StatusCode >= http.StatusInternalServerError:
-		return fmt.Errorf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	case resp.StatusCode == http.StatusServiceUnavailable && problemCode(body) == "not_configured":
+		return moduleNotConfigured{msg: "email module is not configured for system mail"}
 	default:
-		return fmt.Errorf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))
+		return moduleFailed{msg: fmt.Sprintf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))}
 	}
 }
 

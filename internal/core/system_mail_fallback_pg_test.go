@@ -1,0 +1,182 @@
+package core
+
+import (
+	"context"
+	"crypto/ed25519"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/modules"
+)
+
+// installMailRouter installs a module that declares container.system_mail, approves
+// mail:system and turns routing on.
+func installMailRouter(t *testing.T, x *ext, h http.HandlerFunc) {
+	t.Helper()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("mail-router", h)
+	pkg := x.build(func(f map[string][]byte) {
+		m := string(f[modules.ManifestFile])
+		m = strings.Replace(m, "id: matter-clock", "id: mail-router", 1)
+		m = strings.Replace(m, "name: Matter Clock", "name: Mail Router", 1)
+		m = strings.Replace(m, "  events: /events\n", "  events: /events\n  system_mail: /system-mail\n", 1)
+		m = strings.Replace(m, "permissions:\n", "permissions:\n  - scope: mail:system\n    reason: Deliver system mail.\n    required: false\n", 1)
+		f[modules.ManifestFile] = []byte(m)
+	})
+	if _, problem := x.tabForm(x.admin, "install", nil, pkg); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("mail-router")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.route_through_email_module", map[string]any{"value": true})
+}
+
+func queueOutboxMail(t *testing.T, x *ext, id, to string) {
+	t.Helper()
+	if _, err := x.app.Pool.ExecContext(context.Background(), `INSERT INTO core.mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body) VALUES ($1, 1, 1, '', 'system', '', $2, 'Synthetic notice', 'Synthetic body')`, id, to); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func outboxRow(t *testing.T, x *ext, id string) (sent bool, attempts int, lastError string) {
+	t.Helper()
+	var sentAt int64
+	if err := x.app.Pool.QueryRowContext(context.Background(), `SELECT sent_at, attempts, last_error FROM core.mail_outbox WHERE id = $1`, id).Scan(&sentAt, &attempts, &lastError); err != nil {
+		t.Fatal(err)
+	}
+	return sentAt != 0, attempts, lastError
+}
+
+// TestCORE05SystemMailFallsBackAfterAttempts: a module that keeps answering 5xx did not
+// take the mail; after api.webhook_attempts tries core sends it by SMTP, once.
+func TestCORE05SystemMailFallsBackAfterAttempts(t *testing.T) {
+	x := newExt(t)
+	var mu sync.Mutex
+	var keys []string
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		mu.Unlock()
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 3})
+
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailfallbk001", "fallback@firm.example"
+	queueOutboxMail(t, x, id, to)
+	for i := 1; i <= 3; i++ {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		sent, attempts, lastError := outboxRow(t, x, id)
+		if i < 3 && (sent || len(x.smtp.to(to)) != 0) {
+			t.Fatalf("attempt %d: sent by SMTP before the module's attempts ran out", i)
+		}
+		if i == 3 && (!sent || lastError != "") {
+			t.Fatalf("attempt %d: sent=%v attempts=%d last_error=%q, want sent by SMTP", i, sent, attempts, lastError)
+		}
+	}
+	if got := len(x.smtp.to(to)); got != 1 {
+		t.Fatalf("SMTP copies = %d, want 1", got)
+	}
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(keys) != 3 {
+		t.Fatalf("module posts = %d, want 3", len(keys))
+	}
+	for _, k := range keys {
+		if k != id {
+			t.Fatalf("Idempotency-Key %q, want %q", k, id)
+		}
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestCORE05SystemMailResetIsNotSentTwice: the module takes the mail and the connection
+// drops before its answer. Core must not send it by SMTP, even when the module is down
+// on the next try; it tells the admins the mail is held, and the module's answer to the
+// same Idempotency-Key settles it.
+func TestCORE05SystemMailResetIsNotSentTwice(t *testing.T) {
+	x := newExt(t)
+	var mu sync.Mutex
+	accepted := map[string]int{}
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		key := r.Header.Get("Idempotency-Key")
+		mu.Lock()
+		accepted[key]++
+		first := accepted[key] == 1
+		mu.Unlock()
+		if first {
+			// The module sent the mail, then the connection drops before the answer.
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		w.WriteHeader(http.StatusAccepted) // replay of the first answer
+	})
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 2})
+
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailreset0001", "reset@firm.example"
+	queueOutboxMail(t, x, id, to)
+	before := len(x.smtp.messages())
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sent, _, _ := outboxRow(t, x, id); sent || len(x.smtp.messages()) != before {
+		t.Fatal("dropped connection after send fell back to SMTP")
+	}
+
+	// The module is now down: connection refused. The mail stays held, not sent by SMTP.
+	x.app.sysMail.HTTP = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+	})}
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, lastError := outboxRow(t, x, id)
+	if sent || len(x.smtp.to(to)) != 0 {
+		t.Fatal("held mail was sent by SMTP while the module was down")
+	}
+	if !strings.Contains(lastError, "may already have") {
+		t.Fatalf("last_error = %q, want the held message", lastError)
+	}
+	var alerts int
+	for _, msg := range x.smtp.messages() {
+		if strings.Contains(msg.Data, "System mail held") && strings.Contains(msg.Data, to) {
+			alerts++
+		}
+	}
+	if alerts != 1 {
+		t.Fatalf("admin held-mail alerts = %d, want 1", alerts)
+	}
+
+	// The module is back; its answer to the same key settles it without a second copy.
+	x.app.sysMail.HTTP = nil
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if sent, _, _ := outboxRow(t, x, id); !sent {
+		t.Fatal("module replay did not settle the held mail")
+	}
+	if len(x.smtp.to(to)) != 0 {
+		t.Fatal("recipient got an SMTP copy")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if accepted[id] != 2 {
+		t.Fatalf("module posts for the mail = %d, want 2", accepted[id])
+	}
+}
