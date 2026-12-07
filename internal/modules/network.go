@@ -284,5 +284,14 @@ func (n NetworkEntry) SettingHost(value string) string {
 			return host
 		}
 	}
+	// A bracketed IPv6 literal with no port names the same server as the bare
+	// literal, which is how CONNECT authorities arrive after SplitHostPort.
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		inner := value[1 : len(value)-1]
+		if strings.Contains(inner, ":") && net.ParseIP(inner) != nil {
+			return inner
+		}
+		return ""
+	}
 	return value
 }

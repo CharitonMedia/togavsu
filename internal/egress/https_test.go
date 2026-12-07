@@ -26,6 +26,8 @@ func TestHTTPSConnectPolicy(t *testing.T) {
 		{"LAN literal", "10.10.1.10", "10.10.1.10", "10.10.1.10", 443, true},
 		{"CGNAT", "https://100.65.1.10/api", "100.65.1.10", "100.65.1.10", 443, true},
 		{"ULA", "https://[fd99::10]:443/api", "fd99::10", "fd99::10", 443, true},
+		{"bracketed IPv6", " [fd99::10] ", "fd99::10", "fd99::10", 443, true},
+		{"bracketed IPv6 loopback", "[::1]", "::1", "::1", 443, false},
 		{"wrong URL port", "https://sign.firm.example:8443", "sign.firm.example", "192.168.1.10", 443, false},
 		{"empty URL port", "https://sign.firm.example:", "sign.firm.example", "192.168.1.10", 443, false},
 		{"invalid URL port", "https://sign.firm.example:abc", "sign.firm.example", "192.168.1.10", 443, false},
