@@ -211,6 +211,56 @@ td.nowrap{white-space:nowrap}
 .glance div{background:var(--surface);border:1px solid var(--line);padding:.6rem;border-radius:6px}
 .client{background:#fff4d6}
 .area-practice form.card,.area-practice .card{max-width:64rem}
+/* Matter page (practice/matter.html) and the page setup bar every arrangeable page shares (dashboard/partials.html). */
+.page-setups{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.page-setups .setup-picker{display:inline-flex;gap:6px;align-items:center}
+.page-setups .menu .panel{left:0;right:auto}
+.page-setups .panel.wide{min-width:min(44rem,calc(100vw - 32px))}
+.matter-head{margin:0 0 14px}
+.crumbs{font-size:.85rem;color:var(--muted);margin:0 0 6px}
+.matter-head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.matter-facts{margin:0 0 6px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.matter-facts b{color:var(--text)}
+.matter-number{text-transform:uppercase;letter-spacing:.06em;font-size:.8rem;font-weight:600}
+.matter-status{margin:0}
+.pill{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;background:#fff4d6;border:1px solid var(--accent);text-transform:capitalize}
+.pill.status-closed{background:#f2f2f2;border-color:var(--line)}
+.matter-actions{display:flex;flex-wrap:wrap;gap:6px}
+.matter-head .reopen{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.matter-tabs{display:flex;gap:0;border-bottom:2px solid var(--line);margin:0 0 16px;overflow-x:auto}
+.matter-tabs a{padding:8px 14px;white-space:nowrap;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-2px}
+.matter-tabs a.active{color:var(--text);font-weight:700;border-bottom-color:var(--accent)}
+.matter-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.matter-grid.one{grid-template-columns:minmax(0,1fr)}
+.area-practice .matter-grid .card{max-width:none}
+.panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-bottom:1px solid var(--line);margin:0 0 10px;padding:0 0 6px}
+.panel-head h2{margin:0;font-size:1.05rem}
+.panel-link{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.panel-ops{display:flex;flex-wrap:wrap;gap:10px;font-size:.85rem}
+.customize-hint{background:#fff6dc;border-left:4px solid var(--accent);padding:8px 12px;margin:0 0 12px}
+.glance-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.glance-grid .label{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.glance-grid .value{display:block;font-size:1.1rem;font-weight:600}
+.glance-grid .sub{display:block;font-size:.8rem;color:var(--muted)}
+.field-section{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 2px;padding-top:8px;border-top:1px dashed var(--line)}
+.field-section:first-of-type{border-top:0;margin-top:0;padding-top:0}
+.field-row{display:grid;grid-template-columns:10rem minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.field-label{color:var(--muted);font-size:.9rem}
+.field-value{font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere}
+.field-edit summary{cursor:pointer;color:var(--muted);font-size:.85rem}
+.field-edit[open]{grid-column:1/-1}
+.field-edit form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.field-edit textarea{width:100%}
+.panel-foot{margin:10px 0 0;font-size:.8rem}
+.big-figure{font-family:var(--font-head);font-size:1.5rem;font-weight:600;margin:0 0 8px}
+ul.rows,ol.rows{list-style:none;margin:0;padding:0}
+ul.rows li,ol.rows li{padding:6px 0;border-bottom:1px solid var(--line)}
+.rows .when{color:var(--muted);font-size:.85rem;margin-right:6px}
+.hidden-panels ul{list-style:none;padding:0;margin:0}
+.hidden-panels li{padding:4px 0}
+.find-person{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.table-wrap{overflow-x:auto}
+@media (max-width:800px){.matter-grid{grid-template-columns:minmax(0,1fr)}.glance-grid{grid-template-columns:1fr 1fr}.field-row{grid-template-columns:minmax(0,1fr) auto}.field-label{grid-column:1/-1}}
 .area-billing .tag-ready_to_apply{background:#fff4d6;border-color:var(--accent)}
 .area-billing .tag-collected,.area-billing .tag-paid{background:#e9f3e6;border-color:#9cc192}
 .area-billing .tag-awaiting_trust_funds,.area-billing .tag-needs_fee_amount{background:#f2f2f2}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves practice HTML and the practice JSON API.
@@ -32,6 +33,16 @@ type Handler struct {
 	// Relink moves module rows onto a merge's survivor inside the merge's transaction
 	// (PRD 9.9). The core sets it to the module runtime's Schemas.Relink; nil moves none.
 	Relink Relinker
+	// Layouts keeps each user's arrangement and named setups of the matter page
+	// (internal/pagelayout). The core sets it to the dashboard; nil draws the page's
+	// declared arrangement with no setup controls.
+	Layouts pagelayout.Layouts
+	// Extras reads the matter's time, invoices, trust activity and calendar events as
+	// the viewer, for the matter page. nil shows none of those panels.
+	Extras func(r *http.Request, p domain.Principal, m domain.Matter) (MatterExtras, error)
+	// Staff lists the firm users a matter can name as lead attorney or paralegal, for
+	// the Details card's pickers. nil offers only the matter's current people.
+	Staff func(ctx context.Context) ([]StaffChoice, error)
 }
 
 // ModulePanel is one module's items on the matter screen.
@@ -91,7 +102,7 @@ func NewHandler(svc *Service, root string, principal func(*http.Request) (domain
 
 // NewHandlerFS parses templates and static files from fsys, such as the embedded web tree.
 func NewHandlerFS(svc *Service, fsys fs.FS, principal func(*http.Request) (domain.Principal, error)) (*Handler, error) {
-	set, err := template.ParseFS(fsys, "*.html")
+	set, err := template.New("practice").Funcs(templateFuncs).ParseFS(fsys, "*.html")
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +128,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/matters/{matter_id}/markers/remove", h.markerRemovePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/custom-fields", h.customPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}", h.editMatterPost)
+	mux.HandleFunc("POST /practice/matters/{matter_id}/field", h.matterFieldPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/parties", h.partyPost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/notes", h.matterNotePost)
 	mux.HandleFunc("POST /practice/matters/{matter_id}/conflict-checks", h.checkPost)
@@ -197,6 +209,7 @@ type page struct {
 	AttorneyName  string
 	PartyRoles    []string
 	Panels        []ModulePanel
+	Screen        *MatterScreen
 }
 
 // render draws the named practice screen inside the app shell.
@@ -289,83 +302,6 @@ func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "contact_new.html", page{Title: "New person", CSRF: h.csrf(w, r)})
-}
-
-func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("matter_id"))
-	view, err := h.Svc.GetMatter(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	history, err := h.Svc.History(r.Context(), p, "matter", id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	timeline, err := h.Svc.Timeline(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	_, filesErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
-		Resource: domain.ResFile, Action: domain.ActionRead, MatterID: id,
-	})
-	_, reopenErr := h.Svc.gate(r.Context(), p, domain.ResourceRef{
-		Resource: domain.ResMatter, Action: domain.ActionConflictDecide, MatterID: id,
-	})
-	notes, _, err := h.Svc.ListNotes(r.Context(), p, NoteFilter{MatterID: id})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	checks, err := h.Svc.ConflictChecks(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	attorney := ""
-	if user, err := h.Svc.db.User(r.Context(), view.Matter.ResponsibleAttorneyID); err == nil {
-		attorney = user.Name
-	}
-	var panels []ModulePanel
-	if h.Panels != nil {
-		if panels, err = h.Panels(r, p, id); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	needBridge := false
-	for _, panel := range panels {
-		for _, it := range panel.Items {
-			if it.Kind == "panel" && it.ContextTokenURL != "" {
-				needBridge = true
-				break
-			}
-		}
-		if needBridge {
-			break
-		}
-	}
-	if needBridge {
-		// External module-bridge.js (script-src 'self') plus connect-src for context.refresh.
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; frame-src 'self'; frame-ancestors 'self'; form-action 'self'; base-uri 'none'")
-	}
-	h.renderMatter(w, r, page{
-		Title: view.Matter.Number + " " + view.Matter.Name, CSRF: h.csrf(w, r),
-		Matter: view, History: history, Timeline: timeline, MatterNotes: notes, Checks: checks,
-		CanFiles:      filesErr == nil,
-		CanReopen:     reopenErr == nil && view.Matter.Status == StatusClosed,
-		MarkerChoices: h.Svc.markerChoices(r.Context()),
-		PartyRoles:    h.Svc.listSetting(r.Context(), "practice.party_roles", domain.DefaultPartyRoles()),
-		AttorneyName:  attorney,
-		Panels:        panels,
-	}, needBridge)
 }
 
 func (h *Handler) closePage(w http.ResponseWriter, r *http.Request) {

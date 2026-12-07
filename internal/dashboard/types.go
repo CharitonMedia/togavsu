@@ -52,6 +52,8 @@ type Layout struct {
 	Default   bool           `json:"default"`
 	Slot      int            `json:"-"`
 	Widgets   []LayoutWidget `json:"widgets"`
+	// Current marks, in a page's setup picker, the setup the page shows now.
+	Current bool `json:"-"`
 }
 
 // RoleLayout is the admin-set default layout for one role.

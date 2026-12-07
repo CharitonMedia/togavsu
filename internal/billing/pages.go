@@ -164,6 +164,9 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 					sel = pg.Entry.MatterID
 				case pg.Cost.ID != "":
 					sel = pg.Cost.MatterID
+				default:
+					// A link from the matter page (Log time) names the matter to preselect.
+					sel = domain.ID(r.URL.Query().Get("matter_id"))
 				}
 				pg.MatterOptions = matterOptions(pg.Matters, sel)
 			}

@@ -52,6 +52,8 @@ func (h *Handler) editMatterPost(w http.ResponseWriter, r *http.Request) {
 	court := r.FormValue("court")
 	stage := r.FormValue("stage")
 	caseNumber := r.FormValue("case_number")
+	// The matter page edits one field at a time (matterFieldPost); this full form stays
+	// for scripts and older pages.
 	attorney := domain.ID(r.FormValue("responsible_attorney_user_id"))
 	if _, err := h.Svc.PatchMatter(r.Context(), p, id, MatterPatch{
 		Name: &name, Court: &court, Stage: &stage, CaseNumber: &caseNumber, ResponsibleAttorneyID: &attorney,
@@ -68,13 +70,19 @@ func (h *Handler) partyPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.ID(r.PathValue("matter_id"))
+	// The matter page's picker posts party_contact (chosen by name); contact_id is the
+	// older form field, still taken.
+	contact := r.FormValue("party_contact")
+	if contact == "" {
+		contact = r.FormValue("contact_id")
+	}
 	if _, err := h.Svc.AddParty(r.Context(), p, id, PartyInput{
-		ContactID: domain.ID(r.FormValue("contact_id")), Role: r.FormValue("role"), Primary: r.FormValue("primary") == "1",
+		ContactID: domain.ID(contact), Role: r.FormValue("role"), Primary: r.FormValue("primary") == "1",
 	}); err != nil {
 		writeErr(w, err)
 		return
 	}
-	http.Redirect(w, r, "/practice/matters/"+string(id), http.StatusSeeOther)
+	http.Redirect(w, r, "/practice/matters/"+string(id)+"?tab="+TabPeople, http.StatusSeeOther)
 }
 
 func (h *Handler) matterNotePost(w http.ResponseWriter, r *http.Request) {
@@ -89,7 +97,7 @@ func (h *Handler) matterNotePost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	http.Redirect(w, r, "/practice/matters/"+string(id), http.StatusSeeOther)
+	http.Redirect(w, r, "/practice/matters/"+string(id)+"?tab="+TabNotes, http.StatusSeeOther)
 }
 
 func (h *Handler) checkPost(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +110,7 @@ func (h *Handler) checkPost(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	http.Redirect(w, r, "/practice/matters/"+string(id), http.StatusSeeOther)
+	http.Redirect(w, r, "/practice/matters/"+string(id)+"?tab="+TabConflicts, http.StatusSeeOther)
 }
 
 func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
@@ -129,7 +137,7 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 		frame.Write(w, r, frame.Page{Title: "Conflict No-Go recorded", Area: "practice", Notice: "No-Go succeeded. " + strings.Join(hit.NoGo.Errors, "; "), Body: template.HTML(`<p><a href="/practice/matters/` + template.HTMLEscapeString(string(run.MatterID)) + `">Return to matter</a></p>`)})
 		return
 	}
-	http.Redirect(w, r, "/practice/matters/"+string(run.MatterID), http.StatusSeeOther)
+	http.Redirect(w, r, "/practice/matters/"+string(run.MatterID)+"?tab="+TabConflicts, http.StatusSeeOther)
 }
 
 func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {

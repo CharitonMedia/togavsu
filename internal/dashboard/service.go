@@ -397,9 +397,10 @@ func (s *Service) Working(ctx context.Context, p domain.Principal) ([]LayoutWidg
 	return s.WorkingOn(ctx, p, HomePage)
 }
 
-// WorkingOn is the layout a page shows: the user's own working layout, else their
-// default saved layout of the page, else the page's standard one (the role default on
-// home). Widgets the user can no longer see drop out; the rest stay where they were.
+// WorkingOn is the layout a page shows: the user's own working layout, else (off home)
+// their default saved setup of the page, else the page's standard one (the role default
+// on home, as before pages had setups). Widgets the user can no longer see drop out; the
+// rest stay where they were.
 func (s *Service) WorkingOn(ctx context.Context, p domain.Principal, page string) ([]LayoutWidget, error) {
 	if err := s.pageOK(p, page); err != nil {
 		return nil, err
@@ -408,7 +409,7 @@ func (s *Service) WorkingOn(ctx context.Context, p domain.Principal, page string
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok && page != HomePage {
 		ls, err := s.d.Store.Layouts(ctx, p.UserID, page)
 		if err != nil {
 			return nil, err

@@ -656,6 +656,14 @@ func (h *Handler) defaultLayoutPost(r *http.Request, p domain.Principal) (string
 	if err != nil {
 		return back, "", err
 	}
+	if page != HomePage {
+		// Off home the default setup is the one the page opens with, so choosing it
+		// opens it now as well.
+		if _, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, l.ID); err != nil {
+			return back, "", err
+		}
+		return back, l.Name + " is your default setup and is open now.", nil
+	}
 	return back, l.Name + " is your default " + noun(page) + ".", nil
 }
 

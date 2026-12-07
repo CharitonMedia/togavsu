@@ -16,7 +16,7 @@
     <label><input type="checkbox" name="all_day"> All day (use the date part of start and end)</label>
     <label>Starts <input type="datetime-local" name="starts_at" required></label>
     <label>Ends <input type="datetime-local" name="ends_at" required></label>
-    <label>Matter id <input name="matter_id" size="38"></label>
+    <label>Matter id <input name="matter_id" value="{{with .Data}}{{.MatterID}}{{end}}" size="38"></label>
     <label>Location <input name="location"></label>
     <label><input type="checkbox" name="attend_me" checked> I attend</label>
     <label>Other attendee user ids <input name="attendee_user_ids" size="60"></label>

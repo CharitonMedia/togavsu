@@ -129,3 +129,28 @@ func IsModulePanel(id string) bool {
 
 // ValidPageID reports a page id a layout may be stored under.
 func ValidPageID(id string) bool { return slug.MatchString(id) }
+
+// Default is a page's declared arrangement with no setup controls, for a page drawn
+// without a Layouts value (an area served on its own, as in its package tests).
+func Default(pg Page, back string) Arrangement {
+	a := Arrangement{Back: back}
+	for _, side := range []bool{false, true} {
+		n := 0
+		for _, p := range pg.Panels {
+			if p.Side == side {
+				a.Panels = append(a.Panels, Placed{Panel: p, Order: n})
+				n++
+			}
+		}
+	}
+	return a
+}
+
+// TabOf is the tab a panel belongs on: its own, or the page's first tab for a module
+// panel that names none.
+func (pg Page) TabOf(p Panel) string {
+	if p.Tab != "" || len(pg.Tabs) == 0 {
+		return p.Tab
+	}
+	return pg.Tabs[0].ID
+}

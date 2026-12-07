@@ -3,9 +3,11 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -302,6 +304,18 @@ func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (l
 		return layoutBar{}, err
 	}
 	limit := h.Svc.LayoutLimit(ctx)
+	if page != HomePage {
+		cur, err := h.Svc.WorkingOn(ctx, p, page)
+		if err != nil {
+			return layoutBar{}, err
+		}
+		for i := range opts {
+			if sameArrangement(opts[i].Widgets, cur) {
+				opts[i].Current = true
+				break
+			}
+		}
+	}
 	b := layoutBar{Back: back, Noun: "setup", Page: page, Layouts: ls, Options: opts, Limit: limit, CanSave: len(ls) < limit,
 		Editing: r.URL.Query().Get("edit") == "1", Base: "/pages/" + page}
 	if page == HomePage {
@@ -312,6 +326,33 @@ func (h *Handler) bar(r *http.Request, p domain.Principal, page, back string) (l
 	}
 	b.EditURL, b.DoneURL = withQuery(back, "edit", "1"), back
 	return b, nil
+}
+
+// sameArrangement reports two layouts that place every panel alike, whatever order
+// they list them in.
+func sameArrangement(a, b []LayoutWidget) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	key := func(ws []LayoutWidget) []string {
+		out := make([]string, len(ws))
+		for i, w := range ws {
+			out[i] = fmt.Sprintf("%s|%d|%d|%d|%d|%t", w.WidgetID, w.X, w.Y, w.W, w.H, w.Hidden)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return slices.Equal(key(a), key(b))
+}
+
+// Current is the name of the setup the page shows now, or "" for unsaved changes.
+func (b layoutBar) Current() string {
+	for _, o := range b.Options {
+		if o.Current {
+			return o.Name
+		}
+	}
+	return ""
 }
 
 // withQuery sets k=v on a same-site path.

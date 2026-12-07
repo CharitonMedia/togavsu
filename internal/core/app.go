@@ -460,6 +460,15 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	app.openLawPay(cfg.LawPayGateway, cfg.Key)
 	ph.Panels = app.matterPanels
 	ph.PhoneItems = app.contactPhoneRows
+	// The matter page keeps each user's arrangement and named setups in the dashboard's
+	// layout store (internal/pagelayout), and shows other areas' rows read as the viewer.
+	ph.Extras, ph.Staff = app.matterExtras, app.matterStaff
+	if ui.Dashboard != nil && ui.dashH != nil {
+		if err := ui.Dashboard.RegisterPage(practice.MatterLayout()); err != nil {
+			return fail(err)
+		}
+		ph.Layouts = ui.dashH
+	}
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
 		return ext.Modules.Schemas().Holders(ctx, "files", id)

@@ -1,0 +1,137 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/trust"
+)
+
+// matterPageRows is how many rows each area panel on the matter page shows.
+const matterPageRows = 25
+
+// denied reports a refusal that means the viewer may not read that area for this
+// matter, so the matter page leaves its panel out instead of failing.
+func denied(err error) bool {
+	var api *domain.APIError
+	return errors.As(err, &api) && (api.Code == domain.CodeForbidden || api.Code == domain.CodeNotFound)
+}
+
+// matterExtras is practice.Handler.Extras: the matter's time, invoices, trust activity
+// and calendar events for the matter page, each read as the viewer through its own
+// area's service, so walls and permissions apply exactly as on that area's pages.
+func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matter) (practice.MatterExtras, error) {
+	ctx := r.Context()
+	var out practice.MatterExtras
+	if app.Billing != nil {
+		entries, err := app.Billing.TimeEntries(ctx, p, billing.TimeFilter{MatterID: m.ID, Newest: true, Max: matterPageRows})
+		switch {
+		case err == nil:
+			out.HasTime = true
+			for _, e := range entries {
+				minutes := e.Minutes()
+				amount := domain.Cents(int64(e.RateCents) * minutes / 60)
+				out.Time = append(out.Time, practice.TimeLine{
+					WorkedOn: e.WorkedOn, UserID: e.UserID, Description: e.Description,
+					Hours: fmt.Sprintf("%.1f", float64(minutes)/60), Billable: e.Billable, Amount: amount,
+				})
+			}
+		case !denied(err):
+			return out, err
+		}
+		invoices, err := app.Billing.Invoices(ctx, p, billing.InvoiceFilter{MatterID: m.ID, Heads: true, Newest: true, Max: matterPageRows})
+		switch {
+		case err == nil:
+			out.HasInvoices = true
+			for _, inv := range invoices {
+				out.Invoices = append(out.Invoices, practice.InvoiceLine{
+					ID: inv.ID, Number: inv.Number, IssuedOn: inv.IssuedOn, Status: inv.Status,
+					Total: inv.TotalCents, Balance: inv.BalanceDueCents,
+				})
+			}
+		case !denied(err):
+			return out, err
+		}
+	}
+	if app.Trust != nil {
+		// The ledger pages oldest first; the page keeps the newest rows, newest first.
+		var rows []trust.Entry
+		cursor := ""
+		var err error
+		for {
+			var page trust.Page[trust.Entry]
+			if page, err = app.Trust.Entries(ctx, p, trust.EntryFilter{MatterID: m.ID, Cursor: cursor}); err != nil {
+				break
+			}
+			rows = append(rows, page.Items...)
+			if len(rows) > matterPageRows {
+				rows = rows[len(rows)-matterPageRows:]
+			}
+			if cursor = page.NextCursor; cursor == "" {
+				break
+			}
+		}
+		switch {
+		case err == nil:
+			out.HasTrust = true
+			for i := len(rows) - 1; i >= 0; i-- {
+				e := rows[i]
+				out.Trust = append(out.Trust, practice.TrustLine{
+					At: e.CreatedAt, Type: e.EntryType, Method: e.Method, Description: e.Description, Amount: e.Signed,
+				})
+			}
+		case !denied(err):
+			return out, err
+		}
+	}
+	if app.Calendar != nil {
+		now := time.Now()
+		events, err := app.Calendar.ListEvents(ctx, p, calendar.EventFilter{
+			MatterID: m.ID, From: now.AddDate(0, -3, 0), To: now.AddDate(1, 0, 0), Max: matterPageRows,
+		})
+		switch {
+		case err == nil:
+			out.HasEvents = true
+			for _, e := range events {
+				out.Events = append(out.Events, practice.EventLine{
+					ID: e.ID, Title: e.Title, Kind: e.Kind, Starts: time.Unix(e.StartsAt, 0), AllDay: e.AllDay, Location: e.Location,
+				})
+			}
+		case !denied(err):
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// matterStaff is practice.Handler.Staff: the active firm users a matter can name as
+// lead attorney or paralegal, by name.
+func (app *App) matterStaff(ctx context.Context) ([]practice.StaffChoice, error) {
+	users, err := ListUsers(ctx, app)
+	if err != nil {
+		return nil, err
+	}
+	var out []practice.StaffChoice
+	for _, u := range users {
+		if u.ID == domain.SystemUserID || !u.Active {
+			continue
+		}
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil {
+			continue
+		}
+		p := domain.Principal{Roles: roles}
+		if !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAdmin) {
+			continue
+		}
+		out = append(out, practice.StaffChoice{ID: u.ID, Name: u.Name, Attorney: p.HasRole(domain.RoleAttorney)})
+	}
+	return out, nil
+}

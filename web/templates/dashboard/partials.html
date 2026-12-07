@@ -36,8 +36,9 @@ picker, Customize (or Done), Save as, Reset and Manage setups. */}}
   <form method="post" action="{{.Base}}/reset" class="inline setup-picker" id="setup-picker">
     <input type="hidden" name="csrf" value="{{.CSRF}}">{{template "layout-back" .}}
     <label for="setup-choice">Page setup</label>
-    <select id="setup-choice" name="layout_id">{{range .Options}}<option value="{{.ID}}">{{.Name}}{{if .Default}} (default){{end}}</option>{{end}}</select>
+    <select id="setup-choice" name="layout_id">{{range .Options}}<option value="{{.ID}}"{{if .Current}} selected{{end}}>{{.Name}}{{if .Default}} (default){{end}}</option>{{end}}</select>
     <button type="submit">Open</button>
+    <span class="muted" id="setup-current">{{with .Current}}Showing {{.}}{{else}}Unsaved changes{{end}}</span>
   </form>
   {{if .Editing}}<a class="button primary" href="{{.DoneURL}}" id="edit-done">Done</a>{{else}}<a class="button" href="{{.EditURL}}" id="edit-layout">Customize</a>{{end}}
   {{template "layout-save-as" .}}
