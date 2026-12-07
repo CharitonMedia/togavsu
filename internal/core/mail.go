@@ -159,11 +159,13 @@ func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, e
 	if errors.As(err, &moduleNotConfigured{}) {
 		return m.sendSMTP(ctx, msg)
 	}
-	limit := 1
+	// Mail sent once for a caller gets one module try; queued mail gets attemptLimit.
+	last := !msg.Retried
+	var limit int
 	if msg.Retried {
 		limit = m.attemptLimit(ctx)
+		last = msg.Attempts+1 >= limit
 	}
-	last := msg.Attempts+1 >= limit
 	wasUncertain := strings.HasPrefix(msg.LastError, moduleUncertainPrefix)
 	answered := errors.As(err, &moduleFailed{})
 	uncertain := errors.As(err, &moduleUncertain{})
@@ -183,13 +185,12 @@ func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, e
 }
 
 // attemptLimit is how many tries queued mail gets through the module before SMTP:
-// api.webhook_attempts, the count core uses for module event delivery.
+// api.webhook_attempts, the count core uses for module event delivery. The registry
+// keeps it at 1 or more; if it cannot be read the answer is 0, which makes every try
+// the last one, the same as a single try.
 func (m *systemMailer) attemptLimit(ctx context.Context) int {
 	v, _ := m.Settings.Get(ctx, "api.webhook_attempts")
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 {
-		return 1
-	}
+	n, _ := strconv.Atoi(v)
 	return n
 }
 
