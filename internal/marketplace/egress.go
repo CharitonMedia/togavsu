@@ -129,7 +129,8 @@ func egressNoticeText(name string, hosts []string, refusals int64) string {
 		summary += fmt.Sprintf(" and %d more", count-len(hosts))
 	}
 	text := fmt.Sprintf("Module %s tried to reach %s, which it did not list. The connection was blocked.", name, summary)
-	if refusals > 1 {
+	// The first refusal is already described by the sentence above.
+	if extra := refusals - 1; extra > int64(0) {
 		text += fmt.Sprintf(" %d connections blocked today.", refusals)
 	}
 	return text
@@ -156,7 +157,7 @@ FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
 		id = egressNoticeID(module, day, string(u.ID), "mail")
 		var sent int64
 		err = q.QueryRowContext(ctx, `SELECT sent_at FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&sent)
-		if err == nil && sent == 0 {
+		if err == nil && sent == int64(0) {
 			hosts = allHosts
 		} else if err == nil {
 			fresh, err := domain.NewID()

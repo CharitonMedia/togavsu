@@ -17,7 +17,7 @@ func (s *Service) deliverEgressMail(ctx context.Context, sender Sender, m Mail) 
 	if err := tx.QueryRowContext(ctx, `SELECT body,sent_at FROM mail_outbox WHERE id=$1 FOR UPDATE`, string(m.ID)).Scan(&m.Body, &sentAt); err != nil {
 		return false, err
 	}
-	if sentAt != 0 {
+	if sentAt != int64(0) {
 		return false, nil
 	}
 	var sendErr error
