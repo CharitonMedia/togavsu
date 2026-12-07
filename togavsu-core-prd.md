@@ -669,12 +669,12 @@ The operator does not review, test or vouch for modules. No person reviews submi
 
 Each listing shows the author, the author's verified signing key, the permissions and network access the module requests, the version history, the price if any, and this notice: "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk. An automated malware scan is not a review or a warranty."
 
-Authors verify their email before publishing and pay a one-time $20 registration fee when fee collection is enabled; the fee amount is a marketplace setting, and its period setting accepts only once, so the fee never renews. Existing authors are migrated as email verified. Email verification is required by default and needs SMTP; an operator can explicitly disable it, with a startup warning. Repeated failed author logins trigger account lockout. Module sales remain between authors and firms.
+Authors verify their email before publishing and pay a one-time $20 registration fee when fee collection is enabled; the fee amount is a marketplace setting, and its period setting accepts only once, so the fee never renews. Existing authors are migrated as email verified. Email verification needs SMTP. Repeated failed author logins trigger account lockout. Module sales remain between authors and firms.
 
 ### 10.3 Flagging
 
 - The operator can flag a module, or one version, with a short note.
-- A report hides a listing until a rescan comes back clean, regardless of report count, then closes those reports and restores the listing. Reports for the same version and image digest do not hide it again for 30 days after a clean report rescan; three distinct reporting IPs during that period email the operator once. Failed report rescans retry with backoff, keeping the listing hidden; after three failures the operator is emailed once and retries continue.
+- A report hides a listing until a rescan comes back clean, regardless of report count, then closes those reports and restores the listing. Failed report rescans retry with backoff and keep the listing hidden.
 - A flagged listing shows a warning: "We've been alerted that this item has problems." plus the note.
 - Installs stay possible; the warning shows again at install.
 

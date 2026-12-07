@@ -102,5 +102,25 @@
   {
     "id": "MKT-08",
     "requirement": "A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile."
+  },
+  {
+    "id": "MKT-09",
+    "requirement": "Every new version is scanned automatically for malware and known-vulnerable dependencies before it lists, and a version that fails never lists; listed versions are rescanned periodically. No person reviews or approves a submission, and the listing calls the scan a scan, not a review or a warranty."
+  },
+  {
+    "id": "MKT-10",
+    "requirement": "An author can't publish until they verify their email and, when fee collection is on, pay the one-time registration fee, which completes only through Stripe's signed webhook and counts each Stripe event once; existing authors count as verified; repeated failed author logins lock the account."
+  },
+  {
+    "id": "MKT-11",
+    "requirement": "A report hides the listing until a rescan comes back clean, then closes the reports and restores the listing; failed rescans retry with backoff and keep the listing hidden."
+  },
+  {
+    "id": "MKT-12",
+    "requirement": "Confirmed malware automatically pulls the module, bans its author, revokes the author's keys and sessions and pulls their other listings. The operator is emailed on flags and reports, confirmed malware included, and never receives a submission approval request."
+  },
+  {
+    "id": "MKT-13",
+    "requirement": "A listing shows the permissions and network access the module requests and the notice that the marketplace does not review, test or warrant modules."
   }
 ]

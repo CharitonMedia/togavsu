@@ -16,7 +16,7 @@ import re
 changes2 = (root / "docs/modules/CORE-CHANGES-2.md").read_text()
 acceptance2 = json.loads((root / "docs/build/acceptance-batch2.json").read_text())
 rows2 = [{"id": i, "requirement": r} for i, r in re.findall(r"^((?:CU2|IMP|MKT)-\d\d) (.+)$", changes2, re.M)]
-assert rows2 == acceptance2 and len(rows2) == 26, "Batch 2 acceptance index drift"
+assert rows2 == acceptance2 and len(rows2) == 31, "Batch 2 acceptance index drift"
 ids = ids | {x["id"] for x in acceptance2}
 # LawPay criteria come from their own block in core PRD section 8.23.
 lawpay = prd.split("### 8.23 LawPay card payments", 1)[1].split("## 9. Module interface", 1)[0]
@@ -100,4 +100,4 @@ for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/buil
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json",
           "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
-print(f"PASS: 52 core, 26 batch 2, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
+print(f"PASS: 52 core, 31 batch 2, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")

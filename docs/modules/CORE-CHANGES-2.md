@@ -180,7 +180,7 @@ Each module repo gets a release workflow, as batch 1 PRD section 11 describes: b
 
 ### 17.6 Module network access
 
-Patrick's Dec 6 ruling ("Let's build 1-5.") adds declared network access to the module contract. The manifest's optional `network` field lists the outside hosts a module uses, each with a port and a reason, `*` for any public internet address, or an empty list for none. The admin sees the list at install and approves it with the other permissions. A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. MKT-08 below is the acceptance case.
+Patrick's Dec 6 ruling ("Let's build 1-5.") adds declared network access to the module contract. The manifest's optional `network` field lists the outside hosts a module uses, each with a port and a reason, `*` for any public internet address, or an empty list for none. The admin sees the list at install and approves it with the other permissions. A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. MKT-08 below is its acceptance case. MKT-09 to MKT-13 are the acceptance cases for the rest of the ruling (core PRD sections 10.1 to 10.4).
 
 ### 17.7 Acceptance
 
@@ -199,6 +199,16 @@ MKT-06 No card detail, license key or provider secret appears in marketplace sta
 MKT-07 No marketplace test reaches a payment service or any outside host; test helpers refuse any other host. In production the marketplace reaches only Stripe (in stripe fee mode), its configured SMTP server and, through its scanner, the author's public image registry.
 
 MKT-08 A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile.
+
+MKT-09 Every new version is scanned automatically for malware and known-vulnerable dependencies before it lists, and a version that fails never lists; listed versions are rescanned periodically. No person reviews or approves a submission, and the listing calls the scan a scan, not a review or a warranty.
+
+MKT-10 An author can't publish until they verify their email and, when fee collection is on, pay the one-time registration fee, which completes only through Stripe's signed webhook and counts each Stripe event once; existing authors count as verified; repeated failed author logins lock the account.
+
+MKT-11 A report hides the listing until a rescan comes back clean, then closes the reports and restores the listing; failed rescans retry with backoff and keep the listing hidden.
+
+MKT-12 Confirmed malware automatically pulls the module, bans its author, revokes the author's keys and sessions and pulls their other listings. The operator is emailed on flags and reports, confirmed malware included, and never receives a submission approval request.
+
+MKT-13 A listing shows the permissions and network access the module requests and the notice that the marketplace does not review, test or warrant modules.
 
 ## Tests and review gate (batch 2 PRD 18.3 and 18.4)
 
