@@ -15,14 +15,11 @@ import (
 const EgressDeniedKind = "module_egress_denied"
 
 // NotifyEgressDenied updates one notification per module per UTC day,
-// even across restarts and overlapping cores. Repeated hosts add to its refusal count.
+// even across restarts and overlapping cores, at most once per new host. The audit
+// path has already committed the refusal count; repeats never rewrite recipients.
 func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host string) error {
 	if module == "" {
 		return nil
-	}
-	admins, err := s.admins(ctx)
-	if err != nil {
-		return err
 	}
 	now := s.now()
 	host = SanitizeEgressHost(host)
@@ -33,7 +30,22 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 		if _, err := q.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "egress:"+module+":"+day); err != nil {
 			return err
 		}
-		_, err := q.ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,refusals) VALUES ($1,$2,$3,1) ON CONFLICT (module_id,host,day) DO UPDATE SET refusals=module_egress_notices.refusals+1`, module, host, day)
+		// Preserve standalone notification calls. The proxy's audit path already
+		// created and counted this row; never increment or replace its count here.
+		if _, err := q.ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,refusals)
+ VALUES ($1,$2,$3,1) ON CONFLICT (module_id,host,day) DO NOTHING`, module, host, day); err != nil {
+			return err
+		}
+		result, err := q.ExecContext(ctx, `UPDATE core.module_egress_notices SET notified=TRUE
+ WHERE module_id=$1 AND host=$2 AND day=$3 AND NOT notified`, module, host, day)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil || n == int64(0) {
+			return err
+		}
+		admins, err := s.admins(ctx)
 		if err != nil {
 			return err
 		}

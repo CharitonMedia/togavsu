@@ -23,12 +23,11 @@ func (a *App) EgressProxy() http.Handler {
 			return out, nil
 		},
 		Denied: func(ctx context.Context, m egress.Module, host string) error {
-			return a.Audit.Atomic(ctx, func(ctx context.Context) error {
-				if err := a.Modules.AuditEgressDenied(ctx, m.ID, host); err != nil {
-					return err
-				}
-				return a.Market.NotifyEgressDenied(ctx, m.ID, m.Name, host)
-			})
+			// Commit the audit and count independently of notification delivery.
+			if err := a.Modules.AuditEgressDenied(ctx, m.ID, host); err != nil {
+				return err
+			}
+			return a.Market.NotifyEgressDenied(ctx, m.ID, m.Name, host)
 		},
 	}
 }

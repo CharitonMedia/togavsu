@@ -2,7 +2,9 @@ package modules
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -52,7 +54,8 @@ func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
 }
 
 // AuditEgressDenied records at most one refusal per module, host and UTC day. Its
-// marker and append-only audit row commit together, including across core replicas.
+// marker, refusal count and append-only audit row commit together, independently
+// of notifications and including across core replicas.
 func (s *Service) AuditEgressDenied(ctx context.Context, id, host string) error {
 	if id == "" {
 		return nil
@@ -63,14 +66,15 @@ func (s *Service) AuditEgressDenied(ctx context.Context, id, host string) error 
 		if _, err := s.q(ctx).ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "egress:"+id+":"+day); err != nil {
 			return err
 		}
-		result, err := s.q(ctx).ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,audited)
- VALUES ($1,$2,$3,TRUE) ON CONFLICT (module_id,host,day) DO UPDATE SET audited=TRUE
- WHERE NOT module_egress_notices.audited`, id, host, day)
-		if err != nil {
+		var audited bool
+		err := s.q(ctx).QueryRowContext(ctx, `SELECT audited FROM core.module_egress_notices WHERE module_id=$1 AND host=$2 AND day=$3`, id, host, day).Scan(&audited)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil || n == 0 {
+		_, err = s.q(ctx).ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,audited,refusals)
+ VALUES ($1,$2,$3,TRUE,1) ON CONFLICT (module_id,host,day) DO UPDATE
+ SET audited=TRUE, refusals=module_egress_notices.refusals+1`, id, host, day)
+		if err != nil || audited {
 			return err
 		}
 		return s.audit(ctx, domain.Principal{UserID: domain.SystemUserID, Source: domain.SourceSystem}, id, "egress_denied", "", host, "The connection was blocked.")

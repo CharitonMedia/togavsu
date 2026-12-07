@@ -7,13 +7,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/egress"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
+	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/repository"
 	"github.com/CharitonMedia/togavsu/internal/settings"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 func TestPGEgressNotificationDedupDaily(t *testing.T) {
@@ -116,7 +122,7 @@ func TestPGEgressModuleDailyDigest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, text := range []string{title, body} {
-		if !strings.Contains(text, "9 connections blocked today.") || !strings.Contains(text, "and 3 more") || !strings.Contains(text, "ascript.example:443") || strings.ContainsAny(text, "<>\r\n") || strings.Contains(text, "f.example") {
+		if !strings.Contains(text, "8 connections blocked today.") || !strings.Contains(text, "and 3 more") || !strings.Contains(text, "ascript.example:443") || strings.ContainsAny(text, "<>\r\n") || strings.Contains(text, "f.example") {
 			t.Fatalf("unsafe or unbounded digest: %q", text)
 		}
 	}
@@ -212,5 +218,201 @@ func TestPGEgressSetReadsCurrentApprovalsAndDisabledModules(t *testing.T) {
 	all, err = e.svc.EgressModules(e.ctx)
 	if err != nil || len(all) != 1 || all[0].Enabled || len(all[0].ApprovedNetwork) != 0 {
 		t.Fatalf("stale egress set=%+v err=%v", all, err)
+	}
+}
+
+func TestPGEgressAuditSurvivesNotificationFailureAndRepeatsOnlyCount(t *testing.T) {
+	e := newEnv(t)
+	e.user("Second admin", "second-admin@example.test", domain.RoleAdmin)
+	users := &egressCountingUsers{Users: e.app.Users.(marketplace.Users)}
+	market, err := marketplace.New(marketplace.Deps{DB: e.app.Pool, Audit: e.app.Audit, Settings: e.app.Settings, Users: users})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.app.Market = market
+	proxy := e.app.EgressProxy().(*egress.Proxy)
+	m := egress.Module{ID: "audit-module", Name: "Audit Module"}
+	// Fail an actual notification insert, after the audit transaction commits.
+	if _, err := e.app.Pool.ExecContext(e.ctx, `ALTER TABLE core.notifications ADD CONSTRAINT test_refuse_egress CHECK (kind <> 'module_egress_denied') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if err := proxy.Denied(e.ctx, m, "blocked.example.com"); err == nil {
+		t.Fatal("injected notification failure was hidden")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity='module:audit-module' AND field='egress_denied'`); n != 1 {
+		t.Fatalf("notification failure lost audit: %d", n)
+	}
+	if n := e.count(`SELECT COALESCE(SUM(refusals),0) FROM core.module_egress_notices WHERE module_id='audit-module'`); n != 1 {
+		t.Fatalf("notification failure lost refusal count: %d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.module_egress_notices WHERE module_id='audit-module' AND notified`); n != 0 {
+		t.Fatal("failed notification marked delivered")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied'`); n != 0 {
+		t.Fatal("failed notification transaction left mail")
+	}
+	if _, err := e.app.Pool.ExecContext(e.ctx, `ALTER TABLE core.notifications DROP CONSTRAINT test_refuse_egress`); err != nil {
+		t.Fatal(err)
+	}
+	if err := proxy.Denied(e.ctx, m, "blocked.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.notifications WHERE kind='module_egress_denied'`); n != 2 {
+		t.Fatalf("admin notifications: %d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied'`); n != 2 {
+		t.Fatalf("admin pending mail: %d", n)
+	}
+	// xmin changes on every physical rewrite, even an UPDATE with identical values.
+	snapshot := func() string {
+		t.Helper()
+		var rows string
+		if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT string_agg(id || ':' || version, ',' ORDER BY id) FROM (
+ SELECT id,xmin::text AS version FROM core.notifications WHERE kind='module_egress_denied'
+ UNION ALL SELECT id,xmin::text AS version FROM core.mail_outbox WHERE kind='module_egress_denied') AS records`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	before := snapshot()
+	adminLookups := users.lists.Load()
+	var group sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			// Fresh proxy/service composition models another core handling the burst.
+			if err := e.app.EgressProxy().(*egress.Proxy).Denied(e.ctx, m, "blocked.example.com"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	group.Wait()
+	if after := snapshot(); after != before {
+		t.Fatalf("repeat rewrote notification or pending mail: before=%s after=%s", before, after)
+	}
+	if users.lists.Load() != adminLookups {
+		t.Fatal("repeats listed admins again")
+	}
+	if n := e.count(`SELECT SUM(refusals) FROM core.module_egress_notices WHERE module_id='audit-module'`); n != 22 {
+		t.Fatalf("concurrent refusal count=%d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity='module:audit-module' AND field='egress_denied'`); n != 1 {
+		t.Fatalf("repeat added audit: %d", n)
+	}
+	// A new host refreshes the digest once even when refusals overlap across cores.
+	for i := 0; i < 10; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			if err := e.app.EgressProxy().(*egress.Proxy).Denied(e.ctx, m, "second.example.com"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	group.Wait()
+	if after := snapshot(); after == before {
+		t.Fatal("new host did not refresh digest")
+	}
+	before = snapshot()
+	if users.lists.Load() != adminLookups+1 {
+		t.Fatal("new host burst listed admins more than once")
+	}
+	if err := proxy.Denied(e.ctx, m, "second.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if after := snapshot(); after != before {
+		t.Fatal("new host repeat rewrote digest")
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity='module:audit-module' AND field='egress_denied'`); n != 2 {
+		t.Fatalf("host audits=%d", n)
+	}
+	if n := e.count(`SELECT SUM(refusals) FROM core.module_egress_notices WHERE module_id='audit-module'`); n != 33 {
+		t.Fatalf("total refusals=%d", n)
+	}
+}
+
+type egressCountingUsers struct {
+	marketplace.Users
+	lists atomic.Int64
+}
+
+func (u *egressCountingUsers) List(ctx context.Context, f repository.Filter) (repository.Page[domain.User], error) {
+	u.lists.Add(1)
+	return u.Users.List(ctx, f)
+}
+
+func TestPGEgressNotificationMarkerMigration(t *testing.T) {
+	pool, err := db.OpenPostgres(testkit.NewDatabase(t, "egress", "notification-marker"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	before, err := db.Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mods, err := modules.Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var after []db.Migration
+	for _, migration := range mods {
+		if migration.Version < 1903 {
+			before = append(before, migration)
+		} else {
+			after = append(after, migration)
+		}
+	}
+	ctx := context.Background()
+	apply := func(migrations []db.Migration) {
+		t.Helper()
+		if err := db.Apply(ctx, pool, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply(before)
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.module_egress_notices (module_id,host,day,audited,refusals)
+ VALUES ('old','already.example','2026-12-06',TRUE,5), ('old','pending.example','2026-12-06',TRUE,0)`); err != nil {
+		t.Fatal(err)
+	}
+	apply(after)
+	apply(after) // upgrades are repeatable
+	for _, tc := range []struct {
+		host     string
+		notified bool
+		count    int
+	}{{"already.example", true, 5}, {"pending.example", false, 0}} {
+		var notified, audited bool
+		var count int
+		if err := pool.QueryRowContext(ctx, `SELECT notified,audited,refusals FROM core.module_egress_notices WHERE module_id='old' AND host=$1`, tc.host).Scan(&notified, &audited, &count); err != nil {
+			t.Fatal(err)
+		}
+		if notified != tc.notified || !audited || count != tc.count {
+			t.Fatalf("migration changed existing refusal: notified=%v audited=%v count=%d", notified, audited, count)
+		}
+	}
+}
+
+func TestPGEgressStandaloneNotifierKeepsLaterAudit(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	if err := e.app.Market.NotifyEgressDenied(ctx, "standalone-module", "Standalone Module", "blocked.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied' AND record_id='standalone-module'`); n != 1 {
+		t.Fatalf("standalone notification mail=%d", n)
+	}
+	if err := e.app.Modules.AuditEgressDenied(ctx, "standalone-module", "blocked.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Market.NotifyEgressDenied(ctx, "standalone-module", "Standalone Module", "blocked.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity='module:standalone-module' AND field='egress_denied'`); n != 1 {
+		t.Fatalf("standalone notice suppressed later audit: %d", n)
+	}
+	if n := e.count(`SELECT COUNT(*) FROM core.mail_outbox WHERE kind='module_egress_denied' AND record_id='standalone-module'`); n != 1 {
+		t.Fatalf("standalone notice duplicated mail: %d", n)
 	}
 }
