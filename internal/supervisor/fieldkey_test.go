@@ -151,7 +151,11 @@ func TestRestoreRecordListsSecretsToReenter(t *testing.T) {
 		Outbox:     OpenOutbox(filepath.Join(dir, "outbox.jsonl")),
 		Passphrase: func() (string, error) { return store.Passphrase, nil },
 		ApplyRestore: func(ctx context.Context, payload RestorePayload) error {
-			return reportFieldKey(ctx, reenter)
+			if err := reportFieldKey(ctx, reenter); err != nil {
+				return err
+			}
+			// The list is saved with the swap's commit, as swapDatabase records it.
+			return recordSwapCommitted(ctx, "origdb", "freshdb", "replaceddb")
 		},
 		Runtime: &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}},
 	}
@@ -214,5 +218,69 @@ func TestFailedRestoreDropsReenterList(t *testing.T) {
 	rec, _ := ops.Restore(context.Background(), meta.ID)
 	if rec.Status != "failed" || len(rec.Reenter) != 0 {
 		t.Fatalf("record %+v", rec)
+	}
+}
+
+// TestRollbackUnjournaledDropsReenterList: the rename rolled back, so the previous
+// database stays live and nothing has to be entered again, even though the loaded
+// copy's report listed secrets before the swap.
+func TestRollbackUnjournaledDropsReenterList(t *testing.T) {
+	store := testStore(t)
+	meta, err := store.Create(context.Background(), reasonManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "psql")
+	script := `#!/bin/sh
+cmd=
+prev=
+for arg in "$@"; do
+  if [ "$prev" = "--command" ]; then cmd=$arg; fi
+  prev=$arg
+done
+case "$cmd" in
+  BEGIN*) echo refused >&2; exit 1 ;;
+  *system_identifier*) echo 100 ;;
+  *oid::text*) echo 10 ;;
+  *togavsu_fence_op*) echo cancelled ;;
+  "SELECT datname"*) printf 'origdb\nfreshdb\n' ;;
+esac
+exit 0
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	box := OpenOutbox(filepath.Join(dir, "outbox"))
+	ops := &Operations{
+		Store: store, Gate: &Gate{}, Now: store.Now,
+		Journal:    OpenJournal(filepath.Join(dir, "restore-journal.jsonl")),
+		Ledger:     OpenLedger(filepath.Join(dir, "ledger.jsonl")),
+		Outbox:     box,
+		Passphrase: func() (string, error) { return store.Passphrase, nil },
+		Runtime:    &scriptRuntime{order: &order, cores: []ContainerInfo{{ID: "core-1"}}},
+	}
+	ops.Journal.failPhase = phaseRolledBack
+	ops.Journal.failRemaining = 1
+	ops.ApplyRestore = func(ctx context.Context, _ RestorePayload) error {
+		if err := reportFieldKey(ctx, []string{"Setting: mail.smtp_password"}); err != nil {
+			return err
+		}
+		return swapDatabase(ctx, bin, "postgres://example/postgres", "origdb", "freshdb", "abcd")
+	}
+	rec, err := ops.Restore(context.Background(), meta.ID)
+	if !errors.Is(err, errRollbackUnjournaled) || rec.Recovery != "rollback_unjournaled" || len(rec.Reenter) != 0 {
+		t.Fatalf("%+v %v", rec, err)
+	}
+	if got, ok, jerr := ops.Journal.Latest(rec.ID); jerr != nil || !ok || len(got.Record.Reenter) != 0 {
+		t.Fatalf("journal keeps %+v %v", got.Record, jerr)
+	}
+	ops.jobs = nil
+	if got, ok, lerr := ops.LookupRestore(rec.ID); lerr != nil || !ok || len(got.Reenter) != 0 {
+		t.Fatalf("ledger record %+v %v %v", got, ok, lerr)
+	}
+	if notes := noticeBody(t, box); strings.Contains(notes, "enter these secrets again") || strings.Contains(notes, "mail.smtp_password") {
+		t.Fatalf("notice %q", notes)
 	}
 }

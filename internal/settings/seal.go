@@ -5,7 +5,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"io"
@@ -118,23 +117,4 @@ func (s *SealingStore) open(stored string) (string, error) {
 		return "", err
 	}
 	return string(plain), nil
-}
-
-// Opens reports whether stored, a sealed secret value ("enc:v1:"), opens with key.
-// The supervisor uses it after a restore to find secrets sealed with a field key the
-// archive did not carry.
-func Opens(key []byte, stored string) bool {
-	if len(key) != sha256.Size || !strings.HasPrefix(stored, sealPrefix) {
-		return false
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return false
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return false
-	}
-	_, err = (&SealingStore{aead: aead}).open(stored)
-	return err == nil
 }

@@ -679,6 +679,11 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "")
 	}
+	// The secrets to re-enter describe the loaded copy, so they are kept in memory
+	// until the swap commits and are saved with that outcome. A path that leaves the
+	// previous database live (a rollback, an unobserved swap, a crash before the
+	// commit) never records them.
+	var reenter []string
 	apply := func(ctx context.Context, payload RestorePayload) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -724,8 +729,14 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			})
 			return herr
 		})
+		ctx = WithFieldKeyReport(ctx, func(list []string) error {
+			reenter = append([]string(nil), list...)
+			return nil
+		})
 		ctx = WithSwapCommitted(ctx, func(configured, fresh, replaced string) error {
-			_, herr := o.persist(o.current(rec.ID, rec), phaseApplied, func(cur *journalRecord) {
+			cur := o.current(rec.ID, rec)
+			cur.Reenter = reenter
+			_, herr := o.persist(cur, phaseApplied, func(cur *journalRecord) {
 				if cur.Database == nil {
 					cur.Database = &databaseIntent{Configured: configured, Fresh: fresh, Replaced: replaced}
 				}
@@ -752,15 +763,6 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			})
 			return herr
 		})
-		ctx = WithFieldKeyReport(ctx, func(reenter []string) error {
-			if len(reenter) == 0 {
-				return nil
-			}
-			cur := o.current(rec.ID, rec)
-			cur.Reenter = reenter
-			_, herr := o.persist(cur, phaseApplying, nil)
-			return herr
-		})
 		var spooled func(*journalRecord)
 		if payload.FileBytes != "" {
 			spooled = func(cur *journalRecord) {
@@ -779,6 +781,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	err = o.Store.Restore(opCtx, rec.BackupID, "", apply)
 	rec = o.current(rec.ID, rec)
 	if errors.Is(err, errCommitUnjournaled) {
+		rec.Reenter = reenter // the loaded copy is live; its record was not saved
 		return o.finishCommittedUnjournaled(rec, stopped, err)
 	}
 	if errors.Is(err, errRollbackUnjournaled) {

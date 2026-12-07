@@ -7,14 +7,14 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"net/url"
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // TestAdoptFieldKeyAsCoreRole runs the restore's field key step on a loaded copy owned
@@ -61,35 +61,46 @@ func TestAdoptFieldKeyAsCoreRole(t *testing.T) {
 
 	keyA := bytes.Repeat([]byte{0xa7}, 32) // the firm's computer
 	keyB := bytes.Repeat([]byte{0xb8}, 32) // this installation
-	smtp := sealSetting(t, keyA, "synthetic-smtp-password")
+	sealedA := func(plain string) string { return sealValue(t, keyA, "enc:v1:", nil, plain) }
 	seed := `
 CREATE SCHEMA core;
 CREATE TABLE core.settings (key text PRIMARY KEY, value text NOT NULL);
 CREATE TABLE core.storage_backends (name text NOT NULL, settings_ciphertext text NOT NULL);
 CREATE TABLE core.module_secrets (module_id text NOT NULL, name text NOT NULL, value text NOT NULL);
-CREATE TABLE core.totp_secrets (id text PRIMARY KEY, ciphertext text NOT NULL);
+CREATE TABLE core.totp_secrets (id text PRIMARY KEY, user_id text NOT NULL, ciphertext text NOT NULL);
 CREATE TABLE core.practice_records (kind text, id text, body text);
-INSERT INTO core.settings VALUES ('mail.smtp_password', '` + smtp + `'), ('firm.name', 'Synthetic Firm');
-INSERT INTO core.storage_backends VALUES ('Office | NAS', 'v1:synthetic');
-INSERT INTO core.module_secrets VALUES ('synthetic-module', 'token', 'v1:synthetic');
-INSERT INTO core.totp_secrets VALUES ('t1', 'enc:v1:synthetic');
-INSERT INTO core.practice_records VALUES ('contact', 'c1', '{"ssn":"enc:v1:synthetic"}');
+INSERT INTO core.settings VALUES ('mail.smtp_password', '` + sealedA("synthetic-smtp-password") + `'), ('firm.name', 'Synthetic Firm');
+INSERT INTO core.storage_backends VALUES ('Office | NAS', '` + sealValue(t, derived(keyA, "togavsu/storage/settings"), "v1:", []byte("storage_backends.settings"), `{"secret_key":"synthetic"}`) + `'), ('Local disk', '');
+INSERT INTO core.module_secrets VALUES ('synthetic-module', 'token', '` + sealValue(t, derived(keyA, "togavsu-modules:seal"), "v1:", nil, "synthetic-token") + `');
+INSERT INTO core.totp_secrets VALUES ('t1', 'u1', '` + sealedA(`{"secret":"c3ludGhldGlj","step":1}`) + `'), ('t2', 'u2', 'enc:seed-totp');
+INSERT INTO core.practice_records VALUES ('contact', 'c1', '{"ssn_ein_ciphertext":"` + sealedA("000-00-0000") + `"}'), ('contact', 'c2', '{"given_name":"Synthetic"}');
 `
 	if err := ApplyCommand(psql, app)(ctx, strings.NewReader(seed)); err != nil {
 		t.Fatal(err)
 	}
+	every := []string{"Setting: mail.smtp_password", "Storage backend connection settings: Office | NAS",
+		"Module secrets: synthetic-module", "Two-factor sign-in: 1 enrollment(s); those users set it up again", "Sealed client identifiers: 1 record(s)"}
 
 	// Key-less archive from computer A restored on B: everything sealed is named.
 	reenter, err := adoptFieldKey(ctx, psql, target, role, keyB, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined := strings.Join(reenter, "\n")
-	for _, want := range []string{"Setting: Mail Password (mail.smtp_password)", "Storage backend connection settings: Office | NAS",
-		"Module secrets: synthetic-module", "Two-factor sign-in: 1 enrollment(s)", "Sealed client identifiers: 1 record(s)"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("re-enter list %q lacks %q", joined, want)
-		}
+	if strings.Join(reenter, "\n") != strings.Join(every, "\n") {
+		t.Fatalf("re-enter list %q, want %q", reenter, every)
+	}
+
+	// An older install keeps its secret settings in plain text; its other stores
+	// are still sealed with A's key, and each is named on its own.
+	if err := ApplyCommand(psql, app)(ctx, strings.NewReader("UPDATE core.settings SET value = 'synthetic-plain' WHERE key = 'mail.smtp_password';")); err != nil {
+		t.Fatal(err)
+	}
+	reenter, err = adoptFieldKey(ctx, psql, target, role, keyB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(reenter, "\n") != strings.Join(every[1:], "\n") {
+		t.Fatalf("plain-settings re-enter list %q, want %q", reenter, every[1:])
 	}
 
 	// The archive carries A's key: it is kept under B's key, readable by the core role.
@@ -123,9 +134,10 @@ INSERT INTO core.practice_records VALUES ('contact', 'c1', '{"ssn":"enc:v1:synth
 	}
 }
 
-func sealSetting(t *testing.T, key []byte, plain string) string {
+// sealValue seals plain the way the core's stores do: prefix, then base64 of the
+// nonce and AES-256-GCM ciphertext.
+func sealValue(t *testing.T, key []byte, prefix string, ad []byte, plain string) string {
 	t.Helper()
-	// The settings seal: "enc:v1:" and base64 of nonce plus AES-256-GCM, no additional data.
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		t.Fatal(err)
@@ -138,9 +150,11 @@ func sealSetting(t *testing.T, key []byte, plain string) string {
 	if _, err := rand.Read(nonce); err != nil {
 		t.Fatal(err)
 	}
-	stored := "enc:v1:" + base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), nil))
-	if !settings.Opens(key, stored) {
-		t.Fatal("synthetic seal does not open")
-	}
-	return stored
+	return prefix + base64.StdEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), ad))
+}
+
+func derived(key []byte, label string) []byte {
+	m := hmac.New(sha256.New, key)
+	m.Write([]byte(label))
+	return m.Sum(nil)
 }

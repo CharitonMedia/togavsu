@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/fieldkey"
-	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // fieldKeyTable is the restored database's core_field_key table, schema qualified
@@ -156,103 +155,103 @@ func schemaExists(ctx context.Context, bin, databaseURL, name string) (bool, err
 }
 
 // unopenedSecrets lists, for the admin, what must be entered again because it was
-// sealed with a field key the restore did not have. A secret setting that does not
-// open with key is the proof: it then lists each such setting, and the storage
-// backends, module secrets, two-factor enrollments and sealed client identifiers in
-// the copy, which were sealed with the same missing key.
+// sealed with a field key the restore did not have. Each store is checked on its own,
+// value by value, because an older install may keep its secret settings in plain text
+// while its other stores are sealed: secret settings by key, storage backends and
+// modules by name, and counts of two-factor enrollments and client records. A setting
+// line is "Setting: <key>"; the core shows it with the setting's label.
 func unopenedSecrets(ctx context.Context, bin, target string, key []byte) ([]string, error) {
-	ok, err := relationExists(ctx, bin, target, "core.settings")
-	if err != nil || !ok {
-		return nil, err
-	}
-	rows, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to(key, 'UTF8'), 'hex') || '|' || value FROM core.settings WHERE value LIKE 'enc:v1:%' ORDER BY key")
-	if err != nil {
-		return nil, err
-	}
-	labels := map[string]string{}
-	for _, d := range settings.Definitions() {
-		labels[d.Key] = d.Label
-	}
 	var out []string
-	for _, row := range rows {
-		hexKey, value, _ := strings.Cut(row, "|")
-		name, err := hex.DecodeString(hexKey)
+	rows, err := hexPairs(ctx, bin, target, "core.settings", "key", "value", "value LIKE 'enc:v1:%'")
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		if !fieldkey.OpensSealed(key, r.value) {
+			out = append(out, "Setting: "+r.name)
+		}
+	}
+	rows, err = hexPairs(ctx, bin, target, "core.storage_backends", "name", "settings_ciphertext", "settings_ciphertext <> ''")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range failing(rows, func(v string) bool { return fieldkey.OpensStorageSettings(key, v) }) {
+		out = append(out, "Storage backend connection settings: "+name)
+	}
+	rows, err = hexPairs(ctx, bin, target, "core.module_secrets", "module_id", "value", "value <> ''")
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range failing(rows, func(v string) bool { return fieldkey.OpensModuleSecret(key, v) }) {
+		out = append(out, "Module secrets: "+name)
+	}
+	rows, err = hexPairs(ctx, bin, target, "core.totp_secrets", "user_id", "ciphertext", "ciphertext LIKE 'enc:v1:%'")
+	if err != nil {
+		return nil, err
+	}
+	if n := len(failing(rows, func(v string) bool { return fieldkey.OpensSealed(key, v) })); n > 0 {
+		out = append(out, "Two-factor sign-in: "+strconv.Itoa(n)+" enrollment(s); those users set it up again")
+	}
+	ok, err := relationExists(ctx, bin, target, "core.practice_records")
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		lines, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to(r.kind || '/' || r.id, 'UTF8'), 'hex') || '|' || m[1] "+
+			"FROM core.practice_records r, regexp_matches(r.body, '(enc:v1:[A-Za-z0-9+/=]+)', 'g') AS m WHERE r.body LIKE '%enc:v1:%'")
 		if err != nil {
-			return nil, fmt.Errorf("settings key: %w", err)
+			return nil, err
 		}
-		if settings.Opens(key, value) {
-			continue
+		rows, err := splitPairs(lines)
+		if err != nil {
+			return nil, err
 		}
-		label := labels[string(name)]
-		if label == "" {
-			label = string(name)
+		if n := len(failing(rows, func(v string) bool { return fieldkey.OpensSealed(key, v) })); n > 0 {
+			out = append(out, "Sealed client identifiers: "+strconv.Itoa(n)+" record(s)")
 		}
-		out = append(out, "Setting: "+label+" ("+string(name)+")")
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	names, err := hexColumn(ctx, bin, target, "core.storage_backends", "name", "settings_ciphertext <> ''")
-	if err != nil {
-		return nil, err
-	}
-	for _, n := range names {
-		out = append(out, "Storage backend connection settings: "+n)
-	}
-	modules, err := hexColumn(ctx, bin, target, "core.module_secrets", "module_id", "true")
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range modules {
-		out = append(out, "Module secrets: "+m)
-	}
-	if n, err := countRows(ctx, bin, target, "core.totp_secrets", "true"); err != nil {
-		return nil, err
-	} else if n > 0 {
-		out = append(out, "Two-factor sign-in: "+strconv.FormatInt(n, 10)+" enrollment(s); those users set it up again")
-	}
-	if n, err := countRows(ctx, bin, target, "core.practice_records", "body LIKE '%enc:v1:%'"); err != nil {
-		return nil, err
-	} else if n > 0 {
-		out = append(out, "Sealed client identifiers: "+strconv.FormatInt(n, 10)+" record(s)")
 	}
 	return out, nil
 }
 
-// hexColumn returns the distinct values of column in table where cond holds, read
-// hex encoded so a name with any character survives psql's line output.
-func hexColumn(ctx context.Context, bin, target, table, column, cond string) ([]string, error) {
+type namedValue struct{ name, value string }
+
+// hexPairs reads name and value from table where cond holds; the name travels hex
+// encoded so any character survives psql's line output. A missing table has none.
+func hexPairs(ctx context.Context, bin, target, table, name, value, cond string) ([]namedValue, error) {
 	ok, err := relationExists(ctx, bin, target, table)
-	if err != nil || !ok || !ident(column) {
+	if err != nil || !ok || !ident(name) || !ident(value) {
 		return nil, err
 	}
-	rows, err := psqlLines(ctx, bin, target, "SELECT DISTINCT encode(convert_to("+column+", 'UTF8'), 'hex') FROM "+table+" WHERE "+cond)
+	lines, err := psqlLines(ctx, bin, target, "SELECT encode(convert_to("+name+"::text, 'UTF8'), 'hex') || '|' || "+value+" FROM "+table+" WHERE "+cond+" ORDER BY 1")
 	if err != nil {
 		return nil, err
 	}
-	var out []string
-	for _, row := range rows {
-		raw, err := hex.DecodeString(row)
+	return splitPairs(lines)
+}
+
+func splitPairs(lines []string) ([]namedValue, error) {
+	out := make([]namedValue, 0, len(lines))
+	for _, line := range lines {
+		hexName, value, _ := strings.Cut(line, "|")
+		raw, err := hex.DecodeString(hexName)
 		if err != nil {
-			return nil, fmt.Errorf("%s.%s: %w", table, column, err)
+			return nil, fmt.Errorf("sealed value name: %w", err)
 		}
-		out = append(out, string(raw))
+		out = append(out, namedValue{name: string(raw), value: value})
+	}
+	return out, nil
+}
+
+// failing is the sorted distinct names with at least one value that does not open.
+func failing(rows []namedValue, opens func(string) bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range rows {
+		if !seen[r.name] && !opens(r.value) {
+			seen[r.name] = true
+			out = append(out, r.name)
+		}
 	}
 	sort.Strings(out)
-	return out, nil
-}
-
-func countRows(ctx context.Context, bin, target, table, cond string) (int64, error) {
-	ok, err := relationExists(ctx, bin, target, table)
-	if err != nil || !ok {
-		return 0, err
-	}
-	rows, err := psqlLines(ctx, bin, target, "SELECT count(*) FROM "+table+" WHERE "+cond)
-	if err != nil {
-		return 0, err
-	}
-	if len(rows) != 1 {
-		return 0, fmt.Errorf("%s: unexpected count", table)
-	}
-	return strconv.ParseInt(rows[0], 10, 64)
+	return out
 }
