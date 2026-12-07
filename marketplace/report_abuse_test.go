@@ -199,3 +199,124 @@ func TestMKT11IncompleteImageCannotClearReportHold(t *testing.T) {
 		}
 	}
 }
+
+func TestMKT11WorseReportRescanRetriesUntilOriginalFindingsClear(t *testing.T) {
+	for _, baseline := range []string{cleanScan, highReviewScan} {
+		t.Run(baseline, func(t *testing.T) {
+			e := reviewListing(t)
+			reviewRescan(t, e, baseline)
+			e.m.now = func() time.Time { return e.now }
+			if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+				t.Fatal(err)
+			}
+			original := snapshot(e).Listings[0]
+			worse := strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL")
+			scannerFake(t, e, worse)
+			for attempt := 0; attempt < 3; attempt++ {
+				scanOne(t, e)
+				st := snapshot(e)
+				l := st.Listings[0]
+				if !l.Hidden || !l.ReportScanWorse || st.Reports[0].Closed || !l.Versions[0].Flagged || !strings.Contains(l.Versions[0].FlagNote, "CRITICAL CVE-one") || len(st.ScanQueue) != 1 || !st.ScanQueue[0].Report || !st.ScanQueue[0].Rescan || !st.ScanQueue[0].NextAttempt.Equal(e.now.Add(dur("h", e.m.cfg.RescanHours))) || !l.Versions[0].ReportCleanAt.IsZero() {
+					t.Fatal("worse result lost automatic hold/retry", st)
+				}
+				if !reflect.DeepEqual(l.ReportScanFindingIDs, original.ReportScanFindingIDs) || !reflect.DeepEqual(l.ReportScanBefore, original.ReportScanBefore) {
+					t.Fatal("retry replaced pre-report baseline", l)
+				}
+				// Reload, then tick before due: no scanner call or state change.
+				e.open()
+				e.m.now = func() time.Time { return e.now }
+				e.now = st.ScanQueue[0].NextAttempt.Add(-time.Nanosecond)
+				scannerFake(t, e, `{"verdict":"error"}`)
+				scanOne(t, e)
+				if !reflect.DeepEqual(st, snapshot(e)) {
+					t.Fatal("report retried before cadence")
+				}
+				e.now = st.ScanQueue[0].NextAttempt
+				scannerFake(t, e, worse)
+			}
+			// No operator call. Return to exactly the original findings.
+			scannerFake(t, e, baseline)
+			scanOne(t, e)
+			st := snapshot(e)
+			l, v := st.Listings[0], st.Listings[0].Versions[0]
+			if l.Hidden || l.ReportScanWorse || !st.Reports[0].Closed || len(st.ScanQueue) != 0 || len(l.ReportScanVersions) != 0 || v.ReportCleanAt.IsZero() || strings.Contains(v.FlagNote, "CRITICAL") || v.Flagged != (baseline == highReviewScan) {
+				t.Fatal("later not-worse scan did not restore with current flags", st)
+			}
+			if _, err := e.m.Package("review", "1.0.0"); err != nil {
+				t.Fatal("restored package unavailable", err)
+			}
+		})
+	}
+}
+
+func TestMKT11PeriodicRescanRecoversReportHold(t *testing.T) {
+	e := reviewListing(t)
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	scannerFake(t, e, highReviewScan)
+	scanOne(t, e)
+	// Exercise the periodic scheduling path independently of the immediate retry.
+	if err := e.m.commit(func(st *State) error { st.ScanQueue = nil; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.open()
+	e.now = e.now.Add(dur("h", e.m.cfg.RescanHours) + time.Minute)
+	if err := e.m.RescanTick(); err != nil {
+		t.Fatal(err)
+	}
+	st := snapshot(e)
+	if len(st.ScanQueue) != 1 || !st.ScanQueue[0].Report || !st.Listings[0].Hidden || st.Reports[0].Closed {
+		t.Fatal("periodic rescan lost report context", st)
+	}
+	// Repeated periodic ticks must not duplicate queued jobs or reset baselines.
+	if err := e.m.RescanTick(); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(st, snapshot(e)) {
+		t.Fatal("periodic tick changed pending report scan")
+	}
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	st = snapshot(e)
+	if st.Listings[0].Hidden || !st.Reports[0].Closed || st.Listings[0].Versions[0].Flagged || st.Listings[0].Versions[0].FlagNote != "" || len(st.ScanQueue) != 0 {
+		t.Fatal("periodic path stranded hidden listing or stale flag", st)
+	}
+}
+
+func TestMKT11NewPassingVersionLiftsWorseReportHold(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("Report retry", "retry@example.test")
+	expectCode(t, e.publish(a, pkg(t, "review", "1.0.0"), nil), 202, "")
+	if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+		t.Fatal(err)
+	}
+	scannerFake(t, e, highReviewScan)
+	scanOne(t, e)
+	e.autoScan = false
+	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
+	if !snapshot(e).Listings[0].Hidden {
+		t.Fatal("upload lifted hold before scan")
+	}
+	// A rejected upload cannot lift the hold either.
+	scannerFake(t, e, strings.ReplaceAll(highReviewScan, "HIGH", "CRITICAL"))
+	scanOne(t, e)
+	if !snapshot(e).Listings[0].Hidden {
+		t.Fatal("rejected new version lifted hold")
+	}
+	expectCode(t, e.publish(a, pkg(t, "review", "3.0.0"), nil), 202, "")
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	st := snapshot(e)
+	if st.Listings[0].Hidden || st.Listings[0].ReportScanWorse || !st.Reports[0].Closed || len(st.Listings[0].ReportScanVersions) != 0 {
+		t.Fatal("passing new version did not lift report hold", st)
+	}
+	for _, job := range st.ScanQueue {
+		if job.Report {
+			t.Fatal("old report job still holds new version", job)
+		}
+	}
+	if _, err := e.m.Package("review", "3.0.0"); err != nil {
+		t.Fatal(err)
+	}
+}

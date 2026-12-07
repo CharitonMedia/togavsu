@@ -406,20 +406,7 @@ func (m *Market) Restore(id string) error {
 				}
 				l.Pulled = false
 				l.PullNote = ""
-				l.Hidden = false
-				l.ReportScanVersions = nil
-				l.ReportScanBefore = nil
-				l.ReportScanFindingIDs = nil
-				for j := range st.ScanQueue {
-					if st.ScanQueue[j].ModuleID == id {
-						st.ScanQueue[j].Report = false
-					}
-				}
-				for j := range st.Reports {
-					if st.Reports[j].ModuleID == id {
-						st.Reports[j].Closed = true
-					}
-				}
+				closeReportHold(st, l)
 				return nil
 			}
 		}

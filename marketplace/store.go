@@ -107,6 +107,7 @@ type ListingRecord struct {
 	BeforeMalwarePullNote string       `json:"before_malware_pull_note,omitempty"`
 	// Report baselines retain severity-bearing risk IDs until every report rescan finishes.
 	ReportScanFindingIDs    map[string][]string `json:"report_scan_finding_ids,omitempty"`
+	ReportScanWorse         bool                `json:"report_scan_worse,omitempty"`
 	ReportScanErrorNotified bool                `json:"report_scan_error_notified,omitempty"`
 	ReportScanBefore        map[string]string   `json:"report_scan_before,omitempty"`
 	ReportScanVersions      []string            `json:"report_scan_versions,omitempty"`

@@ -225,8 +225,12 @@ func TestReportRescanComparesFlaggedFindings(t *testing.T) {
 			if l.Hidden != tc.hidden {
 				t.Fatalf("hidden = %v, want %v", l.Hidden, tc.hidden)
 			}
-			if len(st.ScanQueue) != 0 || !st.Reports[0].Closed {
-				t.Fatal("report rescan was not completed")
+			if tc.hidden {
+				if len(st.ScanQueue) != 1 || !st.ScanQueue[0].Report || !st.ScanQueue[0].NextAttempt.After(e.now) || st.Reports[0].Closed || !l.Versions[0].Flagged || !strings.Contains(l.Versions[0].FlagNote, "CVE-") {
+					t.Fatal("worse report rescan must flag, stay open and retry automatically", st)
+				}
+			} else if len(st.ScanQueue) != 0 || !st.Reports[0].Closed {
+				t.Fatal("not-worse report rescan was not completed")
 			}
 			if l.Versions[0].ReportCleanAt.IsZero() != tc.hidden {
 				t.Fatal("report protection must only follow a clean comparison")
@@ -236,7 +240,7 @@ func TestReportRescanComparesFlaggedFindings(t *testing.T) {
 				t.Fatalf("resolution recipient: %s", last.To)
 			}
 			if tc.hidden {
-				if !strings.Contains(last.Subject, "stays hidden") || !strings.Contains(last.Body, "worse") {
+				if !strings.Contains(last.Subject, "stays hidden") || !strings.Contains(last.Body, "worse") || !strings.Contains(last.Body, "until an automatic rescan clears it") || strings.Contains(last.Body, "operator page") {
 					t.Fatalf("missing worse-result operator notice: %+v", last)
 				}
 				for _, msg := range st.Outbox {
