@@ -33,8 +33,19 @@ func TestNormalBuildDemoDisabled(t *testing.T) {
 		if strings.Contains(w.Body.String(), "Public demo.") || strings.Contains(w.Body.String(), "/demo/sign-in/") {
 			t.Fatal("normal page contains demo UI")
 		}
+		if path == "/login" && (!strings.Contains(w.Body.String(), `action="/login"`) || strings.Contains(w.Body.String(), "Username: Demo")) {
+			t.Fatal("normal sign-in page lost its email and password form")
+		}
 	}
+	// The demo's printed Demo/Demo login means nothing outside the demo build.
+	demoLoginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader("email=Demo&password=Demo"))
+	demoLoginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, demoLoginReq)
+	if w.Code == http.StatusSeeOther {
+		t.Fatalf("Demo/Demo signed in on a normal build: %s", w.Header().Get("Location"))
+	}
+	w = httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/demo/sign-in/Admin", nil))
 	if w.Code != 404 {
 		t.Fatalf("demo route registered: %d %s", w.Code, w.Body.String())
