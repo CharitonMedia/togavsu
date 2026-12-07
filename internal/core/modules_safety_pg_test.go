@@ -238,8 +238,16 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	pending, err := x.app.Market.Check(context.Background())
-	if err != nil || len(pending.New) != 0 {
-		t.Fatalf("unverified malware alert: %+v %v", pending, err)
+	if err != nil || len(pending.New) != 1 || pending.New[0].Kind != marketplace.KindPull || !strings.Contains(pending.New[0].Warning, "pending automatic verification") {
+		t.Fatalf("pending malware pull alert: %+v %v", pending, err)
+	}
+	tab = x.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil)
+	if !strings.Contains(tab.body, "pending automatic verification") || strings.Contains(tab.body, "Disable it now") {
+		t.Fatalf("pending warning on admin page: %s", tab.body)
+	}
+	v, err = x.app.Modules.Get(context.Background(), x.adminP(), "matter-clock")
+	if err != nil || !v.Enabled {
+		t.Fatalf("pending alert changed enabled state: %+v %v", v, err)
 	}
 	scanDatabase.Store("27801/Dec 7 2026")
 	if err := m.ScanTick(context.Background()); err != nil {
