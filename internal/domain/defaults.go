@@ -1,6 +1,9 @@
 package domain
 
-import "github.com/CharitonMedia/togavsu/internal/moduleproxy"
+import (
+	"github.com/CharitonMedia/togavsu/internal/moduleproxy"
+	"time"
+)
 
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
@@ -158,6 +161,10 @@ const ModuleHTTPPort = 80
 
 // ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
 const ModuleEgressProxyPort = moduleproxy.Port
+
+// ModuleCallerRebuildInterval bounds Docker DNS rebuilds after a miss or failure.
+// Cached identities are still checked on every request before policy is applied.
+const ModuleCallerRebuildInterval = 5 * time.Second
 
 // ModuleCoreAlias exists only on the modules Docker network, for listener binding.
 const ModuleCoreAlias = moduleproxy.CoreAlias

@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -14,7 +15,7 @@ func TestCallerCacheCountsLookupsAndUsesCurrentPermissions(t *testing.T) {
 	mods := []Module{{ID: "clock", Enabled: true}, {ID: "mail", Enabled: true}}
 	addresses := map[string]string{"togavsu-mod-clock": "10.1.0.2", "togavsu-mod-mail": "10.1.0.3"}
 	lookups := 0
-	p := &Proxy{Modules: func(context.Context) ([]Module, error) { return mods, nil }, Resolver: resolverFunc(func(_ context.Context, host string) ([]net.IPAddr, error) {
+	p := &Proxy{callerNow: func() time.Time { return time.Unix(1, 0) }, Modules: func(context.Context) ([]Module, error) { return mods, nil }, Resolver: resolverFunc(func(_ context.Context, host string) ([]net.IPAddr, error) {
 		lookups++
 		return []net.IPAddr{{IP: net.ParseIP(addresses[host])}}, nil
 	})}
@@ -76,7 +77,7 @@ func TestCallerCacheCountsLookupsAndUsesCurrentPermissions(t *testing.T) {
 
 func TestCallerCacheSharesConcurrentUnknownBurst(t *testing.T) {
 	var lookups int
-	p := &Proxy{Modules: func(context.Context) ([]Module, error) { return []Module{{ID: "clock"}, {ID: "mail"}}, nil }, Resolver: resolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
+	p := &Proxy{callerNow: func() time.Time { return time.Unix(1, 0) }, Modules: func(context.Context) ([]Module, error) { return []Module{{ID: "clock"}, {ID: "mail"}}, nil }, Resolver: resolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
 		lookups++ // caller refresh holds its mutex
 		return []net.IPAddr{{IP: net.ParseIP("10.1.0.2")}}, nil
 	})}
@@ -106,7 +107,7 @@ func TestCallerCacheSharesConcurrentUnknownBurst(t *testing.T) {
 func TestCallerCacheFailsClosedOnLookupAndSnapshotErrors(t *testing.T) {
 	lookups := 0
 	var snapshotErr error
-	p := &Proxy{Modules: func(context.Context) ([]Module, error) { return []Module{{ID: "clock"}}, snapshotErr }, Resolver: resolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
+	p := &Proxy{callerNow: func() time.Time { return time.Unix(1, 0) }, Modules: func(context.Context) ([]Module, error) { return []Module{{ID: "clock"}}, snapshotErr }, Resolver: resolverFunc(func(context.Context, string) ([]net.IPAddr, error) {
 		lookups++
 		return nil, errors.New("DNS unavailable")
 	})}

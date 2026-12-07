@@ -3,11 +3,13 @@ package egress
 import (
 	"context"
 	"errors"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
 )
@@ -103,4 +105,86 @@ func freshCallerProxy(t *testing.T, mods []Module, addresses map[string]string) 
 		}
 	}
 	return p, request, refusals
+}
+
+func TestCallerNegativeCacheRecoversAfterDNSRegistration(t *testing.T) {
+	for _, failure := range []string{"lookup error", "empty answer", "invalid answer", "successful miss"} {
+		t.Run(failure, func(t *testing.T) {
+			mods := []Module{{ID: "clock", Enabled: true, Network: []modules.NetworkEntry{{Host: "clock.example.com", Port: 80}}}}
+			addresses := map[string]string{"togavsu-mod-clock": "10.1.0.2"}
+			p, request, refusals := freshCallerProxy(t, mods, addresses)
+			good := p.Resolver
+			ready, lookups := false, 0
+			p.Resolver = resolverFunc(func(ctx context.Context, host string) ([]net.IPAddr, error) {
+				if host != "togavsu-mod-clock" {
+					return good.LookupIPAddr(ctx, host)
+				}
+				lookups++
+				if ready {
+					return good.LookupIPAddr(ctx, host)
+				}
+				switch failure {
+				case "lookup error":
+					return nil, errors.New("not registered yet")
+				case "empty answer":
+					return nil, nil
+				case "invalid answer":
+					return []net.IPAddr{{}}, nil
+				default:
+					return []net.IPAddr{{IP: net.ParseIP("10.1.0.3")}}, nil
+				}
+			})
+			now := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC)
+			p.callerNow = func() time.Time { return now }
+			request("10.1.0.2", "clock.example.com", 403)
+			if failure != "successful miss" && len(p.misses) != 0 {
+				t.Fatal("failed rebuild cached a miss", p.misses)
+			}
+			ready = true
+			for i := 0; i < 100; i++ {
+				request("10.1.0.2", "clock.example.com", 403)
+			}
+			if lookups != 1 || len(*refusals) != 0 {
+				t.Fatalf("failure burst caused lookups=%d refusals=%v", lookups, *refusals)
+			}
+			now = now.Add(domain.ModuleCallerRebuildInterval - time.Nanosecond)
+			request("10.1.0.2", "clock.example.com", 403)
+			if lookups != 1 {
+				t.Fatal("rebuilt before interval")
+			}
+			now = now.Add(time.Nanosecond)
+			request("10.1.0.2", "clock.example.com", 200)
+			if lookups != 2 || p.misses["10.1.0.2"] {
+				t.Fatalf("DNS recovery did not identify and allow module: lookups=%d", lookups)
+			}
+		})
+	}
+}
+
+func TestCallerPartialDNSRebuildDoesNotCacheMiss(t *testing.T) {
+	now := time.Unix(1, 0)
+	ready := false
+	p := &Proxy{callerNow: func() time.Time { return now }, Modules: func(context.Context) ([]Module, error) {
+		return []Module{{ID: "clock"}, {ID: "mail"}}, nil
+	}, Resolver: resolverFunc(func(_ context.Context, host string) ([]net.IPAddr, error) {
+		if host == "togavsu-mod-mail" && !ready {
+			return nil, errors.New("mail alias unavailable")
+		}
+		ip := "10.1.0.2"
+		if host == "togavsu-mod-mail" {
+			ip = "10.1.0.3"
+		}
+		return []net.IPAddr{{IP: net.ParseIP(ip)}}, nil
+	})}
+	if m, err := p.caller(context.Background(), "10.1.0.2:1234"); err != nil || m.ID != "clock" {
+		t.Fatalf("healthy alias lost identity: %+v %v", m, err)
+	}
+	if _, err := p.caller(context.Background(), "10.1.0.3:1234"); err == nil || len(p.misses) != 0 {
+		t.Fatal("partial failure cached a miss", err, p.misses)
+	}
+	ready = true
+	now = now.Add(domain.ModuleCallerRebuildInterval)
+	if m, err := p.caller(context.Background(), "10.1.0.3:1234"); err != nil || m.ID != "mail" {
+		t.Fatalf("partial rebuild did not recover: %+v %v", m, err)
+	}
 }

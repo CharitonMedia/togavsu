@@ -6,13 +6,13 @@ import (
 	"errors"
 	"io"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -41,10 +41,13 @@ type Proxy struct {
 	// InterfaceAddrs defaults to the core container's current interface addresses.
 	InterfaceAddrs func() ([]net.Addr, error)
 
-	callerMu  sync.Mutex
-	moduleIDs []string
-	callerIPs map[string]string // empty ID means the address is ambiguous
-	misses    map[string]bool
+	callerMu           sync.Mutex
+	moduleIDs          []string
+	callerIPs          map[string]string // empty ID means the address is ambiguous
+	misses             map[string]bool
+	callerRebuildAt    time.Time
+	callerLookupFailed bool
+	callerNow          func() time.Time // nil uses the monotonic system clock
 }
 
 func (p *Proxy) resolver() Resolver {
@@ -76,9 +79,17 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 	}
 	slices.Sort(ids)
 	key := source.String() // normalizes IPv4-mapped IPv6 too
+	now := time.Now()
+	if p.callerNow != nil {
+		now = p.callerNow()
+	}
 	_, cached := p.callerIPs[key]
-	if p.callerIPs == nil || !slices.Equal(ids, p.moduleIDs) || !cached && !p.misses[key] {
-		p.rebuildCallers(ctx, mods, ids)
+	changed := !slices.Equal(ids, p.moduleIDs)
+	due := !now.Before(p.callerRebuildAt)
+	unknownDue := !cached && (!p.misses[key] || due)
+	ambiguousDue := cached && p.callerIPs[key] == "" && due
+	if p.callerIPs == nil || changed || (unknownDue || ambiguousDue) && (!p.callerLookupFailed || due) {
+		p.rebuildCallers(ctx, mods, ids, now)
 	} else if id := p.callerIPs[key]; cached && id != "" {
 		// Container addresses can swap without an install change. Docker DNS,
 		// never request headers, must confirm identity before policy or audit.
@@ -88,12 +99,14 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 			return Module{}, errors.New("caller DNS unavailable")
 		}
 		if !slices.ContainsFunc(addresses, func(addr net.IPAddr) bool { return source.Equal(addr.IP) }) {
-			p.rebuildCallers(ctx, mods, ids)
+			p.rebuildCallers(ctx, mods, ids, now)
 		}
 	}
 	id, ok := p.callerIPs[key]
 	if !ok {
-		p.misses[key] = true
+		if !p.callerLookupFailed {
+			p.misses[key] = true
+		}
 		return Module{}, errors.New("unknown caller")
 	}
 	if id == "" {
@@ -107,17 +120,21 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 	return Module{}, errors.New("unknown caller")
 }
 
-func (p *Proxy) rebuildCallers(ctx context.Context, mods []Module, ids []string) {
+func (p *Proxy) rebuildCallers(ctx context.Context, mods []Module, ids []string, now time.Time) {
 	ips := make(map[string]string)
+	failed := false
 	for _, m := range mods {
 		addresses, err := p.resolver().LookupIPAddr(ctx, "togavsu-mod-"+m.ID)
-		if err != nil {
+		if err != nil || len(addresses) == 0 {
+			failed = true
 			continue
 		}
+		valid := false
 		for _, addr := range addresses {
 			if addr.IP == nil {
 				continue
 			}
+			valid = true
 			key := addr.IP.String()
 			if previous, ok := ips[key]; ok && previous != m.ID {
 				ips[key] = "" // refuse IPs shared by multiple modules
@@ -125,12 +142,16 @@ func (p *Proxy) rebuildCallers(ctx context.Context, mods []Module, ids []string)
 				ips[key] = m.ID
 			}
 		}
+		if !valid {
+			failed = true
+		}
 	}
-	// No timer: negative results last until the installed set or DNS map changes.
-	if p.misses == nil || !slices.Equal(ids, p.moduleIDs) || !maps.Equal(ips, p.callerIPs) {
-		p.misses = make(map[string]bool)
-	}
+	// Never cache misses from an incomplete rebuild. Retry after a bounded
+	// interval shared across connections, so transient DNS cannot lock out an IP.
+	p.misses = make(map[string]bool)
 	p.moduleIDs, p.callerIPs = ids, ips
+	p.callerLookupFailed = failed
+	p.callerRebuildAt = now.Add(domain.ModuleCallerRebuildInterval)
 }
 
 func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, m Module, host string) {
