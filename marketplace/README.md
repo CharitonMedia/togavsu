@@ -67,7 +67,17 @@ Upload the kit's signed package file unchanged. Its `digest`, `listing_id`, `ver
 manifest metadata, when supplied, must match the package bytes. The old body with just
 `package_base64`, `signature`, and `key_id` still works.
 
+Uploads to pulled listings return HTTP 403 `listing_pulled` with the detail
+"This listing is pulled; new versions can't be uploaded until it is restored."
+This includes pending malware verification and permanent verified-malware pulls.
+Banned authors remain refused with `author_banned`. Uploads during a report hold
+remain allowed; their scans cannot clear that hold.
+
 Accepted uploads return HTTP 202 with `{listing_id, version, scan_status: "pending"}`.
+If a listing is pulled after an upload, its pending upload scan jobs stay queued and
+are skipped while pulled; malware verification and other listings can still run.
+An in-flight result cannot lift a pull or ban. After restore, pending uploads must
+pass a fresh scan before listing or download; permanently pulled ones stay private.
 Pending and rejected versions cannot be downloaded and do not appear in search, public
 listing responses, or version histories. A pending update leaves the last cleared version
 listed. Authors can read the private version-status endpoint to see status and reasons.

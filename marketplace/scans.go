@@ -214,18 +214,31 @@ func (m *Market) ScanTick(ctx context.Context) error {
 			return
 		}
 		for _, candidate := range st.ScanQueue {
-			if !m.now().Before(candidate.NextAttempt) {
-				job = candidate
-				break
+			if m.now().Before(candidate.NextAttempt) {
+				continue
 			}
-		}
-		for _, l := range st.Listings {
-			if l.ID == job.ModuleID && (!l.Pulled || l.MalwarePending) {
+			held := false
+			for _, l := range st.Listings {
+				if l.ID != candidate.ModuleID {
+					continue
+				}
 				for _, x := range l.Versions {
-					if x.Version == job.Version {
+					if x.Version != candidate.Version {
+						continue
+					}
+					a := findAuthor(st, l.AuthorID)
+					if !candidate.Verification && x.ScanStatus == "pending" && (l.Pulled || (a != nil && a.Banned)) {
+						// Keep pending uploads queued without blocking other
+						// listings or malware verification behind them.
+						held = true
+					} else if !l.Pulled || l.MalwarePending {
 						v = x
 					}
 				}
+			}
+			if !held {
+				job = candidate
+				break
 			}
 		}
 	})
@@ -307,7 +320,11 @@ func (m *Market) ScanTick(ctx context.Context) error {
 			// evidence cycle while pulled, but cannot lift an independent pull/ban.
 			a := findAuthor(st, l.AuthorID)
 			if !job.Verification && (l.Pulled || (a != nil && a.Banned)) {
-				st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				// A pending upload still needs a fresh scan after restore.
+				// Completed versions keep the existing rescan behavior.
+				if v.ScanStatus != "pending" {
+					st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				}
 				return nil
 			}
 			for j := range l.Versions {

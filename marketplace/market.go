@@ -39,6 +39,7 @@ const privateDir = 0o777 &^ 0o077
 var (
 	ErrNotFound     = errors.New("not_found")
 	ErrPulled       = errors.New("yanked")
+	ErrUploadPulled = errors.New("This listing is pulled; new versions can't be uploaded until it is restored.")
 	ErrUnauthorized = errors.New("unauthenticated")
 	ErrForbidden    = errors.New("forbidden")
 	ErrConflict     = errors.New("conflict")
@@ -470,6 +471,18 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	if up.Digest != "" && up.Digest != digest {
 		return shared.Listing{}, invalid("digest", "the digest does not match the package bytes")
 	}
+	man, err := shared.ReadManifest(up.Package)
+	if err != nil {
+		if errors.Is(err, shared.ErrReservedModuleID) {
+			return shared.Listing{}, invalid("id", shared.ErrReservedModuleID.Error())
+		}
+		return shared.Listing{}, invalid("package", "the package needs a "+shared.ManifestName+" with id, name, version and permissions")
+	}
+	var allowed error
+	m.read(func(st *State) { allowed = uploadTargetAllowed(st, man.ID, a.ID) })
+	if allowed != nil {
+		return shared.Listing{}, allowed
+	}
 	var key Key
 	m.read(func(st *State) {
 		for _, k := range st.Keys {
@@ -487,13 +500,6 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	}
 	if _, err := shared.Verify(up.Package, up.Digest, up.Signature, key.KeyID, []shared.TrustedKey{{KeyID: key.KeyID, Public: pub}}); err != nil {
 		return shared.Listing{}, invalid("signature", "the signature does not match the package and key")
-	}
-	man, err := shared.ReadManifest(up.Package)
-	if err != nil {
-		if errors.Is(err, shared.ErrReservedModuleID) {
-			return shared.Listing{}, invalid("id", shared.ErrReservedModuleID.Error())
-		}
-		return shared.Listing{}, invalid("package", "the package needs a "+shared.ManifestName+" with id, name, version and permissions")
 	}
 	var manifest map[string]any
 	if err := json.Unmarshal(man.Raw, &manifest); err != nil {
@@ -527,7 +533,6 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	if err := netpolicy.ValidateRegistry(context.Background(), container.Image, cfg.AllowedInsecureRegistries, resolver); err != nil {
 		return shared.Listing{}, invalid("container.image", err.Error())
 	}
-	var allowed error
 	m.read(func(st *State) { allowed = publishAllowed(st, a.ID, m.cfg) })
 	if allowed != nil {
 		return shared.Listing{}, allowed
@@ -541,6 +546,9 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 	var out ListingRecord
 	err = m.commit(func(st *State) error {
 		if err := publishAllowed(st, a.ID, m.cfg); err != nil {
+			return err
+		}
+		if err := uploadTargetAllowed(st, man.ID, a.ID); err != nil {
 			return err
 		}
 		activeKey := false
@@ -558,9 +566,6 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 			l := &st.Listings[i]
 			if l.ID != man.ID {
 				continue
-			}
-			if l.AuthorID != a.ID {
-				return ErrForbidden
 			}
 			for _, old := range l.Versions {
 				if old.Version == v.Version {
@@ -585,6 +590,22 @@ func (m *Market) Publish(a Author, up Upload) (shared.Listing, error) {
 		return shared.Listing{}, err
 	}
 	return shared.Listing{ID: out.ID, ModuleID: out.ID, Version: v.Version}, nil
+}
+
+// uploadTargetAllowed runs before storing bytes and again in the publish commit.
+func uploadTargetAllowed(st *State, id, authorID string) error {
+	for _, l := range st.Listings {
+		if l.ID != id {
+			continue
+		}
+		if l.AuthorID != authorID {
+			return ErrForbidden
+		}
+		if l.Pulled {
+			return ErrUploadPulled
+		}
+	}
+	return nil
 }
 
 // --- Reads ---

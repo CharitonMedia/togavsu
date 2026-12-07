@@ -139,6 +139,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		problem(w, http.StatusBadRequest, "digest_mismatch", "the digest does not match the package bytes")
 	case errors.Is(err, ErrEmailUnverified), errors.Is(err, ErrFeeUnpaid), errors.Is(err, ErrAuthorBanned):
 		problem(w, http.StatusForbidden, err.Error(), err.Error())
+	case errors.Is(err, ErrUploadPulled):
+		problem(w, http.StatusForbidden, "listing_pulled", err.Error())
 	case errors.Is(err, ErrRateLimited):
 		problem(w, http.StatusTooManyRequests, "rate_limited", "too many requests; try again later")
 	case errors.Is(err, ErrUnderReview):
