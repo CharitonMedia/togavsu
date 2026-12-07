@@ -161,7 +161,10 @@ services:
   # Caddy. It logs in as togavsu_app (dbinit), not the Postgres superuser.
   # togavsu.role=core is how the supervisor finds this container.
   core:
-    networks: [default, modules]
+    networks:
+      default: {}
+      modules:
+        aliases: [togavsu-core-modules]
     labels:
       togavsu.role: core
     build:

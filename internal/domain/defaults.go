@@ -158,3 +158,6 @@ const ModuleHTTPPort = 80
 
 // ModuleEgressProxyPort is the fixed container protocol used by core and supervisor.
 const ModuleEgressProxyPort = moduleproxy.Port
+
+// ModuleCoreAlias exists only on the modules Docker network, for listener binding.
+const ModuleCoreAlias = "togavsu-core-modules"

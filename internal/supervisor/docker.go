@@ -14,6 +14,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 const dockerAPI = "/v1.44"
@@ -477,7 +479,7 @@ func (d *DockerRuntime) CreateCore(ctx context.Context, image, name string) (Con
 		},
 	}
 	if d.ModuleNetwork != "" {
-		body["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{d.Network: map[string]any{}, d.ModuleNetwork: map[string]any{"Aliases": []string{"core"}}}}
+		body["NetworkingConfig"] = map[string]any{"EndpointsConfig": map[string]any{d.Network: map[string]any{}, d.ModuleNetwork: map[string]any{"Aliases": []string{"core", domain.ModuleCoreAlias}}}}
 	}
 
 	var created struct {

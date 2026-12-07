@@ -117,7 +117,7 @@ func serve(ctx context.Context, stdout, stderr io.Writer) int {
 	}
 	defer app.Close()
 	srv := &http.Server{Addr: listen, Handler: app.Handler(), ReadHeaderTimeout: 10 * time.Second, ErrorLog: log.New(stderr, "http: ", 0)}
-	proxyListener, err := net.Listen("tcp", moduleProxyListen)
+	proxyListener, err := moduleProxyListener(ctx)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1

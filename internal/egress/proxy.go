@@ -121,9 +121,9 @@ func destination(r *http.Request) (string, int, error) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Core receives no modules-interface address at startup. Fail closed on the
-	// actual peer address; forwarding headers never establish module identity.
-	// Unknown peers lose their connection without an audit or digest write.
+	// The listener restricts peers to the modules network before parsing HTTP.
+	// Forwarding headers never establish identity; unknown module-network peers
+	// also lose their connection without an audit or digest write.
 	m, callerErr := p.caller(r.Context(), r.RemoteAddr)
 	if callerErr != nil {
 		if hijack, ok := w.(http.Hijacker); ok {

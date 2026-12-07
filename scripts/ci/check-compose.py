@@ -167,9 +167,11 @@ if not any(v.split(":")[0] == "marketsecrets" for v in boot_vols):
 if "scannersecrets:/scannersecrets" not in boot_vols:
     problems.append("bootstrap does not mount scannersecrets")
 
-for name in ("core", "postgres"):
-    if "networks: [default, modules]" not in (service_block(text,name) or ""):
-        problems.append(name + " must join default and modules networks")
+if "networks: [default, modules]" not in (service_block(text, "postgres") or ""):
+    problems.append("postgres must join default and modules networks")
+core_networks = "    networks:\n      default: {}\n      modules:\n        aliases: [togavsu-core-modules]"
+if core_networks not in (service_block(text, "core") or ""):
+    problems.append("core must join default and modules, with its proxy alias only on modules")
 if problems:
     print("compose.yaml:", "; ".join(problems), file=sys.stderr)
     sys.exit(1)

@@ -64,7 +64,8 @@ for channel in ("public", "candidate"):
     assert "networks:\n  modules:\n    internal: true" in rendered
     for service in ("core", "postgres"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
-        assert "networks: [default, modules]" in block, service
+        expected_networks = "networks: [default, modules]" if service == "postgres" else "networks:\n      default: {}\n      modules:\n        aliases: [togavsu-core-modules]"
+        assert expected_networks in block, service
     # The source-built marketplace service and its comment block are left out of a release.
     assert "togavsu-marketplace:\n" not in rendered
     assert "togavsu-marketplace-scanner:\n" not in rendered

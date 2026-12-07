@@ -119,7 +119,7 @@ func TestStartCoreReproducesComposeSpec(t *testing.T) {
 		"togavsu_backupkey:/backupkey",
 		"65532:65532",
 		"unless-stopped",
-		`"togavsu_modules":{"Aliases":["core"]}`,
+		`"togavsu_modules":{"Aliases":["core","togavsu-core-modules"]}`,
 		`"togavsu_default":{}`,
 		image,
 	} {
