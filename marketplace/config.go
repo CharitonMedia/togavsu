@@ -53,6 +53,7 @@ type Config struct {
 	ReportsPerIPPerDay        int      `json:"reports_per_ip_per_day"`
 	LoginMaxFailures          int      `json:"login_max_failures"`
 	LoginLockoutMinutes       int      `json:"login_lockout_minutes"`
+	ReportRequestsPerMinute   int      `json:"report_requests_per_minute"`
 	IPRequestsPerMinute       int      `json:"ip_requests_per_minute"`
 	EmailTokenHours           int      `json:"email_token_hours"`
 
@@ -144,7 +145,7 @@ func validateConfig(c Config) error {
 	if c.MailRetryMinutes <= 0 || c.MailRetryMaxMinutes < c.MailRetryMinutes {
 		return errors.New("marketplace: mail retry minutes must be positive and the cap must be at least the initial delay")
 	}
-	if c.RescanHours <= 0 || c.ReportThreshold <= 0 || c.ReportWindowDays <= 0 || c.ReportsPerIPPerDay <= 0 || c.LoginMaxFailures <= 0 || c.LoginLockoutMinutes <= 0 || c.IPRequestsPerMinute <= 0 || c.EmailTokenHours <= 0 || c.StripeWebhookSkewSeconds <= 0 {
+	if c.RescanHours <= 0 || c.ReportThreshold <= 0 || c.ReportWindowDays <= 0 || c.ReportsPerIPPerDay <= 0 || c.LoginMaxFailures <= 0 || c.LoginLockoutMinutes <= 0 || c.IPRequestsPerMinute <= 0 || c.ReportRequestsPerMinute <= 0 || c.EmailTokenHours <= 0 || c.StripeWebhookSkewSeconds <= 0 {
 		return errors.New("marketplace: safety settings must be positive")
 	}
 

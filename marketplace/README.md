@@ -100,7 +100,7 @@ unavailable. Firms decide what to do with installed modules. There is no remote 
 Anyone can report a module through the public API or its listing-page form. A report
 needs a reason and can include a version and contact email. It immediately hides the
 listing from search and stops package downloads with HTTP 410 code `under_review`.
-Its page says `Under review after a report`. Hiding sends no firm alert.
+Its page says `Hidden while an automatic rescan runs after a report`. Hiding sends no firm alert.
 
 Each report queues a rescan and emails the operator the module, version, reason, and
 contact. Only one open report is allowed per client IP per module. The default daily
@@ -257,7 +257,8 @@ below are paths, never the secret contents.
 | `reports_per_ip_per_day` | `10` | Report allowance in a rolling day. |
 | `login_max_failures` | `5` | Failed sign-ins before account lockout. |
 | `login_lockout_minutes` | `15` | Account lock duration. |
-| `ip_requests_per_minute` | `20` | Combined request allowance on the limited routes. |
+| `ip_requests_per_minute` | `20` | Combined per-address request allowance for author sign-in, registration and operator sign-in. |
+| `report_requests_per_minute` | `20` | Separate per-address request allowance shared by the API and listing-page report routes. |
 | `email_token_hours` | `48` | Verification link lifetime. |
 | `listen` | `:8090` | HTTP listening address. Deployment config uses `0.0.0.0:8090`. |
 | `data_dir` | `/var/lib/togavsu-marketplace` | Persistent state and packages. |

@@ -109,7 +109,7 @@ func TestMKT11LatestCleanTimeAndDistinctIPsFollowImage(t *testing.T) {
 
 func TestMKT11ReportLimitsAreSettings(t *testing.T) {
 	cfg := Defaults()
-	if cfg.ReportWindowDays != 30 || cfg.ReportsPerIPPerDay != 10 || cfg.IPRequestsPerMinute != 20 {
+	if cfg.ReportWindowDays != 30 || cfg.ReportsPerIPPerDay != 10 || cfg.IPRequestsPerMinute != 20 || cfg.ReportRequestsPerMinute != 20 {
 		t.Fatalf("defaults: %+v", cfg)
 	}
 	e := newEnv(t)

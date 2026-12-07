@@ -37,23 +37,29 @@ func (s *Server) clientIP(r *http.Request) string {
 }
 func (s *Server) rateLimits(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		limited := r.Method == http.MethodPost && (r.URL.Path == "/v1/sessions" || r.URL.Path == "/v1/authors" || r.URL.Path == "/v1/reports" || r.URL.Path == "/operator/login" || (strings.HasPrefix(r.URL.Path, "/listings/") && strings.HasSuffix(r.URL.Path, "/report")))
+		report := r.URL.Path == "/v1/reports" || (strings.HasPrefix(r.URL.Path, "/listings/") && strings.HasSuffix(r.URL.Path, "/report"))
+		limited := r.Method == http.MethodPost && (r.URL.Path == "/v1/sessions" || r.URL.Path == "/v1/authors" || r.URL.Path == "/operator/login" || report)
 		if limited {
 			ip := s.clientIP(r)
 			now := s.now()
 			limit := s.M.config().IPRequestsPerMinute
+			key := "auth:" + ip
+			if report {
+				limit = s.M.config().ReportRequestsPerMinute
+				key = "report:" + ip
+			}
 			s.mu.Lock()
 			for key, window := range s.ipWindows {
 				if !now.Before(window.Start.Add(time.Minute)) {
 					delete(s.ipWindows, key)
 				}
 			}
-			entry := s.ipWindows[ip]
+			entry := s.ipWindows[key]
 			if entry.Start.IsZero() {
 				entry.Start = now
 			}
 			entry.Count++
-			s.ipWindows[ip] = entry
+			s.ipWindows[key] = entry
 			s.mu.Unlock()
 			if entry.Count > limit {
 				writeErr(w, ErrRateLimited)

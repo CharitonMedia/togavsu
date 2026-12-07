@@ -422,6 +422,7 @@ func TestIPRateLimitAndTrustedProxyLastEntry(t *testing.T) {
 	e := newEnv(t)
 	cfg := e.m.config()
 	cfg.IPRequestsPerMinute = 1
+	cfg.ReportRequestsPerMinute = 1
 	cfg.TrustedProxies = []string{"10.0.0.0/8"}
 	s, err := NewServer(e.m, cfg, opToken, func() time.Time { return e.now })
 	if err != nil {
