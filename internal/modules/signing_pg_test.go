@@ -60,6 +60,11 @@ func TestPGTrustedKeyAPILetsPackageInstall(t *testing.T) {
 // A package signed and served the marketplace's way installs from the marketplace, with
 // the signer recorded as a marketplace key (PRD 9.3: keys published through it).
 func TestPGInstallFromMarketplace(t *testing.T) {
+	installFromMarketplace(t, nil)
+}
+
+func installFromMarketplace(t *testing.T, scan http.Handler) (*env, *service.Market, func(string, string, string, any) (int, []byte)) {
+	t.Helper()
 	e := newEnv(t)
 	cfg := service.Defaults()
 	// Synthetic mail and registry fixtures retain the real verification gate.
@@ -68,12 +73,15 @@ func TestPGInstallFromMarketplace(t *testing.T) {
 	cfg.OperatorEmail = "operator@example.test"
 	cfg.AllowedInsecureRegistries = []string{"example.test", "ghcr.io"}
 	cfg.SecureCookies = false
-	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
-			t.Error("bad scanner request")
-		}
-		io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
-	}))
+	if scan == nil {
+		scan = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+				t.Error("bad scanner request")
+			}
+			io.WriteString(w, `{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
+		})
+	}
+	scanner := httptest.NewServer(scan)
 	t.Cleanup(scanner.Close)
 	cfg.ScannerURL = scanner.URL
 	cfg.ScannerTokenFile = filepath.Join(t.TempDir(), "scanner-token")
@@ -155,6 +163,7 @@ func TestPGInstallFromMarketplace(t *testing.T) {
 	if r := e.approveAll("matter-clock"); r.code != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.code, r.body)
 	}
+	return e, m, call
 }
 
 // The marketplace reads the module runtime's block-YAML manifest with the same parser.

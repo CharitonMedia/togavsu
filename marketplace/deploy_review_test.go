@@ -15,6 +15,12 @@ func TestDeploymentSafetyConfig(t *testing.T) {
 	if c.PublicURL != "https://marketplace.togavsu.com" || c.OperatorEmail != "pnolan@nemolegal.com" || c.FeeMode != "off" {
 		t.Fatalf("deployment config: %+v", c)
 	}
+	if c.StripeURL != "https://api.stripe.com" || Defaults().StripeURL != c.StripeURL {
+		t.Fatalf("production Stripe destination: %q (default %q)", c.StripeURL, Defaults().StripeURL)
+	}
+	if len(c.AllowedInsecureRegistries) != 0 {
+		t.Fatal("production deployment permits insecure registry exceptions")
+	}
 	readme, err := os.ReadFile("../deploy/marketplace/README.md")
 	if err != nil {
 		t.Fatal(err)
