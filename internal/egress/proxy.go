@@ -6,10 +6,13 @@ import (
 	"errors"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
@@ -34,6 +37,11 @@ type Proxy struct {
 	Resolver    Resolver
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Denied      func(context.Context, Module, string) error
+
+	callerMu  sync.Mutex
+	moduleIDs []string
+	callerIPs map[string]string // empty ID means the address is ambiguous
+	misses    map[string]bool
 }
 
 func (p *Proxy) resolver() Resolver {
@@ -51,30 +59,64 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 	if source == nil {
 		return Module{}, errors.New("unknown caller")
 	}
+	// Serialize refreshes, including negative results for an unknown-IP burst.
+	// Current enabled state and permissions still come from each database snapshot.
+	p.callerMu.Lock()
+	defer p.callerMu.Unlock()
 	mods, err := p.Modules(ctx)
 	if err != nil {
 		return Module{}, err
 	}
-	var found Module
+	ids := make([]string, 0, len(mods))
 	for _, m := range mods {
-		ips, err := p.resolver().LookupIPAddr(ctx, "togavsu-mod-"+m.ID)
+		ids = append(ids, m.ID)
+	}
+	slices.Sort(ids)
+	key := source.String() // normalizes IPv4-mapped IPv6 too
+	_, cached := p.callerIPs[key]
+	if p.callerIPs == nil || !slices.Equal(ids, p.moduleIDs) || !cached && !p.misses[key] {
+		p.rebuildCallers(ctx, mods, ids)
+	}
+	id, ok := p.callerIPs[key]
+	if !ok {
+		p.misses[key] = true
+		return Module{}, errors.New("unknown caller")
+	}
+	if id == "" {
+		return Module{}, errors.New("ambiguous caller")
+	}
+	for _, m := range mods {
+		if m.ID == id {
+			return m, nil
+		}
+	}
+	return Module{}, errors.New("unknown caller")
+}
+
+func (p *Proxy) rebuildCallers(ctx context.Context, mods []Module, ids []string) {
+	ips := make(map[string]string)
+	for _, m := range mods {
+		addresses, err := p.resolver().LookupIPAddr(ctx, "togavsu-mod-"+m.ID)
 		if err != nil {
 			continue
 		}
-		for _, addr := range ips {
-			if addr.IP.Equal(source) {
-				if found.ID != "" && found.ID != m.ID {
-					return Module{}, errors.New("ambiguous caller")
-				}
-				found = m
-				break
+		for _, addr := range addresses {
+			if addr.IP == nil {
+				continue
+			}
+			key := addr.IP.String()
+			if previous, ok := ips[key]; ok && previous != m.ID {
+				ips[key] = "" // refuse IPs shared by multiple modules
+			} else {
+				ips[key] = m.ID
 			}
 		}
 	}
-	if found.ID == "" {
-		return Module{}, errors.New("unknown caller")
+	// No timer: negative results last until the installed set or DNS map changes.
+	if p.misses == nil || !slices.Equal(ids, p.moduleIDs) || !maps.Equal(ips, p.callerIPs) {
+		p.misses = make(map[string]bool)
 	}
-	return found, nil
+	p.moduleIDs, p.callerIPs = ids, ips
 }
 
 func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, m Module, host string) {
