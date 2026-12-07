@@ -19,11 +19,16 @@ import (
 )
 
 func (a *App) demoSignIn(w http.ResponseWriter, r *http.Request) {
+	a.demoSignInAs(w, r, domain.Role(strings.ToLower(r.PathValue("role"))))
+}
+
+// demoSignInAs signs the visitor in to the sample firm's account for role. The
+// role buttons and the printed Demo/Demo login both come here.
+func (a *App) demoSignInAs(w http.ResponseWriter, r *http.Request, role domain.Role) {
 	if !demoSameOrigin(r) {
 		a.renderLogin(w, r, http.StatusForbidden, demo.Locked+": sign in from this site's own sign-in page", nil)
 		return
 	}
-	role := domain.Role(strings.ToLower(r.PathValue("role")))
 	res, err := a.Identity.DemoSignIn(r.Context(), role)
 	if err != nil {
 		a.renderLogin(w, r, status(err), message(err), nil)

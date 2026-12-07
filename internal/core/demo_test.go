@@ -5,8 +5,10 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/supervisor"
@@ -93,6 +96,9 @@ func TestPublicDemoProduct(t *testing.T) {
 		if !strings.Contains(login, "/demo/sign-in/"+role) {
 			t.Fatal("missing role button", role)
 		}
+	}
+	if !strings.Contains(login, html.EscapeString(demoSignInPrompt)) || !strings.Contains(login, `action="/login"`) || !strings.Contains(login, "Username") {
+		t.Fatal("demo sign-in page must print the Demo login above the sign-in form:", login)
 	}
 	if !strings.Contains(demoRequest(a, "GET", "/admin?tab=security", "", adminCookies, "").Body.String(), demo.Locked) {
 		t.Fatal("locked setting UI missing")
@@ -329,6 +335,54 @@ func TestPublicDemoRestoreHoldOpens(t *testing.T) {
 	h.watch(time.Millisecond, func() { opened = true })
 	if !opened || h.held.Load() {
 		t.Fatal("a public demo core stayed held waiting on the supervisor")
+	}
+}
+
+// The printed Demo/Demo login signs in as the sample firm's admin through the
+// normal sign-in form, whatever the letter case, and the role buttons keep the
+// other roles.
+func TestPublicDemoPrintedLogin(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	ctx := context.Background()
+	if _, err := a.LoadSampleFirm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	post := func(form url.Values, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+		r.Host = "demo.example.test"
+		r.RemoteAddr = "8.8.8.8:51000"
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, r)
+		return w
+	}
+	for _, login := range [][2]string{{"Demo", "Demo"}, {"demo", "demo"}, {" Demo ", "DEMO"}} {
+		w := post(url.Values{"email": {login[0]}, "password": {login[1]}}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != 303 || w.Header().Get("Location") != "/practice/matters" {
+			t.Fatalf("%q/%q: %d %s %s", login[0], login[1], w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+		var raw, csrf string
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookie {
+				raw = c.Value
+			} else {
+				csrf = c.Value
+			}
+		}
+		p, err := a.Identity.Authenticate(ctx, identity.Presented{SessionToken: raw, Write: true, CSRF: csrf})
+		if err != nil || !p.Principal.HasRole(domain.RoleAdmin) {
+			t.Fatalf("%q/%q: not the sample admin: %v %+v", login[0], login[1], err, p)
+		}
+	}
+	if w := post(url.Values{"email": {"Demo"}, "password": {"wrong"}}, nil); w.Code == 303 {
+		t.Fatal("Demo with the wrong password signed in")
+	}
+	if w := post(url.Values{"email": {"Demo"}, "password": {"Demo"}}, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-site Demo login: %d %s", w.Code, w.Body.String())
 	}
 }
 
