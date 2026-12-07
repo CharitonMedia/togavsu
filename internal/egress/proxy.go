@@ -28,6 +28,7 @@ type Module struct {
 	ID, Name string
 	Enabled  bool
 	Network  []modules.NetworkEntry
+	Settings map[string]string
 }
 
 // Proxy never trusts client forwarding headers or resolves a destination in a dialer.
@@ -37,6 +38,8 @@ type Proxy struct {
 	Resolver    Resolver
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Denied      func(context.Context, Module, string) error
+	// InterfaceAddrs defaults to the core container's current interface addresses.
+	InterfaceAddrs func() ([]net.Addr, error)
 
 	callerMu  sync.Mutex
 	moduleIDs []string
@@ -183,21 +186,63 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, r, m, host)
 		return
 	}
-	allowed := false
+	// Match the saved setting against the requested authority before DNS
+	// normalization removes a trailing dot. Only trimming and case folding apply.
+	mailHost, _, _ := net.SplitHostPort(r.Host)
+	allowed, mail := false, false
 	for _, entry := range m.Network {
 		allowed = allowed || entry.Matches(host, port)
+		value := strings.TrimSpace(m.Settings[entry.HostSetting])
+		if r.Method == http.MethodConnect && entry.HostSetting != "" && modules.MailPort(port) && port == entry.Port && value != "" && strings.EqualFold(value, mailHost) {
+			mail, allowed = true, true
+		}
 	}
 	if !allowed {
 		p.deny(w, r, m, host)
 		return
 	}
-	ips, err := p.resolver().LookupIPAddr(r.Context(), host)
+	var ips []net.IPAddr
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IPAddr{{IP: ip}}
+	} else {
+		ips, err = p.resolver().LookupIPAddr(r.Context(), host)
+	}
 	if err != nil || len(ips) == 0 {
 		p.deny(w, r, m, host)
 		return
 	}
+	var subnets []*net.IPNet
+	if mail {
+		addresses := p.InterfaceAddrs
+		if addresses == nil {
+			addresses = net.InterfaceAddrs
+		}
+		local, err := addresses()
+		if err != nil {
+			p.deny(w, r, m, host)
+			return
+		}
+		for _, addr := range local {
+			_, subnet, err := net.ParseCIDR(addr.String())
+			if err != nil {
+				p.deny(w, r, m, host)
+				return
+			}
+			subnets = append(subnets, subnet)
+		}
+	}
 	for _, addr := range ips {
-		if !PublicIP(addr.IP) {
+		permitted := PublicIP(addr.IP)
+		if mail {
+			permitted = mailIP(addr.IP)
+			for _, subnet := range subnets {
+				if subnet.Contains(addr.IP) {
+					permitted = false
+					break
+				}
+			}
+		}
+		if !permitted {
 			p.deny(w, r, m, host)
 			return
 		}
@@ -288,4 +333,19 @@ func stripHop(h http.Header) {
 	for _, key := range []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate", "Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"} {
 		h.Del(key)
 	}
+}
+
+// mailIP widens the public policy only for RFC 1918, ULA and CGNAT. The
+// global-unicast check excludes loopback, link-local, unspecified, multicast and
+// limited broadcast; interface subnets (including their broadcasts) are checked
+// separately. Translation/transition addresses keep the public policy's refusal.
+func mailIP(ip net.IP) bool {
+	if !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return false
+	}
+	if PublicIP(ip) || ip.IsPrivate() {
+		return true
+	}
+	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
+	return cgnat.Contains(ip)
 }

@@ -120,6 +120,7 @@ type Installed struct {
 	Enabled         bool
 	Manifest        Manifest
 	ApprovedNetwork []NetworkEntry
+	NetworkSettings map[string]string // saved values for approved mail destinations only
 	Approved        map[string]bool
 	TokenID         string
 }

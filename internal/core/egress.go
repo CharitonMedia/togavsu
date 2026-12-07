@@ -18,7 +18,7 @@ func (a *App) EgressProxy() http.Handler {
 			}
 			out := make([]egress.Module, 0, len(installed))
 			for _, in := range installed {
-				out = append(out, egress.Module{ID: in.ID, Name: in.Manifest.Name, Enabled: in.Enabled, Network: in.ApprovedNetwork})
+				out = append(out, egress.Module{ID: in.ID, Name: in.Manifest.Name, Enabled: in.Enabled, Network: in.ApprovedNetwork, Settings: in.NetworkSettings})
 			}
 			return out, nil
 		},

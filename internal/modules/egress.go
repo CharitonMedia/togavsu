@@ -14,9 +14,10 @@ import (
 // approvals avoid per-module queries and stale Installed cache entries.
 func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT m.id, m.enabled, p.manifest,
- COALESCE(json_agg(mp.scope) FILTER (WHERE mp.scope IS NOT NULL), '[]')
+ COALESCE(json_agg(mp.scope) FILTER (WHERE mp.scope IS NOT NULL), '[]'),
+ (SELECT COALESCE(json_object_agg(ms.key,ms.value), '{}') FROM core.module_settings ms WHERE ms.module_id=m.id)
  FROM core.modules m JOIN core.module_packages p ON p.id=m.package_id
- LEFT JOIN core.module_permissions mp ON mp.module_id=m.id AND mp.decision='approved' AND mp.scope LIKE 'network:%'
+ LEFT JOIN core.module_permissions mp ON mp.module_id=m.id AND mp.decision='approved' AND (mp.scope LIKE 'network:%' OR mp.scope LIKE 'network-setting:%')
  WHERE m.status IN ('installed','disabled') GROUP BY m.id,p.id ORDER BY m.id`)
 	if err != nil {
 		return nil, err
@@ -26,8 +27,8 @@ func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
 	for rows.Next() {
 		var in Installed
 		var enabled int
-		var manifest, scopes string
-		if err := rows.Scan(&in.ID, &enabled, &manifest, &scopes); err != nil {
+		var manifest, scopes, saved string
+		if err := rows.Scan(&in.ID, &enabled, &manifest, &scopes, &saved); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(manifest), &in.Manifest); err != nil {
@@ -37,6 +38,11 @@ func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
 		if err := json.Unmarshal([]byte(scopes), &approved); err != nil {
 			return nil, err
 		}
+		stored := map[string]string{}
+		if err := json.Unmarshal([]byte(saved), &stored); err != nil {
+			return nil, err
+		}
+		in.NetworkSettings = map[string]string{}
 		in.Enabled = enabled == one
 		in.ApprovedNetwork = []NetworkEntry{}
 		grants := map[string]bool{}
@@ -46,6 +52,21 @@ func (s *Service) EgressModules(ctx context.Context) ([]*Installed, error) {
 		for _, entry := range in.Manifest.EffectiveNetwork() {
 			if grants[entry.approvalScope()] {
 				in.ApprovedNetwork = append(in.ApprovedNetwork, entry)
+				if entry.HostSetting != "" {
+					value, exists := stored[entry.HostSetting]
+					if exists {
+						for _, spec := range in.Manifest.Settings {
+							if spec.Key == entry.HostSetting && spec.Secret {
+								value, err = s.open(value)
+								if err != nil {
+									return nil, err
+								}
+								break
+							}
+						}
+						in.NetworkSettings[entry.HostSetting] = value
+					}
+				}
 			}
 		}
 		out = append(out, &in)
