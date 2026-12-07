@@ -54,13 +54,13 @@ func TestCleanReportRescanClosesAllReportsAndProtectsDigest(t *testing.T) {
 	if len(st.Reports) != 13 || !strings.Contains(st.Outbox[0].Subject, "repeated reports") {
 		t.Fatal("repeated reports not retained or wrong notice")
 	}
-	// A new version has no inherited protection, even with the same image digest.
+	// The clean image stays protected when published under another version.
 	expectCode(t, e.publish(a, pkg(t, "review", "2.0.0"), nil), 202, "")
 	if err := e.m.Report("203.0.113.1", Report{ModuleID: "review", Version: "2.0.0", Reason: "new version"}); err != nil {
 		t.Fatal(err)
 	}
-	if !snapshot(e).Listings[0].Hidden {
-		t.Fatal("new version inherited protection")
+	if snapshot(e).Listings[0].Hidden || len(snapshot(e).ScanQueue) != 0 {
+		t.Fatal("same image lost its clean-rescan protection under a new version")
 	}
 	scanOne(t, e)
 	scanOne(t, e)

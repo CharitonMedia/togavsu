@@ -283,15 +283,22 @@ func (m *Market) Report(ip string, in Report) error {
 			in.Closed = false
 			in.ImageDigest = imageDigest(*reported)
 			st.Reports = append(st.Reports, in)
-			if !reported.ReportCleanAt.IsZero() && now.Before(reported.ReportCleanAt.Add(30*24*time.Hour)) && reported.ReportCleanImageDigest == in.ImageDigest {
+			var cleaned *Version
+			for j := range l.Versions {
+				v := &l.Versions[j]
+				if v.ReportCleanImageDigest == in.ImageDigest && !v.ReportCleanAt.IsZero() && (cleaned == nil || v.ReportCleanAt.After(cleaned.ReportCleanAt)) {
+					cleaned = v
+				}
+			}
+			if cleaned != nil && now.Before(cleaned.ReportCleanAt.Add(30*24*time.Hour)) {
 				distinct := map[string]bool{}
 				for _, r := range st.Reports {
-					if r.ModuleID == l.ID && r.Version == in.Version && r.ImageDigest == in.ImageDigest && !r.Closed && !r.CreatedAt.Before(reported.ReportCleanAt) {
+					if r.ModuleID == l.ID && r.ImageDigest == in.ImageDigest && !r.Closed && !r.CreatedAt.Before(cleaned.ReportCleanAt) {
 						distinct[r.IP] = true
 					}
 				}
-				if len(distinct) >= m.cfg.ReportThreshold && !reported.ReportRepeatNotified {
-					reported.ReportRepeatNotified = true
+				if len(distinct) >= m.cfg.ReportThreshold && !cleaned.ReportRepeatNotified {
+					cleaned.ReportRepeatNotified = true
 					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace repeated reports after clean rescan", fmt.Sprintf("Module %s version %s image %s: %d distinct IPs reported again; the listing remains available after its clean rescan.", l.ID, in.Version, in.ImageDigest, len(distinct)))
 				}
 				return nil
