@@ -72,6 +72,16 @@ func TestPublicDemoProduct(t *testing.T) {
 		if page.Code != 200 || !strings.Contains(page.Body.String(), "Public demo.") {
 			t.Fatalf("%s landing %d %s", role, page.Code, page.Body.String())
 		}
+		for _, path := range []string{"/", "/home"} { // the brand link and sign-out Cancel
+			w := demoRequest(a, "GET", path, "", cookies, "")
+			loc := w.Header().Get("Location")
+			if role == "Client" && (w.Code != 303 || loc != "/portal") {
+				t.Fatalf("client GET %s: %d %s", path, w.Code, loc)
+			}
+			if role != "Client" && (w.Code == 404 || loc == "/portal") {
+				t.Fatalf("%s GET %s: %d %s", role, path, w.Code, loc)
+			}
+		}
 		if role == "Admin" {
 			adminCookies, adminCSRF = cookies, csrf
 		}
