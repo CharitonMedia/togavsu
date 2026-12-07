@@ -1,10 +1,12 @@
 # The app shell and home screen
 
 ## Home screen {#home}
-<!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout -->
+<!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout, page setups, named setups -->
 **What it does.** Home is a 12-column grid of widgets. Each widget shows only what you can read through the API; a walled matter never appears.
 
 **How to use it.** Click a widget's title to open the full page with the same filters and date range, for example Upcoming deadlines opens the deadlines page on the same dates. Click one row to open that record. Choose **Edit layout** to drag, resize, add and remove widgets; links don't open while you edit. **Save** keeps the layout you work in. **Save as** stores it by name (up to 10 saved layouts by default); you can rename, overwrite, delete or mark one as your default. **Reset** offers your default saved layout first, then your other saved layouts and your role's default; picking one restores it exactly.
+
+**Setups on other pages.** Pages with panels, such as the matter screen, use the same setups. Each page keeps its own arrangement and its own named setups for each user, so a setup saved on a matter never changes Home. Save as, the setup picker, Manage setups (rename, delete, make default) and Reset sit at the top of the page and work the same way.
 
 **Where.** Sidebar > Home, or the firm short name at the top of the sidebar.
 
