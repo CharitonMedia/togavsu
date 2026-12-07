@@ -153,14 +153,8 @@ func TestCORE05SystemMailResetIsNotSentTwice(t *testing.T) {
 	if !strings.Contains(lastError, "may already have") {
 		t.Fatalf("last_error = %q, want the held message", lastError)
 	}
-	var alerts int
-	for _, msg := range x.smtp.messages() {
-		if strings.Contains(msg.Data, "System mail held") && strings.Contains(msg.Data, to) {
-			alerts++
-		}
-	}
-	if alerts != 1 {
-		t.Fatalf("admin held-mail alerts = %d, want 1", alerts)
+	if got := heldAlerts(t, x, id, to); got != 1 {
+		t.Fatalf("admin held-mail alerts = %d, want 1", got)
 	}
 
 	// The module is back; its answer to the same key settles it without a second copy.
@@ -256,4 +250,51 @@ func TestCORE05HeldMailStaysHeldAfterFailureAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireHeld(t, x, id, to, "after the module went down")
+}
+
+// heldAlerts counts the admin notices about held mail id. A notice names only the mail
+// id: the held mail's subject and recipient stay out, since it may be a walled matter's.
+func heldAlerts(t *testing.T, x *ext, id, to string) int {
+	t.Helper()
+	var n int
+	for _, msg := range x.smtp.messages() {
+		if !strings.Contains(msg.Data, "System mail held") || !strings.Contains(msg.Data, id) {
+			continue
+		}
+		if strings.Contains(msg.Data, "Synthetic notice") || strings.Contains(msg.Data, to) {
+			t.Fatalf("held-mail notice names the mail's subject or recipient:\n%s", msg.Data)
+		}
+		n++
+	}
+	return n
+}
+
+// TestCORE05HeldMailNoticeRetriedUntilSent: when SMTP refuses the admin notice on the
+// last try, a later drain sends it once SMTP works, and only once.
+func TestCORE05HeldMailNoticeRetriedUntilSent(t *testing.T) {
+	x := newExt(t)
+	dropFirstThen(t, x, func() int { return http.StatusBadGateway })
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailheldtold1", "heldtold@firm.example"
+	queueOutboxMail(t, x, id, to)
+
+	x.smtp.setReject(true)
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "with SMTP refusing")
+	x.smtp.setReject(false)
+	if got := heldAlerts(t, x, id, to); got != 0 {
+		t.Fatalf("alerts while SMTP refused = %d, want 0", got)
+	}
+
+	for i := 0; i < 2; i++ {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireHeld(t, x, id, to, "after SMTP recovered")
+	}
+	if got := heldAlerts(t, x, id, to); got != 1 {
+		t.Fatalf("alerts after SMTP recovered = %d, want 1", got)
+	}
 }

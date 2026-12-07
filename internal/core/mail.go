@@ -163,19 +163,22 @@ func (m *systemMailer) smtpUnlessHeld(ctx context.Context, msg systemMail) error
 }
 
 // keepHeld returns the held error for msg, so the outbox row or supervisor notice keeps
-// the held marker. The admins are told once, on the try that uses up api.webhook_attempts.
+// the held marker. Once the mail has used up api.webhook_attempts the admins are told;
+// the error records whether that notice went out, so a notice SMTP could not send is
+// tried again on the next drain and a sent one is not repeated.
 func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) error {
-	if !errors.As(err, &moduleUncertain{}) {
-		err = moduleUncertain{err: err}
+	var u moduleUncertain
+	if !errors.As(err, &u) {
+		u = moduleUncertain{err: err}
 	}
 	if !msg.Retried {
-		return err
+		return u
 	}
-	limit := m.attemptLimit(ctx)
-	if msg.Attempts+1 >= limit && !(held(msg) && msg.Attempts >= limit) {
-		m.alertHeld(ctx, msg)
+	u.told = held(msg) && strings.Contains(msg.LastError, heldToldNote)
+	if !u.told && msg.Attempts+1 >= m.attemptLimit(ctx) {
+		u.told = m.alertHeld(ctx, msg)
 	}
-	return err
+	return u
 }
 
 // afterModuleFailure decides what a failed module POST means for msg (CORE-05):
@@ -216,23 +219,25 @@ func (m *systemMailer) attemptLimit(ctx context.Context) int {
 	return n
 }
 
-// alertHeld tells the admins by SMTP that msg is held. It names the recipient and
-// subject only, never the body.
-func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) {
+// alertHeld tells the admins by SMTP that a mail is held, and reports whether the
+// notice went out. It names only the mail id: the held mail may belong to a walled
+// matter, so its subject and recipients stay out of a notice every admin gets.
+func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) bool {
 	if m.admins == nil {
-		return
+		return false
 	}
 	ctx = context.WithoutCancel(ctx)
 	to, err := m.admins(ctx)
 	if err != nil || len(to) == 0 {
-		return
+		return false
 	}
-	text := "A system mail to " + strings.Join(msg.To, ", ") + " with the subject \"" + oneLine(msg.Subject) + "\" is held.\n\n" +
+	text := "A system mail is held.\n\n" +
 		"The email module may have sent it but gave no answer, so Togavsu will not send a second copy by SMTP. " +
-		"Togavsu keeps asking the email module about this mail, and the module's answer settles it.\n\n" +
-		"Turning routing off or disabling the module does not release it. If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
+		"Togavsu keeps asking the email module about this mail, and the module's answer settles it. " +
+		"Turning routing off or disabling the module does not release it.\n\n" +
+		"If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
 		"Mail id: " + msg.ID
-	_ = m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail held: " + oneLine(msg.Subject), Text: text})
+	return m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail held", Text: text}) == nil
 }
 
 func (m *systemMailer) aboutRoutingModule(ctx context.Context, msg systemMail) bool {
@@ -273,11 +278,24 @@ func (e moduleFailed) Error() string { return e.msg }
 // its own), so the next try knows not to send that mail by SMTP.
 const moduleUncertainPrefix = "held: the email module may already have this mail"
 
-// moduleUncertain is a module POST that went out with no answer back (timeout or
-// dropped connection), or a later try of such a mail that did not reach the module.
-type moduleUncertain struct{ err error }
+// heldToldNote ends the error of a held mail once the admins have been told about it.
+const heldToldNote = " (the admins have been told)"
 
-func (e moduleUncertain) Error() string { return moduleUncertainPrefix + ": " + e.err.Error() }
+// moduleUncertain is a module POST that went out with no answer back (timeout or
+// dropped connection), or a later try of such a mail. told records that the admins
+// have been told it is held.
+type moduleUncertain struct {
+	err  error
+	told bool
+}
+
+func (e moduleUncertain) Error() string {
+	s := moduleUncertainPrefix + ": " + e.err.Error()
+	if e.told {
+		s += heldToldNote
+	}
+	return s
+}
 func (e moduleUncertain) Unwrap() error { return e.err }
 
 // isModuleUnreachable reports a POST that never reached the module (refused or unknown
