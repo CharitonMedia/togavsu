@@ -367,14 +367,15 @@
       <p class="hint">Sample: {{.NamingSample}}</p>
     {{else if eq .Kind "bool"}}<select id="v-{{$id}}" name="{{.Key}}:value"><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
     {{else if .ProcessorChoices}}{{$v := .Value}}<select id="v-{{$id}}" name="{{.Key}}:value">{{range .ProcessorChoices}}<option value="{{.ID}}"{{if eq .ID $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-    {{else if .Allowed}}<select id="v-{{$id}}" name="{{.Key}}:value"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>
+    {{else if .Allowed}}{{if .Suffix}}<span class="setting-affix">{{end}}<select id="v-{{$id}}" name="{{.Key}}:value"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>{{if .Suffix}}<span class="setting-suffix" aria-hidden="true">{{.Suffix}}</span></span>{{end}}
     {{else if .Secret}}<input id="v-{{$id}}" name="{{.Key}}:value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}set; type to replace{{else}}not set{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
-    {{else}}<input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{end}}
+    {{else if .Suffix}}<span class="setting-affix"><input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}" inputmode="numeric"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}><span class="setting-suffix" aria-hidden="true">{{.Suffix}}</span></span>
+    {{else}}<input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{end}}
     </div>
     {{if .Error}}<p class="setting-error" id="err-{{$id}}" role="alert">{{.Error}}</p>{{end}}
   {{end}}
   <p class="help-text">{{.Help}}</p>{{if and $adv .AdvancedHelp}}<p class="help-text">{{.AdvancedHelp}}</p>{{end}}
-  {{if $adv}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary><p class="setting-key">{{.Key}}</p></details>{{end}}
+  {{if $adv}}{{if .More}}<p class="help-text">{{.More}}</p>{{end}}<p class="setting-key">{{.Key}}</p>{{else}}<details><summary>Advanced</summary>{{if .More}}<p class="help-more">{{.More}}</p>{{end}}<p class="setting-key">{{.Key}}</p></details>{{end}}
   {{if and .Changed (not $ro)}}<div class="setting-reset"><button type="submit" class="link" form="reset-{{$id}}" title="Default: {{.DefaultPlain}}">Reset to default</button><span class="setting-default-note">Default: <span class="setting-default">{{.DefaultPlain}}</span></span></div>{{end}}
   </div>
 </article>{{end}}

@@ -876,6 +876,15 @@ func settingsFormValues(page string) url.Values {
 	return out
 }
 
+func settingDef(key string) (settings.Definition, bool) {
+	for _, d := range settings.Definitions() {
+		if d.Key == key {
+			return d, true
+		}
+	}
+	return settings.Definition{}, false
+}
+
 // TestUIAdminSettingsSaveOnce covers one Save per tab: sending a tab back untouched saves
 // nothing on any tab; a Save that changes two fields writes and audits both; a Save with
 // one bad field writes nothing, keeps what was typed and names the problem next to that
@@ -892,9 +901,17 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	before := audits()
 	for _, tab := range dashboard.AdminTabIDs() {
 		page := e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+		if n := strings.Count(page, `action="/admin/settings"`); n > 1 || n != strings.Count(page, ">Save changes</button>") {
+			t.Errorf("%s tab has %d settings forms", tab, n)
+		}
 		v := settingsFormValues(page)
 		if len(v["keys"]) == 0 {
 			continue
+		}
+		for _, key := range v["keys"] {
+			if d, ok := settingDef(key); !ok || d.Tab != tab {
+				t.Errorf("%s tab's form carries %s from another tab", tab, key)
+			}
 		}
 		if v.Get("tab") != tab {
 			t.Fatalf("%s form carries tab %q", tab, v.Get("tab"))
@@ -916,7 +933,21 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	if label := between(page, `<label class="setting-label" for="v-payments.processor_pending_grant_days">`, "</label>"); label != `<label class="setting-label" for="v-payments.processor_pending_grant_days">Pending payment window` {
 		t.Fatalf("long label not shortened: %q", label)
 	}
+	for key, unit := range map[string]string{"billing.payment_terms_days": "days", "billing.grace_period_days": "days", "billing.expense_markup_percent": "%", "billing.late_interest_annual_percent": "%", "billing.time_increment_minutes": "minutes"} {
+		if row := between(page, `<article id="s-`+key+`"`, "</article>"); !strings.Contains(row, `<span class="setting-suffix" aria-hidden="true">`+html.EscapeString(unit)+`</span>`) {
+			t.Errorf("%s shows no %q beside its field: %s", key, unit, row)
+		}
+	}
+	if row := between(page, `<article id="s-billing.invoice_number_format"`, "</article>"); !strings.Contains(row, `placeholder="INV-YYYY-NNNN"`) || !strings.Contains(row, "INV-2026-0042") {
+		t.Errorf("invoice number format gives no example: %s", row)
+	}
+	if row := between(page, `<article id="s-billing.invoice_number_start"`, "</article>"); !strings.Contains(between(row, "<details>", "</details>"), "dividing line") {
+		t.Errorf("starting invoice number detail should sit behind Advanced: %s", row)
+	}
 	v := settingsFormValues(page)
+	// A field from another tab sent with this tab is ignored.
+	v.Add("keys", "firm.short_name")
+	v.Set("firm.short_name:value", "Elsewhere")
 	v.Set("billing.payment_terms_days:value", "45")
 	v.Set("billing.time_increment_minutes:value", "15")
 	v.Set("billing.default_hourly_rate_cents:value", "$350")
@@ -935,6 +966,9 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	}
 	if n := audits(); n != before+3 {
 		t.Fatalf("one save of three changes wrote %d audit rows", n-before)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/firm.short_name", nil).json["value"]); got == "Elsewhere" {
+		t.Fatal("the Time and billing Save changed a Firm profile setting")
 	}
 
 	// A bad value refuses the whole Save: nothing is written, the typed values stay.

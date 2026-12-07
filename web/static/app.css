@@ -109,6 +109,10 @@ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
 .setting-split input{flex:1 1 auto;min-width:0;width:auto;border-radius:6px 0 0 6px;box-sizing:border-box}
 .setting-split select{flex:0 0 8.5rem;min-width:0;border-radius:0 6px 6px 0;border-left:0;box-sizing:border-box}
 .setting-prefix{display:flex;align-items:center;padding:0 10px;border:1px solid var(--line);border-right:0;border-radius:6px 0 0 6px;background:var(--page);color:var(--muted)}
+.setting-affix{display:flex;width:100%;min-width:0}
+.setting-affix input,.setting-affix select{flex:1 1 auto;min-width:0;width:auto;border-radius:6px 0 0 6px;box-sizing:border-box}
+.setting-suffix{display:flex;align-items:center;flex:0 0 auto;min-width:3rem;justify-content:center;padding:0 10px;border:1px solid var(--line);border-left:0;border-radius:0 6px 6px 0;background:var(--page);color:var(--muted);font-size:.9rem}
+.help-more{margin:4px 0 2px;color:var(--muted);font-size:.82rem;max-width:44rem}
 .setting-money input{flex:1 1 auto;min-width:0;width:auto;border-radius:0 6px 6px 0;box-sizing:border-box}
 .setting.invalid .setting-control input,.setting.invalid .setting-control select,.setting.invalid .setting-control textarea{border-color:var(--danger)}
 .setting-error{margin:0;color:var(--danger);font-size:.85rem;font-weight:600}

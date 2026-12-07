@@ -82,6 +82,12 @@ type Definition struct {
 	// CentsWhole marks a money setting stored as a whole number of cents ("17500" is
 	// $175.00). Other money settings store a decimal amount ("175.00").
 	CentsWhole bool
+	// Suffix is shown after the field ("%", "days") when the value is a plain number.
+	Suffix string
+	// More is detail for the admin page's Advanced fold, beyond the one-line Help.
+	More string
+	// Placeholder is shown in an empty field, such as the format used when it is empty.
+	Placeholder string
 }
 
 // Change is the audit record for one update or reset. Secret values are redacted.
