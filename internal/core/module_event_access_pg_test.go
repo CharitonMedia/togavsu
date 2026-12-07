@@ -333,3 +333,64 @@ VALUES ($1,$2,$2,'','pager',$3,'matter.updated',$4,'delivered',1,$2,'',$2)`, str
 		t.Fatalf("limit 0: %d %s", r.code, r.body)
 	}
 }
+
+// TestModuleContactEventWalls: a contact event goes only to a module that could read the
+// contact through getContact. A contact that is a party only to a walled matter is hidden
+// from the module's own read, so none of its events (an added address included) are
+// queued or listed in the delivery history; the open matter's contact still gets them.
+func TestModuleContactEventWalls(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("mailer", &processorInbox{})
+	manifest := strings.Replace(watcherManifest("mailer", "  - scope: contacts:read\n"), "  - matter.*\n  - trust.*\n  - payment.*\n", "  - contact.*\n", 1)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("mailer")
+	_, openContact := x.matter("Open Contact Estate", "open.contact@client.example", nil)
+	walled, walledContact := x.matter("Walled Contact Estate", "walled.contact@client.example", nil)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	address := func(contact string) string {
+		return str(t, x.atty.must(http.StatusCreated, "POST", "/api/v1/contact-addresses", map[string]any{
+			"contact_id": contact, "label": "mailing", "primary": true, "line1": "1 Synthetic St", "city": "Macon",
+			"region": "MO", "postal_code": "63552", "country": "US", "effective_from": "2026-01-01",
+		}).json, "id")
+	}
+	openAddress, walledAddress := address(openContact), address(walledContact)
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	queued := func(where string, args ...any) int {
+		return x.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'mailer' AND `+where, args...)
+	}
+	if queued(`action = 'contact.address_added' AND payload LIKE $1`, "%"+openAddress+"%") != 1 {
+		t.Fatal("the open matter's contact address was not queued")
+	}
+	for _, id := range []string{walledContact, walledAddress} {
+		if n := queued(`payload LIKE $1`, "%"+id+"%"); n != 0 {
+			t.Fatalf("%d events about the walled matter's contact were queued", n)
+		}
+	}
+	// A row queued before the wall: not sent, and not in the history.
+	stale, _ := domain.NewID()
+	event, _ := domain.NewID()
+	body := `{"id":"` + string(event) + `","action":"contact.address_added","record_type":"contact_address","record_id":"` + walledAddress + `","module":"mailer"}`
+	now := time.Now().UnixMicro()
+	if _, err := x.app.Pool.ExecContext(ctx, `INSERT INTO core.module_deliveries (id, created_at, updated_at, created_by, module_id, event_id, action, payload, status, attempts, next_attempt_at, last_error, delivered_at)
+VALUES ($1,$2,$2,'','mailer',$3,'contact.address_added',$4,'pending',0,$2,'',0)`, string(stale), now, string(event), body); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.app.Modules.Deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := queued(`id = $1 AND status = 'failed' AND last_error LIKE 'withheld:%'`, string(stale)); n != 1 {
+		t.Fatal("the walled contact's queued address was not withheld")
+	}
+	history := x.admin.must(http.StatusOK, "GET", "/api/v1/webhook-deliveries?module_id=mailer&limit=200", nil)
+	if !strings.Contains(history.body, `"contact.address_added"`) || strings.Contains(history.body, string(event)) {
+		t.Fatalf("history: %s", history.body)
+	}
+}

@@ -329,15 +329,94 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 // Payments, files and books keep their live record checks. A core action with no scope
 // entry is not delivered. An appended timeline action, which is never a core action
 // (api.CoreReservedAction), needs events:read and the subscription, like reading it from
-// listEvents, plus the same wall and money record checks. Targeted grants (file.background_authorized and the direct
-// events) are not checked here.
+// listEvents, plus the same wall and money record checks. A contact event (record type
+// contact, a contact's address, email, phone or tag, or any contact.* action) goes only
+// to a module that could read the contact itself: a contact only on walled matters is
+// hidden, as getContact hides it from the module. Targeted grants
+// (file.background_authorized and the direct events) are not checked here.
 func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Event) (bool, error) {
 	return s.mayRead(ctx, m, ev, nil)
 }
 
-// mayRead is moduleMayRead with a wall view cache for one request: walls, when not nil,
-// keeps each module's view of each matter so a long listing looks a matter up once.
-func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, walls map[[2]string]domain.WallView) (bool, error) {
+// readCache keeps one request's lookups so a long listing makes each once: a module's
+// view of a matter wall, and whether a module may read a contact or a contact's child
+// record. Keys are module id and record.
+type readCache struct {
+	walls    map[[2]string]domain.WallView
+	contacts map[[2]string]bool
+}
+
+func newReadCache() *readCache {
+	return &readCache{walls: map[[2]string]domain.WallView{}, contacts: map[[2]string]bool{}}
+}
+
+// ContactChildReader reads a contact's address, email, phone or tag as p, and fails as
+// getContact does when p may not see the contact. The core contact service implements it.
+type ContactChildReader interface {
+	GetAddress(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactAddress, error)
+	GetEmail(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactEmail, error)
+	GetPhone(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactPhone, error)
+	GetTag(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactTag, error)
+}
+
+// contactChildren are the record types of a contact's child rows.
+var contactChildren = map[string]bool{"contact_address": true, "contact_email": true, "contact_phone": true, "contact_tag": true}
+
+// contactEvent reports whether ev is about a contact and must follow its visibility.
+func contactEvent(ev domain.Event) bool {
+	return ev.RecordType == "contact" || contactChildren[ev.RecordType] || strings.HasPrefix(ev.Action, "contact.")
+}
+
+// contactReadable reports whether module m may read the contact ev is about, by the read
+// the module's own service call would make (getContact, or getContactAddress and the
+// other child reads, as a staff service principal with no user, so outside every wall).
+// A record that is gone or hidden is not readable.
+func (s *Service) contactReadable(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
+	key := [2]string{m.ID, ev.RecordType + ":" + string(ev.RecordID)}
+	if !contactChildren[ev.RecordType] {
+		key[1] = "contact:" + string(ev.RecordID)
+	}
+	if ok, seen := cache.contacts[key]; seen {
+		return ok, nil
+	}
+	if s.d.Contacts == nil {
+		return false, nil
+	}
+	p := domain.Principal{Source: domain.SourceService, ModuleID: m.ID, Roles: []domain.Role{domain.RoleStaff}}
+	var err error
+	if contactChildren[ev.RecordType] {
+		children, ok := s.d.Contacts.(ContactChildReader)
+		if !ok {
+			return false, nil
+		}
+		switch ev.RecordType {
+		case "contact_address":
+			_, err = children.GetAddress(ctx, p, ev.RecordID)
+		case "contact_email":
+			_, err = children.GetEmail(ctx, p, ev.RecordID)
+		case "contact_phone":
+			_, err = children.GetPhone(ctx, p, ev.RecordID)
+		default:
+			_, err = children.GetTag(ctx, p, ev.RecordID)
+		}
+	} else {
+		_, err = s.d.Contacts.GetContact(ctx, p, ev.RecordID)
+	}
+	if err != nil {
+		var de *domain.APIError
+		if !errors.As(err, &de) || (de.Code != domain.CodeNotFound && de.Code != domain.CodeForbidden) {
+			return false, err
+		}
+	}
+	cache.contacts[key] = err == nil
+	return err == nil, nil
+}
+
+// mayRead is moduleMayRead with a cache for one request (nil for a single check).
+func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
+	if cache == nil {
+		cache = newReadCache()
+	}
 	scopes, known, err := api.CoreEventReadScopes(ev.Action)
 	if err != nil {
 		return false, err
@@ -362,17 +441,20 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, wa
 			return false, nil
 		}
 		key := [2]string{m.ID, string(ev.MatterID)}
-		view, seen := walls[key]
+		view, seen := cache.walls[key]
 		if !seen {
 			if view, err = s.d.Walls.View(ctx, domain.Principal{Source: domain.SourceService, ModuleID: m.ID}, ev.MatterID); err != nil {
 				return false, err
 			}
-			if walls != nil {
-				walls[key] = view
-			}
+			cache.walls[key] = view
 		}
 		if view.Walled && !view.Allows {
 			return false, nil
+		}
+	}
+	if contactEvent(ev) {
+		if ok, err := s.contactReadable(ctx, m, ev, cache); err != nil || !ok {
+			return false, err
 		}
 	}
 	// Payments and their related money events follow the contact's current walls too.
@@ -787,7 +869,7 @@ func (s *Service) Deliveries(ctx context.Context, p domain.Principal, q Delivery
 	out := []Delivery{}
 	mods := map[string]*Installed{}
 	readable := map[domain.ID]bool{}
-	walls := map[[2]string]domain.WallView{}
+	cache := newReadCache()
 	var deliveryCursor string
 	for {
 		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, module_id, event_id, action, status, attempts, last_error, payload, created_by FROM core.module_deliveries
@@ -841,7 +923,7 @@ ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
 					mods[d.Module] = m
 				}
 				// A lookup failure leaves the row out, as enqueue drops the event.
-				if visible, err := s.mayRead(ctx, m, ev, walls); err != nil || !visible {
+				if visible, err := s.mayRead(ctx, m, ev, cache); err != nil || !visible {
 					continue
 				}
 			}

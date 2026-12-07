@@ -28,6 +28,10 @@ const SupervisorURL = "http://supervisor:8081"
 // supervisor names each module container togavsu-mod-{id} on the stack network.
 const ModuleURL = "http://togavsu-mod-%s:%d"
 
+// The contact service gives module event delivery the child reads it checks contact
+// events with, as Deps.Contacts.
+var _ modules.ContactChildReader = (*practice.Service)(nil)
+
 // fileReadableForModule shares the files service's read decision with enqueue.
 // Purged rows retain their placement for pending events; missing and hidden files
 // never deliver. Normal file APIs still refuse purged records.
