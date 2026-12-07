@@ -98,6 +98,6 @@ assert set(batch2["held_tasks"]) <= b2.keys()
 for p in ["AGENTS.md","docs/build/AGENTS.md","docs/build/WORKFLOW.md","docs/build/review.schema.json","docs/build/prompts/codex-review.md","PONYTAIL-DEBT.md",
           "togavsu-initial-modules-prd.md","docs/modules/CORE-CHANGES.md", "docs/modules/CORE-CHANGES-2.md",
           "docs/build/acceptance-batch2.json", "docs/build/acceptance-lawpay.json", "docs/build/acceptance-release.json",
-          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
+          "docs/decisions/2026-12-04-alpha-release-pipeline.md", "docs/decisions/2026-12-06-marketplace-safety.md", "docs/build/batch2-plan.json"] + ["docs/modules/" + m + "/SPEC.md" for m in MODULES]:
     assert (root / p).is_file(), p
 print(f"PASS: 52 core, 31 batch 2, {len(acceptance_lawpay)} LawPay and {len(acceptance_release)} release criteria indexed, batch2 plan matches, dependency graph valid, four disjoint bootstrap assignments, controller plan matches tasks.json, parallel lanes disjoint, module PRD sections exist. Product acceptance pending.")
