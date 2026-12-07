@@ -380,22 +380,22 @@ Declining a required entry cancels installation or drops a pending update.
 Use `network: []` when the module makes no internet calls. An absent key keeps
 legacy modules working as `host: "*"`, with the reason "This module does not list
 the internet addresses it uses." Marketplace uploads must include the key.
-A declared `host: "*"` means "Can connect to any internet address" and requires
-an explicit warning approval. Its port is ignored. Reserve this for modules
-that connect to an address the firm supplies, such as its mail server.
+A declared `host: "*"` means any public internet address reached through the
+core's HTTP proxy and requires an explicit warning approval. Its port is ignored.
+Private and LAN hosts are refused, and plain SMTP or IMAP will not work through
+this proxy. Name the specific host instead whenever it is known.
 
 Admins approve network entries beside API scopes. Updates that add entries wait
 in the same approval screen while the previous version keeps running. Approvals
 are stored per installation. Existing installations are backfilled from their
-stored manifest during upgrade, including legacy unrestricted access.
+stored manifest during upgrade, including legacy public internet access.
 
 Modules run on the internal `modules` Docker network with the core and Postgres.
-An approved `*` also connects the module to the stack's default network for direct
-internet access. Other modules use `http://core:3128` as their HTTP and HTTPS
-proxy. The supervisor sets `HTTP_PROXY`, `HTTPS_PROXY`, and their lower-case
-copies, plus `NO_PROXY=core,postgres,localhost,127.0.0.1` and its lower-case copy.
-Secrets remain files. The core proxy listens on the fixed container address
-`:3128`, shared with the supervisor; it is not an admin setting.
+All modules, including those approved for `*`, use `http://core:3128` as their
+HTTP and HTTPS proxy for public internet access. The supervisor sets `HTTP_PROXY`,
+`HTTPS_PROXY`, and their lower-case copies, plus `NO_PROXY=core,postgres,localhost,127.0.0.1` and its lower-case copy.
+Secrets remain files. The core proxy listens on port `3128` only at core's
+modules-network address; it is not an admin setting.
 
 Use `modulekit.Network(manifest)` for the effective declarations and
 `modulekit.HTTPClient()` for a client that honors those proxy variables. Use this
@@ -407,8 +407,9 @@ module's source IP against Docker DNS and permits only enabled modules and
 approved host and port pairs. It resolves and pins the destination IP itself.
 Loopback, private, link-local, metadata, CGNAT and unspecified addresses are
 blocked even if a declared name resolves to one. A refusal returns 403, is
-audited, and sends admins at most one `module_egress_denied` notification per
-module and host each UTC day. Notification preferences apply.
+audited once per module, host and UTC day, with repeat refusals counted separately.
+Admins receive one daily `module_egress_denied` digest per module; each new host
+can refresh it once that day. Notification preferences apply.
 
 ## Submitting to the marketplace
 
