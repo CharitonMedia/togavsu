@@ -549,7 +549,6 @@ type listingPage struct {
 	PriceNote   string
 	Hidden      bool
 	HoldMessage string
-	Domain      string
 	CSRF        string
 }
 
@@ -575,15 +574,12 @@ func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hidden bool
-	var holdMessage, verifiedDomain string
+	var holdMessage string
 	s.M.read(func(st *State) {
 		for _, rec := range st.Listings {
 			if rec.ID == l.ID {
 				hidden = rec.Hidden
 				holdMessage = reportHoldMessage(rec.ReportScanWorse)
-				if a := findAuthor(st, rec.AuthorID); a != nil && a.DomainVerified {
-					verifiedDomain = a.Domain
-				}
 			}
 		}
 	})
@@ -599,7 +595,7 @@ func (s *Server) pageListing(w http.ResponseWriter, r *http.Request) {
 		price = "Free"
 	}
 	s.render(w, http.StatusOK, "listing.html", listingPage{
-		L: l, Hidden: hidden, HoldMessage: holdMessage, Domain: verifiedDomain, CSRF: csrf, Warning: l.FlagText(), Notice: shared.Notice,
+		L: l, Hidden: hidden, HoldMessage: holdMessage, CSRF: csrf, Warning: l.FlagText(), Notice: shared.Notice,
 		Disclaimer: ProviderDisclaimer(l.Author), SalesURL: sales, PriceNote: price,
 	})
 }

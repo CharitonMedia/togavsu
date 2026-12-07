@@ -77,8 +77,6 @@ func (s *Server) safetyRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /fee/{id}", s.pageFee)
 	m.HandleFunc("POST /fee/{id}", s.formFee)
 	m.HandleFunc("POST /v1/stripe/webhook", s.apiStripeWebhook)
-	m.HandleFunc("POST /v1/authors/me/domain", s.apiDomain)
-	m.HandleFunc("POST /v1/authors/me/domain/verify", s.apiVerifyDomain)
 	m.HandleFunc("GET /v1/authors/me/listings/{listing_id}/versions/{version}", s.apiVersionStatus)
 	m.HandleFunc("POST /v1/reports", s.apiReport)
 	m.HandleFunc("POST /listings/{listing_id}/report", s.formReport)
@@ -157,36 +155,6 @@ func (s *Server) apiStripeWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-func (s *Server) apiDomain(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.author(w, r)
-	if !ok {
-		return
-	}
-	var in struct {
-		Domain string `json:"domain"`
-	}
-	if err := decode(r, s.maxJSON, &in); err != nil {
-		writeErr(w, err)
-		return
-	}
-	out, err := s.M.SetDomain(a, in.Domain)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-func (s *Server) apiVerifyDomain(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.author(w, r)
-	if !ok {
-		return
-	}
-	if err := s.M.VerifyDomain(r.Context(), a); err != nil {
-		writeErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]bool{"domain_verified": true})
 }
 func (s *Server) apiVersionStatus(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.author(w, r)

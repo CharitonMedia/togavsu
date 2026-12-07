@@ -1,12 +1,9 @@
 package marketplace
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/mail"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -31,7 +28,7 @@ func reportHoldMessage(worse bool) string {
 }
 
 func authorView(a Author) AuthorView {
-	return AuthorView{ID: a.ID, Name: a.Name, Email: a.Email, EmailVerified: a.EmailVerified, FeePaid: a.FeePaid, Domain: a.Domain, DomainVerified: a.DomainVerified, Banned: a.Banned}
+	return AuthorView{ID: a.ID, Name: a.Name, Email: a.Email, EmailVerified: a.EmailVerified, FeePaid: a.FeePaid, Banned: a.Banned}
 }
 
 func findAuthor(st *State, id string) *Author {
@@ -104,83 +101,6 @@ func (m *Market) VerifyEmail(token string) error {
 			}
 		}
 		return invalid("token", "this email link is invalid or expired")
-	})
-}
-
-var domainName = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
-
-type DomainChallenge struct {
-	TXTName  string `json:"txt_name"`
-	TXTValue string `json:"txt_value"`
-}
-
-func (m *Market) SetDomain(a Author, name string) (DomainChallenge, error) {
-	name = strings.ToLower(strings.TrimSpace(name))
-	if len(name) > 253 || !domainName.MatchString(name) || net.ParseIP(name) != nil {
-		return DomainChallenge{}, invalid("domain", "use a DNS domain name")
-	}
-	token, err := randomText()
-	if err != nil {
-		return DomainChallenge{}, err
-	}
-	out := DomainChallenge{TXTName: "_togavsu-verify." + name, TXTValue: "togavsu-verify=" + token}
-	err = m.commit(func(st *State) error {
-		current := findAuthor(st, a.ID)
-		if current == nil {
-			return ErrUnauthorized
-		}
-		if current.Banned {
-			return ErrAuthorBanned
-		}
-		current.Domain = name
-		current.DomainToken = out.TXTValue
-		current.DomainVerified = false
-		return nil
-	})
-	return out, err
-}
-
-// SetTXTResolver supplies DNS lookup. Tests use a resolver that never leaves the process.
-func (m *Market) SetTXTResolver(lookup func(context.Context, string) ([]string, error)) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.lookupTXT = lookup
-}
-func (m *Market) VerifyDomain(ctx context.Context, a Author) error {
-	var current Author
-	var lookup func(context.Context, string) ([]string, error)
-	m.read(func(st *State) {
-		if x := findAuthor(st, a.ID); x != nil {
-			current = *x
-		}
-		lookup = m.lookupTXT
-	})
-	if current.Domain == "" || current.DomainToken == "" {
-		return invalid("domain", "set your domain first")
-	}
-	if lookup == nil {
-		lookup = net.DefaultResolver.LookupTXT
-	}
-	records, err := lookup(ctx, "_togavsu-verify."+current.Domain)
-	if err != nil {
-		return invalid("domain", "the verification TXT record was not found")
-	}
-	if !slices.Contains(records, current.DomainToken) {
-		return invalid("domain", "the verification TXT record was not found")
-	}
-	return m.commit(func(st *State) error {
-		x := findAuthor(st, a.ID)
-		if x == nil {
-			return ErrUnauthorized
-		}
-		if x.Banned {
-			return ErrAuthorBanned
-		}
-		if x.Domain != current.Domain || x.DomainToken != current.DomainToken {
-			return ErrConflict
-		}
-		x.DomainVerified = true
-		return nil
 	})
 }
 

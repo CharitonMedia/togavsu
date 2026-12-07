@@ -44,10 +44,6 @@ Events from other products on the same Stripe account and other event types are
 acknowledged and ignored. A banned author's paid checkout is recorded without lifting
 the ban; the operator receives one email per event to decide on a refund in the Stripe dashboard.
 
-Authors may also verify a domain. Save the returned TXT value at
-`_togavsu-verify.example.com`, then call the domain verification endpoint. Verified listing
-pages say `Domain verified: example.com`. Changing the domain clears its verification.
-
 Five failed sign-ins lock an account for 15 minutes by default. A successful sign-in
 resets the failure count. Unknown accounts, bad passwords, and locked accounts get the
 same 401 answer. Banned accounts cannot sign in or sign up again with their email.
@@ -216,11 +212,9 @@ Author endpoints require `Authorization: Bearer {token}`:
 
 | Method | Path | Result |
 | --- | --- | --- |
-| GET | `/v1/authors/me` | `id`, `name`, `email`, `email_verified`, `fee_paid`, `domain`, `domain_verified`, `banned`. |
+| GET | `/v1/authors/me` | `id`, `name`, `email`, `email_verified`, `fee_paid`, `banned`. |
 | POST | `/v1/authors/me/verify-email` | Queues a new verification email if needed. |
 | POST | `/v1/authors/me/fee` | Returns `{checkout_url}`. |
-| POST | `/v1/authors/me/domain` | `{domain}` returns `{txt_name, txt_value}`. |
-| POST | `/v1/authors/me/domain/verify` | Looks up the saved domain's TXT record. |
 | GET/POST | `/v1/authors/me/keys` | List keys or register `{public_key_pem}`. |
 | POST | `/v1/authors/me/keys/{key_id}/verify` | `{signature}` over `proof_message`. |
 | POST | `/v1/authors/me/packages` | Signed package file and optional `price_note`; returns 202 pending. Requires verified email, applicable fee paid, and no ban. Refusal codes: `email_unverified`, `fee_unpaid`, `author_banned` (403). |

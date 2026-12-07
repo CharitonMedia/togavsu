@@ -25,9 +25,6 @@ type Author struct {
 	EmailTokenHash    string    `json:"email_token_hash,omitempty"`
 	EmailTokenExpires time.Time `json:"email_token_expires,omitempty"`
 	FeePaid           bool      `json:"fee_paid"`
-	Domain            string    `json:"domain"`
-	DomainToken       string    `json:"domain_token,omitempty"`
-	DomainVerified    bool      `json:"domain_verified"`
 	Banned            bool      `json:"banned"`
 	BanReason         string    `json:"ban_reason,omitempty"`
 	BannedAt          time.Time `json:"banned_at,omitempty"`

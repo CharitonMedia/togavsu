@@ -355,42 +355,6 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	}
 }
 
-func TestDomainVerificationUsesInjectedResolver(t *testing.T) {
-	e := newEnv(t)
-	a := e.author("Domain", "domain@example.test")
-	r := e.do("POST", "/v1/authors/me/domain", a.token, map[string]string{"domain": "example.test"})
-	expectCode(t, r, 200, "")
-	var challenge DomainChallenge
-	r.json(t, &challenge)
-	calls := 0
-	e.m.SetTXTResolver(func(_ context.Context, name string) ([]string, error) {
-		calls++
-		if name != "_togavsu-verify.example.test" {
-			t.Error(name)
-		}
-		return []string{"wrong"}, nil
-	})
-	expectCode(t, e.do("POST", "/v1/authors/me/domain/verify", a.token, nil), 400, "validation")
-	e.m.SetTXTResolver(func(_ context.Context, name string) ([]string, error) {
-		calls++
-		return []string{challenge.TXTValue}, nil
-	})
-	expectCode(t, e.do("POST", "/v1/authors/me/domain/verify", a.token, nil), 200, "")
-	if calls != 2 {
-		t.Fatal(calls)
-	}
-	e.publish(a, pkg(t, "domain-mod", "1.0.0"), nil)
-	page := e.do("GET", "/listings/domain-mod", "", nil)
-	if !strings.Contains(string(page.body), "Domain verified: example.test") {
-		t.Fatal(string(page.body))
-	}
-	expectCode(t, e.do("POST", "/v1/authors/me/domain", a.token, map[string]string{"domain": "127.0.0.1"}), 400, "validation")
-	expectCode(t, e.do("POST", "/v1/authors/me/domain", a.token, map[string]string{"domain": "new.example.test"}), 200, "")
-	if snapshot(e).Authors[0].DomainVerified {
-		t.Fatal("changed domain kept verified status")
-	}
-}
-
 func TestLoginLockoutAndReset(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Lock", "lock@example.test")

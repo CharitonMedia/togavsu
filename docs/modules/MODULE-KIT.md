@@ -489,8 +489,7 @@ The marketplace (`marketplace/`, API in `marketplace/README.md`) lists signed pa
 after an automatic scan. No person reviews or authorizes a submission. Verify your
 author email using the emailed link and pay the $20 one-time author registration
 fee before publishing, when the marketplace has fees enabled. This fee registers
-the author; Togavsu never sells or bills a module. Optional domain verification
-adds a verified domain to listings.
+the author; Togavsu never sells or bills a module.
 
 The marketplace runs the core's package checks and requires an explicit `network`
 list. Submit only what `package` built. Upload answers 202 with a pending scan.

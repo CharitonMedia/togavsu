@@ -58,7 +58,6 @@ type Market struct {
 	scanMu           sync.Mutex
 	mailMu           sync.Mutex
 	startOnce        sync.Once
-	lookupTXT        func(context.Context, string) ([]string, error)
 	sendMail         func(context.Context, Message) error
 	httpClient       *http.Client
 
@@ -136,11 +135,9 @@ func hashToken(t string) string {
 
 // AuthorView is an author as the API shows them.
 type AuthorView struct {
-	EmailVerified  bool   `json:"email_verified"`
-	FeePaid        bool   `json:"fee_paid"`
-	Domain         string `json:"domain"`
-	DomainVerified bool   `json:"domain_verified"`
-	Banned         bool   `json:"banned"`
+	EmailVerified bool `json:"email_verified"`
+	FeePaid       bool `json:"fee_paid"`
+	Banned        bool `json:"banned"`
 
 	ID    string `json:"id"`
 	Name  string `json:"name"`
