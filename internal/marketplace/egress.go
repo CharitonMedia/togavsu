@@ -41,8 +41,8 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 		if err != nil {
 			return err
 		}
-		n, err := result.RowsAffected()
-		if err != nil || n == int64(0) {
+		claimed, err := result.RowsAffected()
+		if err != nil || claimed == int64(0) {
 			return err
 		}
 		admins, err := s.admins(ctx)
@@ -79,7 +79,8 @@ func (s *Service) NotifyEgressDenied(ctx context.Context, module, name, host str
 			summary += fmt.Sprintf(" and %d more", count-len(hosts))
 		}
 		text := fmt.Sprintf("Module %s tried to reach %s, which it did not list. The connection was blocked.", name, summary)
-		if refusals > 1 {
+		// The unique module/host/day claim above updated exactly one notice.
+		if refusals > claimed {
 			text += fmt.Sprintf(" %d connections blocked today.", refusals)
 		}
 		for _, u := range admins {

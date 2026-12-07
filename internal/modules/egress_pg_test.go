@@ -80,6 +80,39 @@ func TestPGEgressNotificationDedupDaily(t *testing.T) {
 	}
 }
 
+func TestPGEgressNoticeRefusalCountText(t *testing.T) {
+	e := newEnv(t)
+	for _, tc := range []struct {
+		host string
+		want string
+	}{
+		{
+			host: "first.example.com",
+			want: "Module Count Module tried to reach first.example.com, which it did not list. The connection was blocked.",
+		},
+		{
+			host: "second.example.com",
+			want: "Module Count Module tried to reach first.example.com, second.example.com, which it did not list. The connection was blocked. 2 connections blocked today.",
+		},
+	} {
+		if err := e.app.Market.NotifyEgressDenied(e.ctx, "count-module", "Count Module", tc.host); err != nil {
+			t.Fatal(err)
+		}
+		var title, body string
+		if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT title FROM core.notifications WHERE kind='module_egress_denied'`).Scan(&title); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM core.mail_outbox WHERE kind='module_egress_denied' AND record_id='count-module'`).Scan(&body); err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range []string{title, body} {
+			if text != tc.want {
+				t.Fatalf("notice after %s = %q, want %q", tc.host, text, tc.want)
+			}
+		}
+	}
+}
+
 func TestPGEgressModuleDailyDigest(t *testing.T) {
 	e := newEnv(t)
 	now := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
