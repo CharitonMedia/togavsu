@@ -35,6 +35,22 @@ type Manifest struct {
 	// once as files/bytes.tar. Nil for an archive taken while the core was
 	// stopped (the safety backup a restore takes) or by an older supervisor.
 	FileBytes *ManifestFileBytes `json:"file_bytes,omitempty"`
+	// FieldKey is the firm's field key (internal/fieldkey), sealed with a key
+	// stretched from the backup passphrase, so a restore on another computer can
+	// still open the secrets and fields sealed with it. Nil for an archive from an
+	// older supervisor or one that had no installation key.
+	FieldKey *ManifestFieldKey `json:"field_key,omitempty"`
+}
+
+// ManifestFieldKey is the field key sealed for the archive: AES-256-GCM under
+// PBKDF2-HMAC-SHA256(passphrase, Salt, Iterations), additional data
+// "togavsu-backup/field-key/v1:" plus the backup id. Sealed is base64 of the
+// 12-byte nonce followed by the ciphertext and tag. The plain key is never written.
+type ManifestFieldKey struct {
+	KDF        string `json:"kdf"`
+	Iterations int    `json:"iterations"`
+	Salt       string `json:"salt"`
+	Sealed     string `json:"sealed"`
 }
 
 // fileBytesName is the archive entry that holds the core's file export.
