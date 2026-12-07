@@ -341,7 +341,7 @@ Criteria:
 
 ### 8.8 System mail
 
-`POST /system-mail` verifies the signature (5-minute skew, as matter-clock checks events) and the idempotency key, then sends through the account marked `system_mail`. It answers 202 with the provider message id; 503 `not_configured` when no account is marked or that account is not connected; 422 for an invalid recipient; 502 for a provider failure. A repeated key returns the first answer and sends nothing. While the first request with a key is still being processed, a repeated key gets 409 with problem code `in_progress` and sends nothing; core treats that as no answer yet. Any other failure answer to a repeated key must be the first answer, since core releases a held mail on it.
+`POST /system-mail` verifies the signature (5-minute skew, as matter-clock checks events) and the idempotency key, then sends through the account marked `system_mail`. It answers 202 with the provider message id; 503 `not_configured` when no account is marked or that account is not connected; 422 for an invalid recipient; 502 for a provider failure. A repeated key for a sent mail returns the first answer and sends nothing. While the first request with a key is still being processed, a repeated key gets 409 with problem code `in_progress` and sends nothing; core treats that as no answer yet. A repeated key for a failed send tries it again, since that mail never went out. A failure answer therefore always means the module has not sent the mail, which is why core releases a held mail on one.
 
 Criteria:
 
