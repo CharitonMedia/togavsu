@@ -406,16 +406,30 @@ network:
     reason: Send the firm's mail.
 ```
 
+An HTTPS `host_setting` uses port 443 and accepts a bare host or `https` URL.
+The URL port must be absent or 443; the mail entries' LAN and refusal rules apply.
+
+```yaml
+settings:
+  - key: signature_server_url
+    label: E-signature server
+    type: string
+network:
+  - host_setting: signature_server_url
+    port: 443
+    reason: Send agreements to the firm's self-hosted e-signature server.
+```
+
 Each entry has exactly one of `host` or `host_setting`, with a reason and optional
 `required` flag. The approval screen names the setting and port. Its scope is
 `network-setting:<key>:<port>`, separate from fixed host approvals.
 For mail entries, save a DNS name or IP literal, optionally with the entry's port
 (`host:port` or `[IPv6]:port`); URLs and different ports are refused.
-Only that saved address, compared after trimming and ignoring case, is allowed
+Only that saved host, compared after trimming and ignoring case, is allowed
 on the approved port. Missing or empty values refuse connections. A saved change
 applies on the next connection without reinstalling.
 
-These mail entries allow firm LAN addresses, IPv6 ULA and CGNAT through the same
+These setting-based entries allow firm LAN addresses, IPv6 ULA and CGNAT through the same
 proxy. Loopback, link-local, metadata, unspecified, multicast and broadcast
 addresses stay refused, as do all subnets on core's own interfaces, including the
 module and database networks.
@@ -457,7 +471,7 @@ The proxy accepts HTTP forwarding and HTTPS CONNECT tunnels. It checks the
 module's source IP against Docker DNS and permits only enabled modules and
 approved host and port pairs. It resolves and pins the destination IP itself.
 Ordinary entries refuse private addresses even when DNS resolves to one; only a
-matching approved mail setting gets the exception above. Every resolved address
+matching approved server setting gets the exception above. Every resolved address
 is checked before dialing that exact IP. A refusal returns 403, is
 audited once per module, host and UTC day, with repeat refusals counted separately.
 Admins receive one daily `module_egress_denied` digest per module; each new host
