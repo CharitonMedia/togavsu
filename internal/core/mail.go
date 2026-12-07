@@ -12,11 +12,13 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
@@ -187,7 +189,7 @@ func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) 
 //     the module answers, and the admins are told once it has used up its attempts.
 //     A held mail stays held through any later failure, answered or not, until the
 //     module answers it with 2xx or 422.
-//   - 503 not_configured, or the module not running (the request never left): SMTP now.
+//   - 503 not_configured, or the request never fully written to the module: SMTP now.
 //   - The module answered with another failure: it did not take the mail, since it
 //     answers a repeated Idempotency-Key with its first answer. Queued mail is retried
 //     through the module up to api.webhook_attempts tries, then sent by SMTP.
@@ -203,7 +205,7 @@ func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, e
 	if msg.Retried {
 		last = msg.Attempts+1 >= m.attemptLimit(ctx)
 	}
-	if last || (!errors.As(err, &moduleFailed{}) && isModuleUnreachable(err)) {
+	if last || errors.As(err, &moduleUnreached{}) {
 		return m.sendSMTP(ctx, msg)
 	}
 	return err
@@ -281,8 +283,8 @@ const moduleUncertainPrefix = "held: the email module may already have this mail
 // heldToldNote ends the error of a held mail once the admins have been told about it.
 const heldToldNote = " (the admins have been told)"
 
-// moduleUncertain is a module POST that went out with no answer back (timeout or
-// dropped connection), or a later try of such a mail. told records that the admins
+// moduleUncertain is a module POST written to the module with no answer back (timeout
+// or dropped connection after the request went out), or a later try of such a mail. told records that the admins
 // have been told it is held.
 type moduleUncertain struct {
 	err  error
@@ -298,36 +300,13 @@ func (e moduleUncertain) Error() string {
 }
 func (e moduleUncertain) Unwrap() error { return e.err }
 
-// isModuleUnreachable reports a POST that never reached the module (refused or unknown
-// host while connecting), so the module cannot have the mail. A timeout or a connection
-// dropped after the request went out does not count: the module may have sent the mail,
-// and SMTP would deliver a second copy.
-func isModuleUnreachable(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-		return false
-	}
-	var op *net.OpError
-	if errors.As(err, &op) {
-		return op.Op == "dial" && !op.Timeout()
-	}
-	var dns *net.DNSError
-	if errors.As(err, &dns) {
-		return !dns.Timeout()
-	}
-	var ne net.Error
-	if errors.As(err, &ne) && ne.Timeout() {
-		return false
-	}
-	s := err.Error()
-	if strings.Contains(s, "context deadline exceeded") || strings.Contains(s, "Client.Timeout") {
-		return false
-	}
-	return strings.Contains(s, "connection refused") || strings.Contains(s, "no such host") ||
-		strings.Contains(s, "module not running") || strings.Contains(s, "connect:")
-}
+// moduleUnreached is a module POST whose request was never fully written to the
+// module (refused, unknown host, a dial that timed out or was cancelled), so the module
+// cannot have the mail and SMTP cannot make a second copy.
+type moduleUnreached struct{ err error }
+
+func (e moduleUnreached) Error() string { return e.err.Error() }
+func (e moduleUnreached) Unwrap() error { return e.err }
 
 type moduleMailBody struct {
 	ID          string             `json:"id"`
@@ -377,12 +356,24 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 	for key, values := range headers {
 		req.Header[key] = values
 	}
+	// The transport may write the request more than once: it resends a request with an
+	// Idempotency-Key on a fresh connection when a reused one fails, and that redial can
+	// be refused. So whether the module may have the mail turns on whether any try wrote
+	// the whole request, not on the last error.
+	var wrote atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				wrote.Store(true)
+			}
+		},
+	}))
 	resp, err := m.client().Do(req)
 	if err != nil {
-		if isModuleUnreachable(err) {
-			return err
+		if wrote.Load() {
+			return moduleUncertain{err: err}
 		}
-		return moduleUncertain{err: err}
+		return moduleUnreached{err: err}
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))

@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"syscall"
 	"testing"
 	"time"
 
@@ -32,10 +31,16 @@ func TestSystemMailModuleAny2xxAccepted(t *testing.T) {
 	}
 }
 
-// TestIsModuleUnreachableResetAfterSend: a connection the module drops after reading
-// the request may have delivered the mail, so it must not count as "module not running"
-// (which sends by SMTP and can deliver the mail twice).
-func TestIsModuleUnreachableResetAfterSend(t *testing.T) {
+func postSynthetic(t *testing.T, client *http.Client, base string) error {
+	t.Helper()
+	m := &systemMailer{HTTP: client, Now: func() time.Time { return time.Unix(1800000000, 0) }}
+	route := modules.SystemMailRoute{BaseURL: base, Path: "/system-mail", Secret: "synthetic-secret"}
+	return m.postModule(context.Background(), route, systemMail{ID: "synthetic-mail", To: []string{"synthetic@example.test"}, Text: "Synthetic notice"})
+}
+
+// TestSystemMailDroppedAfterSendIsHeld: a connection the module drops after reading
+// the request may have delivered the mail, so it is held, never sent by SMTP.
+func TestSystemMailDroppedAfterSendIsHeld(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		conn, _, err := w.(http.Hijacker).Hijack()
@@ -46,23 +51,71 @@ func TestIsModuleUnreachableResetAfterSend(t *testing.T) {
 		_ = conn.Close()
 	}))
 	defer srv.Close()
-	_, err := srv.Client().Post(srv.URL, "application/json", nil)
-	if err == nil {
-		t.Fatal("expected a dropped connection")
+	err := postSynthetic(t, srv.Client(), srv.URL)
+	if !errors.As(err, &moduleUncertain{}) {
+		t.Fatalf("dropped connection after send: %v, want held", err)
 	}
-	if isModuleUnreachable(err) {
-		t.Fatalf("dropped connection after send counted as unreachable: %v", err)
+}
+
+// TestSystemMailNeverReachedIsUnreached: a refused connection or a request cancelled
+// before it was written cannot have reached the module, so SMTP may send it.
+func TestSystemMailNeverReachedIsUnreached(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if isModuleUnreachable(&net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}) {
-		t.Fatal("read reset counted as unreachable")
+	addr := ln.Addr().String()
+	_ = ln.Close()
+	if err := postSynthetic(t, &http.Client{}, "http://"+addr); !errors.As(err, &moduleUnreached{}) {
+		t.Fatalf("refused connection: %v, want unreached", err)
 	}
-	if !isModuleUnreachable(&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}) {
-		t.Fatal("dial refused must count as unreachable")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m := &systemMailer{HTTP: &http.Client{}, Now: time.Now}
+	route := modules.SystemMailRoute{BaseURL: "http://" + addr, Path: "/system-mail", Secret: "synthetic-secret"}
+	if err := m.postModule(ctx, route, systemMail{ID: "synthetic-mail", To: []string{"synthetic@example.test"}}); !errors.As(err, &moduleUnreached{}) {
+		t.Fatalf("cancelled before send: %v, want unreached", err)
 	}
-	if !isModuleUnreachable(&net.OpError{Op: "dial", Net: "tcp", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}) {
-		t.Fatal("unknown host must count as unreachable")
+}
+
+// TestSystemMailTransportResendRefusedIsHeld: the module reads the POST on a reused
+// connection and goes down. Go's transport resends a request with an Idempotency-Key on
+// a fresh connection, and that redial is refused. The last error is a refused dial, but
+// the first try reached the module, so the mail is held, not sent by SMTP.
+func TestSystemMailTransportResendRefusedIsHeld(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if isModuleUnreachable(errors.New("EOF")) {
-		t.Fatal("EOF counted as unreachable")
+	var posts int
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		posts++
+		if posts == 1 {
+			w.WriteHeader(http.StatusAccepted) // leaves the connection in the pool
+			return
+		}
+		// The module took the mail, then goes down: no new connections, this one drops.
+		_ = ln.Close()
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	client := &http.Client{Transport: &http.Transport{}}
+	base := "http://" + ln.Addr().String()
+	if err := postSynthetic(t, client, base); err != nil {
+		t.Fatalf("first post: %v", err)
+	}
+	err = postSynthetic(t, client, base)
+	if errors.As(err, &moduleUnreached{}) || !errors.As(err, &moduleUncertain{}) {
+		t.Fatalf("resend refused after the module read the request: %v, want held", err)
+	}
+	if posts != 2 {
+		t.Fatalf("module read %d posts, want 2", posts)
 	}
 }
