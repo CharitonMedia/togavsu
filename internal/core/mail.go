@@ -135,6 +135,9 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 	if !forceSMTP && routeOn == "true" && m.Modules != nil {
 		route, ok, err := m.Modules.SystemMailRoute(ctx)
 		if err != nil {
+			if held(msg) {
+				return m.keepHeld(ctx, msg, err) // keep the hold marker on the row
+			}
 			return err
 		}
 		if ok {

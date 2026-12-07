@@ -272,6 +272,34 @@ func TestCORE05HeldMailReleasedByFailureAnswer(t *testing.T) {
 
 // heldAlerts counts the admin notices about held mail id. A notice names only the mail
 // id: the held mail's subject and recipient stay out, since it may be a walled matter's.
+// TestCORE05HeldMailStaysHeldWhenRouteLookupFails: an error looking up the module route
+// must not replace the hold marker, or a later drain with routing off would send by SMTP.
+func TestCORE05HeldMailStaysHeldWhenRouteLookupFails(t *testing.T) {
+	x := newExt(t)
+	dropFirstThen(t, x, func() int { return http.StatusAccepted })
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailheldrte1", "heldroute@firm.example"
+	queueOutboxMail(t, x, id, to)
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the dropped connection")
+
+	// The module's webhook secret no longer opens, so the route lookup fails.
+	if _, err := x.app.Pool.ExecContext(context.Background(), `UPDATE core.modules SET webhook_secret = 'zz-not-sealed' WHERE id = 'mail-router'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the route lookup failed")
+
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.route_through_email_module", map[string]any{"value": false})
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after routing was turned off")
+}
+
 func heldAlerts(t *testing.T, x *ext, id, to string) int {
 	t.Helper()
 	var n int
