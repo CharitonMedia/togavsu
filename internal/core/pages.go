@@ -70,11 +70,11 @@ if (setupAddress.searchParams.has('code')) {
 {{template "bottom" .}}{{end}}
 
 {{define "login"}}{{template "top" .}}{{if .Demo}}
-<div class="card" aria-label="Demo roles">{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
+<div class="card" aria-label="Demo roles"><p>{{.DemoPrompt}}</p>{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{else}}
 <form class="card" method="post" action="/login">
 <p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
-<p><button type="submit">Sign in</button></p></form>
+<p><button type="submit">Sign in</button></p></form>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "totp"}}{{template "top" .}}
@@ -160,6 +160,7 @@ type view struct {
 	Settings         []coreSettingRow
 	Demo             bool
 	DemoRoles        []string
+	DemoPrompt       string
 	PasswordOptional bool
 }
 
@@ -249,11 +250,15 @@ func (a *App) confirmPost(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, "recovery", view{Title: "Recovery codes", Codes: res.RecoveryCodes})
 }
 
+// demoSignInPrompt sits above the role buttons on the public demo's sign-in
+// page, which shows no email or password form.
+const demoSignInPrompt = "Pick a role to look around the sample firm; no email or password needed."
+
 func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errText string, form map[string]string) {
 	if form == nil {
 		form = map[string]string{}
 	}
-	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}}
+	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}, DemoPrompt: demoSignInPrompt}
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}

@@ -94,6 +94,12 @@ func TestPublicDemoProduct(t *testing.T) {
 			t.Fatal("missing role button", role)
 		}
 	}
+	if !strings.Contains(login, demoSignInPrompt) {
+		t.Fatal("demo sign-in prompt missing")
+	}
+	if strings.Contains(login, `action="/login"`) || strings.Contains(login, `name="password"`) {
+		t.Fatal("demo sign-in page still shows the email and password form")
+	}
 	if !strings.Contains(demoRequest(a, "GET", "/admin?tab=security", "", adminCookies, "").Body.String(), demo.Locked) {
 		t.Fatal("locked setting UI missing")
 	}

@@ -33,6 +33,9 @@ func TestNormalBuildDemoDisabled(t *testing.T) {
 		if strings.Contains(w.Body.String(), "Public demo.") || strings.Contains(w.Body.String(), "/demo/sign-in/") {
 			t.Fatal("normal page contains demo UI")
 		}
+		if path == "/login" && (!strings.Contains(w.Body.String(), `action="/login"`) || strings.Contains(w.Body.String(), demoSignInPrompt)) {
+			t.Fatal("normal sign-in page lost its email and password form")
+		}
 	}
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/demo/sign-in/Admin", nil))
