@@ -34,42 +34,42 @@ func TestCallerCacheCountsLookupsAndUsesCurrentPermissions(t *testing.T) {
 		call("10.1.0.2", "clock")
 		call("::ffff:10.1.0.3", "mail")
 	}
-	if lookups != 2 {
+	if lookups != 201 {
 		t.Fatalf("known peers caused %d lookups", lookups)
 	}
 	mods[0].Enabled = false
 	mods[0].Network = []modules.NetworkEntry{{Host: "new.example.com"}}
 	m := call("10.1.0.2", "clock")
-	if m.Enabled || len(m.Network) != 1 || m.Network[0].Host != "new.example.com" || lookups != 2 {
+	if m.Enabled || len(m.Network) != 1 || m.Network[0].Host != "new.example.com" || lookups != 202 {
 		t.Fatalf("stale permissions: %+v lookups=%d", m, lookups)
 	}
 	for i := 0; i < 100; i++ {
 		call("10.1.0.99", "")
 	}
-	if lookups != 4 {
+	if lookups != 204 {
 		t.Fatalf("unknown burst caused %d lookups", lookups)
 	}
 	addresses["togavsu-mod-clock"] = "10.1.0.4"
 	call("10.1.0.4", "clock")
-	if lookups != 6 {
+	if lookups != 206 {
 		t.Fatalf("new module address caused %d lookups", lookups)
 	}
 	call("10.1.0.2", "")
 	for i := 0; i < 20; i++ {
 		call("10.1.0.2", "")
 	}
-	if lookups != 8 {
+	if lookups != 208 {
 		t.Fatalf("retired address burst caused %d lookups", lookups)
 	}
 	mods = append(mods, Module{ID: "new"})
 	addresses["togavsu-mod-new"] = "10.1.0.99"
 	call("10.1.0.99", "new") // formerly negative, now installed
-	if lookups != 11 {
+	if lookups != 211 {
 		t.Fatalf("install caused %d lookups", lookups)
 	}
 	mods = mods[1:]
 	call("10.1.0.4", "") // removed module must lose access
-	if lookups != 13 {
+	if lookups != 213 {
 		t.Fatalf("uninstall caused %d lookups", lookups)
 	}
 }

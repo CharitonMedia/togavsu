@@ -79,6 +79,17 @@ func (p *Proxy) caller(ctx context.Context, remote string) (Module, error) {
 	_, cached := p.callerIPs[key]
 	if p.callerIPs == nil || !slices.Equal(ids, p.moduleIDs) || !cached && !p.misses[key] {
 		p.rebuildCallers(ctx, mods, ids)
+	} else if id := p.callerIPs[key]; cached && id != "" {
+		// Container addresses can swap without an install change. Docker DNS,
+		// never request headers, must confirm identity before policy or audit.
+		addresses, err := p.resolver().LookupIPAddr(ctx, "togavsu-mod-"+id)
+		if err != nil {
+			delete(p.callerIPs, key)
+			return Module{}, errors.New("caller DNS unavailable")
+		}
+		if !slices.ContainsFunc(addresses, func(addr net.IPAddr) bool { return source.Equal(addr.IP) }) {
+			p.rebuildCallers(ctx, mods, ids)
+		}
 	}
 	id, ok := p.callerIPs[key]
 	if !ok {
