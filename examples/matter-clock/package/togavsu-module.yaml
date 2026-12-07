@@ -80,4 +80,5 @@ settings:
     type: int
     default: "6"
 
+# Calls only the core API and its own Postgres schema; no outside hosts.
 network: []

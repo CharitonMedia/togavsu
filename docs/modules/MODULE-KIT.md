@@ -382,8 +382,42 @@ legacy modules working as `host: "*"`, with the reason "This module does not lis
 the internet addresses it uses." Marketplace uploads must include the key.
 A declared `host: "*"` means any public internet address reached through the
 core's HTTP proxy and requires an explicit warning approval. Its port is ignored.
-Private and LAN hosts are refused, and plain SMTP or IMAP will not work through
-this proxy. Name the specific host instead whenever it is known.
+Ordinary host entries refuse private and LAN addresses. Name the specific host
+whenever it is known.
+
+For an admin-entered mail server, use `host_setting` instead of `host`. It must
+name a string setting in this manifest and include port 25, 465, 587, 143 or 993.
+For example, an IMAP/SMTP module declares:
+
+```yaml
+settings:
+  - key: imap_host
+    label: IMAP server
+    type: string
+  - key: smtp_host
+    label: SMTP server
+    type: string
+network:
+  - host_setting: imap_host
+    port: 993
+    reason: Read the firm's mail.
+  - host_setting: smtp_host
+    port: 587
+    reason: Send the firm's mail.
+```
+
+Each entry has exactly one of `host` or `host_setting`, with a reason and optional
+`required` flag. The approval screen names the setting and port. Its scope is
+`network-setting:<key>:<port>`, separate from fixed host approvals.
+The admin saves a DNS name or IP literal in the setting, without a scheme or port.
+Only that saved address, compared after trimming and ignoring case, is allowed
+on the approved port. Missing or empty values refuse connections. A saved change
+applies on the next connection without reinstalling.
+
+These mail entries allow firm LAN addresses, IPv6 ULA and CGNAT through the same
+proxy. Loopback, link-local, metadata, unspecified, multicast and broadcast
+addresses stay refused, as do all subnets on core's own interfaces, including the
+module and database networks.
 
 Admins approve network entries beside API scopes. Updates that add entries wait
 in the same approval screen while the previous version keeps running. Approvals
@@ -402,11 +436,28 @@ Use `modulekit.Network(manifest)` for the effective declarations and
 client for outbound requests in place of constructing a transport that bypasses
 the environment. Local calls to core and Postgres stay on the internal network.
 
+For SMTP or IMAP, open a raw TCP tunnel with `modulekit.DialProxy`:
+
+```go
+conn, err := modulekit.DialProxy(ctx, &net.Dialer{}, net.JoinHostPort(imapHost, "993"))
+if err != nil {
+    return err
+}
+defer conn.Close()
+// Wrap conn in TLS for IMAP on 993, or let your mail library perform STARTTLS
+// for the appropriate SMTP/IMAP port.
+```
+
+The helper uses `HTTPS_PROXY`, always goes through the proxy even for LAN hosts,
+and returns a `net.Conn`. It performs no TLS and adds no time limit. The caller's
+context and dialer control establishment; the caller owns the connection.
+
 The proxy accepts HTTP forwarding and HTTPS CONNECT tunnels. It checks the
 module's source IP against Docker DNS and permits only enabled modules and
 approved host and port pairs. It resolves and pins the destination IP itself.
-Loopback, private, link-local, metadata, CGNAT and unspecified addresses are
-blocked even if a declared name resolves to one. A refusal returns 403, is
+Ordinary entries refuse private addresses even when DNS resolves to one; only a
+matching approved mail setting gets the exception above. Every resolved address
+is checked before dialing that exact IP. A refusal returns 403, is
 audited once per module, host and UTC day, with repeat refusals counted separately.
 Admins receive one daily `module_egress_denied` digest per module; each new host
 can refresh it once that day. Notification preferences apply.

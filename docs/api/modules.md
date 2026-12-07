@@ -416,15 +416,20 @@ matter's policy.
 
 ## Network approval and module reports
 
-Manifest `network` entries declare a DNS host, an optional port (443 by default),
-a required reason, and an optional `required` flag (true by default). An absent
-key means legacy unrestricted access. `network: []` declares no internet access.
+Manifest `network` entries declare exactly one of `host` or `host_setting`, a
+required reason, and an optional `required` flag (true by default). A fixed DNS
+host has an optional port (443 by default). A `host_setting` names a string setting
+in the same manifest and requires mail port 25, 465, 587, 143 or 993. It permits
+only the current saved address, including firm LAN addresses, through CONNECT;
+core's interface subnets and unsafe addresses stay refused. An absent network key
+means legacy public internet access. `network: []` declares no internet access.
 See [Network access](../modules/MODULE-KIT.md#network-access) for validation and
 proxy enforcement.
 
 `GET /api/v1/modules/{module_id}` includes network decisions beside scope decisions
 in `permissions`. A network row has a `network` object and a decision key in
-`scope`, such as `network:api.example.com:443` or `network:*:0`. Send that key to
+`scope`, such as `network:api.example.com:443`, `network:*:0`, or
+`network-setting:imap_host:993`. Send that key to
 `POST /api/v1/modules/{module_id}/permissions` with `approve` or `decline`, just as
 for an API scope. These reserved keys never enter an API token. New network entries
 on updates use the existing pending approval and rollback behavior.
