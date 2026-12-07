@@ -179,6 +179,13 @@ func TestCORE05SystemMailResetIsNotSentTwice(t *testing.T) {
 // connection dropped before the answer; later posts get status.
 func dropFirstThen(t *testing.T, x *ext, status func() int) {
 	t.Helper()
+	dropFirstThenAnswer(t, x, status, "")
+}
+
+// dropFirstThenAnswer is dropFirstThen with a problem body on every answer after the
+// dropped connection.
+func dropFirstThenAnswer(t *testing.T, x *ext, status func() int, body string) {
+	t.Helper()
 	var mu sync.Mutex
 	seen := map[string]int{}
 	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
@@ -195,7 +202,13 @@ func dropFirstThen(t *testing.T, x *ext, status func() int) {
 			}
 			return
 		}
+		if body != "" {
+			w.Header().Set("Content-Type", "application/problem+json")
+		}
 		w.WriteHeader(status())
+		if body != "" {
+			_, _ = io.WriteString(w, body)
+		}
 	})
 }
 
@@ -300,7 +313,7 @@ func TestCORE05HeldMailStaysHeldWhenRouteLookupFails(t *testing.T) {
 // on the first request with this key, so there is no answer yet and the mail stays held.
 func TestCORE05HeldMailStaysHeldWhileKeyInProgress(t *testing.T) {
 	x := newExt(t)
-	dropFirstThen(t, x, func() int { return http.StatusConflict })
+	dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, `{"code":"in_progress","message":"still working"}`)
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
 	id, to := "018f1a00-7b3c-7d4e-8a11-mailheld4091", "held409@firm.example"
 	queueOutboxMail(t, x, id, to)
@@ -309,6 +322,36 @@ func TestCORE05HeldMailStaysHeldWhileKeyInProgress(t *testing.T) {
 			t.Fatal(err)
 		}
 		requireHeld(t, x, id, to, when)
+	}
+}
+
+// TestCORE05KeyConflictIsAFailureAnswer: a 409 that is not in_progress (the key came
+// back with a different body, as when an egress digest grows between tries) is a failure
+// answer, so the held mail is released and goes by SMTP once its attempts are used up,
+// and a bare 409 is not taken as "still in progress" either.
+func TestCORE05KeyConflictIsAFailureAnswer(t *testing.T) {
+	for _, tc := range []struct{ name, body, id string }{
+		{"idempotency_conflict", `{"code":"idempotency_conflict","message":"key reused with a different body"}`, "018f1a00-7b3c-7d4e-8a11-mailconf4091"},
+		{"bare 409", "", "018f1a00-7b3c-7d4e-8a11-mailconf4092"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newExt(t)
+			dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, tc.body)
+			x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
+			to := "conflict409@firm.example"
+			queueOutboxMail(t, x, tc.id, to)
+			if _, err := x.app.DeliverMail(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			requireHeld(t, x, tc.id, to, "after the dropped connection")
+			if _, err := x.app.DeliverMail(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			sent, _, lastError := outboxRow(t, x, tc.id)
+			if !sent || len(x.smtp.to(to)) != 1 {
+				t.Fatalf("after a %s answer: sent=%v smtp=%d last_error=%q, want sent once by SMTP", tc.name, sent, len(x.smtp.to(to)), lastError)
+			}
+		})
 	}
 }
 
