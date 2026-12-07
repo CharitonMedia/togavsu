@@ -250,7 +250,7 @@ func TestBrowserSetupSkipsTwoFactor(t *testing.T) {
 		t.Fatal("sign-in form missing")
 	}
 	ok := b.do("POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/practice/matters" {
+	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
 		t.Fatalf("password-only sign-in: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 	if r := b.do("GET", "/practice/matters", nil); r.code != http.StatusOK {
@@ -304,7 +304,7 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	login = b.must(http.StatusOK, "POST", "/login", url.Values{"email": {"fran@firm.example"}, "password": {adminPassword}})
 	totpToken = between(login.body, `name="totp_token" value="`, `"`)
 	ok := b.do("POST", "/login/totp", url.Values{"totp_token": {totpToken}, "code": {totp(t, secret, at.Add(30*time.Second))}})
-	if ok.code != http.StatusSeeOther || ok.loc != "/practice/matters" {
+	if ok.code != http.StatusSeeOther || ok.loc != "/home" {
 		t.Fatalf("totp sign-in: %d %q %s", ok.code, ok.loc, ok.body)
 	}
 	// Since integrate-extensions the admin page (internal/dashboard) owns settings: the
