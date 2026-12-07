@@ -100,6 +100,14 @@ done
 jq --arg tag "$tag" --arg revision "$revision" \
   '{tag:$tag, revision:$revision, signed:false, transparency_log:false, images:.}' \
   "$work/core-images.json" > "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/digests.json"
+# Package the install zip the way release.yml does. render-compose.sh only accepts
+# ghcr.io refs, so render from a copy that names the same digests on ghcr.io; the dry
+# run never installs from this zip, verify-release.sh only checks what it holds.
+jq '.images |= map(.ref = ("ghcr.io/charitonmedia/" + .name + "@" + .digest))' \
+  "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/digests.json" > "$work/render-digests.json"
+(cd "$release_root" && bash scripts/release/render-compose.sh "$work/render-digests.json" "$work/core-source/compose.yaml" > "$work/release-compose.yaml" &&
+  bash scripts/release/package-install.sh "$revision" "$work/release-compose.yaml" \
+    "$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-install-$tag.zip")
 while read -r id; do
   src=$modules_dir/$id
   # Obtain the actual manifest version, then use a virtual candidate tag locally.

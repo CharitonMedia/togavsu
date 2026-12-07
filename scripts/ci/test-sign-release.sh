@@ -143,6 +143,11 @@ def write(repo, tag, images, extra):
 write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor')], {})
 with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / 'togavsu-setup-skill.zip', 'w') as archive:
     archive.writestr('togavsu-setup/SKILL.md', '# Setup fixture\n')
+install_compose = 'services:\n  caddy:\n    volumes:\n      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n      - caddy-data:/data\n'
+with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / ('togavsu-install-' + tag + '.zip'), 'w') as archive:
+    archive.writestr('togavsu/compose.yaml', install_compose)
+    for path in ('deploy/caddy/Caddyfile', 'deploy/release/cosign.pub', 'deploy/release/module-key.pub'):
+        archive.writestr('togavsu/' + path, 'fixture\n')
 with (work / 'tags').open('w') as tags:
     for ident in ids:
         source = sources / ident / 'package'
@@ -276,6 +281,36 @@ printf 'not a zip\n' > "$skill"
 expect_refusal 'must contain readable togavsu-setup/SKILL.md' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
 mv "$test_work/skill.good.zip" "$skill"
 echo "PASS setup skill required by default, missing/invalid/wrong-content ZIP refusals and explicit local dry-run skip"
+grep -q "^verified togavsu-install-$tag.zip holds compose.yaml and its 1 mounted deploy files and both release keys" "$test_work/verify.log" || fail 'install zip was not verified'
+install=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/togavsu-install-$tag.zip
+mv "$install" "$test_work/install.good.zip"
+expect_refusal "togavsu-install-$tag.zip" env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+install_case() { # refusal, then lines of "path<TAB>content" to write
+  local message=$1
+  shift
+  python3 - "$install" "$@" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as archive:
+    for entry in sys.argv[2:]:
+        path, content = entry.split('\t', 1)
+        archive.writestr(path, content.replace('\\n', '\n'))
+PY
+  expect_refusal "$message" env TOGAVSU_RELEASE_TAG="$tag" TOGAVSU_DRY_RUN_SKIP_SKILL_CHECK=1 sh "$verifier"
+}
+mount='services:\n  caddy:\n    volumes:\n      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n'
+keys=("togavsu/deploy/release/cosign.pub"$'\t'"k" "togavsu/deploy/release/module-key.pub"$'\t'"k")
+install_case 'is missing togavsu/compose.yaml' "togavsu/deploy/caddy/Caddyfile"$'\t'"x" "${keys[@]}"
+install_case 'is missing togavsu/deploy/caddy/Caddyfile' "togavsu/compose.yaml"$'\t'"$mount" "${keys[@]}"
+install_case 'is missing togavsu/deploy/release/module-key.pub' "togavsu/compose.yaml"$'\t'"$mount" \
+  "togavsu/deploy/caddy/Caddyfile"$'\t'"x" "togavsu/deploy/release/cosign.pub"$'\t'"k"
+install_case 'no ./deploy mounts' "togavsu/compose.yaml"$'\t'"services: {}\n" "${keys[@]}"
+install_case 'still builds images' "togavsu/compose.yaml"$'\t'"services:\n  core:\n    build:\n      context: .\n    volumes:\n      - ./deploy/caddy/Caddyfile:/x\n" \
+  "togavsu/deploy/caddy/Caddyfile"$'\t'"x" "${keys[@]}"
+install_case 'from outside deploy/' "togavsu/compose.yaml"$'\t'"services:\n  core:\n    volumes:\n      - ./deploy/../.env:/x\n" "${keys[@]}"
+printf 'not a zip\n' > "$install"
+expect_refusal 'is not a readable zip' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
+mv "$test_work/install.good.zip" "$install"
+echo "PASS install zip required, missing compose/mount/key, builds, outside-deploy and bad ZIP refusals"
 for name in togavsu-core togavsu-supervisor; do
   expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$REGISTRY/$name:$tag" sh "$verifier"
 done
