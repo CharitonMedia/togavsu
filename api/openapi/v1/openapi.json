@@ -71872,6 +71872,9 @@
               "organization"
             ]
           },
+          "prefix": {
+            "type": "string"
+          },
           "given_name": {
             "type": "string"
           },
@@ -71989,6 +71992,38 @@
               }
             ]
           },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "",
+              "Male",
+              "Female"
+            ]
+          },
+          "marital_status": {
+            "type": "string",
+            "enum": [
+              "",
+              "Single",
+              "Married",
+              "Divorced",
+              "Widowed"
+            ]
+          },
+          "us_citizen": {
+            "type": "string",
+            "enum": [
+              "",
+              "yes",
+              "no"
+            ]
+          },
+          "employer": {
+            "type": "string"
+          },
+          "employer_title": {
+            "type": "string"
+          },
           "archived": {
             "type": "boolean"
           },
@@ -72035,6 +72070,9 @@
               "person",
               "organization"
             ]
+          },
+          "prefix": {
+            "type": "string"
           },
           "given_name": {
             "type": "string"
@@ -72120,6 +72158,38 @@
               }
             ]
           },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "",
+              "Male",
+              "Female"
+            ]
+          },
+          "marital_status": {
+            "type": "string",
+            "enum": [
+              "",
+              "Single",
+              "Married",
+              "Divorced",
+              "Widowed"
+            ]
+          },
+          "us_citizen": {
+            "type": "string",
+            "enum": [
+              "",
+              "yes",
+              "no"
+            ]
+          },
+          "employer": {
+            "type": "string"
+          },
+          "employer_title": {
+            "type": "string"
+          },
           "source": {
             "type": "string"
           },
@@ -72187,6 +72257,18 @@
           },
           "country": {
             "type": "string"
+          },
+          "county_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "effective_from": {
             "anyOf": [
@@ -72264,6 +72346,18 @@
           },
           "country": {
             "type": "string"
+          },
+          "county_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "effective_from": {
             "anyOf": [
@@ -89095,6 +89189,9 @@
               "organization"
             ]
           },
+          "prefix": {
+            "type": "string"
+          },
           "given_name": {
             "type": "string"
           },
@@ -89179,6 +89276,38 @@
               }
             ]
           },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "",
+              "Male",
+              "Female"
+            ]
+          },
+          "marital_status": {
+            "type": "string",
+            "enum": [
+              "",
+              "Single",
+              "Married",
+              "Divorced",
+              "Widowed"
+            ]
+          },
+          "us_citizen": {
+            "type": "string",
+            "enum": [
+              "",
+              "yes",
+              "no"
+            ]
+          },
+          "employer": {
+            "type": "string"
+          },
+          "employer_title": {
+            "type": "string"
+          },
           "source": {
             "type": "string"
           },
@@ -89223,6 +89352,18 @@
           },
           "country": {
             "type": "string"
+          },
+          "county_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "UUIDv7."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "effective_from": {
             "anyOf": [

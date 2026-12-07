@@ -285,6 +285,7 @@ func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request) {
 		Region    string    `json:"region"`
 		Postal    string    `json:"postal_code"`
 		Country   string    `json:"country"`
+		CountyID  domain.ID `json:"county_id"`
 		From      string    `json:"effective_from"`
 		To        string    `json:"effective_to"`
 	}
@@ -295,7 +296,7 @@ func (h *Handler) createAddressJSON(w http.ResponseWriter, r *http.Request) {
 	row, err := h.Svc.AddAddress(r.Context(), p, domain.ContactAddress{
 		ContactID: body.ContactID, Label: body.Label, Primary: body.Primary, Line1: body.Line1, Line2: body.Line2,
 		City: body.City, Region: body.Region, PostalCode: body.Postal, Country: body.Country,
-		EffectiveFrom: body.From, EffectiveTo: body.To,
+		CountyID: body.CountyID, EffectiveFrom: body.From, EffectiveTo: body.To,
 	})
 	if err != nil {
 		writeErr(w, err)

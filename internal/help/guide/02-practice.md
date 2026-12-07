@@ -26,11 +26,11 @@ Lists people and organizations. The New person button above the list opens the f
 
 ## New person {#practice-contact-new}
 <!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization -->
-Adds a person or an organization by name. Create contact saves it and opens the contact screen, where you add more addresses, emails, phones and custom fields; Cancel goes back to the list.
+Adds a person or an organization. Pick Person or Organization at the top. A person has name parts, preferred name, aliases, date of birth, gender, marital status, US citizen and employment; an organization has legal name, entity type, DBA and where and when it was formed. Both take an email, up to two phones with one primary, an address with county, and can be attached to a matter with a role. Attorneys and admins can set the SSN or EIN here; it is encrypted and never shown again. Create person or Create organization saves it and opens the contact screen; Cancel goes back to the list.
 
 ## Contact screen {#practice-contact}
 <!-- template: practice/contact.html | path: /practice/contacts/{contact_id} | where: Sidebar > Contacts > a contact | keywords: phones, emails, addresses, custom fields, ssn -->
-Shows the contact's names, addresses, emails and phones with their history, matters, notes, custom fields and edit history. SSN and EIN show redacted to roles without attorney-only access.
+Shows the contact in panels: Identity, Contact info, Matters, Custom fields and Edit history. Edit changes one field in place. In Contact info, add, edit or remove phones, emails and addresses and mark one of each primary; a removed row ends today and stays in the edit history. Matters lists the matters the contact is a client on and other roles, and Link to matter adds the contact to a matter with a role. The SSN or EIN only shows as on file or not, and only to attorneys and admins, who can set or replace it. Walled matters and contacts stay hidden as before.
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->

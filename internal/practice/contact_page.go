@@ -1,0 +1,548 @@
+package practice
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Contact page panels. Each panel is its own template block ("contact_panel_<name>")
+// drawn in a section whose id is "panel-contact-<name>" and whose data-panel is the
+// stable panel id below, so a page layout can place and hide them.
+var ContactPanels = []string{"contact.identity", "contact.info", "contact.matters", "contact.custom_fields", "contact.history"}
+
+// ContactScreen is what the new contact form and the contact page draw beyond the
+// contact itself.
+type ContactScreen struct {
+	Kind            string
+	Form            url.Values
+	Phones          []PhoneLine
+	Emails          []domain.ContactEmail
+	Addresses       []AddressLine
+	ClientMatters   []ContactMatter
+	OtherMatters    []ContactMatter
+	IdentifierShown bool
+	IdentifierSet   bool
+	CanSetID        bool
+	Counties        []domain.County
+	MatterChoices   []MatterChoice
+	Roles           []string
+	Initials        string
+	Subline         string
+	Genders         []string
+	MaritalStatuses []string
+	EntityTypes     []string
+	States          []string
+}
+
+// PhoneLine is a current phone with the module actions beside it.
+type PhoneLine struct {
+	domain.ContactPhone
+	Items []PhoneAction
+}
+
+// AddressLine is a current address with its county's name.
+type AddressLine struct {
+	domain.ContactAddress
+	County string
+}
+
+func choices(screen *ContactScreen) {
+	screen.Genders, screen.MaritalStatuses = GenderChoices, MaritalStatusChoices
+	screen.EntityTypes, screen.States = EntityTypeChoices, USStates
+}
+
+// newContactPage is the create form the Contacts list's New button and the shell's New
+// menu open. ?kind=organization opens the organization form.
+func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	kind := KindPerson
+	if r.URL.Query().Get("kind") == KindOrganization {
+		kind = KindOrganization
+	}
+	h.renderNewContact(w, r, p, kind, url.Values{}, "", http.StatusOK)
+}
+
+func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p domain.Principal, kind string, form url.Values, msg string, status int) {
+	ctx := r.Context()
+	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
+	choices(&screen)
+	screen.Counties, _ = h.Svc.ListCounties(ctx, p)
+	screen.MatterChoices, _ = h.Svc.MatterChoices(ctx, p)
+	screen.Roles = h.Svc.PartyRoleChoices(ctx)
+	title := "New person"
+	if kind == KindOrganization {
+		title = "New organization"
+	}
+	h.render(w, r, "contact_new.html", page{Title: title, CSRF: h.csrf(w, r), ContactScreen: screen, Error: msg, Status: status})
+}
+
+// createContactPost stores the new contact form. A form the service refuses draws again
+// with the message and every value but the SSN or EIN.
+func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	f := r.PostForm
+	kind := strings.TrimSpace(f.Get("kind"))
+	if kind == "" {
+		kind = KindPerson
+	}
+	in := NewContact{Contact: contactInput(kind, f), Email: f.Get("email"), Address: addressInput(f)}
+	primary := f.Get("primary_phone")
+	for _, n := range []string{"1", "2"} {
+		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || primary == "" && n == "1"})
+	}
+	if strings.TrimSpace(f.Get("matter")) != "" {
+		choices, err := h.Svc.MatterChoices(r.Context(), p)
+		if err == nil {
+			in.MatterID, err = ResolveMatterChoice(choices, f.Get("matter"))
+		}
+		if err != nil {
+			h.newContactFailed(w, r, p, kind, f, err)
+			return
+		}
+		in.Role = f.Get("role")
+	}
+	row, err := h.Svc.CreateContactWith(r.Context(), p, in)
+	if err != nil {
+		h.newContactFailed(w, r, p, kind, f, err)
+		return
+	}
+	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
+}
+
+func (h *Handler) newContactFailed(w http.ResponseWriter, r *http.Request, p domain.Principal, kind string, f url.Values, err error) {
+	msg, ok := validationMessage(err)
+	if !ok {
+		writeErr(w, err)
+		return
+	}
+	keep := url.Values{}
+	for k, v := range f {
+		if k != "ssn_ein" && k != "csrf" {
+			keep[k] = v
+		}
+	}
+	h.renderNewContact(w, r, p, kind, keep, msg, http.StatusUnprocessableEntity)
+}
+
+// validationMessage is the message of a refused value, for a form to show.
+func validationMessage(err error) (string, bool) {
+	var api *domain.APIError
+	if errors.As(err, &api) && api.Code == domain.CodeValidation {
+		return sentence(api.Message), true
+	}
+	return "", false
+}
+
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	for i, r := range s {
+		s = string(unicode.ToUpper(r)) + s[i+len(string(r)):]
+		break
+	}
+	if s != "" && !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return s
+}
+
+func contactInput(kind string, f url.Values) ContactInput {
+	in := ContactInput{
+		Kind: kind, AlsoKnownAs: f.Get("also_known_as"), SSNEIN: strings.TrimSpace(f.Get("ssn_ein")),
+	}
+	if kind == KindOrganization {
+		in.FullName = f.Get("organization_name")
+		in.EntityType, in.FormationState, in.FormationDate = f.Get("entity_type"), f.Get("formation_state"), f.Get("formation_date")
+		return in
+	}
+	in.Prefix, in.GivenName, in.MiddleName = f.Get("prefix"), f.Get("given_name"), f.Get("middle_name")
+	in.FamilyName, in.Suffix, in.PreferredName = f.Get("family_name"), f.Get("suffix"), f.Get("preferred_name")
+	in.DateOfBirth, in.Gender, in.MaritalStatus, in.USCitizen = f.Get("date_of_birth"), f.Get("gender"), f.Get("marital_status"), f.Get("us_citizen")
+	in.Employer, in.EmployerTitle = f.Get("employer"), f.Get("employer_title")
+	return in
+}
+
+func addressInput(f url.Values) domain.ContactAddress {
+	return domain.ContactAddress{
+		Label: f.Get("address_label"), Line1: f.Get("line1"), Line2: f.Get("line2"), City: f.Get("city"),
+		Region: f.Get("region"), PostalCode: f.Get("postal_code"), CountyID: domain.ID(f.Get("county_id")),
+		Primary: f.Get("primary") != "",
+	}
+}
+
+func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
+	p, err := h.principal(r)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	ctx := r.Context()
+	id := domain.ID(r.PathValue("contact_id"))
+	row, err := h.Svc.GetContact(ctx, p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	// The page never draws an SSN or EIN, only whether one is on file.
+	row.SSNEINCiphertext = ""
+	history, err := h.Svc.History(ctx, p, "contact", id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, id, domain.ID(""))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	screen := ContactScreen{Kind: row.Kind, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
+	choices(&screen)
+	screen.IdentifierShown, screen.IdentifierSet = h.Svc.IdentifierStatus(ctx, p, id)
+	items := map[domain.ID][]PhoneAction{}
+	var phoneRows []PhoneRow
+	if h.PhoneItems != nil {
+		phoneRows, err = h.PhoneItems(r, p, id)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		for _, pr := range phoneRows {
+			items[pr.Phone.ID] = pr.Items
+		}
+	}
+	phones, err := h.Svc.CurrentPhones(ctx, p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, ph := range phones {
+		screen.Phones = append(screen.Phones, PhoneLine{ContactPhone: ph, Items: items[ph.ID]})
+	}
+	if screen.Emails, err = h.Svc.CurrentEmails(ctx, p, id); err != nil {
+		writeErr(w, err)
+		return
+	}
+	addresses, err := h.Svc.CurrentAddresses(ctx, p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	screen.Counties, _ = h.Svc.ListCounties(ctx, p)
+	county := map[domain.ID]string{}
+	for _, c := range screen.Counties {
+		county[c.ID] = c.Name
+	}
+	for _, a := range addresses {
+		screen.Addresses = append(screen.Addresses, AddressLine{ContactAddress: a, County: county[a.CountyID]})
+	}
+	matters, err := h.Svc.ContactMatters(ctx, p, id)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	for _, m := range matters {
+		if m.Role == "client" {
+			screen.ClientMatters = append(screen.ClientMatters, m)
+		} else {
+			screen.OtherMatters = append(screen.OtherMatters, m)
+		}
+	}
+	screen.MatterChoices, _ = h.Svc.MatterChoices(ctx, p)
+	screen.Roles = h.Svc.PartyRoleChoices(ctx)
+	screen.Initials = initials(row)
+	var city string
+	if len(screen.Addresses) > 0 {
+		city = screen.Addresses[0].City
+		if st := screen.Addresses[0].Region; st != "" && city != "" {
+			city += ", " + st
+		}
+	}
+	screen.Subline = contactSubline(row, city, h.Svc.clock())
+	h.render(w, r, "contact.html", page{
+		Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields,
+		PhoneRows: phoneRows, ContactScreen: screen,
+	})
+}
+
+func initials(c domain.Contact) string {
+	first, rest := c.GivenName, c.FamilyName
+	if c.Kind == KindOrganization || strings.TrimSpace(first+rest) == "" {
+		first, rest, _ = strings.Cut(strings.Join(strings.Fields(c.FullName), " "), " ")
+	}
+	out := firstLetter(first)
+	if words := strings.Fields(rest); len(words) >= 1 {
+		out += firstLetter(words[len(words)-1])
+	}
+	return out
+}
+
+func firstLetter(s string) string {
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return string(unicode.ToUpper(r))
+		}
+	}
+	return ""
+}
+
+// contactSubline is the short line under the name: age, marital status and city for a
+// person; where and when an organization was formed.
+func contactSubline(c domain.Contact, city string, now time.Time) string {
+	var parts []string
+	if c.Kind == KindOrganization {
+		formed := strings.TrimSpace("Formed " + strings.TrimSpace(c.FormationState+" "+c.FormationDate))
+		if formed != "Formed" {
+			parts = append(parts, formed)
+		}
+	} else {
+		if dob, err := time.Parse("2006-01-02", c.DateOfBirth); err == nil {
+			age := now.Year() - dob.Year()
+			if now.YearDay() < dob.YearDay() {
+				age--
+			}
+			if !dob.After(now) {
+				parts = append(parts, "Age "+strconv.Itoa(age))
+			}
+		}
+		if c.MaritalStatus != "" {
+			parts = append(parts, c.MaritalStatus)
+		}
+	}
+	if city != "" {
+		parts = append(parts, city)
+	}
+	return strings.Join(parts, " · ")
+}
+
+// contactBack sends a contact page post back to the page, with the refusal shown when
+// the service refused a value.
+func (h *Handler) contactBack(w http.ResponseWriter, r *http.Request, id domain.ID, panel, notice string, err error) {
+	q := url.Values{}
+	if err != nil {
+		msg, ok := validationMessage(err)
+		if !ok {
+			writeErr(w, err)
+			return
+		}
+		q.Set("error", msg)
+	} else if notice != "" {
+		q.Set("notice", notice)
+	}
+	target := "/practice/contacts/" + string(id)
+	if len(q) > 0 {
+		target += "?" + q.Encode()
+	}
+	if panel != "" {
+		target += "#panel-contact-" + panel
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// editContactPost saves the contact fields a form sent; fields the form leaves out keep
+// their value, so each inline edit posts only its own fields.
+func (h *Handler) editContactPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	f := r.PostForm
+	var patch ContactPatch
+	for key, dst := range map[string]**string{
+		"prefix": &patch.Prefix, "given_name": &patch.GivenName, "middle_name": &patch.MiddleName,
+		"family_name": &patch.FamilyName, "suffix": &patch.Suffix, "preferred_name": &patch.PreferredName,
+		"also_known_as": &patch.AlsoKnownAs, "date_of_birth": &patch.DateOfBirth, "date_of_death": &patch.DateOfDeath,
+		"gender": &patch.Gender, "marital_status": &patch.MaritalStatus, "us_citizen": &patch.USCitizen,
+		"employer": &patch.Employer, "employer_title": &patch.EmployerTitle, "organization_name": &patch.FullName,
+		"entity_type": &patch.EntityType, "formation_state": &patch.FormationState, "formation_date": &patch.FormationDate,
+	} {
+		if vals, sent := f[key]; sent && len(vals) > 0 {
+			v := strings.TrimSpace(vals[0])
+			*dst = &v
+		}
+	}
+	_, err := h.Svc.PatchContact(r.Context(), p, id, patch)
+	h.contactBack(w, r, id, "identity", "", err)
+}
+
+func (h *Handler) unarchiveContactPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	no := false
+	_, err := h.Svc.PatchContact(r.Context(), p, id, ContactPatch{Archived: &no})
+	h.contactBack(w, r, id, "", "", err)
+}
+
+func (h *Handler) contactIdentifierPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	_, err := h.Svc.SetIdentifier(r.Context(), p, id, r.PostForm.Get("ssn_ein"))
+	h.contactBack(w, r, id, "identity", "Saved", err)
+}
+
+func (h *Handler) contactPhonePost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	f := r.PostForm
+	ctx := r.Context()
+	var err error
+	if phoneID := domain.ID(r.PathValue("phone_id")); !phoneID.IsZero() {
+		if err = h.ownedPhone(r, p, id, phoneID); err == nil {
+			_, err = h.Svc.EditPhone(ctx, p, phoneID, f.Get("phone"), f.Get("label"), f.Get("primary") != "")
+		}
+	} else {
+		var e164 string
+		if e164, err = NormalizePhone(f.Get("phone")); err == nil {
+			_, err = h.Svc.AddPhone(ctx, p, id, strings.TrimSpace(f.Get("label")), e164, h.Svc.today(), f.Get("primary") != "")
+		}
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) contactPhoneRemovePost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id, phoneID := domain.ID(r.PathValue("contact_id")), domain.ID(r.PathValue("phone_id"))
+	err := h.ownedPhone(r, p, id, phoneID)
+	if err == nil {
+		_, err = h.Svc.EndPhone(r.Context(), p, phoneID)
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) ownedPhone(r *http.Request, p domain.Principal, contact, id domain.ID) error {
+	row, err := h.Svc.GetPhone(r.Context(), p, id)
+	if err == nil && row.ContactID != contact {
+		err = domain.NotFound("phone")
+	}
+	return err
+}
+
+func (h *Handler) contactEmailPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	f := r.PostForm
+	ctx := r.Context()
+	var err error
+	if emailID := domain.ID(r.PathValue("email_id")); !emailID.IsZero() {
+		if err = h.ownedEmail(r, p, id, emailID); err == nil {
+			_, err = h.Svc.EditEmail(ctx, p, emailID, f.Get("email"), f.Get("label"), f.Get("primary") != "")
+		}
+	} else {
+		_, err = h.Svc.AddEmail(ctx, p, id, strings.TrimSpace(f.Get("label")), f.Get("email"), h.Svc.today(), f.Get("primary") != "")
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) contactEmailRemovePost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id, emailID := domain.ID(r.PathValue("contact_id")), domain.ID(r.PathValue("email_id"))
+	err := h.ownedEmail(r, p, id, emailID)
+	if err == nil {
+		_, err = h.Svc.EndEmail(r.Context(), p, emailID)
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) ownedEmail(r *http.Request, p domain.Principal, contact, id domain.ID) error {
+	row, err := h.Svc.GetEmail(r.Context(), p, id)
+	if err == nil && row.ContactID != contact {
+		err = domain.NotFound("email")
+	}
+	return err
+}
+
+func (h *Handler) contactAddressPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id := domain.ID(r.PathValue("contact_id"))
+	addr := addressInput(r.PostForm)
+	ctx := r.Context()
+	var err error
+	if addressID := domain.ID(r.PathValue("address_id")); !addressID.IsZero() {
+		if err = h.ownedAddress(r, p, id, addressID); err == nil {
+			_, err = h.Svc.EditAddress(ctx, p, addressID, addr)
+		}
+	} else if !addressGiven(addr) {
+		err = domain.Invalid("line1", "enter a street, city or ZIP")
+	} else {
+		addr.ContactID, addr.EffectiveFrom, addr.Country = id, h.Svc.today(), "US"
+		_, err = h.Svc.AddAddress(ctx, p, addr)
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) contactAddressRemovePost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	id, addressID := domain.ID(r.PathValue("contact_id")), domain.ID(r.PathValue("address_id"))
+	err := h.ownedAddress(r, p, id, addressID)
+	if err == nil {
+		_, err = h.Svc.EndAddress(r.Context(), p, addressID)
+	}
+	h.contactBack(w, r, id, "info", "", err)
+}
+
+func (h *Handler) ownedAddress(r *http.Request, p domain.Principal, contact, id domain.ID) error {
+	row, err := h.Svc.GetAddress(r.Context(), p, id)
+	if err == nil && row.ContactID != contact {
+		err = domain.NotFound("address")
+	}
+	return err
+}
+
+// contactMatterPost links the contact to a matter the picker names, with a role.
+func (h *Handler) contactMatterPost(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.form(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	id := domain.ID(r.PathValue("contact_id"))
+	choices, err := h.Svc.MatterChoices(ctx, p)
+	var matter domain.ID
+	if err == nil {
+		matter, err = ResolveMatterChoice(choices, r.PostForm.Get("matter"))
+	}
+	if err == nil && matter.IsZero() {
+		err = domain.Invalid("matter", "pick a matter from the list")
+	}
+	if err == nil {
+		_, err = h.Svc.AddParty(ctx, p, matter, PartyInput{ContactID: id, Role: r.PostForm.Get("role")})
+	}
+	h.contactBack(w, r, id, "matters", "", err)
+}

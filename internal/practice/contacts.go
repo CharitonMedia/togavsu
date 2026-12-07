@@ -96,7 +96,8 @@ func (s *Service) ArchiveContact(ctx context.Context, p domain.Principal, id dom
 		Prefix: prev.Prefix, Suffix: prev.Suffix, FullName: prev.FullName, PreferredName: prev.PreferredName,
 		AlsoKnownAs: prev.AlsoKnownAs, DateOfBirth: prev.DateOfBirth, DateOfDeath: prev.DateOfDeath,
 		EntityType: prev.EntityType, FormationState: prev.FormationState, FormationDate: prev.FormationDate,
-		Archived: true, Source: prev.Source,
+		Archived: true, Source: prev.Source, Gender: prev.Gender, MaritalStatus: prev.MaritalStatus,
+		USCitizen: prev.USCitizen, Employer: prev.Employer, EmployerTitle: prev.EmployerTitle,
 	})
 }
 
@@ -262,6 +263,11 @@ func (s *Service) AddEmail(ctx context.Context, p domain.Principal, contact doma
 	if err != nil {
 		return domain.ContactEmail{}, err
 	}
+	if primary {
+		if err := s.clearPrimaryEmail(ctx, p, contact); err != nil {
+			return domain.ContactEmail{}, err
+		}
+	}
 	row := domain.ContactEmail{Meta: meta, ContactID: contact, Label: label, Primary: primary, Email: email, EffectiveFrom: from}
 	if err := s.db.InsertEmail(ctx, row); err != nil {
 		return domain.ContactEmail{}, err
@@ -288,6 +294,14 @@ func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain
 	meta, err := s.meta(p)
 	if err != nil {
 		return domain.ContactAddress{}, err
+	}
+	if err := s.checkCounty(ctx, row.CountyID); err != nil {
+		return domain.ContactAddress{}, err
+	}
+	if row.Primary {
+		if err := s.clearPrimaryAddress(ctx, p, row.ContactID); err != nil {
+			return domain.ContactAddress{}, err
+		}
 	}
 	row.Meta = meta
 	if err := s.db.InsertAddress(ctx, row); err != nil {
@@ -344,6 +358,9 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 	if !validDate(in.DateOfBirth) || !validDate(in.DateOfDeath) || !validDate(in.FormationDate) {
 		return domain.Contact{}, domain.Invalid("date", "use YYYY-MM-DD")
 	}
+	if err := checkPersonDetails(in); err != nil {
+		return domain.Contact{}, err
+	}
 	full := strings.TrimSpace(in.FullName)
 	if kind == KindPerson && full == "" {
 		full = strings.TrimSpace(strings.Join([]string{in.Prefix, in.GivenName, in.MiddleName, in.FamilyName, in.Suffix}, " "))
@@ -376,6 +393,8 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		Prefix: in.Prefix, Suffix: in.Suffix, FullName: full, PreferredName: in.PreferredName, AlsoKnownAs: in.AlsoKnownAs,
 		DateOfBirth: in.DateOfBirth, DateOfDeath: in.DateOfDeath, SSNEINCiphertext: ssn, EntityType: in.EntityType,
 		FormationState: in.FormationState, FormationDate: in.FormationDate, Archived: in.Archived, Source: in.Source,
+		Gender: strings.TrimSpace(in.Gender), MaritalStatus: strings.TrimSpace(in.MaritalStatus), USCitizen: strings.TrimSpace(in.USCitizen),
+		Employer: strings.TrimSpace(in.Employer), EmployerTitle: strings.TrimSpace(in.EmployerTitle),
 	}, nil
 }
 
@@ -467,6 +486,11 @@ func contactChanges(prev, next domain.Contact, action, summary string) []change 
 		{"formation_state", prev.FormationState + "\x00" + next.FormationState},
 		{"formation_date", prev.FormationDate + "\x00" + next.FormationDate},
 		{"source", prev.Source + "\x00" + next.Source},
+		{"gender", prev.Gender + "\x00" + next.Gender},
+		{"marital_status", prev.MaritalStatus + "\x00" + next.MaritalStatus},
+		{"us_citizen", prev.USCitizen + "\x00" + next.USCitizen},
+		{"employer", prev.Employer + "\x00" + next.Employer},
+		{"employer_title", prev.EmployerTitle + "\x00" + next.EmployerTitle},
 		{"archived", boolText(prev.Archived) + "\x00" + boolText(next.Archived)},
 		{"ssn_ein_ciphertext", ssnAuditPair(prev.SSNEINCiphertext, next.SSNEINCiphertext)},
 	}

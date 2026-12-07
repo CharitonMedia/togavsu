@@ -124,6 +124,12 @@ func TestSchemaContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqlText += "\n" + string(intake)
+	// Contact details (gender, employment, address county) ship in the same late range.
+	details, err := os.ReadFile("../core/migrations/1991_contact_details.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlText += "\n" + string(details)
 	for _, re := range []*regexp.Regexp{
 		regexp.MustCompile(`(?i)\bjsonb\b`),
 		regexp.MustCompile(`(?i)\bpg_trgm\b`),

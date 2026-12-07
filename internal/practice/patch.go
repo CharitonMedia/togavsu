@@ -104,6 +104,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 // ContactPatch overlays only the fields a PATCH sent.
 type ContactPatch struct {
 	Kind           *string
+	Prefix         *string
 	GivenName      *string
 	MiddleName     *string
 	FamilyName     *string
@@ -119,6 +120,11 @@ type ContactPatch struct {
 	FormationDate  *string
 	Archived       *bool
 	Source         *string
+	Gender         *string
+	MaritalStatus  *string
+	USCitizen      *string
+	Employer       *string
+	EmployerTitle  *string
 	Custom         []CustomInput
 }
 
@@ -135,13 +141,17 @@ func (s *Service) PatchContact(ctx context.Context, p domain.Principal, id domai
 		Prefix: prev.Prefix, Suffix: prev.Suffix, PreferredName: prev.PreferredName,
 		AlsoKnownAs: prev.AlsoKnownAs, DateOfBirth: prev.DateOfBirth, DateOfDeath: prev.DateOfDeath,
 		EntityType: prev.EntityType, FormationState: prev.FormationState, FormationDate: prev.FormationDate,
-		Archived: prev.Archived, Source: prev.Source,
+		Archived: prev.Archived, Source: prev.Source, Gender: prev.Gender, MaritalStatus: prev.MaritalStatus,
+		USCitizen: prev.USCitizen, Employer: prev.Employer, EmployerTitle: prev.EmployerTitle,
 	}
 	if prev.Kind == KindOrganization {
 		in.FullName = prev.FullName
 	}
 	if patch.Kind != nil {
 		in.Kind = *patch.Kind
+	}
+	if patch.Prefix != nil {
+		in.Prefix = *patch.Prefix
 	}
 	if patch.GivenName != nil {
 		in.GivenName = *patch.GivenName
@@ -187,6 +197,14 @@ func (s *Service) PatchContact(ctx context.Context, p domain.Principal, id domai
 	}
 	if patch.Source != nil {
 		in.Source = *patch.Source
+	}
+	for _, f := range []struct{ from, to *string }{
+		{patch.Gender, &in.Gender}, {patch.MaritalStatus, &in.MaritalStatus}, {patch.USCitizen, &in.USCitizen},
+		{patch.Employer, &in.Employer}, {patch.EmployerTitle, &in.EmployerTitle},
+	} {
+		if f.from != nil {
+			*f.to = *f.from
+		}
 	}
 	in.Custom = patch.Custom
 	return s.UpdateContact(ctx, p, id, in)

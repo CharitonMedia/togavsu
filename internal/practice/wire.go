@@ -132,6 +132,7 @@ func (w matterWrite) patch() MatterPatch {
 
 type contactWrite struct {
 	Kind             *string  `json:"kind"`
+	Prefix           *string  `json:"prefix"`
 	GivenName        *string  `json:"given_name"`
 	MiddleName       *string  `json:"middle_name"`
 	FamilyName       *string  `json:"family_name"`
@@ -146,6 +147,11 @@ type contactWrite struct {
 	FormationState   *string  `json:"formation_state"`
 	FormationDate    *string  `json:"formation_date"`
 	Source           *string  `json:"source"`
+	Gender           *string  `json:"gender"`
+	MaritalStatus    *string  `json:"marital_status"`
+	USCitizen        *string  `json:"us_citizen"`
+	Employer         *string  `json:"employer"`
+	EmployerTitle    *string  `json:"employer_title"`
 }
 
 func (w contactWrite) input() ContactInput {
@@ -195,15 +201,27 @@ func (w contactWrite) input() ContactInput {
 	if w.Source != nil {
 		in.Source = *w.Source
 	}
+	for _, f := range []struct {
+		from *string
+		to   *string
+	}{
+		{w.Prefix, &in.Prefix}, {w.Gender, &in.Gender}, {w.MaritalStatus, &in.MaritalStatus}, {w.USCitizen, &in.USCitizen},
+		{w.Employer, &in.Employer}, {w.EmployerTitle, &in.EmployerTitle},
+	} {
+		if f.from != nil {
+			*f.to = *f.from
+		}
+	}
 	return in
 }
 
 func (w contactWrite) patch() ContactPatch {
 	patch := ContactPatch{
-		Kind: w.Kind, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
+		Kind: w.Kind, Prefix: w.Prefix, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
 		Suffix: w.Suffix, FullName: w.OrganizationName, PreferredName: w.PreferredName,
 		DateOfBirth: w.DateOfBirth, DateOfDeath: w.DateOfDeath, SSNEIN: w.Identifier,
 		EntityType: w.EntityType, FormationState: w.FormationState, FormationDate: w.FormationDate, Source: w.Source,
+		Gender: w.Gender, MaritalStatus: w.MaritalStatus, USCitizen: w.USCitizen, Employer: w.Employer, EmployerTitle: w.EmployerTitle,
 	}
 	if w.AlsoKnownAs != nil {
 		aka := joinAKA(w.AlsoKnownAs)
@@ -370,11 +388,13 @@ func contactDoc(row domain.Contact, fields []ShownField) map[string]any {
 	}
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
-		"kind": row.Kind, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
+		"kind": row.Kind, "prefix": row.Prefix, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
 		"suffix": row.Suffix, "organization_name": org, "full_name": row.FullName, "preferred_name": row.PreferredName,
 		"also_known_as": splitAKA(row.AlsoKnownAs), "date_of_birth": row.DateOfBirth, "date_of_death": row.DateOfDeath,
 		"identifier": identifier, "entity_type": row.EntityType, "formation_state": row.FormationState,
 		"formation_date": row.FormationDate, "archived": row.Archived, "source": row.Source,
+		"gender": row.Gender, "marital_status": row.MaritalStatus, "us_citizen": row.USCitizen,
+		"employer": row.Employer, "employer_title": row.EmployerTitle,
 		"custom_fields": shownDocs(fields),
 	}
 }
@@ -467,7 +487,7 @@ func addressDoc(row domain.ContactAddress) map[string]any {
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
 		"contact_id": row.ContactID, "label": row.Label, "primary": row.Primary, "line1": row.Line1, "line2": row.Line2,
 		"city": row.City, "region": row.Region, "postal_code": row.PostalCode, "country": row.Country,
-		"effective_from": row.EffectiveFrom, "effective_to": row.EffectiveTo,
+		"county_id": idOrNil(row.CountyID), "effective_from": row.EffectiveFrom, "effective_to": row.EffectiveTo,
 	}
 }
 

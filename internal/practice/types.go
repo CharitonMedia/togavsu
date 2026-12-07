@@ -189,6 +189,11 @@ type ContactInput struct {
 	FormationDate  string
 	Archived       bool
 	Source         string
+	Gender         string
+	MaritalStatus  string
+	USCitizen      string
+	Employer       string
+	EmployerTitle  string
 	Custom         []CustomInput
 	IdempotencyKey string
 }

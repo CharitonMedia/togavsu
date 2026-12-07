@@ -132,40 +132,6 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/practice/matters/"+string(run.MatterID), http.StatusSeeOther)
 }
 
-func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.form(w, r)
-	if !ok {
-		return
-	}
-	row, err := h.Svc.CreateContact(r.Context(), p, ContactInput{
-		Kind: r.FormValue("kind"), GivenName: r.FormValue("given_name"), FamilyName: r.FormValue("family_name"),
-		FullName: r.FormValue("organization_name"),
-	})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
-}
-
-func (h *Handler) editContactPost(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.form(w, r)
-	if !ok {
-		return
-	}
-	id := domain.ID(r.PathValue("contact_id"))
-	given := r.FormValue("given_name")
-	family := r.FormValue("family_name")
-	preferred := r.FormValue("preferred_name")
-	if _, err := h.Svc.PatchContact(r.Context(), p, id, ContactPatch{
-		GivenName: &given, FamilyName: &family, PreferredName: &preferred,
-	}); err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/contacts/"+string(id), http.StatusSeeOther)
-}
-
 func (h *Handler) archiveContactPost(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.form(w, r)
 	if !ok {
