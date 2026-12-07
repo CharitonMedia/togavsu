@@ -117,7 +117,7 @@
   },
   {
     "id": "MKT-12",
-    "requirement": "Confirmed malware, meaning a malware detection by the scanner's malware check (ClamAV) in a version's image on its first scan or a rescan, automatically pulls the module, bans its author, revokes the author's marketplace signing keys and sessions and pulls their other listings; installed copies keep running and their admins get the malware warning. The operator can lift a ban, which neither relists pulled modules nor restores revoked keys. The operator is emailed on flags and reports, confirmed malware included, and never receives a submission approval request."
+    "requirement": "A malware hit by the scanner's malware check (ClamAV) in a version's image, on its first scan or a rescan, automatically pulls the module. The marketplace verifies the hit with no person in the loop by rescanning after the scanner's next malware database update: a clean rescan restores the module; the same malware again bans the author, revokes the author's marketplace signing keys and sessions and pulls their other listings. Installed copies keep running and their admins get the malware warning. The operator can lift a ban; modules pulled for verified malware stay pulled and revoked keys stay revoked. The operator is emailed on flags and reports, malware hits and verified malware included, and never receives a submission approval request."
   },
   {
     "id": "MKT-13",
