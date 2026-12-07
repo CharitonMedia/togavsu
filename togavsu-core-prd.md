@@ -579,7 +579,7 @@ Each module ships a signed togavsu-module.yaml:
 - id, name, version, author, homepage, license, price note
 - container image reference and digest
 - permissions requested (API scopes, for example matters:read, time:write)
-- declared network access: destination domains and ports, or an explicit empty list for no internet access
+- declared network access (optional): destination domains and ports, `*` for any public internet address, or an explicit empty list for no internet access; a manifest without it counts as `*`
 - widgets (id, title, default size, sizes allowed, click-through target: one of the module's own tabs or a core page, with the filter parameters it passes); install refuses a widget with no target
 - help guide (the heading its pages file under, default the module's name; each page's title, Markdown body, search keywords and the widget, tab or screen it covers)
 - tabs (home-screen tabs and matter-screen tabs)
@@ -594,7 +594,7 @@ Each module ships a signed togavsu-module.yaml:
 - Install from the marketplace or from a local file.
 - The core verifies the module's signature before anything runs. Accepted signers: keys published through the marketplace, the Chariton Media module key built into the core (trusted by default; the firm admin can remove it and restore it), plus any keys the firm admin adds as trusted local keys. A firm that patches a module signs its build with its own local key. See the [alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md).
 - The admin sees every requested permission and approves or declines them at install. A declined required permission cancels the install. A new version asking for new permissions waits for the admin's approval; it keeps running on the old version meanwhile.
-- Declared network access is shown at install and enforced by the core through the module egress proxy; undeclared destinations and private network addresses are blocked. New network access on update requires admin approval.
+- Declared network access is shown at install and enforced by the core: a module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. See CORE-CHANGES-2 section 17.6 (MKT-08).
 - The core issues the module a scoped token. Every module call is checked against its approved permissions and written to the audit log under the module's id.
 - Install, update, disable and remove happen without restarting the core.
 
@@ -669,7 +669,7 @@ The operator does not review, test or vouch for modules. No person reviews submi
 
 Each listing shows the author, the author's verified signing key, the permissions and network access the module requests, the version history, the price if any, and this notice: "Modules are published by their authors. The Togavsu marketplace does not review, test or warrant any module. Install at your own risk. An automated malware scan is not a review or a warranty."
 
-Authors verify their email before publishing and pay a one-time $20 registration fee when fee collection is enabled; the fee amount and period are marketplace settings. Existing authors are migrated as email verified. Email verification is required by default and needs SMTP; an operator can explicitly disable it, with a startup warning. Repeated failed author logins trigger account lockout. Module sales remain between authors and firms.
+Authors verify their email before publishing and pay a one-time $20 registration fee when fee collection is enabled; the fee amount is a marketplace setting, and its period setting accepts only once, so the fee never renews. Existing authors are migrated as email verified. Email verification is required by default and needs SMTP; an operator can explicitly disable it, with a startup warning. Repeated failed author logins trigger account lockout. Module sales remain between authors and firms.
 
 ### 10.3 Flagging
 

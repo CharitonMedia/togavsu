@@ -166,7 +166,7 @@ POST /v1/authors/me/packages takes the kit's signed package file as its body, un
 ### 17.3 Selling stays with the provider
 
 - **No module billing in Togavsu.** The marketplace has no module checkout, subscription, renewal, refund, platform fee on module sales or price-change notice, and stores no card detail or license key.
-- **The author registration fee is the one exception.** Its parts are a Stripe Checkout session for the fee, Stripe's signed webhook, the fee settings (amount, period, mode off, dummy or stripe, and the Stripe keys as operator secrets) and a record of each author's fee checkout and the Stripe event ids already handled. Nothing is charged per module, install or renewal.
+- **The author registration fee is the one exception.** Its parts are a Stripe Checkout session for the fee, Stripe's signed webhook, the fee settings (amount, a period that accepts only once, mode off, dummy or stripe, and the Stripe keys as operator secrets) and a record of each author's fee checkout and the Stripe event ids already handled. The fee is charged once per author and never renews. Nothing is charged per module, install or renewal.
 - **A paid module checks its own license.** A provider that charges issues its own key and its module checks it, as mo-estate-planning does (section 15.5). The firm admin enters the key in the module's secret settings. The core and the marketplace enforce nothing.
 - **The operator never reviews, tests or warrants a paid module,** the same as a free one. The listing keeps the core PRD 10.2 notice.
 
@@ -178,7 +178,11 @@ The public marketplace deployment, and the marketplace address that replaces the
 
 Each module repo gets a release workflow, as batch 1 PRD section 11 describes: build the image and push it to ghcr.io/charitonmedia/togavsu-{id}. Signing happens off GitHub on Render-1: the separate Cosign release key and the one Chariton Media Ed25519 author key for all 12 alpha modules stay on the signing machine, never in GitHub Actions secrets, and no workflow signs. Image signatures return through the attach-signature job; the image digest is pinned in the manifest before the package is signed. Each module's GitHub release carries `<id>.signed.json`, listed in `modules.json` on the core release, for marketplace upload or local install. Core embeds the module public key, trusted by default; the firm admin can remove it and restore it. The [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) replaces per-repo secret signing. Releases are drafts and images are private until Patrick's yes to publish; on publish day the images go public and the drafts are published.
 
-### 17.6 Acceptance
+### 17.6 Module network access
+
+Patrick's Dec 6 ruling ("Let's build 1-5.") adds declared network access to the module contract. The manifest's optional `network` field lists the outside hosts a module uses, each with a port and a reason, `*` for any public internet address, or an empty list for none. The admin sees the list at install and approves it with the other permissions. A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. MKT-08 below is the acceptance case.
+
+### 17.7 Acceptance
 
 MKT-01 A package with a structured price lists that price as the provider's information, with the "Sold and licensed by" line; a package with the old string still lists.
 
@@ -193,6 +197,8 @@ MKT-05 The marketplace has no module checkout, subscription, renewal, refund, pl
 MKT-06 No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only Stripe session and event ids, amount, currency and status; the Stripe keys are operator secrets.
 
 MKT-07 No marketplace test reaches a payment service or any outside host; test helpers refuse any other host. In production the marketplace reaches only Stripe (in stripe fee mode), its configured SMTP server and, through its scanner, the author's public image registry.
+
+MKT-08 A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile.
 
 ## Tests and review gate (batch 2 PRD 18.3 and 18.4)
 
