@@ -607,6 +607,14 @@ func viewOf(st *State, l ListingRecord) shared.Listing {
 	cur := l.Versions[len(l.Versions)-1]
 	out := shared.Listing{ID: l.ID, ModuleID: l.ID, Name: cur.Name, Version: cur.Version, SigningKey: cur.KeyID,
 		Permissions: append([]string{}, cur.Permissions...), PriceNote: l.PriceNote, Pulled: l.Pulled, Notice: shared.Notice}
+	if raw, err := json.Marshal(cur.Manifest); err == nil {
+		var manifest modulekit.Manifest
+		if json.Unmarshal(raw, &manifest) == nil {
+			for _, entry := range manifest.EffectiveNetwork() {
+				out.Network = append(out.Network, entry.Description(manifest.Settings)+": "+entry.Reason)
+			}
+		}
+	}
 	for _, a := range st.Authors {
 		if a.ID == l.AuthorID {
 			out.Author = a.Name

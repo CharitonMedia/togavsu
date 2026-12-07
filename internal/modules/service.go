@@ -321,12 +321,13 @@ func (s *Service) loadPackage(ctx context.Context, id string) (pkgRow, error) {
 
 // Permission is one requested scope with the admin's decision.
 type PermissionView struct {
-	Scope    string        `json:"scope"`
-	Reason   string        `json:"reason"`
-	Required bool          `json:"required"`
-	Approved bool          `json:"approved"`
-	Network  *NetworkEntry `json:"network,omitempty"`
-	Decision string        `json:"-"`
+	Scope        string        `json:"scope"`
+	Reason       string        `json:"reason"`
+	Required     bool          `json:"required"`
+	Approved     bool          `json:"approved"`
+	Network      *NetworkEntry `json:"network,omitempty"`
+	NetworkLabel string        `json:"-"`
+	Decision     string        `json:"-"`
 }
 
 func (s *Service) permissions(ctx context.Context, module string) ([]PermissionView, error) {
@@ -462,6 +463,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 					v.Permissions[i].Required = declared.IsRequired()
 					if entry, ok := networkRequest(declared.Scope, declared.Reason, declared.Required); ok {
 						v.Permissions[i].Network = &entry
+						v.Permissions[i].NetworkLabel = entry.Description(pkg.Manifest.Settings)
 					}
 				}
 			}
@@ -496,6 +498,7 @@ func (s *Service) view(ctx context.Context, r modRow) (View, error) {
 					v.Permissions[i].Required = declared.IsRequired()
 					if entry, ok := networkRequest(declared.Scope, declared.Reason, declared.Required); ok {
 						v.Permissions[i].Network = &entry
+						v.Permissions[i].NetworkLabel = entry.Description(candidate.Manifest.Settings)
 					}
 				}
 			}

@@ -125,6 +125,7 @@ def build_marketplace() -> dict:
                         "signing_key": {"type": "string", "minLength": 1},
                         "version": {"type": "string"},
                         "permissions": {"type": "array", "items": {"type": "string"}},
+                        "network": {"type": "array", "items": {"type": "string"}, "description": "Internet destinations and their signed reasons."},
                         "version_history": {
                             "type": "array",
                             "items": {

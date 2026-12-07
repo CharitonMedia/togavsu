@@ -63,6 +63,7 @@ type Listing struct {
 	SigningKeyPEM  string         `json:"signing_key_pem,omitempty"`
 	Version        string         `json:"version"`
 	Permissions    []string       `json:"permissions"`
+	Network        []string       `json:"network,omitempty"`
 	VersionHistory []VersionEntry `json:"version_history"`
 	PriceNote      string         `json:"price_note"`
 	// Flagged is true when the listing is flagged or its current version is.

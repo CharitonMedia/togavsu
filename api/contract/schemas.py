@@ -3159,13 +3159,15 @@ SCHEMAS = _register(
             **_obj(
                 {
                     "host": {"type": "string", "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."},
-                    "port": {"type": "integer", "default": 443},
+                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Its saved address is the firm mail server, including LAN hosts."},
+                    "port": {"type": "integer", "description": "Defaults to 443 for host; required mail port for host_setting."},
                     "reason": {"type": "string", "minLength": 1, "maxLength": 500},
                     "required": {"type": "boolean", "default": True},
                 },
-                ["host", "reason"],
-                "Declared internet access. A wildcard excludes its apex. Host * ignores its port.",
+                ["reason"],
+                "Declared internet access. Exactly one of host or host_setting. A wildcard excludes its apex. Host * ignores its port.",
             ),
+            "oneOf": [{"required": ["host"], "not": {"required": ["host_setting"]}}, {"required": ["host_setting", "port"], "not": {"required": ["host"]}, "properties": {"port": {"enum": [25, 465, 587, 143, 993]}}}],
             "allOf": [{
                 "if": {"properties": {"host": {"not": {"const": "*"}}}},
                 "then": {"properties": {"port": {"minimum": 1, "maximum": 65535}}},
@@ -3205,7 +3207,7 @@ SCHEMAS = _register(
                 },
             },
             ["id", "name", "version", "enabled", "permissions", "status"],
-            "An installed module. permissions includes network approvals named network:{host}:{port}; * uses port 0. Network approvals never become API token scopes.",
+            "An installed module. permissions includes network approvals named network:{host}:{port} or network-setting:{key}:{port}; * uses port 0. Network approvals never become API token scopes.",
         ),
         "ModuleContractLink": _obj(
             {
@@ -3287,6 +3289,7 @@ SCHEMAS = _register(
                 "version": {"type": "string"},
                 "signing_key": {"type": "string", "minLength": 1, "description": "Author's verified signing key."},
                 "permissions": _arr({"type": "string"}, "Scopes the module requests."),
+                "network": _arr({"type": "string"}, "Plain-language internet destinations with their signed reasons."),
                 "version_history": _arr(
                     _obj(
                         {"version": {"type": "string"}, "released_at": _dt()},

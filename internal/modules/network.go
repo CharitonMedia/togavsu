@@ -12,12 +12,14 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 )
 
-// NetworkEntry declares one destination. Required defaults to true; Port defaults to 443.
+// NetworkEntry declares a public host or a setting-based mail server.
+// Required defaults to true; only fixed hosts default their port to 443.
 type NetworkEntry struct {
-	Host     string `json:"host"`
-	Port     int    `json:"port,omitempty"`
-	Reason   string `json:"reason"`
-	Required *bool  `json:"required,omitempty"`
+	Host        string `json:"host,omitempty"`
+	HostSetting string `json:"host_setting,omitempty"`
+	Port        int    `json:"port,omitempty"`
+	Reason      string `json:"reason"`
+	Required    *bool  `json:"required,omitempty"`
 }
 
 func (n NetworkEntry) IsRequired() bool { return n.Required == nil || *n.Required }
@@ -34,17 +36,18 @@ func (n NetworkEntry) EffectivePort() int {
 // UnmarshalJSON distinguishes an omitted port from an explicitly invalid zero port.
 func (n *NetworkEntry) UnmarshalJSON(raw []byte) error {
 	var v struct {
-		Host     string `json:"host"`
-		Port     *int   `json:"port"`
-		Reason   string `json:"reason"`
-		Required *bool  `json:"required"`
+		Host        string `json:"host,omitempty"`
+		HostSetting string `json:"host_setting,omitempty"`
+		Port        *int   `json:"port"`
+		Reason      string `json:"reason"`
+		Required    *bool  `json:"required"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&v); err != nil {
-		return invalid("network", "each network entry needs a host, optional port, reason and optional required flag")
+		return invalid("network", "each network entry needs host or host_setting, a port, a reason and optional required flag")
 	}
-	*n = NetworkEntry{Host: v.Host, Reason: v.Reason, Required: v.Required}
+	*n = NetworkEntry{Host: v.Host, HostSetting: v.HostSetting, Reason: v.Reason, Required: v.Required}
 	if v.Port != nil {
 		if v.Host != "*" && (*v.Port <= zero || *v.Port > domain.ModuleNetworkMaxPort) {
 			return invalid("network", "port must be from 1 to 65535")
@@ -68,15 +71,32 @@ func (m Manifest) EffectiveNetwork() []NetworkEntry {
 
 const LegacyNetworkReason = "This module does not list the internet addresses it uses."
 const networkScopePrefix = "network:"
+const networkSettingScopePrefix = "network-setting:"
 
 // ValidateNetwork is the shared core, kit and marketplace network validator.
-func ValidateNetwork(entries []NetworkEntry) error {
+func ValidateNetwork(entries []NetworkEntry, settings ...SettingSpec) error {
 	if len(entries) > domain.ModuleNetworkMaxEntries {
 		return invalid("network", "at most 32 internet addresses may be listed")
 	}
 	seen := map[string]bool{}
 	for _, n := range entries {
-		if !validNetworkHost(n.Host) {
+		if (n.Host == "") == (n.HostSetting == "") {
+			return invalid("network", "each entry needs either host or host_setting, never both")
+		}
+		if n.HostSetting != "" {
+			found := false
+			for _, setting := range settings {
+				if setting.Key == n.HostSetting && setting.Type == "string" {
+					found = true
+				}
+			}
+			if !found {
+				return invalid("network", "host_setting must name a string setting in this manifest")
+			}
+			if !MailPort(n.Port) {
+				return invalid("network", "host_setting requires mail port 25, 465, 587, 143 or 993")
+			}
+		} else if !validNetworkHost(n.Host) {
 			return invalid("network", "host must be a lower-case DNS name, *.domain or *")
 		}
 		if n.Host != "*" && (n.Port < zero || n.Port > domain.ModuleNetworkMaxPort) {
@@ -117,6 +137,9 @@ func validNetworkHost(host string) bool {
 
 // Matches checks a normalized DNS destination and port; wildcards exclude the apex.
 func (n NetworkEntry) Matches(host string, port int) bool {
+	if n.HostSetting != "" {
+		return false
+	}
 	if n.Host == "*" {
 		return true
 	}
@@ -127,19 +150,32 @@ func (n NetworkEntry) Matches(host string, port int) bool {
 }
 
 func (n NetworkEntry) approvalScope() string {
+	if n.HostSetting != "" {
+		return networkSettingScopePrefix + n.HostSetting + ":" + strconv.Itoa(n.Port)
+	}
 	return networkScopePrefix + n.Host + ":" + strconv.Itoa(n.EffectivePort())
 }
-func isNetworkScope(scope string) bool { return strings.HasPrefix(scope, networkScopePrefix) }
+func isNetworkScope(scope string) bool {
+	return strings.HasPrefix(scope, networkScopePrefix) || strings.HasPrefix(scope, networkSettingScopePrefix)
+}
 func networkRequest(scope, reason string, required *bool) (NetworkEntry, bool) {
 	if !isNetworkScope(scope) {
 		return NetworkEntry{}, false
 	}
-	host, port, err := net.SplitHostPort(strings.TrimPrefix(scope, networkScopePrefix))
+	prefix := networkScopePrefix
+	if strings.HasPrefix(scope, networkSettingScopePrefix) {
+		prefix = networkSettingScopePrefix
+	}
+	host, port, err := net.SplitHostPort(strings.TrimPrefix(scope, prefix))
 	if err != nil {
 		return NetworkEntry{}, false
 	}
 	p, err := strconv.Atoi(port)
-	return NetworkEntry{Host: host, Port: p, Reason: reason, Required: required}, err == nil
+	n := NetworkEntry{Host: host, Port: p, Reason: reason, Required: required}
+	if prefix == networkSettingScopePrefix {
+		n.Host, n.HostSetting = "", host
+	}
+	return n, err == nil
 }
 
 // Network approvals share the scope decision transaction, including update rollback.
@@ -185,4 +221,31 @@ func checkNetworkShape(raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// MailPort reports the ports supported by setting-based mail destinations.
+func MailPort(port int) bool {
+	switch port {
+	case domain.ModuleSMTPPort, domain.ModuleSMTPSPort, domain.ModuleSMTPSubmissionPort, domain.ModuleIMAPPort, domain.ModuleIMAPSPort:
+		return true
+	}
+	return false
+}
+
+// Description is the plain-language destination shown with its signed reason.
+func (n NetworkEntry) Description(settings []SettingSpec) string {
+	if n.HostSetting != "" {
+		label := n.HostSetting
+		for _, setting := range settings {
+			if setting.Key == n.HostSetting && setting.Label != "" {
+				label = setting.Label
+				break
+			}
+		}
+		return "Firm mail server (the address in the " + label + " setting), port " + strconv.Itoa(n.Port)
+	}
+	if n.Host == "*" {
+		return "Can connect to any public internet address"
+	}
+	return n.Host + ":" + strconv.Itoa(n.EffectivePort())
 }

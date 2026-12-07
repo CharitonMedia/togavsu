@@ -14,10 +14,16 @@ import (
 
 func TestNetworkManifestAndKit(t *testing.T) {
 	base := strings.Replace(string(sampleManifest(t)), "network: []", "", 1)
+	base = strings.Replace(base, "settings:", "settings:\n  - key: mail_host\n    label: Mail server\n    type: string", 1)
 	cases := []struct {
 		name, network string
 		bad           bool
 	}{
+		{"mail", "network:\n  - host_setting: mail_host\n    port: 993\n    reason: Read mail.", false},
+		{"mail both", "network:\n  - host: mail.example.com\n    host_setting: mail_host\n    port: 993\n    reason: Read mail.", true},
+		{"mail unknown", "network:\n  - host_setting: unknown\n    port: 993\n    reason: Read mail.", true},
+		{"mail non-string", "network:\n  - host_setting: increment_minutes\n    port: 993\n    reason: Read mail.", true},
+		{"mail missing port", "network:\n  - host_setting: mail_host\n    reason: Read mail.", true},
 		{"legacy", "", false}, {"none", "network: []", false},
 		{"exact", "network:\n  - host: api.example.com\n    reason: Sync invoices.", false},
 		{"wildcard", "network:\n  - host: \"*.example.com\"\n    reason: Sign in.", false},

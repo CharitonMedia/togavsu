@@ -503,6 +503,13 @@
               "type": "string"
             }
           },
+          "network": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Internet destinations and their signed reasons."
+          },
           "version_history": {
             "type": "array",
             "items": {

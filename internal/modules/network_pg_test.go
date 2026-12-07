@@ -3,6 +3,7 @@ package modules_test
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -198,6 +199,67 @@ func TestPGNetworkMigrationBackfill(t *testing.T) {
 			pool.QueryRowContext(ctx, `SELECT scope FROM core.module_permissions WHERE module_id=$1`, tc.id).Scan(&scope)
 			if scope != tc.scope {
 				t.Fatalf("%s scope %s", tc.id, scope)
+			}
+		}
+	}
+}
+
+// Mail entries use the same install/update/rollback transactions as fixed hosts.
+func TestPGMailNetworkApprovalUpdateAndRollback(t *testing.T) {
+	e := newEnv(t)
+	build := func(version string, port int, fail bool) []byte {
+		return e.build(func(f map[string][]byte) {
+			withVersion(f, version)
+			setNetwork(f, "network:\n  - host_setting: mail_host\n    port: "+strconv.Itoa(port)+"\n    reason: Read firm mail.")
+			f[modules.ManifestFile] = []byte(strings.Replace(string(f[modules.ManifestFile]), "settings:", "settings:\n  - key: mail_host\n    label: Firm mail host\n    type: string", 1))
+			if fail {
+				f["migrations/0002_failing.sql"] = []byte("CREATE INDEX missing_idx ON no_such_table (id);")
+			}
+		})
+	}
+	if r := e.do("POST", "/api/v1/modules", build("1.0.0", 993, false), e.as("admin")...); r.code != 202 {
+		t.Fatal(r.body)
+	}
+	v, err := e.svc.Get(e.ctx, e.admin, "matter-clock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range v.Permissions {
+		if p.Scope == "network-setting:mail_host:993" {
+			found = true
+			if p.Network == nil || !strings.Contains(p.NetworkLabel, "Firm mail host") {
+				t.Fatalf("permission: %+v", p)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing setting scope")
+	}
+	if r := e.approveAll("matter-clock"); r.code != 200 {
+		t.Fatal(r.body)
+	}
+	for _, fail := range []bool{true, false} {
+		if r := e.do("POST", "/api/v1/modules/matter-clock/update", build("1.1.0", 587, fail), e.as("admin")...); r.code != 202 {
+			t.Fatal(r.body)
+		}
+		if r := e.approveAll("matter-clock"); r.code != 200 {
+			t.Fatal(r.body)
+		}
+		in, err := e.svc.Installed(e.ctx, "matter-clock")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 587
+		if fail {
+			want = 993
+		}
+		if len(in.ApprovedNetwork) != 1 || in.ApprovedNetwork[0].Port != want {
+			t.Fatalf("network: %+v", in.ApprovedNetwork)
+		}
+		for scope := range in.Approved {
+			if strings.HasPrefix(scope, "network-setting:") {
+				t.Fatal("network became token scope")
 			}
 		}
 	}

@@ -399,7 +399,7 @@ func (m Manifest) validate(report func(error) bool) {
 			return
 		}
 	}
-	if !ok(ValidateNetwork(m.Network)) {
+	if !ok(ValidateNetwork(m.Network, m.Settings...)) {
 		return
 	}
 	seen := map[string]bool{}

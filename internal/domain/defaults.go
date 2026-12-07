@@ -161,3 +161,12 @@ const ModuleEgressProxyPort = moduleproxy.Port
 
 // ModuleCoreAlias exists only on the modules Docker network, for listener binding.
 const ModuleCoreAlias = "togavsu-core-modules"
+
+// Mail protocol ports supported by setting-based module egress, not firm tunables.
+const (
+	ModuleSMTPPort           = 25
+	ModuleSMTPSPort          = 465
+	ModuleSMTPSubmissionPort = 587
+	ModuleIMAPPort           = 143
+	ModuleIMAPSPort          = 993
+)
