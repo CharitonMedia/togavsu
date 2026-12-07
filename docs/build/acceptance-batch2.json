@@ -101,7 +101,7 @@
   },
   {
     "id": "MKT-08",
-    "requirement": "A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included, with one exception: a mail server entry names one of the module's settings instead of a host, and lets the module reach the server the admin types into that setting, on mail ports 25, 465, 587, 143 and 993, through the same proxy, even when that server is on the firm's LAN. The same kind of entry on port 443 reaches the server at the address the admin types into a setting, such as a firm's self-hosted DocuSeal, on the public internet or the firm's LAN. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. The modules Togavsu ships all list their addresses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile."
+    "requirement": "A module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included, with one exception: a mail server entry names one of the module's settings instead of a host, and lets the module reach the server the admin types into that setting, on mail ports 25, 465, 587, 143 and 993, through the same proxy, even when that server is on the firm's LAN. The same kind of entry on port 443 reaches the server at the address the admin types into a setting, such as a firm's self-hosted DocuSeal, on the public internet or the firm's LAN. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile."
   },
   {
     "id": "MKT-09",
@@ -113,11 +113,11 @@
   },
   {
     "id": "MKT-11",
-    "requirement": "A report hides the listing until a rescan comes back clean, then closes the reports and restores the listing; failed rescans retry with backoff and keep the listing hidden."
+    "requirement": "Anyone can report a listed version, signed in or not, within per-address limits that are marketplace settings (one report per module every 30 days, 10 a day, 20 report requests a minute). A report hides the listing until a rescan comes back clean, then closes the reports and restores the listing; failed rescans retry with backoff and keep the listing hidden; for 30 days after a clean report rescan, new reports on the same image don't hide it again."
   },
   {
     "id": "MKT-12",
-    "requirement": "Confirmed malware automatically pulls the module, bans its author, revokes the author's keys and sessions and pulls their other listings. The operator is emailed on flags and reports, confirmed malware included, and never receives a submission approval request."
+    "requirement": "Confirmed malware, meaning a malware detection by the scanner's malware check (ClamAV) in a version's image on its first scan or a rescan, automatically pulls the module, bans its author, revokes the author's marketplace signing keys and sessions and pulls their other listings; installed copies keep running and their admins get the malware warning. The operator can lift a ban, which neither relists pulled modules nor restores revoked keys. The operator is emailed on flags and reports, confirmed malware included, and never receives a submission approval request."
   },
   {
     "id": "MKT-13",
