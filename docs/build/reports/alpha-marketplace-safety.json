@@ -1,0 +1,261 @@
+{
+  "task_id": "alpha-marketplace-safety",
+  "status": "fail",
+  "tested_revision": "cb3268cb49973fe1c8a3a4d05e751e6170a6bb4a",
+  "tests": [
+    {
+      "name": "initial gofmt invocation (Go bin directory absent from PATH)",
+      "command": "gofmt -w marketplace/acceptance_safety_test.go",
+      "exit_code": 127
+    },
+    {
+      "name": "MKT-11 same-image protection regression",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11CleanReportProtectionFollowsSameImage)$' ./marketplace/",
+      "exit_code": 1
+    },
+    {
+      "name": "MKT-08 Postgres approval, decline, migration and rollback",
+      "command": "go test -count=1 -timeout 0 -run '^(TestPGNetworkApprovalUpdateAndRollback|TestPGOptionalNetworkDecline|TestPGNetworkMigrationBackfill|TestPGMailNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
+      "exit_code": 0
+    },
+    {
+      "name": "MKT-12 Postgres malware alerts and installed firms",
+      "command": "go test -count=1 -timeout 0 -run '^(TestPGMalwareAlertDelivery|TestPGMarketplaceMalwareBanReachesInstalledFirms)$' ./internal/marketplace/ -v",
+      "exit_code": 0
+    },
+    {
+      "name": "repository formatting",
+      "command": "gofmt -l .",
+      "exit_code": 0
+    },
+    {
+      "name": "repository vet",
+      "command": "go vet ./...",
+      "exit_code": 0
+    }
+  ],
+  "passed_acceptance_ids": [],
+  "pending_acceptance_ids": [
+    "MKT-05",
+    "MKT-06",
+    "MKT-07",
+    "MKT-08",
+    "MKT-09",
+    "MKT-10",
+    "MKT-11",
+    "MKT-12",
+    "MKT-13"
+  ],
+  "phase_cases": [
+    {
+      "id": "mkt05-amended-no-module-billing",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMKT05NoBilling|TestStripeFeeAndSignedWebhook|TestMKT03PriceEdit)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-05"
+      ],
+      "covers": "UNRUN after stop. Candidates: absent module checkout/subscription/renewal/refund routes and billing state/settings; one-time author Stripe Checkout and signed webhook; price edit. Existing NoBilling checks selected routes/default fields and obsolete filenames, not all dependencies, emails or price-change notices."
+    },
+    {
+      "id": "mkt06-amended-sensitive-data",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMKT06NoPaymentOrKeyData|TestStripeFeeAndSignedWebhook|TestDummyFeeCheckout)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-06"
+      ],
+      "covers": "UNRUN after stop. Candidates: no card/license/provider secrets in state and listing responses; fee session/event metadata and one-time payment failures. Existing NoPaymentOrKeyData exercises fee-off state only; it does not prove Stripe/dummy fee persistence, logs, error responses or an exhaustive fee-record field restriction."
+    },
+    {
+      "id": "mkt07-amended-host-policy",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMKT07NoOutsideHost|TestDomainVerificationUsesInjectedResolver|TestScanWorkerAgainstScannerService)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-07"
+      ],
+      "covers": "UNRUN after stop. Candidates: direct outside-host helper refusal, injected DNS and local scanner/tool fixtures. Existing NoOutsideHost proves initial helper URL checks only; production Stripe-only-in-stripe-mode, configured SMTP, registry/database destination restriction and six-hour update schedule need separate evidence."
+    },
+    {
+      "id": "mkt07-scanner-refresh-and-refusal",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestHealthAndRefresh|TestPeriodicRefresh|TestProxyRefusesRebindingAndRedirects|TestProxyCONNECTRefusesPrivateAnswers|TestToolProxyEnvironmentForRunAndStreaming)$' ./marketplace/scanner/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-07"
+      ],
+      "covers": "UNRUN after stop. Candidates: refresh failure, periodic refresh, DNS rebinding/private redirect refusal and proxy environment. Exact database.clamav.net / mirror.gcr.io then ghcr.io destinations and six-hour default not established by the selected assertions alone."
+    },
+    {
+      "id": "mkt08-database-approvals",
+      "status": "pass",
+      "command": "go test -count=1 -timeout 0 -run '^(TestPGNetworkApprovalUpdateAndRollback|TestPGOptionalNetworkDecline|TestPGNetworkMigrationBackfill|TestPGMailNetworkApprovalUpdateAndRollback)$' ./internal/modules/ -v",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "EXECUTED, no skips: approved hosts remain distinct from API scopes; new network/wildcard permission waits on old version; required/optional declines; failed migration preserves old version/approvals; legacy missing-network migration becomes public wildcard; mail-setting permission update rollback."
+    },
+    {
+      "id": "mkt08-proxy-policy",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestProxyPolicyAndPlainHTTP|TestDestinationIPFilter|TestMailConnectPolicy|TestMailSettingChangesOnNextConnect|TestMailInterfaceAndMixedDNSFailuresRefuse|TestHTTPSConnectPolicy|TestHTTPSSettingRequiresCONNECT)$' ./internal/egress/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Candidates: approved hosts only; private, loopback/link-local refusal; saved mail host on 25/465/587/143/993, saved HTTPS host on 443 with public/LAN exception; wrong host/port, mixed DNS and forwarding failures."
+    },
+    {
+      "id": "mkt08-manifest-legacy",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestNetworkManifestAndKit|TestNetworkMatches|TestMailNetworkValidationAndScopes)$' ./internal/modules/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Candidates: absent network means required wildcard, explicit empty list, malformed lists and setting entries rejected, kit/core validators agree. Legacy install runtime continuity and install-screen absence warning remain incompletely audited."
+    },
+    {
+      "id": "mkt08-supervisor-placement",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestModuleEgressPlacement|TestModuleDeploymentReplacesLegacyDefaultContainer)$' ./internal/supervisor/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Candidates: reject direct placement, isolate module network, set proxy and core NO_PROXY, replace legacy direct-network container. Real container direct-egress denial remains unrun."
+    },
+    {
+      "id": "mkt08-kit-client",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestHTTPClientHonorsProxyEnvironment|TestDialProxyTunnelAndBufferedBanner|TestDialProxyConfigurationAndRefusal|TestDialProxyDialFailureAndMalformedResponse)$' ./pkg/modulekit/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Candidates: kit HTTP/proxy use, tunnel success, missing/invalid proxy, refusal and malformed replies. Core bypass path still needs cmd/core and live stack evidence."
+    },
+    {
+      "id": "mkt08-core-network-ui",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestModulesNetworkAndReportAdminUI|TestModulesHTTPSNetworkAdminUI)$' ./internal/core/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Candidates: network approval display and old-version settings while update waits; admin-only destination changes with REST/MCP refusal. Missing-network legacy warning not fully audited."
+    },
+    {
+      "id": "mkt08-real-module-stack",
+      "status": "pending",
+      "command": "sh scripts/ci/test-module-stack.sh",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-08"
+      ],
+      "covers": "UNRUN after stop. Real Docker module has no direct internet route; proxy denies unlisted host and records refusal; module calls core and completes lifecycle. No live-container containment pass is claimed."
+    },
+    {
+      "id": "mkt09-automatic-scan-gate",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestPublishAuthorGatesAndPendingVisibility|TestEachScanVerdict|TestScanWorkerAgainstScannerService|TestScannerErrorRetriesDurablyAndEmailsOnce|TestRescanCriticalFlagsExistingVersion|TestSafetyNoticeMatchesPRD)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-09"
+      ],
+      "covers": "UNRUN after stop. Candidates: automatic scan before visibility/download, malware/dependency/secret failures never served, scanner errors remain pending and retry, periodic rescan findings flag, notice disclaims review/warranty. No complete route/dependency audit for human approval was finished."
+    },
+    {
+      "id": "mkt09-scanner-engine-failures",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestVerdicts|TestEveryLinuxPlatformIsScanned|TestRegistryFailuresAreErrors|TestMissingToolIsError)$' ./marketplace/scanner/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-09"
+      ],
+      "covers": "UNRUN after stop. Candidates: ClamAV image/package hits, vulnerable dependencies, per-platform scans, engine/registry/malformed output failures and missing tools."
+    },
+    {
+      "id": "mkt10-author-gates",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestEmailVerificationExpiryResendAndProfile|TestPublishAuthorGatesAndPendingVisibility|TestStripeFeeAndSignedWebhook|TestStripeAsyncPayment|TestLoginLockoutAndReset|TestOutboxRetryAndOldStateMigration)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-10"
+      ],
+      "covers": "UNRUN after stop. Candidates: unverified and unpaid publish refusals; token expiry/replay; one-time Stripe Checkout, invalid/stale signature and session/author/checkout mismatches; unpaid vs async-paid event, duplicate event counting; legacy verified migration; repeated failed-login lockout/reset. One-time paid-author fee refusal is separately covered in dummy mode, not fully audited in Stripe mode."
+    },
+    {
+      "id": "mkt11-same-image-cross-version",
+      "status": "fail",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMKT11CleanReportProtectionFollowsSameImage)$' ./marketplace/",
+      "exit_code": 1,
+      "acceptance_ids": [
+        "MKT-11"
+      ],
+      "covers": "FAIL: initial anonymous report hides listing, clean rescan restores and closes report, a second listed version uses identical nonempty image digest within 30 days; report from another IP incorrectly hides listing and queues rescans. Image protection is stored only on the reported version."
+    },
+    {
+      "id": "mkt11-report-limits-retries",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestReportsHideRescanThresholdRestoreAndLimits|TestCleanReportRescanClosesAllReportsAndProtectsDigest|TestReportProtectionRequiresSameImageDigest|TestReportScanFailuresBackOffNotifyOnceAndKeepRetrying|TestIPRateLimitAndTrustedProxyLastEntry|TestReportAndOperatorNewFormsRequireCSRF)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-11"
+      ],
+      "covers": "UNRUN after stop. Candidates: anonymous JSON/browser reports; per-address duplicate/daily/request limits; immediate hiding, clean restoration/closing, failure backoff/retry and same-version/digest protection. Exact 30-day/10-per-day/20-per-minute defaults and runtime settings changes need focused assertions. Existing CleanReportRescanClosesAllReportsAndProtectsDigest explicitly expects a new version with identical digest to lose protection, contradicting MKT-11."
+    },
+    {
+      "id": "mkt12-database-installed-firm-alerts",
+      "status": "pass",
+      "command": "go test -count=1 -timeout 0 -run '^(TestPGMalwareAlertDelivery|TestPGMarketplaceMalwareBanReachesInstalledFirms)$' ./internal/marketplace/ -v",
+      "exit_code": 0,
+      "acceptance_ids": [
+        "MKT-12"
+      ],
+      "covers": "EXECUTED, no skips: unverified hit only pulls infected listing; database update verifies image malware, bans author, revokes public key and pulls other listing; installed-firm dashboard/mail warnings and deduplication; installed module inventory retained. Does not independently prove live container process continuity."
+    },
+    {
+      "id": "mkt12-malware-state-machine",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestMalwareHitOnlyPullsListing|TestMalwareVerificationWaitsForNewDatabase|TestMalwareVerificationChecksScanDatabase|TestMalwareCleanRecheckRestores|TestMalwareVerificationErrorsKeepPulledAndRetry|TestMissingMalwareDatabaseFailsClosed|TestOtherVersionReportScanCannotClearMalwareHit|TestRescanMalwareBansRevokesAndPullsAll|TestBanPullSurvivesOtherPendingListingClearingAfterUnban|TestMalwareVerificationRejectsChangedArtifact)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-12"
+      ],
+      "covers": "UNRUN after stop. Candidates: first-scan/rescan automatic pull; old/missing DB cannot verify; clean restoration, failed verification remains pulled/retries, artifact binding; verified ban revokes sessions/keys and pulls other listings; unban leaves verified-malware pull and key revocations; operator flag/report/hit mail. Actual SMTP delivery, exhaustive no-approval-mail path and exact same-malware semantics were not completely audited."
+    },
+    {
+      "id": "mkt13-listing-disclosures",
+      "status": "pending",
+      "command": "go test -count=1 -timeout 0 -run '^(TestUploadAndListing|TestListingMailNetworkDescription|TestListingHTTPSNetworkDescription|TestSafetyNoticeMatchesPRD)$' ./marketplace/",
+      "exit_code": null,
+      "acceptance_ids": [
+        "MKT-13"
+      ],
+      "covers": "UNRUN after stop. Candidates: requested permissions, requested network including saved mail/HTTPS destinations, notice that marketplace does not review/test/warrant and that scan is no warranty. End-to-end listing assertions for all notice/network variants remain incompletely audited."
+    }
+  ],
+  "stop_reason": "Stopped on a reproduced production requirement failure, as instructed. No production changes or fix attempts were made. Clause mapping is partial and unexecuted candidates are explicitly pending; no whole acceptance criterion is claimed passed.",
+  "findings": [
+    {
+      "acceptance_id": "MKT-11",
+      "requirement_clause": "For 30 days after a clean report rescan, new reports on the same image do not hide it again.",
+      "production_location": "marketplace/safety.go:286",
+      "existing_test_location": "marketplace/report_abuse_test.go:57",
+      "regression_location": "marketplace/acceptance_safety_test.go:7",
+      "actual": "Protection is read from the newly reported Version.ReportCleanAt and ReportCleanImageDigest. Publishing 2.0.0 with 1.0.0's clean-rescanned image digest resets the protection; a second IP report hides the listing and queues rescans.",
+      "expected": "The same image remains available for the remainder of the 30-day protection period, including when republished under a new version.",
+      "fix_attempts": 0
+    }
+  ],
+  "execution_notes": [
+    "Local-only work; no push, GitHub interaction, remote change, dependency addition, production-code edit or source-check weakening.",
+    "Both database environment variables were set to the user-specified zz-mkt-pga-g and zz-mkt-pgb-g togavsu_test URLs for both Postgres commands. All six named database-backed tests emitted PASS; none emitted SKIP.",
+    "Go 1.22.12 is installed at /usr/local/go/bin but was initially absent from PATH. Initial gofmt -w failed with command-not-found (127); PATH was corrected for subsequent commands. The committed test was already gofmt-clean: gofmt -l . exited 0 with no output. No source/test file changed after tested_revision.",
+    "go vet ./... exited 0 with no output. No timeout or deadline was introduced; every go test command used -timeout 0.",
+    "The new regression is intentionally recorded as failing, without removing or weakening the existing contradictory test. Other acceptance IDs remain pending because the mandated stop prevented completion of the full audit and test execution."
+  ]
+}
