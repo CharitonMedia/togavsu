@@ -124,7 +124,7 @@ func IsModulePanel(id string) bool {
 		return false
 	}
 	mod, item, ok := strings.Cut(rest, ".")
-	return ok && slug.MatchString(mod) && item != "" && len(item) <= 128 && !strings.ContainsAny(item, "/?#&")
+	return ok && slug.MatchString(mod) && item != "" && len(item) <= domain.PanelItemMaxLen && !strings.ContainsAny(item, "/?#&")
 }
 
 // ValidPageID reports a page id a layout may be stored under.
@@ -135,7 +135,7 @@ func ValidPageID(id string) bool { return slug.MatchString(id) }
 func Default(pg Page, back string) Arrangement {
 	a := Arrangement{Back: back}
 	for _, side := range []bool{false, true} {
-		n := 0
+		var n int
 		for _, p := range pg.Panels {
 			if p.Side == side {
 				a.Panels = append(a.Panels, Placed{Panel: p, Order: n})

@@ -13,6 +13,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
+// none is zero for the matter page's comparisons.
+const none = int(0)
+
 // MatterPageID is the matter page's layout key: each user's arrangement of the matter
 // page, and their named setups of it, are kept under it.
 const MatterPageID = "matter"
@@ -222,7 +225,7 @@ type panelCell struct {
 
 // Cell pairs a panel with the page data for the matter-panel template.
 func (pg page) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, Pg: pg, M: pg.Screen, Top: i == 0, End: i == n-1}
+	return panelCell{P: p, Pg: pg, M: pg.Screen, Top: i == none, End: i == n-1}
 }
 
 // Module is the module's items a module panel shows.
@@ -389,11 +392,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	attorney := h.userName(ctx, view.Matter.ResponsibleAttorneyID)
 	if m.Tab == TabOverview {
 		m.Fields = h.detailFields(ctx, p, view.Matter, m, attorney)
-		m.Recent = timeline[:min(len(timeline), 6)]
-		m.People = view.PartyLines[:min(len(view.PartyLines), 5)]
+		m.Recent = timeline[:min(len(timeline), domain.MatterRecentRows)]
+		m.People = view.PartyLines[:min(len(view.PartyLines), domain.MatterPeopleRows)]
 		now := time.Now()
 		for _, e := range extras.Events {
-			if !e.Starts.Before(now.Truncate(24*time.Hour)) && len(m.Upcoming) < 5 {
+			if e.Starts.Format(time.DateOnly) >= now.Format(time.DateOnly) && len(m.Upcoming) < domain.MatterUpcomingRows {
 				m.Upcoming = append(m.Upcoming, e)
 			}
 		}
@@ -462,8 +465,8 @@ func (h *Handler) partyChoices(ctx context.Context, p domain.Principal, view Mat
 		out = append(out, c)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].FullName) < strings.ToLower(out[j].FullName) })
-	if len(out) > 50 {
-		return out[:50], true
+	if len(out) > domain.MatterPartyChoices {
+		return out[:domain.MatterPartyChoices], true
 	}
 	return out, false
 }
@@ -480,7 +483,7 @@ func Money(c domain.Cents) string {
 	whole, frac, _ := strings.Cut(s, ".")
 	var b strings.Builder
 	for i, r := range whole {
-		if i > 0 && (len(whole)-i)%3 == 0 {
+		if i > none && (len(whole)-i)%3 == none {
 			b.WriteByte(',')
 		}
 		b.WriteRune(r)
@@ -528,7 +531,7 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 		return *s
 	}
 	money := func(c domain.Cents) string {
-		if c == 0 {
+		if c == domain.Cents(none) {
 			return ""
 		}
 		return c.String()

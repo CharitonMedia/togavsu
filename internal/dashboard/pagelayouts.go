@@ -19,12 +19,12 @@ import (
 // Page layouts outside home. A page's panels sit in two columns: main (x 0, width 8)
 // and side (x 8, width 4). y is the panel's place in its column; Hidden keeps its place.
 const (
-	mainW = 8
-	sideX = 8
-	sideW = 4
+	mainW = domain.PanelMainW
+	sideX = domain.PanelSideX
+	sideW = domain.PanelSideW
 	// unplaced puts a panel the saved layout does not name after the named ones, in
 	// the page's own order.
-	unplaced = 10000
+	unplaced = domain.PanelUnplaced
 )
 
 type pageDef struct{ pagelayout.Page }
@@ -55,9 +55,9 @@ func (d pageDef) tabOf(id string) string {
 
 func place(id string, side, hidden bool, y int) LayoutWidget {
 	if side {
-		return LayoutWidget{WidgetID: id, X: sideX, Y: y, W: sideW, H: 1, Hidden: hidden}
+		return LayoutWidget{WidgetID: id, X: sideX, Y: y, W: sideW, H: domain.PanelHeight, Hidden: hidden}
 	}
-	return LayoutWidget{WidgetID: id, X: 0, Y: y, W: mainW, H: 1, Hidden: hidden}
+	return LayoutWidget{WidgetID: id, X: domain.PanelMainX, Y: y, W: mainW, H: domain.PanelHeight, Hidden: hidden}
 }
 
 func isSide(w LayoutWidget) bool { return w.X >= sideX }
@@ -300,9 +300,9 @@ func (s *Service) MovePanel(ctx context.Context, p domain.Principal, page, panel
 		tab := def.tabOf(panel)
 		step := -1
 		if op == PanelDown {
-			step = 1
+			step = -step
 		}
-		for j := at + step; j >= 0 && j < len(ws); j += step {
+		for j := at + step; uint(j) < uint(len(ws)); j += step {
 			if isSide(ws[j]) == isSide(cur) && def.tabOf(ws[j].WidgetID) == tab {
 				ws[at].Y, ws[j].Y = ws[j].Y, ws[at].Y
 				break

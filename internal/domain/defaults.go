@@ -34,6 +34,31 @@ const (
 	NotesPageSize               = 25
 )
 
+// Matter page panels: how many rows each area panel shows, and the calendar window it
+// reads (months back and years ahead of today). Fixed display bounds, not firm settings.
+const (
+	MatterPanelRows        = 25
+	MatterEventsMonthsBack = 3
+	MatterEventsYearsAhead = 1
+	MatterRecentRows       = 6
+	MatterPeopleRows       = 5
+	MatterUpcomingRows     = 5
+	MatterPartyChoices     = 50
+)
+
+// Page layouts off home: a page's panels sit in two columns, main and side, on the same
+// 12-column grid as home, one row high each. PanelUnplaced orders a panel the saved
+// layout does not name after the named ones. Fixed geometry, not firm settings.
+const (
+	PanelMainX      = 0
+	PanelMainW      = 8
+	PanelSideX      = 8
+	PanelSideW      = 4
+	PanelHeight     = 1
+	PanelUnplaced   = 10000
+	PanelItemMaxLen = 128
+)
+
 // Fixed API bounds, not firm settings: the contract's Idempotency-Key maxLength, and the
 // shortest provider key whose last four characters the AI tab shows.
 const (

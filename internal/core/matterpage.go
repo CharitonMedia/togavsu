@@ -14,9 +14,6 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
-// matterPageRows is how many rows each area panel on the matter page shows.
-const matterPageRows = 25
-
 // denied reports a refusal that means the viewer may not read that area for this
 // matter, so the matter page leaves its panel out instead of failing.
 func denied(err error) bool {
@@ -31,7 +28,7 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 	ctx := r.Context()
 	var out practice.MatterExtras
 	if app.Billing != nil {
-		entries, err := app.Billing.TimeEntries(ctx, p, billing.TimeFilter{MatterID: m.ID, Newest: true, Max: matterPageRows})
+		entries, err := app.Billing.TimeEntries(ctx, p, billing.TimeFilter{MatterID: m.ID, Newest: true, Max: domain.MatterPanelRows})
 		switch {
 		case err == nil:
 			out.HasTime = true
@@ -46,7 +43,7 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 		case !denied(err):
 			return out, err
 		}
-		invoices, err := app.Billing.Invoices(ctx, p, billing.InvoiceFilter{MatterID: m.ID, Heads: true, Newest: true, Max: matterPageRows})
+		invoices, err := app.Billing.Invoices(ctx, p, billing.InvoiceFilter{MatterID: m.ID, Heads: true, Newest: true, Max: domain.MatterPanelRows})
 		switch {
 		case err == nil:
 			out.HasInvoices = true
@@ -71,8 +68,8 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 				break
 			}
 			rows = append(rows, page.Items...)
-			if len(rows) > matterPageRows {
-				rows = rows[len(rows)-matterPageRows:]
+			if len(rows) > domain.MatterPanelRows {
+				rows = rows[len(rows)-domain.MatterPanelRows:]
 			}
 			if cursor = page.NextCursor; cursor == "" {
 				break
@@ -94,7 +91,7 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 	if app.Calendar != nil {
 		now := time.Now()
 		events, err := app.Calendar.ListEvents(ctx, p, calendar.EventFilter{
-			MatterID: m.ID, From: now.AddDate(0, -3, 0), To: now.AddDate(1, 0, 0), Max: matterPageRows,
+			MatterID: m.ID, From: now.AddDate(none, -domain.MatterEventsMonthsBack, none), To: now.AddDate(domain.MatterEventsYearsAhead, none, none), Max: domain.MatterPanelRows,
 		})
 		switch {
 		case err == nil:
