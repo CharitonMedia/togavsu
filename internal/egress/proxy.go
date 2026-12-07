@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,13 +189,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Match the saved setting against the requested authority before DNS
 	// normalization removes a trailing dot. Only trimming and case folding apply.
-	mailHost, _, _ := net.SplitHostPort(r.Host)
-	allowed, mail := false, false
+	requestedHost, _, _ := net.SplitHostPort(r.Host)
+	allowed, settingBased := false, false
 	for _, entry := range m.Network {
 		allowed = allowed || entry.Matches(host, port)
-		value := strings.TrimSpace(m.Settings[entry.HostSetting])
-		if r.Method == http.MethodConnect && entry.HostSetting != "" && modules.MailPort(port) && port == entry.Port && value != "" && strings.EqualFold(value, mailHost) {
-			mail, allowed = true, true
+		value := settingHost(m.Settings[entry.HostSetting], entry.Port)
+		if r.Method == http.MethodConnect && entry.HostSetting != "" && (modules.MailPort(port) || port == domain.ModuleNetworkDefaultPort) && port == entry.Port && value != "" && strings.EqualFold(value, requestedHost) {
+			settingBased, allowed = true, true
 		}
 	}
 	if !allowed {
@@ -212,7 +213,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var subnets []*net.IPNet
-	if mail {
+	if settingBased {
 		addresses := p.InterfaceAddrs
 		if addresses == nil {
 			addresses = net.InterfaceAddrs
@@ -233,8 +234,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, addr := range ips {
 		permitted := PublicIP(addr.IP)
-		if mail {
-			permitted = mailIP(addr.IP)
+		if settingBased {
+			permitted = serverIP(addr.IP)
 			for _, subnet := range subnets {
 				if subnet.Contains(addr.IP) {
 					permitted = false
@@ -335,11 +336,11 @@ func stripHop(h http.Header) {
 	}
 }
 
-// mailIP widens the public policy only for RFC 1918, ULA and CGNAT. The
+// serverIP widens the public policy only for RFC 1918, ULA and CGNAT. The
 // global-unicast check excludes loopback, link-local, unspecified, multicast and
 // limited broadcast; interface subnets (including their broadcasts) are checked
 // separately. Translation/transition addresses keep the public policy's refusal.
-func mailIP(ip net.IP) bool {
+func serverIP(ip net.IP) bool {
 	if !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return false
 	}
@@ -348,4 +349,27 @@ func mailIP(ip net.IP) bool {
 	}
 	_, cgnat, _ := net.ParseCIDR("100.64.0.0/10")
 	return cgnat.Contains(ip)
+}
+
+// settingHost preserves bare-host spelling for the authority comparison. Only
+// HTTPS entries accept URLs; their paths do not grant access to another host.
+func settingHost(value string, port int) string {
+	value = strings.TrimSpace(value)
+	if port == domain.ModuleNetworkDefaultPort && strings.Contains(value, "://") {
+		u, err := url.Parse(value)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+			return ""
+		}
+		if strings.HasSuffix(u.Host, ":") {
+			return ""
+		}
+		if explicit := u.Port(); explicit != "" {
+			number, err := strconv.Atoi(explicit)
+			if err != nil || number != port {
+				return ""
+			}
+		}
+		return u.Hostname()
+	}
+	return value
 }

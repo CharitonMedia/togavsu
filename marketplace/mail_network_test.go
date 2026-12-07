@@ -17,3 +17,14 @@ func TestListingMailNetworkDescription(t *testing.T) {
 		t.Fatalf("listing: %+v", listing)
 	}
 }
+
+func TestListingHTTPSNetworkDescription(t *testing.T) {
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(`{"network":[{"host_setting":"sign_url","port":443,"reason":"Send agreements for signature."}],"settings":[{"key":"sign_url","label":"E-signature server","type":"string"}]}`), &obj); err != nil {
+		t.Fatal(err)
+	}
+	listing := viewOf(&State{}, ListingRecord{ID: "sign", Versions: []Version{{Version: "1.0.0", Manifest: obj}}})
+	if len(listing.Network) != 1 || listing.Network[0] != "Server at the address in the E-signature server setting, port 443: Send agreements for signature." {
+		t.Fatalf("listing: %+v", listing)
+	}
+}

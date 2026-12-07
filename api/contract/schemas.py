@@ -3159,15 +3159,15 @@ SCHEMAS = _register(
             **_obj(
                 {
                     "host": {"type": "string", "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."},
-                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Its saved address is the firm mail server, including LAN hosts."},
-                    "port": {"type": "integer", "description": "Defaults to 443 for host; required mail port for host_setting."},
+                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Its saved address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."},
+                    "port": {"type": "integer", "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."},
                     "reason": {"type": "string", "minLength": 1, "maxLength": 500},
                     "required": {"type": "boolean", "default": True},
                 },
                 ["reason"],
                 "Declared internet access. Exactly one of host or host_setting. A wildcard excludes its apex. Host * ignores its port.",
             ),
-            "oneOf": [{"required": ["host"], "not": {"required": ["host_setting"]}}, {"required": ["host_setting", "port"], "not": {"required": ["host"]}, "properties": {"port": {"enum": [25, 465, 587, 143, 993]}}}],
+            "oneOf": [{"required": ["host"], "not": {"required": ["host_setting"]}}, {"required": ["host_setting", "port"], "not": {"required": ["host"]}, "properties": {"port": {"enum": [25, 465, 587, 143, 993, 443]}}}],
             "allOf": [{
                 "if": {"properties": {"host": {"not": {"const": "*"}}}},
                 "then": {"properties": {"port": {"minimum": 1, "maximum": 65535}}},

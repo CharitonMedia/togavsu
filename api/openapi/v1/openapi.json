@@ -84708,11 +84708,11 @@
           "host_setting": {
             "type": "string",
             "minLength": 1,
-            "description": "Key of a string setting in the same manifest. Its saved address is the firm mail server, including LAN hosts."
+            "description": "Key of a string setting in the same manifest. Its saved address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."
           },
           "port": {
             "type": "integer",
-            "description": "Defaults to 443 for host; required mail port for host_setting."
+            "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."
           },
           "reason": {
             "type": "string",
@@ -84756,7 +84756,8 @@
                   465,
                   587,
                   143,
-                  993
+                  993,
+                  443
                 ]
               }
             }

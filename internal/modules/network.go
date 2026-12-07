@@ -12,7 +12,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 )
 
-// NetworkEntry declares a public host or a setting-based mail server.
+// NetworkEntry declares a public host or a setting-based mail or HTTPS server.
 // Required defaults to true; only fixed hosts default their port to 443.
 type NetworkEntry struct {
 	Host        string `json:"host,omitempty"`
@@ -93,8 +93,8 @@ func ValidateNetwork(entries []NetworkEntry, settings ...SettingSpec) error {
 			if !found {
 				return invalid("network", "host_setting must name a string setting in this manifest")
 			}
-			if !MailPort(n.Port) {
-				return invalid("network", "host_setting requires mail port 25, 465, 587, 143 or 993")
+			if !MailPort(n.Port) && n.Port != domain.ModuleNetworkDefaultPort {
+				return invalid("network", "host_setting requires port 25, 465, 587, 143, 993 or 443")
 			}
 		} else if !validNetworkHost(n.Host) {
 			return invalid("network", "host must be a lower-case DNS name, *.domain or *")
@@ -241,6 +241,9 @@ func (n NetworkEntry) Description(settings []SettingSpec) string {
 				label = setting.Label
 				break
 			}
+		}
+		if n.Port == domain.ModuleNetworkDefaultPort {
+			return "Server at the address in the " + label + " setting, port " + strconv.Itoa(n.Port)
 		}
 		return "Firm mail server (the address in the " + label + " setting), port " + strconv.Itoa(n.Port)
 	}

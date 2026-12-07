@@ -24,6 +24,8 @@ func TestMailConnectPolicy(t *testing.T) {
 		{"LAN literal", "10.10.1.10", "10.10.1.10", "10.10.1.10", 993, true},
 		{"ULA", "fd99::10", "fd99::10", "fd99::10", 993, true},
 		{"CGNAT", "100.65.1.10", "100.65.1.10", "100.65.1.10", 993, true},
+		{"HTTPS URL", "https://mail.firm.example", "mail.firm.example", "192.168.1.10", 993, false},
+		{"mail URL", "imaps://mail.firm.example", "mail.firm.example", "192.168.1.10", 993, false},
 		{"wrong host", "mail.firm.example", "other.firm.example", "192.168.1.10", 993, false},
 		{"wrong port", "mail.firm.example", "mail.firm.example", "192.168.1.10", 587, false},
 		{"empty", "  ", "mail.firm.example", "192.168.1.10", 993, false},

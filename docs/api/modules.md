@@ -419,8 +419,10 @@ matter's policy.
 Manifest `network` entries declare exactly one of `host` or `host_setting`, a
 required reason, and an optional `required` flag (true by default). A fixed DNS
 host has an optional port (443 by default). A `host_setting` names a string setting
-in the same manifest and requires mail port 25, 465, 587, 143 or 993. It permits
-only the current saved address, including firm LAN addresses, through CONNECT;
+in the same manifest and requires port 25, 465, 587, 143, 993 or 443. Port 443
+accepts a bare host or an `https` URL with no port or port 443; mail ports accept
+a bare host only. It permits only the current saved host, including private,
+CGNAT and IPv6 ULA addresses, through CONNECT;
 core's interface subnets and unsafe addresses stay refused. An absent network key
 means legacy public internet access. `network: []` declares no internet access.
 See [Network access](../modules/MODULE-KIT.md#network-access) for validation and
