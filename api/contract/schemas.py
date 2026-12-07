@@ -3159,7 +3159,7 @@ SCHEMAS = _register(
             **_obj(
                 {
                     "host": {"type": "string", "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."},
-                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Its saved address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."},
+                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Its saved address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."},
                     "port": {"type": "integer", "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."},
                     "reason": {"type": "string", "minLength": 1, "maxLength": 500},
                     "required": {"type": "boolean", "default": True},

@@ -351,8 +351,8 @@ func serverIP(ip net.IP) bool {
 	return cgnat.Contains(ip)
 }
 
-// settingHost preserves bare-host spelling for the authority comparison. Only
-// HTTPS entries accept URLs; their paths do not grant access to another host.
+// settingHost preserves host spelling for the authority comparison. Only HTTPS
+// entries accept URLs; mail entries may include their approved port.
 func settingHost(value string, port int) string {
 	value = strings.TrimSpace(value)
 	if port == domain.ModuleNetworkDefaultPort && strings.Contains(value, "://") {
@@ -370,6 +370,15 @@ func settingHost(value string, port int) string {
 			}
 		}
 		return u.Hostname()
+	}
+	if modules.MailPort(port) {
+		if host, explicit, err := net.SplitHostPort(value); err == nil {
+			number, err := strconv.Atoi(explicit)
+			if err != nil || number != port {
+				return ""
+			}
+			return host
+		}
 	}
 	return value
 }

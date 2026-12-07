@@ -409,7 +409,8 @@ network:
 Each entry has exactly one of `host` or `host_setting`, with a reason and optional
 `required` flag. The approval screen names the setting and port. Its scope is
 `network-setting:<key>:<port>`, separate from fixed host approvals.
-The admin saves a DNS name or IP literal in the setting, without a scheme or port.
+For mail entries, save a DNS name or IP literal, optionally with the entry's port
+(`host:port` or `[IPv6]:port`); URLs and different ports are refused.
 Only that saved address, compared after trimming and ignoring case, is allowed
 on the approved port. Missing or empty values refuse connections. A saved change
 applies on the next connection without reinstalling.

@@ -74,7 +74,7 @@ func TestPGMailEgressSavedSettingsAndRefusalAudit(t *testing.T) {
 					}
 				}
 				request("default.firm.example", 403) // a default is not an admin's saved value
-				value := " Mail.Firm.Example "
+				value := " Mail.Firm.Example:" + strconv.Itoa(port) + " "
 				if port == 443 {
 					value = " https://Mail.Firm.Example:443/api "
 				}

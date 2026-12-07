@@ -421,7 +421,7 @@ required reason, and an optional `required` flag (true by default). A fixed DNS
 host has an optional port (443 by default). A `host_setting` names a string setting
 in the same manifest and requires port 25, 465, 587, 143, 993 or 443. Port 443
 accepts a bare host or an `https` URL with no port or port 443; mail ports accept
-a bare host only. It permits only the current saved host, including private,
+a bare host or `host:port` only when that port matches the entry. It permits only the current saved host, including private,
 CGNAT and IPv6 ULA addresses, through CONNECT;
 core's interface subnets and unsafe addresses stay refused. An absent network key
 means legacy public internet access. `network: []` declares no internet access.
