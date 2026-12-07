@@ -23,6 +23,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // PassphraseFile is where the supervisor reads the backup passphrase
@@ -140,6 +141,7 @@ type supRestore struct {
 	Error    string    `json:"error,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
+	Reenter  []string  `json:"reenter,omitempty"`
 }
 
 // supError is a supervisor error answer, passed to the caller with its status.
@@ -886,8 +888,26 @@ func restoreJSON(rec supRestore, by string) map[string]any {
 	if rec.BackupID != "" {
 		backup = rec.BackupID
 	}
-	return map[string]any{"id": rec.ID, "created_at": rec.Started.UTC(), "created_by": by, "backup_id": backup,
+	out := map[string]any{"id": rec.ID, "created_at": rec.Started.UTC(), "created_by": by, "backup_id": backup,
 		"status": status, "error": rec.Error, "interrupts_users": true}
+	if len(rec.Reenter) > 0 {
+		out["reenter"] = labelReenter(rec.Reenter)
+	}
+	return out
+}
+
+// labelReenter shows the supervisor's "Setting: <key>" lines with the setting's label.
+func labelReenter(lines []string) []string {
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		out[i] = line
+		if key, ok := strings.CutPrefix(line, "Setting: "); ok {
+			if label := settings.LabelOf(key); label != key {
+				out[i] = "Setting: " + label + " (" + key + ")"
+			}
+		}
+	}
+	return out
 }
 
 func (b *backups) createRestore(w http.ResponseWriter, r *http.Request) {
