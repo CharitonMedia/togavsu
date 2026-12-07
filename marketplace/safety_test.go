@@ -639,7 +639,7 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	if !snapshot(e).Listings[0].MalwarePending {
 		t.Fatal("other scan skipped verification")
 	}
-	scannerFake(t, e, withDatabase(t, strings.ReplaceAll(malwareScan, "Test.Malware", "Different.Malware"), "27801/Dec 7 2026"))
+	scannerFake(t, e, withDatabase(t, strings.ReplaceAll(malwareScan, "Test.Malware", "test"), "27801/Dec 7 2026"))
 	scanOne(t, e)
 	st := snapshot(e)
 	if !st.Authors[0].Banned || st.Authors[0].BanReason == "" || st.Authors[0].BannedAt.IsZero() || len(st.Tokens) != 0 {

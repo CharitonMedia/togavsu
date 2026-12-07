@@ -347,6 +347,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					}
 					m.finishMalwareVerification(st, l, x, hit, result)
 					st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+					queueMalwareVerification(st, l, m.now())
 					if !l.Pulled && len(l.ReportScanVersions) > 0 {
 						m.finishReportScan(st, l)
 					}
@@ -372,23 +373,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				malware, reject, flag, hardReject := scanFindings(m.cfg, *x, result)
 				// Rescans flag newly found vulnerability/secret risks rather than silently removing a running version.
 				if len(malware) > 0 {
-					x.ScanStatus = "rejected"
-					x.ScanReasons = malware
-					l.MalwareHits = append(l.MalwareHits, MalwareHit{
-						Version: x.Version, PackageDigest: x.Digest, ImageDigest: imageDigest(*x),
-						Database: result.Engine.ClamAVDB, Findings: slices.Clone(malware), Before: before,
-					})
-					if !l.MalwarePending {
-						l.BeforeMalwarePullNote = l.PullNote
-						l.PullNote = malwarePendingNote
-					}
-					l.Pulled = true
-					l.MalwarePending = true
-					note := l.ID + " " + x.Version + "\n" + l.PullNote + "\n" + strings.Join(malware, "\n")
-					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace malware: pulled pending automatic recheck", note)
-					if a := findAuthor(st, l.AuthorID); a != nil {
-						m.queueMail(st, a.Email, "Marketplace malware: pulled pending automatic recheck", note)
-					}
+					m.recordMalwareHit(st, l, x, before, result, malware)
 				} else if len(reject) > 0 || len(flag) > 0 || len(hardReject) > 0 {
 					reasons := append(append(hardReject, reject...), flag...)
 					x.ScanReasons = reasons
