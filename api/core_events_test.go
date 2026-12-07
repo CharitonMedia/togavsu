@@ -131,3 +131,22 @@ func TestCoreEventRegistryCoversEmitSites(t *testing.T) {
 		check(name)
 	}
 }
+
+// Module event delivery requires the read scopes the contract publishes for each event.
+func TestCoreEventReadScopes(t *testing.T) {
+	for action, want := range map[string]string{
+		"trust.flag_raised":     "trust:read",
+		"payment.created":       "payments:read",
+		"matter.created":        "matters:read",
+		"trust.entry_reversed":  "trust:read",    // not in the registry: shares the trust root
+		"contact.address_added": "contacts:read", // likewise the contact root
+	} {
+		scopes, known, err := CoreEventReadScopes(action)
+		if err != nil || !known || strings.Join(scopes, ",") != want {
+			t.Errorf("%s: scopes=%v known=%v err=%v, want %s", action, scopes, known, err, want)
+		}
+	}
+	if scopes, known, err := CoreEventReadScopes("nobody.knows"); err != nil || known || len(scopes) != 0 {
+		t.Errorf("unknown root: scopes=%v known=%v err=%v", scopes, known, err)
+	}
+}
