@@ -70,11 +70,12 @@ if (setupAddress.searchParams.has('code')) {
 {{template "bottom" .}}{{end}}
 
 {{define "login"}}{{template "top" .}}{{if .Demo}}
-<div class="card" aria-label="Demo roles"><p>{{.DemoPrompt}}</p>{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{else}}
+<p class="card">{{.DemoPrompt}}</p>{{end}}
 <form class="card" method="post" action="/login">
-<p><label>Email<br><input name="email" type="email" required value="{{.Form.email}}" autocomplete="username"></label></p>
+<p><label>{{if .Demo}}Username{{else}}Email{{end}}<br><input name="email" type="{{if .Demo}}text{{else}}email{{end}}" required value="{{.Form.email}}" autocomplete="username"></label></p>
 <p><label>{{if .PasswordOptional}}Password (optional on this install){{else}}Password{{end}}<br><input name="password" type="password"{{if not .PasswordOptional}} required{{end}} autocomplete="current-password"></label></p>
-<p><button type="submit">Sign in</button></p></form>{{end}}
+<p><button type="submit">Sign in</button></p></form>{{if .Demo}}
+<div class="card" aria-label="Demo roles"><p>{{.DemoRolesPrompt}}</p>{{range .DemoRoles}}<form method="post" action="/demo/sign-in/{{.}}" style="display:inline"><button type="submit">{{.}}</button></form>{{end}}</div>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "totp"}}{{template "top" .}}
@@ -161,6 +162,7 @@ type view struct {
 	Demo             bool
 	DemoRoles        []string
 	DemoPrompt       string
+	DemoRolesPrompt  string
 	PasswordOptional bool
 }
 
@@ -250,15 +252,21 @@ func (a *App) confirmPost(w http.ResponseWriter, r *http.Request) {
 	render(w, http.StatusOK, "recovery", view{Title: "Recovery codes", Codes: res.RecoveryCodes})
 }
 
-// demoSignInPrompt sits above the role buttons on the public demo's sign-in
-// page, which shows no email or password form.
-const demoSignInPrompt = "Pick a role to look around the sample firm; no email or password needed."
+// The public demo's sign-in page prints its one login (demoLogin for both the
+// username and the password, signing in as the sample firm's admin) above the
+// form, and offers the other roles as buttons below it. The login lives in code,
+// not the database, so every hourly reset keeps it.
+const (
+	demoLogin             = "Demo"
+	demoSignInPrompt      = "Username: Demo. Password: Demo. You'll be the sample firm's admin."
+	demoSignInRolesPrompt = "Or look around as another role:"
+)
 
 func (a *App) renderLogin(w http.ResponseWriter, r *http.Request, code int, errText string, form map[string]string) {
 	if form == nil {
 		form = map[string]string{}
 	}
-	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}, DemoPrompt: demoSignInPrompt}
+	v := view{Title: "Sign in", Error: errText, Form: form, Demo: demo.Enabled, DemoRoles: []string{"Admin", "Attorney", "Staff", "Accountant", "Client"}, DemoPrompt: demoSignInPrompt, DemoRolesPrompt: demoSignInRolesPrompt}
 	if on, err := a.Identity.PasswordOptional(r.Context()); err == nil {
 		v.PasswordOptional = on
 	}
@@ -271,6 +279,10 @@ func (a *App) loginPage(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) loginPost(w http.ResponseWriter, r *http.Request) {
 	email := r.FormValue("email")
+	if demo.Enabled && strings.EqualFold(strings.TrimSpace(email), demoLogin) && strings.EqualFold(r.FormValue("password"), demoLogin) {
+		a.demoSignInAs(w, r, domain.RoleAdmin)
+		return
+	}
 	res, err := a.Identity.Login(r.Context(), email, r.FormValue("password"))
 	if err != nil {
 		a.renderLogin(w, r, status(err), message(err), map[string]string{"email": email})
