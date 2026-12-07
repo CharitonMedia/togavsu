@@ -579,7 +579,7 @@ Each module ships a signed togavsu-module.yaml:
 - id, name, version, author, homepage, license, price note
 - container image reference and digest
 - permissions requested (API scopes, for example matters:read, time:write)
-- declared network access (optional): destination domains and ports, `*` for any public internet address, or an explicit empty list for no internet access; a manifest without it counts as `*`
+- declared network access (optional): destination domains and ports, a mail server entry that takes its host from a module setting the admin fills in, `*` for any public internet address, or an explicit empty list for no internet access; a manifest without it counts as `*`
 - widgets (id, title, default size, sizes allowed, click-through target: one of the module's own tabs or a core page, with the filter parameters it passes); install refuses a widget with no target
 - help guide (the heading its pages file under, default the module's name; each page's title, Markdown body, search keywords and the widget, tab or screen it covers)
 - tabs (home-screen tabs and matter-screen tabs)
@@ -594,7 +594,7 @@ Each module ships a signed togavsu-module.yaml:
 - Install from the marketplace or from a local file.
 - The core verifies the module's signature before anything runs. Accepted signers: keys published through the marketplace, the Chariton Media module key built into the core (trusted by default; the firm admin can remove it and restore it), plus any keys the firm admin adds as trusted local keys. A firm that patches a module signs its build with its own local key. See the [alpha release decision](docs/decisions/2026-12-04-alpha-release-pipeline.md).
 - The admin sees every requested permission and approves or declines them at install. A declined required permission cancels the install. A new version asking for new permissions waits for the admin's approval; it keeps running on the old version meanwhile.
-- Declared network access is shown at install and enforced by the core: a module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. See CORE-CHANGES-2 section 17.6 (MKT-08).
+- Declared network access is shown at install and enforced by the core: a module reaches outside hosts only through the core egress proxy, and only the hosts its manifest declares and the admin approved at install. Private, loopback and link-local addresses are refused, firm LAN hosts included, with one exception: a mail server entry names one of the module's settings instead of a host, and lets the module reach the server the admin types into that setting, on mail ports 25, 465, 587, 143 and 993, through the same proxy, even when that server is on the firm's LAN. A manifest without the network field, which includes every module signed before this rule, counts as `*`, any public internet address: it installs and keeps working unchanged, and the install screen says the module does not list the addresses it uses. The modules Togavsu ships all list their addresses. A module's own calls to the core on the modules network do not go through the proxy. New network access on update waits for the admin's approval, and the module keeps running on its old version meanwhile. See CORE-CHANGES-2 section 17.6 (MKT-08).
 - The core issues the module a scoped token. Every module call is checked against its approved permissions and written to the audit log under the module's id.
 - Install, update, disable and remove happen without restarting the core.
 
@@ -663,7 +663,7 @@ The first five modules are documents and templates, email, client portal and mes
 
 ### 10.1 Operator stance
 
-The operator does not review, test or vouch for modules. No person reviews submissions. An automated scan for malware and known-vulnerable dependencies gates new versions and periodically rescans listed versions. Passing the scan is not a warranty. Signing proves who published a module, not that it works. See the [marketplace safety decision](docs/decisions/2026-12-06-marketplace-safety.md).
+The operator does not review, test or vouch for modules. No person reviews submissions. An automated scan for malware and known-vulnerable dependencies gates new versions and periodically rescans listed versions. Passing the scan is not a warranty. The scanner's malware and vulnerability databases refresh every six hours from the ClamAV mirror and Trivy's database download. Signing proves who published a module, not that it works. See the [marketplace safety decision](docs/decisions/2026-12-06-marketplace-safety.md).
 
 ### 10.2 Listings
 
