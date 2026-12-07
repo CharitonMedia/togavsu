@@ -265,7 +265,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				if scanErr == nil {
 					// The database may have changed between the metadata request and scan.
 					waiting, scanErr = waitingForDatabase(hit.Database, result.Engine.ClamAVDB)
-					if result.Verdict != "clean" && result.Verdict != "malware" {
+					if (result.Verdict != "clean" && result.Verdict != "malware") || !result.Image.Available || !result.Image.DigestMatches {
 						scanErr = errors.New("scanner could not complete the verification scan")
 					}
 				}
@@ -309,6 +309,9 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				}
 				if waiting && scanErr == nil {
 					retry := st.ScanQueue[pos]
+					// The marketplace has no scanner refresh-interval setting;
+					// poll with the existing retry delay without counting a failure.
+					retry.NextAttempt = m.now().Add(scanBackoff(retry.Failures))
 					st.ScanQueue = append(slices.Delete(st.ScanQueue, pos, pos+1), retry)
 					return nil
 				}
