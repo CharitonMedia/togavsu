@@ -2,7 +2,9 @@ package marketplace
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +139,63 @@ func TestReportScanFailuresBackOffNotifyOnceAndKeepRetrying(t *testing.T) {
 	st = snapshot(e)
 	if st.Listings[0].Hidden || len(st.ScanQueue) != 0 || !st.Reports[0].Closed || len(st.Outbox) != 2 {
 		t.Fatal("retry did not eventually restore", st)
+	}
+}
+
+func TestMKT11IncompleteImageCannotClearReportHold(t *testing.T) {
+	for _, incomplete := range incompleteImageScans {
+		for _, prior := range []struct{ name, reply string }{
+			{"clean", cleanScan},
+			{"flagged", highReviewScan},
+			{"same incomplete finding", incomplete.reply},
+		} {
+			t.Run(incomplete.name+"/"+prior.name, func(t *testing.T) {
+				e := reviewListing(t)
+				if prior.name == "same incomplete finding" {
+					// A legacy rescan could flag this finding and then treat the
+					// same incomplete report rescan as an unchanged clean result.
+					var result ScanResult
+					if err := json.Unmarshal([]byte(prior.reply), &result); err != nil {
+						t.Fatal(err)
+					}
+					if err := e.m.commit(func(st *State) error {
+						v := &st.Listings[0].Versions[0]
+						v.ScanStatus, v.Flagged = "flagged", true
+						v.ScanFindingIDs = scanRiskIDs(e.m.cfg, *v, result)
+						return nil
+					}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					reviewRescan(t, e, prior.reply)
+				}
+				if err := e.m.Report("192.0.2.1", Report{ModuleID: "review", Reason: "check"}); err != nil {
+					t.Fatal(err)
+				}
+				clearMail(t, e)
+				before := snapshot(e)
+				scannerFake(t, e, incomplete.reply)
+				if err := e.m.ScanTick(context.Background()); err == nil {
+					t.Fatal("incomplete report scan accepted")
+				}
+				st := snapshot(e)
+				l, old := st.Listings[0], before.Listings[0]
+				v := l.Versions[0]
+				if !l.Hidden || st.Reports[0].Closed || len(st.ScanQueue) != 1 || st.ScanQueue[0].Failures != 1 || !st.ScanQueue[0].NextAttempt.Equal(e.now.Add(scanBackoff(1))) || len(st.Outbox) != 0 || v.ScanErrors != 1 || v.ScanStatus != old.Versions[0].ScanStatus || !v.LastScanned.Equal(old.Versions[0].LastScanned) || !v.ReportCleanAt.IsZero() || !reflect.DeepEqual(v.ScanFindingIDs, old.Versions[0].ScanFindingIDs) || !reflect.DeepEqual(l.ReportScanBefore, old.ReportScanBefore) || !reflect.DeepEqual(l.ReportScanFindingIDs, old.ReportScanFindingIDs) {
+					t.Fatal("incomplete report scan changed hold or findings", st)
+				}
+				if _, err := e.m.Package("review", "1.0.0"); err != ErrUnderReview {
+					t.Fatal("incomplete report scan served hidden package", err)
+				}
+				e.open()
+				e.now = st.ScanQueue[0].NextAttempt
+				scannerFake(t, e, cleanScan)
+				scanOne(t, e)
+				st = snapshot(e)
+				if st.Listings[0].Hidden || !st.Reports[0].Closed || len(st.ScanQueue) != 0 || st.Listings[0].Versions[0].ReportCleanAt.IsZero() {
+					t.Fatal("complete clean report retry did not restore", st)
+				}
+			})
+		}
 	}
 }

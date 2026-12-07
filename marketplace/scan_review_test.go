@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -81,7 +82,21 @@ func TestListedRescanErrorsFlagAndReset(t *testing.T) {
 }
 func TestMissingListedImageFlagsAndRotates(t *testing.T) {
 	e := reviewListing(t)
-	reviewRescan(t, e, `{"verdict":"clean","image":{"available":false}}`)
+	e.m.now = func() time.Time { return e.now }
+	scannerFake(t, e, `{"verdict":"clean","image":{"available":false}}`)
+	if err := e.m.commit(func(st *State) error { enqueueScan(st, "review", "1.0.0", true, false, e.now); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := e.m.ScanTick(context.Background()); err == nil {
+			t.Fatal("missing image did not count as a scan error")
+		}
+		st := snapshot(e)
+		if len(st.ScanQueue) != 1 || st.ScanQueue[0].Failures != attempt || !st.ScanQueue[0].NextAttempt.Equal(e.now.Add(scanBackoff(attempt))) {
+			t.Fatal("missing image did not stay queued with backoff", st.ScanQueue)
+		}
+		e.now = st.ScanQueue[0].NextAttempt
+	}
 	st := snapshot(e)
 	v := st.Listings[0].Versions[0]
 	if v.ScanStatus != "flagged" || !strings.Contains(v.FlagNote, "The module's image is no longer available from its registry") || len(st.Alerts) != 1 || len(st.Outbox) != 2 {
@@ -93,6 +108,38 @@ func TestMissingListedImageFlagsAndRotates(t *testing.T) {
 	}
 	if len(snapshot(e).ScanQueue) != 1 {
 		t.Fatal("unavailable image left rescan rotation")
+	}
+}
+
+func TestMKT09IncompleteRescanPreservesFindings(t *testing.T) {
+	for _, incomplete := range incompleteImageScans {
+		t.Run(incomplete.name, func(t *testing.T) {
+			e := reviewListing(t)
+			reviewRescan(t, e, highReviewScan)
+			clearMail(t, e)
+			before := snapshot(e).Listings[0].Versions[0]
+			e.m.now = func() time.Time { return e.now }
+			e.now = e.now.Add(25 * time.Hour)
+			if err := e.m.RescanTick(); err != nil {
+				t.Fatal(err)
+			}
+			scannerFake(t, e, incomplete.reply)
+			if err := e.m.ScanTick(context.Background()); err == nil {
+				t.Fatal("incomplete periodic rescan accepted")
+			}
+			st := snapshot(e)
+			v := st.Listings[0].Versions[0]
+			if len(st.ScanQueue) != 1 || st.ScanQueue[0].Failures != 1 || !st.ScanQueue[0].NextAttempt.Equal(e.now.Add(scanBackoff(1))) || !v.LastScanned.Equal(before.LastScanned) || v.ScanStatus != before.ScanStatus || v.FlagNote != before.FlagNote || !v.Flagged || !reflect.DeepEqual(v.ScanReasons, before.ScanReasons) || !reflect.DeepEqual(v.ScanFindingIDs, before.ScanFindingIDs) || len(st.Outbox) != 0 {
+				t.Fatal("incomplete rescan lost prior findings or retry", st)
+			}
+			e.now = st.ScanQueue[0].NextAttempt
+			scannerFake(t, e, cleanScan)
+			scanOne(t, e)
+			st = snapshot(e)
+			if len(st.ScanQueue) != 0 || st.Listings[0].Versions[0].ScanErrors != 0 || !st.Listings[0].Versions[0].LastScanned.Equal(e.now) {
+				t.Fatal("complete periodic retry did not finish", st)
+			}
+		})
 	}
 }
 func TestFlagRealertsOnlyForWorseFindingIDs(t *testing.T) {

@@ -274,6 +274,14 @@ func (m *Market) ScanTick(ctx context.Context) error {
 	} else {
 		result, scanErr = m.scan(ctx, cfg, v)
 	}
+	// Registry failures can return a successful verdict after scanning only the
+	// package. That cannot clear a malware hit or complete a listed-version rescan.
+	// An initial malware finding still pulls immediately, even on a partial scan.
+	incompleteImage := !result.Image.Available || !result.Image.DigestMatches
+	if scanErr == nil && !waiting && (job.Verification || job.Rescan || job.Report) && incompleteImage &&
+		(job.Verification || (len(result.Malware) == 0 && result.Verdict != "malware")) {
+		scanErr = errors.New("scanner could not complete the image scan")
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -316,7 +324,11 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					} else if x.ScanErrors >= 3 && !x.ScanErrorNotified {
 						x.ScanErrorNotified = true
 						if job.Rescan && visible(*x) {
-							m.flagScan(st, l, x, []string{"Could not be rescanned"}, true)
+							reasons := []string{"Could not be rescanned"}
+							if result.Verdict == "clean" && !result.Image.Available {
+								reasons = append(reasons, "The module's image is no longer available from its registry")
+							}
+							m.flagScan(st, l, x, reasons, true)
 						} else {
 							m.queueMail(st, m.cfg.OperatorEmail, "Marketplace scanner needs attention", fmt.Sprintf("Module %s version %s has failed scanning three times.", l.ID, x.Version))
 						}
