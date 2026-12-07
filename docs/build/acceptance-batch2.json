@@ -93,7 +93,7 @@
   },
   {
     "id": "MKT-06",
-    "requirement": "No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only Stripe session and event ids, amount, currency and status; the Stripe keys are operator secrets."
+    "requirement": "No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only the author they belong to, Stripe session and event ids, amount, currency, status, the fee mode (test or live), the record's own id and when it was made; the Stripe keys are operator secrets."
   },
   {
     "id": "MKT-07",

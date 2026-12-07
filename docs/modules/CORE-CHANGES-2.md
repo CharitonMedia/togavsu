@@ -194,7 +194,7 @@ MKT-04 A priced module installs from the local marketplace with no key and no pa
 
 MKT-05 The marketplace has no module checkout, subscription, renewal, refund, platform fee on module sales or price-change notice: no route, setting, state record, email or dependency for any of them. Its one payment is the one-time author registration fee (Patrick, 2026-12-06): a Stripe Checkout session, Stripe's signed webhook, the fee settings and per-author fee checkout and Stripe event records.
 
-MKT-06 No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only Stripe session and event ids, amount, currency and status; the Stripe keys are operator secrets.
+MKT-06 No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only the author they belong to, Stripe session and event ids, amount, currency, status, the fee mode (test or live), the record's own id and when it was made; the Stripe keys are operator secrets.
 
 MKT-07 No marketplace test reaches a payment service or any outside host; test helpers refuse any other host. In production the marketplace reaches only Stripe (in stripe fee mode), its configured SMTP server and, through its scanner, the author's public image registry and the scanner's database updates: the ClamAV mirror database.clamav.net for freshclam and Trivy's vulnerability database (mirror.gcr.io, falling back to ghcr.io), refreshed every six hours.
 

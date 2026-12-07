@@ -171,7 +171,52 @@ func TestMKT06DummyFeeDoesNotPersistCardOrSecrets(t *testing.T) {
 }
 
 func TestMKT06FeeRecordFieldsAreLimited(t *testing.T) {
-	// Literal MKT-06 field boundary; extra bookkeeping fields need a product ruling.
+	// Patrick's Dec 7 ruling (control PR #123) permits precisely this metadata.
+	const requirement = "No card detail, license key or provider secret appears in marketplace state, logs or responses. Fee records hold only the author they belong to, Stripe session and event ids, amount, currency, status, the fee mode (test or live), the record's own id and when it was made; the Stripe keys are operator secrets."
+	var criteria []struct {
+		ID          string `json:"id"`
+		Requirement string `json:"requirement"`
+	}
+	acceptance, err := os.ReadFile("../docs/build/acceptance-batch2.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(acceptance, &criteria); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, criterion := range criteria {
+		if criterion.ID == "MKT-06" {
+			found = true
+			if criterion.Requirement != requirement {
+				t.Fatalf("MKT-06 differs from the Dec 7 ruling: %q", criterion.Requirement)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("MKT-06 is missing")
+	}
+	changes, err := os.ReadFile("../docs/modules/CORE-CHANGES-2.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(changes), "\nMKT-06 "+requirement+"\n") {
+		t.Fatal("CORE-CHANGES-2 MKT-06 differs from the Dec 7 ruling")
+	}
+	allowed := map[string]bool{
+		"author_id": true, "session_id": true, "amount_cents": true,
+		"currency": true, "completed": true, "status": true,
+		"mode": true, "id": true, "created_at": true,
+	}
+	// Inspect declarations too: omitempty must not conceal a forbidden field.
+	typ := reflect.TypeOf(Checkout{})
+	for i := 0; i < typ.NumField(); i++ {
+		f := typ.Field(i)
+		field := strings.Split(f.Tag.Get("json"), ",")[0]
+		if !allowed[field] || f.Anonymous || f.PkgPath != "" {
+			t.Errorf("fee record contains field beyond the Dec 7 ruling: %s (%s)", f.Name, field)
+		}
+	}
 	raw, err := json.Marshal(Checkout{})
 	if err != nil {
 		t.Fatal(err)
@@ -180,11 +225,14 @@ func TestMKT06FeeRecordFieldsAreLimited(t *testing.T) {
 	if err = json.Unmarshal(raw, &fields); err != nil {
 		t.Fatal(err)
 	}
-	allowed := map[string]bool{"session_id": true, "event_id": true, "amount_cents": true, "currency": true, "status": true, "completed": true}
 	for field := range fields {
 		if !allowed[field] {
-			t.Errorf("fee record contains field beyond session/event ids, amount, currency and status: %s", field)
+			t.Errorf("serialized fee record contains field beyond the Dec 7 ruling: %s", field)
 		}
+	}
+	// Stripe event ids live separately; no event payload belongs in fee state.
+	if reflect.TypeOf(State{}.StripeEvents) != reflect.TypeOf([]string{}) {
+		t.Fatal("Stripe event records must contain only event ids")
 	}
 }
 
