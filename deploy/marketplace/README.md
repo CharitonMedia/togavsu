@@ -139,6 +139,32 @@ Set `smtp_user` and `smtp_password_file` if the server requires authentication.
 Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on,
 capped at 60 minutes.
 
+A malware hit pulls only that listing. It disappears from search and cannot be
+installed from the marketplace. The hit record keeps the version, package digest,
+image digest, findings and `engine.clamav_db` from the scan. The operator and author
+get an email. The author keeps their account, signing keys and sessions. Firms get
+no malware alert yet.
+
+The existing scan worker checks authenticated `GET /v1/database` for the ClamAV
+database sequence. It waits for a higher sequence than the hit used. The scanner
+already refreshes its databases on its normal schedule. The worker then rescans
+the same package and pinned image. It also checks the database in that response.
+Any malware finding on that version and image verifies the hit. This automatically
+bans the author, revokes their marketplace signing keys, ends their sessions and
+pulls their other listings. Firms with the affected version installed get the
+malware alert. The operator and author get the ban emails. No human check is needed.
+
+A clean recheck clears the malware pull and emails the operator and author.
+Existing flags and other reasons to keep the listing hidden still apply. Report
+rescans must finish before a report-hidden listing returns. An error keeps the
+listing pulled. It retries with the existing scan backoff. A scan of another
+version cannot clear the hit.
+
+Unban allows the author to sign in again. It does not restore keys or listings.
+Restore other pulled listings one at a time on the operator page or restore API.
+Restore refuses a listing pulled for verified malware. It also refuses a listing
+still waiting for automatic verification.
+
 The safety settings and defaults are:
 
 | Fields | Meaning and default |
@@ -155,7 +181,7 @@ The safety settings and defaults are:
 | `stripe_webhook_skew_seconds` | Webhook timestamp allowance: `300`. |
 | `scanner_url`, `scanner_token_file` | Internal scanner URL and shared token path, as above. |
 | `rescan_hours` | Periodic marketplace rescan interval: `24`. |
-| `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. Malware rejects the upload and bans its author. |
+| `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. A malware hit pulls the listing pending an automatic recheck. |
 | `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct repeat IPs for a once-only operator email during the 30-day clean-rescan protection; `30` days between reports from one IP on one module; `10` reports per IP per day. Clean report rescans always restore the listing. |
 | `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
 | `email_token_hours` | Email verification lifetime: `48`. |

@@ -21,13 +21,14 @@ import (
 
 // ScanJob is durable. Report rescans share the single scan worker with uploads.
 type ScanJob struct {
-	Failures    int       `json:"failures,omitempty"`
-	NextAttempt time.Time `json:"next_attempt,omitempty"`
-	ID          string    `json:"id"`
-	ModuleID    string    `json:"module_id"`
-	Version     string    `json:"version"`
-	Rescan      bool      `json:"rescan"`
-	Report      bool      `json:"report"`
+	Verification bool      `json:"verification,omitempty"`
+	Failures     int       `json:"failures,omitempty"`
+	NextAttempt  time.Time `json:"next_attempt,omitempty"`
+	ID           string    `json:"id"`
+	ModuleID     string    `json:"module_id"`
+	Version      string    `json:"version"`
+	Rescan       bool      `json:"rescan"`
+	Report       bool      `json:"report"`
 }
 
 func enqueueScan(st *State, id, version string, rescan, report bool, now time.Time) {
@@ -219,7 +220,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 			}
 		}
 		for _, l := range st.Listings {
-			if l.ID == job.ModuleID && !l.Pulled {
+			if l.ID == job.ModuleID && (!l.Pulled || l.MalwarePending) {
 				for _, x := range l.Versions {
 					if x.Version == job.Version {
 						v = x
@@ -237,7 +238,42 @@ func (m *Market) ScanTick(ctx context.Context) error {
 			return nil
 		})
 	}
-	result, scanErr := m.scan(ctx, cfg, v)
+	var result ScanResult
+	var scanErr error
+	waiting := false
+	if job.Verification {
+		var hit MalwareHit
+		m.read(func(st *State) {
+			for _, l := range st.Listings {
+				if l.ID == job.ModuleID {
+					if h := pendingMalwareHit(&l, v); h != nil {
+						hit = *h
+					}
+				}
+			}
+		})
+		if hit.Version == "" {
+			scanErr = errors.New("verification artifact does not match the malware hit")
+		} else {
+			var database string
+			database, scanErr = m.scannerDatabase(ctx, cfg)
+			if scanErr == nil {
+				waiting, scanErr = waitingForDatabase(hit.Database, database)
+			}
+			if scanErr == nil && !waiting {
+				result, scanErr = m.scan(ctx, cfg, v)
+				if scanErr == nil {
+					// The database may have changed between the metadata request and scan.
+					waiting, scanErr = waitingForDatabase(hit.Database, result.Engine.ClamAVDB)
+					if result.Verdict != "clean" && result.Verdict != "malware" {
+						scanErr = errors.New("scanner could not complete the verification scan")
+					}
+				}
+			}
+		}
+	} else {
+		result, scanErr = m.scan(ctx, cfg, v)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -263,6 +299,11 @@ func (m *Market) ScanTick(ctx context.Context) error {
 				if x.Version != job.Version {
 					continue
 				}
+				if waiting && scanErr == nil {
+					retry := st.ScanQueue[pos]
+					st.ScanQueue = append(slices.Delete(st.ScanQueue, pos, pos+1), retry)
+					return nil
+				}
 				if scanErr != nil {
 					x.ScanErrors++
 					st.ScanQueue[pos].Failures++
@@ -284,10 +325,22 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					st.ScanQueue = append(slices.Delete(st.ScanQueue, pos, pos+1), retry)
 					return nil
 				}
+				if job.Verification {
+					hit := pendingMalwareHit(l, *x)
+					if hit == nil {
+						return errors.New("verification artifact changed")
+					}
+					m.finishMalwareVerification(st, l, x, hit, result)
+					st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+					if !l.Pulled && len(l.ReportScanVersions) > 0 {
+						m.finishReportScan(st, l)
+					}
+					return nil
+				}
+				before := *x
 				x.ScanErrors = 0
 				x.ScanErrorNotified = false
 				x.LastScanned = m.now()
-				before := *x
 				oldIDs := previousScanRiskIDs(*x)
 				if job.Report {
 					// A report queued by an older release has only its status baseline.
@@ -312,10 +365,10 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					})
 					if !l.MalwarePending {
 						l.BeforeMalwarePullNote = l.PullNote
+						l.PullNote = malwarePendingNote
 					}
 					l.Pulled = true
 					l.MalwarePending = true
-					l.PullNote = "Malware hit; pulled pending automatic verification."
 					note := l.ID + " " + x.Version + "\n" + l.PullNote + "\n" + strings.Join(malware, "\n")
 					m.queueMail(st, m.cfg.OperatorEmail, "Marketplace malware: pulled pending automatic recheck", note)
 					if a := findAuthor(st, l.AuthorID); a != nil {
@@ -345,6 +398,7 @@ func (m *Market) ScanTick(ctx context.Context) error {
 					x.ScanStatus = "passed"
 				}
 				st.ScanQueue = slices.Delete(st.ScanQueue, pos, pos+1)
+				queueMalwareVerification(st, l, m.now())
 				if job.Report && !l.Pulled {
 					m.finishReportScan(st, l)
 				}
@@ -406,6 +460,10 @@ func (m *Market) RescanTick() error {
 	due := false
 	m.read(func(st *State) {
 		for _, l := range st.Listings {
+			if malwareVerificationDue(st, l) {
+				due = true
+				return
+			}
 			if l.Pulled {
 				continue
 			}
@@ -431,7 +489,9 @@ func (m *Market) RescanTick() error {
 		return nil
 	}
 	return m.commit(func(st *State) error {
-		for _, l := range st.Listings {
+		for i := range st.Listings {
+			l := &st.Listings[i]
+			queueMalwareVerification(st, l, now)
 			if l.Pulled {
 				continue
 			}

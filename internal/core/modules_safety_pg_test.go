@@ -45,13 +45,28 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err := os.WriteFile(cfg.ScannerTokenFile, []byte(strings.Repeat("s", 32)), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// This scanner fixture exposes the same database metadata as the real scanner.
+	var scanDatabase atomic.Value
+	scanDatabase.Store("27800/Dec 6 2026")
 	var scanReply atomic.Value
 	scanReply.Store(`{"verdict":"clean","image":{"available":true,"digest_matches":true,"exposed_ports":["8080/tcp"]}}`)
 	scanner := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+		if r.Header.Get("Authorization") != "Bearer "+strings.Repeat("s", 32) {
+			t.Error("bad scanner authorization")
+		}
+		if r.URL.Path == "/v1/database" && r.Method == http.MethodGet {
+			json.NewEncoder(w).Encode(map[string]any{"clamav_db": scanDatabase.Load()})
+			return
+		}
+		if r.URL.Path != "/v1/scan" || r.Method != http.MethodPost {
 			t.Error("bad scanner request")
 		}
-		io.WriteString(w, scanReply.Load().(string))
+		var reply map[string]any
+		if err := json.Unmarshal([]byte(scanReply.Load().(string)), &reply); err != nil {
+			t.Error(err)
+		}
+		reply["engine"] = map[string]any{"clamav_db": scanDatabase.Load()}
+		json.NewEncoder(w).Encode(reply)
 	}))
 	t.Cleanup(scanner.Close)
 	cfg.ScannerURL = scanner.URL
@@ -188,9 +203,17 @@ func TestModulesNetworkAndReportAdminUI(t *testing.T) {
 	if err != nil || !v.Enabled {
 		t.Fatalf("report changed enabled state: %+v %v", v, err)
 	}
-	// The report rescan now finds malware. The real marketplace emits the ban
-	// alert and the admin page renders the contract warning for the installed module.
+	// One hit only pulls the listing. The automatic recheck with a newer
+	// database must verify it before the core receives the ban alert.
 	scanReply.Store(`{"verdict":"malware","malware":[{"where":"image","path":"app/fixture","signature":"Test.Malware"}],"image":{"available":true,"digest_matches":true}}`)
+	if err := m.ScanTick(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := x.app.Market.Check(context.Background())
+	if err != nil || len(pending.New) != 0 {
+		t.Fatalf("unverified malware alert: %+v %v", pending, err)
+	}
+	scanDatabase.Store("27801/Dec 7 2026")
 	if err := m.ScanTick(context.Background()); err != nil {
 		t.Fatal(err)
 	}

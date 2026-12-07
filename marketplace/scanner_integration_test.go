@@ -165,7 +165,7 @@ func TestScanWorkerAgainstScannerService(t *testing.T) {
 				if v.ScanErrors != 1 || len(st.ScanQueue) != 1 {
 					t.Fatal("scanner error was not queued for retry")
 				}
-			} else if len(st.ScanQueue) != 0 {
+			} else if len(st.ScanQueue) != expectedScanJobs(st.Listings[0]) {
 				t.Fatal("completed scan remains queued")
 			}
 			if tc.scenario == "clean" {

@@ -68,7 +68,26 @@ func expectCode(t *testing.T, r resp, status int, code string) {
 }
 func scannerFake(t *testing.T, e *env, reply string) {
 	t.Helper()
+	var result map[string]any
+	if err := json.Unmarshal([]byte(reply), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result["engine"] == nil {
+		result["engine"] = map[string]any{"clamav_db": "27800/Dec 6 2026"}
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply = string(raw)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" && r.URL.Path == "/v1/database" {
+			if r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
+				t.Error("database auth")
+			}
+			writeJSON(w, 200, result["engine"])
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/v1/scan" || r.Header.Get("Authorization") != "Bearer synthetic-scanner-token-0123456789abcdef" {
 			t.Error("scanner contract headers")
 		}
@@ -517,7 +536,7 @@ func TestEachScanVerdict(t *testing.T) {
 			scanOne(t, e)
 			st := snapshot(e)
 			v := st.Listings[0].Versions[0]
-			if v.ScanStatus != tc.status || st.Authors[0].Banned != tc.ban || v.Flagged != tc.flag || len(st.ScanQueue) != 0 {
+			if v.ScanStatus != tc.status || st.Authors[0].Banned != tc.ban || v.Flagged != tc.flag || len(st.ScanQueue) != expectedScanJobs(st.Listings[0]) {
 				t.Fatalf("verdict state %+v %+v", v, st.Authors[0])
 			}
 			operator, author := 0, 0
@@ -595,14 +614,14 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	if len(e.m.Search("")) != 1 {
 		t.Fatal("quarantine search")
 	}
-	// Exercise the existing ban effects separately until automatic verification runs them.
-	if err := e.m.commit(func(st *State) error {
-		m := e.m
-		m.ban(st, st.Authors[0].ID, "infected", "verified malware")
-		return nil
-	}); err != nil {
-		t.Fatal(err)
+	// The other queued periodic scan cannot settle the infected version's verification.
+	scannerFake(t, e, cleanScan)
+	scanOne(t, e)
+	if !snapshot(e).Listings[0].MalwarePending {
+		t.Fatal("other scan skipped verification")
 	}
+	scannerFake(t, e, withDatabase(t, strings.ReplaceAll(malwareScan, "Test.Malware", "Different.Malware"), "27801/Dec 7 2026"))
+	scanOne(t, e)
 	st := snapshot(e)
 	if !st.Authors[0].Banned || st.Authors[0].BanReason == "" || st.Authors[0].BannedAt.IsZero() || len(st.Tokens) != 0 {
 		t.Fatal("ban incomplete")
@@ -627,6 +646,19 @@ func TestRescanMalwareBansRevokesAndPullsAll(t *testing.T) {
 	expectCode(t, e.do("POST", "/v1/operator/authors/"+st.Authors[0].ID+"/unban", opToken, nil), 200, "")
 	if len(e.m.SigningKeys()) != 0 || !snapshot(e).Keys[0].Revoked {
 		t.Fatal("unban restored revoked keys")
+	}
+	for _, l := range snapshot(e).Listings {
+		if !l.Pulled {
+			t.Fatal("unban restored listing")
+		}
+	}
+	expectCode(t, e.do("POST", "/v1/operator/listings/infected/restore", opToken, nil), 400, "validation")
+	if !strings.Contains(string(e.do("POST", "/v1/operator/listings/infected/restore", opToken, nil).body), "verified malware") {
+		t.Fatal("restore error lacks cause")
+	}
+	expectCode(t, e.do("POST", "/v1/operator/listings/other/restore", opToken, nil), 200, "")
+	if snapshot(e).Listings[1].Pulled || !snapshot(e).Listings[0].Pulled {
+		t.Fatal("individual restore changed wrong listing")
 	}
 	expectCode(t, e.do("POST", "/v1/sessions", "", map[string]string{"email": "banned@example.test", "password": "synthetic author password"}), 201, "")
 }
