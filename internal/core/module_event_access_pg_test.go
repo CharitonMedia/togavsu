@@ -152,3 +152,106 @@ VALUES ($1,$2,$2,'','watcher',$3,$4,$5,'pending',0,$2,'',0)`, string(id), now, s
 		}
 	}
 }
+
+// TestModuleFlagBalanceAtSend: a client or account balance in trust.flag_raised counts the
+// matters outside every wall when the webhook is sent, not when it was queued. A matter
+// walled between the two drops out of the delivered balance.
+func TestModuleFlagBalanceAtSend(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	trustee := &processorInbox{}
+	x.rt.Handle("trustee", trustee)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(watcherManifest("trustee", "  - scope: trust:read\n")))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("trustee")
+
+	drawn, client := x.matter("Drawn Flag Estate", "drawn.flags@client.example", nil)
+	funded := str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/matters", map[string]any{
+		"name": "Funded Flag Estate", "practice_area_id": x.area, "billing_type": "hourly", "responsible_attorney_user_id": x.attyID}).json, "id")
+	x.admin.must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": funded, "contact_id": client, "role": "client", "primary": true})
+	ledger := func(matter, kind string, cents int) {
+		x.atty.must(http.StatusCreated, "POST", "/api/v1/trust-ledger", map[string]any{
+			"trust_account_id": x.account, "client_id": client, "matter_id": matter,
+			"entry_type": kind, "amount_cents": cents, "method": "check", "description": kind,
+		})
+	}
+	// The funded matter holds 30.00; the drawn matter goes 80.00 below zero, so the client
+	// and the account stand at -50.00 across both matters.
+	ledger(funded, "deposit", 30_00)
+	ledger(drawn, "withdrawal", 80_00)
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := x.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'trustee' AND action = 'trust.flag_raised' AND payload LIKE '%"balance_cents":-5000%'`); n != 2 {
+		t.Fatalf("queued client and account flags with both matters: %d, want 2", n)
+	}
+	// The funded matter is walled after the flags were queued and before they are sent.
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(funded), []domain.ID{domain.ID(x.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.app.Modules.Deliver(ctx); err != nil {
+		t.Fatal(err)
+	}
+	scopes := map[string]bool{}
+	trustee.mu.Lock()
+	defer trustee.mu.Unlock()
+	for _, flag := range trustee.bodies {
+		if flag["action"] != "trust.flag_raised" {
+			continue
+		}
+		scopes[fmt.Sprint(flag["balance_scope"])] = true
+		if flag["balance_cents"] != float64(-80_00) {
+			t.Errorf("%v flag sent with balance %v, want -8000 (the walled matter left out)", flag["balance_scope"], flag["balance_cents"])
+		}
+	}
+	if !scopes["matter"] || !scopes["client"] || !scopes["account"] {
+		t.Fatalf("flag scopes delivered: %v", scopes)
+	}
+}
+
+// TestModuleUnregisteredCoreEvents: a core action the contract gives no read scope is not
+// delivered, whatever scopes the module holds; no root's scope stands in for it. An
+// appended timeline action, under a shared root or the module's own, still goes to its
+// subscribers.
+func TestModuleUnregisteredCoreEvents(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	manifest := strings.Replace(watcherManifest("lister", "  - scope: trust:read\n  - scope: payments:read\n"),
+		"events:\n", "events:\n  - conflict.*\n  - county.*\n  - calendar.*\n  - core.*\n  - lister_notes.*\n", 1)
+	x.rt.Handle("lister", &processorInbox{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("lister")
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO core.events (id, created_at, updated_at, created_by, actor_kind, actor_id, action, record_type, record_id, summary, client_visible)
+VALUES ($1,$2,$2,$3,'staff',$3,$4,$5,$1,'synthetic',0)`
+	at := time.Now().UnixMicro()
+	ids := map[string]string{}
+	for i, action := range []string{"conflict.checked", "conflict.no_go", "county.created", "calendar.synced", "core.started",
+		"trust.entry_reversed", "matter.lister_milestone", "lister_notes.added"} {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[action] = string(id)
+		root, _, _ := strings.Cut(action, ".")
+		if _, err := x.app.Pool.ExecContext(ctx, insert, string(id), at+int64(i), x.attyID, action, root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for action, id := range ids {
+		n := x.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'lister' AND event_id = $1`, id)
+		if want := map[bool]int{true: 1, false: 0}[action == "lister_notes.added" || action == "matter.lister_milestone"]; n != want {
+			t.Errorf("%s queued %d times, want %d", action, n, want)
+		}
+	}
+}

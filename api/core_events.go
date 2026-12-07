@@ -45,6 +45,14 @@ func CoreEventAction(action string) bool {
 	return err != nil || names[action]
 }
 
+// CoreReservedAction reports whether action belongs to the core: an emitted core action,
+// or any action under core. or calendar. Nobody else may append one, so a timeline
+// action outside this set (a module or staff milestone under a shared root such as
+// payment.future_event) is not the core's.
+func CoreReservedAction(action string) bool {
+	return CoreEventAction(action) || strings.HasPrefix(action, "core.") || strings.HasPrefix(action, "calendar.")
+}
+
 // CoreEventNamespace reserves the root of every core action for binding events.
 func CoreEventNamespace(action string) (bool, error) {
 	names, err := eventRegistry()
@@ -75,28 +83,14 @@ var eventScopes = sync.OnceValues(func() (map[string][]string, error) {
 })
 
 // CoreEventReadScopes returns the scopes the contract requires to receive action
-// (x-togavsu-event-scopes): the read scope of the record the event names. An action the
-// registry leaves out takes the scopes every registered action with the same root
-// shares, so trust.entry_reversed needs trust:read like the other trust events. known is
-// false when neither applies.
+// (x-togavsu-event-scopes): the read scope of the record the event names. known is false
+// when the registry has no entry for action. There is no fallback to the scopes of
+// other actions under the same root.
 func CoreEventReadScopes(action string) (scopes []string, known bool, err error) {
 	registry, err := eventScopes()
 	if err != nil {
 		return nil, false, err
 	}
-	if scopes, ok := registry[action]; ok {
-		return scopes, true, nil
-	}
-	root, _, _ := strings.Cut(action, ".")
-	var shared []string
-	for name, scopes := range registry {
-		if r, _, _ := strings.Cut(name, "."); r != root {
-			continue
-		}
-		if known && strings.Join(shared, " ") != strings.Join(scopes, " ") {
-			return nil, false, nil
-		}
-		shared, known = scopes, true
-	}
-	return shared, known, nil
+	scopes, known = registry[action]
+	return scopes, known, nil
 }

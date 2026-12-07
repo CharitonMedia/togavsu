@@ -326,17 +326,24 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 // history: the same rules a module's API read meets. m must hold the read scopes the API
 // contract publishes for the event (x-togavsu-event-scopes), and an event about a walled
 // matter is withheld, since a module's own service principal is outside every wall.
-// Payments, files and books keep their live record checks. An appended action outside
-// every core root (a module's own timeline action) needs only events:read and the
-// subscription, as before. Targeted grants (file.background_authorized and the direct
+// Payments, files and books keep their live record checks. A core action with no scope
+// entry is not delivered. An appended timeline action, which is never a core action
+// (api.CoreReservedAction), needs events:read and the subscription, like reading it from
+// listEvents, plus the same wall and money record checks. Targeted grants (file.background_authorized and the direct
 // events) are not checked here.
 func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Event) (bool, error) {
 	scopes, known, err := api.CoreEventReadScopes(ev.Action)
 	if err != nil {
 		return false, err
 	}
-	if known && len(scopes) == 0 {
+	switch {
+	case known && len(scopes) == 0:
 		// A core event with no domain read (auth.*, mail.sent) is not delivered.
+		return false, nil
+	case !known && api.CoreReservedAction(ev.Action):
+		// A core action the contract gives no read scope (conflict.checked, county.*,
+		// core.*, calendar.*, trust.entry_reversed, ...) is not delivered. No other
+		// action's or root's scope stands in for it.
 		return false, nil
 	}
 	for _, scope := range scopes {
@@ -621,9 +628,9 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 		if err != nil {
 			return sent, err
 		}
-		withheld, derr := s.withheld(ctx, d.module, d.sender, d.payload)
+		body, withheld, derr := s.sendable(ctx, d.module, d.sender, d.payload)
 		if derr == nil && !withheld {
-			derr = s.post(ctx, d.module, secret, grant, d.sender, []byte(d.payload))
+			derr = s.post(ctx, d.module, secret, grant, d.sender, body)
 		}
 		n := d.attempts + 1
 		at := s.now()
@@ -650,19 +657,31 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 // errWithheld is the last_error of a queued core event the module may no longer read.
 const errWithheld = "withheld: the module may no longer read this event"
 
-// withheld reports whether a queued core event must not be sent because the module may
-// no longer read it (moduleMayRead), for example a wall raised after it was queued.
-func (s *Service) withheld(ctx context.Context, module, sender, payload string) (bool, error) {
+// sendable returns the body to send for a queued delivery, or withheld when the module
+// may no longer read the core event (moduleMayRead), for example a wall raised after it
+// was queued. A trust.flag_raised body is rebuilt from the flag now, so a client or
+// account balance counts only the matters outside every wall at send time.
+func (s *Service) sendable(ctx context.Context, module, sender, payload string) (body []byte, withheld bool, err error) {
 	var p EventPayload
 	if err := json.Unmarshal([]byte(payload), &p); err != nil || !coreBroadcast(sender, p.Action) {
-		return false, nil
+		return []byte(payload), false, nil
 	}
 	in, err := s.Installed(ctx, module)
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, payload))
-	return err == nil && !ok, err
+	if err != nil || !ok {
+		return nil, err == nil, err
+	}
+	if p.Action != flagEvent {
+		return []byte(payload), false, nil
+	}
+	if err := s.withFlag(ctx, &p, domain.ID(p.RecordID)); err != nil {
+		return nil, false, err
+	}
+	body, err = json.Marshal(p)
+	return body, false, err
 }
 
 func (s *Service) post(ctx context.Context, module, secret, grant, sender string, body []byte) error {
