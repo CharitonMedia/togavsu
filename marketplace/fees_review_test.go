@@ -32,8 +32,11 @@ func TestStripeAsyncPayment(t *testing.T) {
 	if snapshot(e).Authors[0].FeePaid {
 		t.Fatal("unpaid completion paid author")
 	}
-	if err := event("bad", "checkout.session.async_payment_succeeded", "paid", "wrong"); err == nil {
-		t.Fatal("async mismatched checkout accepted")
+	if err := event("bad", "checkout.session.async_payment_succeeded", "paid", "wrong"); err != nil {
+		t.Fatal("unrelated async checkout must be acknowledged", err)
+	}
+	if snapshot(e).Authors[0].FeePaid || snapshot(e).Checkouts[0].Completed {
+		t.Fatal("unrelated async checkout paid author")
 	}
 	if err := event("paid", "checkout.session.async_payment_succeeded", "paid", "session"); err != nil {
 		t.Fatal(err)

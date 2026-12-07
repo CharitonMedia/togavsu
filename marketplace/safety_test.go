@@ -321,8 +321,9 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	}
 	expectCode(t, post(valid, "t=1,v1=bad"), 401, "unauthenticated")
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now.Add(-time.Hour))), 401, "unauthenticated")
-	for _, body := range [][]byte{event("wrong", authorID, checkoutID, "paid"), event("cs_synthetic", "wrong", checkoutID, "paid"), event("cs_synthetic", authorID, "wrong", "paid")} {
-		expectCode(t, post(body, stripeSignature("synthetic-webhook-secret", body, e.now)), 400, "validation")
+	for i, body := range [][]byte{event("wrong", authorID, checkoutID, "paid"), event("cs_synthetic", "wrong", checkoutID, "paid"), event("cs_synthetic", authorID, "wrong", "paid")} {
+		body = []byte(strings.Replace(string(body), "evt_synthetic", fmt.Sprintf("evt_ignored_%d", i), 1))
+		expectCode(t, post(body, stripeSignature("synthetic-webhook-secret", body, e.now)), 200, "")
 		if snapshot(e).Authors[0].FeePaid {
 			t.Fatal("mismatched event paid author")
 		}
@@ -336,7 +337,7 @@ func TestStripeFeeAndSignedWebhook(t *testing.T) {
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	expectCode(t, post(valid, stripeSignature("synthetic-webhook-secret", valid, e.now)), 200, "")
 	st := snapshot(e)
-	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 2 || !st.Checkouts[0].Completed {
+	if !st.Authors[0].FeePaid || len(st.StripeEvents) != 5 || !st.Checkouts[0].Completed {
 		t.Fatal("payment and event persistence")
 	}
 	expectCode(t, e.do("POST", "/v1/authors/me/fee", a.token, nil), 409, "conflict")

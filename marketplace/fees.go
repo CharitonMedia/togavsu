@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -193,7 +194,19 @@ func (m *Market) StripeWebhook(header string, body []byte) error {
 		ID   string `json:"id"`
 		Type string `json:"type"`
 		Data struct {
-			Object struct {
+			Object json.RawMessage `json:"object"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &event) != nil || event.ID == "" {
+		// A verified payload without an event ID cannot be counted or applied.
+		return nil
+	}
+	return m.commit(func(st *State) error {
+		if slices.Contains(st.StripeEvents, event.ID) {
+			return nil
+		}
+		if event.Type == "checkout.session.completed" || event.Type == "checkout.session.async_payment_succeeded" {
+			var v struct {
 				ID                string `json:"id"`
 				ClientReferenceID string `json:"client_reference_id"`
 				PaymentStatus     string `json:"payment_status"`
@@ -202,42 +215,29 @@ func (m *Market) StripeWebhook(header string, body []byte) error {
 				Metadata          struct {
 					CheckoutID string `json:"checkout_id"`
 				} `json:"metadata"`
-			} `json:"object"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(body, &event) != nil || event.ID == "" {
-		return invalid("event", "webhook event invalid")
-	}
-	return m.commit(func(st *State) error {
-		if slices.Contains(st.StripeEvents, event.ID) {
-			return nil
-		}
-		if event.Type == "checkout.session.completed" || event.Type == "checkout.session.async_payment_succeeded" {
-			v := event.Data.Object
-			matched := false
-			for i := range st.Checkouts {
-				c := &st.Checkouts[i]
-				if c.ID == v.Metadata.CheckoutID && c.Mode == "stripe" && c.SessionID != "" && c.SessionID == v.ID && c.AuthorID == v.ClientReferenceID {
-					if (v.PaymentStatus != "paid" && !(event.Type == "checkout.session.completed" && v.PaymentStatus == "unpaid")) || v.AmountTotal != c.AmountCents || !strings.EqualFold(v.Currency, c.Currency) {
-						return invalid("event", "checkout payment mismatch")
-					}
-					a := findAuthor(st, c.AuthorID)
-					if a == nil {
-						return ErrNotFound
-					}
-					if a.Banned {
-						return ErrAuthorBanned
-					}
-					if v.PaymentStatus == "paid" {
-						a.FeePaid = true
-						c.Completed = true
-					}
-					matched = true
-					break
-				}
 			}
-			if !matched {
-				return invalid("event", "checkout mismatch")
+			// Other products on this Stripe account may use different payloads.
+			if json.Unmarshal(event.Data.Object, &v) == nil && v.Metadata.CheckoutID != "" {
+				for i := range st.Checkouts {
+					c := &st.Checkouts[i]
+					if c.ID == v.Metadata.CheckoutID && c.Mode == "stripe" && c.SessionID != "" && c.SessionID == v.ID && c.AuthorID == v.ClientReferenceID {
+						if v.AmountTotal != c.AmountCents || !strings.EqualFold(v.Currency, c.Currency) {
+							return invalid("event", "checkout payment mismatch")
+						}
+						a := findAuthor(st, c.AuthorID)
+						if a == nil {
+							break
+						}
+						if v.PaymentStatus == "paid" {
+							a.FeePaid = true
+							c.Completed = true
+							if a.Banned {
+								m.queueMail(st, m.cfg.OperatorEmail, "Banned marketplace author completed registration fee", fmt.Sprintf("Banned author %s completed the registration fee (checkout %s, Stripe session %s). The ban remains in force and publishing stays blocked. Decide whether to return this registration payment in the Stripe dashboard.", a.ID, c.ID, c.SessionID))
+							}
+						}
+						break
+					}
+				}
 			}
 		}
 		st.StripeEvents = append(st.StripeEvents, event.ID)

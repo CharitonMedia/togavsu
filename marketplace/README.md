@@ -34,10 +34,15 @@ The default fee is 2000 USD cents, paid once per author. The committed config ha
 `fee_mode: "off"`, so no payment is required until the operator enables it. `dummy`
 shows a local checkout page. It accepts only test card 4242424242424242 and contacts no
 payment provider. `stripe` creates a one-time Stripe Checkout session. The author becomes
-paid only after a signed `checkout.session.completed` webhook matches the saved checkout,
+paid only after a signed `checkout.session.completed` or
+`checkout.session.async_payment_succeeded` webhook matches the saved checkout,
 Stripe session, author, paid amount, and currency. Opening the return URL never marks an
 author paid. Webhook event IDs are stored so retries do not charge or grant access twice.
-Configure Stripe to post events to `{public_url}/v1/stripe/webhook`.
+Configure the Stripe webhook endpoint at `{public_url}/v1/stripe/webhook` to send only
+`checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+Events from other products on the same Stripe account and other event types are
+acknowledged and ignored. A banned author's paid checkout is recorded without lifting
+the ban; the operator receives one email per event to decide on a refund in the Stripe dashboard.
 
 Authors may also verify a domain. Save the returned TXT value at
 `_togavsu-verify.example.com`, then call the domain verification endpoint. Verified listing

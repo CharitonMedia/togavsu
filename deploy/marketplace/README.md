@@ -190,6 +190,12 @@ The safety settings and defaults are:
 | `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
 | `email_token_hours` | Email verification lifetime: `48`. |
 
+Point the Stripe webhook endpoint at `{public_url}/v1/stripe/webhook` and subscribe
+only to `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
+Events from other products on the same Stripe account and other event types are
+acknowledged and ignored. A banned author's paid checkout is recorded, the ban stays
+in force, and the operator receives one email per event to decide on a refund in the Stripe dashboard.
+
 Mount SMTP and Stripe credentials as Docker secrets under `/run/secrets/`, or
 place files beside the operator token in `marketsecrets` with the same file
 permissions. Set the corresponding `*_file` fields to those paths. Never put
