@@ -255,3 +255,81 @@ VALUES ($1,$2,$2,$3,'staff',$3,$4,$5,$1,'synthetic',0)`
 		}
 	}
 }
+
+// TestWebhookDeliveriesPaging: the delivery history is paged in SQL and each page is
+// filled past rows the admin may not see, so every visible row is listed once, a page
+// is never short while more visible rows remain, and the last page has no cursor.
+func TestWebhookDeliveriesPaging(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("pager", &processorInbox{})
+	manifest := strings.Replace(watcherManifest("pager", ""), "  - matter.*\n  - trust.*\n  - payment.*\n", "  - pager_notes.*\n", 1)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("pager")
+	open, _ := x.matter("Open Paging Estate", "open.paging@client.example", nil)
+	walled, _ := x.matter("Walled Paging Estate", "walled.paging@client.example", nil)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	// Twelve rows, newest last: every third one is about the walled matter.
+	visible := []string{}
+	at := time.Now().UnixMicro()
+	for i := 0; i < 12; i++ {
+		matter := open
+		if i%3 == 1 {
+			matter = walled
+		}
+		id, _ := domain.NewID()
+		event, _ := domain.NewID()
+		body := `{"id":"` + string(event) + `","action":"matter.updated","record_type":"matter","record_id":"` + matter + `","matter_id":"` + matter + `","module":"pager"}`
+		if _, err := x.app.Pool.ExecContext(ctx, `INSERT INTO core.module_deliveries (id, created_at, updated_at, created_by, module_id, event_id, action, payload, status, attempts, next_attempt_at, last_error, delivered_at)
+VALUES ($1,$2,$2,'','pager',$3,'matter.updated',$4,'delivered',1,$2,'',$2)`, string(id), at+int64(i), string(event), body); err != nil {
+			t.Fatal(err)
+		}
+		if matter == open {
+			visible = append([]string{string(id)}, visible...)
+		}
+	}
+	pages := func(limit int) (got []string, sizes []int) {
+		cursor := ""
+		for {
+			path := fmt.Sprintf("/api/v1/webhook-deliveries?module_id=pager&limit=%d", limit)
+			if cursor != "" {
+				path += "&cursor=" + cursor
+			}
+			r := x.admin.must(http.StatusOK, "GET", path, nil)
+			data := r.json["data"].([]any)
+			sizes = append(sizes, len(data))
+			for _, d := range data {
+				got = append(got, d.(map[string]any)["id"].(string))
+			}
+			page := r.json["page"].(map[string]any)
+			if page["limit"] != float64(limit) {
+				t.Fatalf("page.limit = %v, want %d", page["limit"], limit)
+			}
+			next, _ := page["next_cursor"].(string)
+			if next == "" {
+				return got, sizes
+			}
+			if len(sizes) > len(visible) {
+				t.Fatal("paging does not end")
+			}
+			cursor = next
+		}
+	}
+	for limit, want := range map[int][]int{3: {3, 3, 2}, 4: {4, 4}, 8: {8}, 50: {8}} {
+		got, sizes := pages(limit)
+		if strings.Join(got, ",") != strings.Join(visible, ",") || fmt.Sprint(sizes) != fmt.Sprint(want) {
+			t.Errorf("limit %d: pages %v listed %v, want pages %v listing %v", limit, sizes, got, want, visible)
+		}
+	}
+	if r := x.admin.do("GET", "/api/v1/webhook-deliveries?cursor=not-a-cursor", nil); r.code != http.StatusBadRequest {
+		t.Fatalf("a made-up cursor: %d %s", r.code, r.body)
+	}
+	if r := x.admin.do("GET", "/api/v1/webhook-deliveries?limit=0", nil); r.code != http.StatusBadRequest {
+		t.Fatalf("limit 0: %d %s", r.code, r.body)
+	}
+}

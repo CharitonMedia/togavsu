@@ -332,6 +332,12 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 // listEvents, plus the same wall and money record checks. Targeted grants (file.background_authorized and the direct
 // events) are not checked here.
 func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Event) (bool, error) {
+	return s.mayRead(ctx, m, ev, nil)
+}
+
+// mayRead is moduleMayRead with a wall view cache for one request: walls, when not nil,
+// keeps each module's view of each matter so a long listing looks a matter up once.
+func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, walls map[[2]string]domain.WallView) (bool, error) {
 	scopes, known, err := api.CoreEventReadScopes(ev.Action)
 	if err != nil {
 		return false, err
@@ -355,9 +361,15 @@ func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Eve
 		if s.d.Walls == nil {
 			return false, nil
 		}
-		view, err := s.d.Walls.View(ctx, domain.Principal{Source: domain.SourceService, ModuleID: m.ID}, ev.MatterID)
-		if err != nil {
-			return false, err
+		key := [2]string{m.ID, string(ev.MatterID)}
+		view, seen := walls[key]
+		if !seen {
+			if view, err = s.d.Walls.View(ctx, domain.Principal{Source: domain.SourceService, ModuleID: m.ID}, ev.MatterID); err != nil {
+				return false, err
+			}
+			if walls != nil {
+				walls[key] = view
+			}
 		}
 		if view.Walled && !view.Allows {
 			return false, nil
@@ -743,69 +755,107 @@ type Delivery struct {
 	LastError string `json:"last_error"`
 }
 
-// Deliveries lists a module's deliveries, newest first (admin). A delivery history
-// follows the underlying record: a row about a matter the admin is walled from is left
-// out, and so is a core event the module may not read now (moduleMayRead).
-func (s *Service) Deliveries(ctx context.Context, p domain.Principal, module string) ([]Delivery, error) {
+// DeliveryQuery pages the delivery history: Module narrows it to one module, Cursor is
+// the previous page's next_cursor and Limit the page size.
+type DeliveryQuery struct {
+	Module, Cursor string
+	Limit          int
+}
+
+// Deliveries lists deliveries newest first (admin), one page at a time, and returns the
+// next page's cursor ("" on the last page). A delivery history follows the underlying
+// record: a row about a matter the admin is walled from is left out, and so is a core
+// event the module may not read now (moduleMayRead). Rows are read from the database a
+// page at a time and filtered until the page is full, as the core's event feed does;
+// matter and module lookups are made once per request.
+func (s *Service) Deliveries(ctx context.Context, p domain.Principal, q DeliveryQuery) ([]Delivery, string, error) {
 	if err := requireAdmin(p); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, module_id, event_id, action, status, attempts, last_error, payload, created_by FROM core.module_deliveries
-WHERE ($1 = '' OR module_id = $1) ORDER BY created_at DESC, id DESC`, module)
+	if q.Limit < one {
+		q.Limit = one
+	}
+	at, id, err := parseAICursor(q.Cursor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	type row struct {
 		Delivery
+		created         int64
 		payload, sender string
-	}
-	var all []row
-	for rows.Next() {
-		var d row
-		if err := rows.Scan(&d.ID, &d.Module, &d.EventID, &d.Action, &d.Status, &d.Attempts, &d.LastError, &d.payload, &d.sender); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, d)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 	out := []Delivery{}
 	mods := map[string]*Installed{}
-	for _, d := range all {
-		ev := deliveryEvent(d.EventID, d.payload)
-		if !ev.MatterID.IsZero() {
-			dec, err := s.canReadMatter(ctx, p, ev.MatterID)
-			if err != nil {
-				return nil, err
-			}
-			if !dec.Allow {
-				continue
-			}
+	readable := map[domain.ID]bool{}
+	walls := map[[2]string]domain.WallView{}
+	var deliveryCursor string
+	for {
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, module_id, event_id, action, status, attempts, last_error, payload, created_by FROM core.module_deliveries
+WHERE ($1 = '' OR module_id = $1)
+AND (CAST($2 AS bigint) = 0 OR created_at < CAST($2 AS bigint) OR (created_at = CAST($2 AS bigint) AND id < CAST($3 AS text)))
+ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
+		if err != nil {
+			return nil, "", err
 		}
-		if coreBroadcast(d.sender, d.Action) {
-			m, ok := mods[d.Module]
-			if !ok {
-				if m, err = s.Installed(ctx, d.Module); err != nil {
-					var apiErr *domain.APIError
-					if !errors.As(err, &apiErr) || apiErr.Code != domain.CodeNotFound {
-						return nil, err
+		var batch []row
+		for rows.Next() {
+			var d row
+			if err := rows.Scan(&d.ID, &d.created, &d.Module, &d.EventID, &d.Action, &d.Status, &d.Attempts, &d.LastError, &d.payload, &d.sender); err != nil {
+				rows.Close()
+				return nil, "", err
+			}
+			batch = append(batch, d)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, "", err
+		}
+		for _, d := range batch {
+			at, id = d.created, d.ID
+			ev := deliveryEvent(d.EventID, d.payload)
+			if !ev.MatterID.IsZero() {
+				ok, seen := readable[ev.MatterID]
+				if !seen {
+					dec, err := s.canReadMatter(ctx, p, ev.MatterID)
+					if err != nil {
+						return nil, "", err
 					}
-					// A removed module holds no scopes now.
-					m = &Installed{ID: d.Module, Approved: map[string]bool{}}
+					ok = dec.Allow
+					readable[ev.MatterID] = ok
 				}
-				mods[d.Module] = m
+				if !ok {
+					continue
+				}
 			}
-			// A lookup failure leaves the row out, as enqueue drops the event.
-			if visible, err := s.moduleMayRead(ctx, m, ev); err != nil || !visible {
-				continue
+			if coreBroadcast(d.sender, d.Action) {
+				m, ok := mods[d.Module]
+				if !ok {
+					if m, err = s.Installed(ctx, d.Module); err != nil {
+						var apiErr *domain.APIError
+						if !errors.As(err, &apiErr) || apiErr.Code != domain.CodeNotFound {
+							return nil, "", err
+						}
+						// A removed module holds no scopes now.
+						m = &Installed{ID: d.Module, Approved: map[string]bool{}}
+					}
+					mods[d.Module] = m
+				}
+				// A lookup failure leaves the row out, as enqueue drops the event.
+				if visible, err := s.mayRead(ctx, m, ev, walls); err != nil || !visible {
+					continue
+				}
 			}
+			if len(out) == q.Limit {
+				// A further visible row exists: the page ends at the previous one.
+				return out, deliveryCursor, nil
+			}
+			out = append(out, d.Delivery)
+			deliveryCursor = aiCursor(d.created, d.ID)
 		}
-		out = append(out, d.Delivery)
+		if len(batch) <= q.Limit {
+			return out, "", nil
+		}
 	}
-	return out, nil
 }
 
 // coreBroadcast reports whether a queued delivery is a core event sent to its
