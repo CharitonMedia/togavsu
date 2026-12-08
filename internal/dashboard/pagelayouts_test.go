@@ -284,3 +284,30 @@ func TestSetDefaultLayoutOnChecksThePage(t *testing.T) {
 		t.Fatalf("matter default: %+v %v", got, err)
 	}
 }
+
+// Move up and down pass over hidden panels, and over panels this viewer is not shown
+// when the page names the shown neighbor, so a move always shows.
+func TestMovePanelSkipsHiddenAndUnseenNeighbors(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.RegisterPage(testPage()); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MovePanel(ctx, attyP, "matter", "details", PanelHide); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MovePanel(ctx, attyP, "matter", "activity", PanelUp); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := shown(t, svc, attyP), "activity -details glance notes|trust-balance markers"; got != want {
+		t.Fatalf("past a hidden panel %q, want %q", got, want)
+	}
+	// When the viewer is not shown Details (one they may not read), the page names
+	// glance as the shown neighbor, and the move passes Details.
+	if err := svc.MovePanelPast(ctx, staffP, "matter", "activity", PanelUp, "glance"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := shown(t, svc, staffP), "activity details glance notes|trust-balance markers"; got != want {
+		t.Fatalf("past an unseen panel %q, want %q", got, want)
+	}
+}
