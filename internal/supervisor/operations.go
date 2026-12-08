@@ -830,7 +830,7 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	}
 	if len(saved.Reenter) > 0 && o.Outbox != nil {
 		_ = o.Outbox.Notify(context.Background(), "Restore finished: enter these secrets again",
-			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter the listed settings, storage backends, and module secrets again under Administrative. Users counted under two-factor sign-in set it up again. Sealed client identifiers are SSNs and EINs; enter them again on each client's contact record.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
+			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter each listed setting again on its Administrative tab. For each module under Module secrets, open that module and enter its keys again or reconnect its account. Storage backend connection settings and SSNs or EINs go in through the API only: PATCH /api/v1/storage-backends/{id} for a backend and PATCH /api/v1/contacts/{id} for a contact. The list counts SSNs and EINs but doesn't say which contacts held them.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
 }
