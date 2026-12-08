@@ -38,6 +38,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/trust"
@@ -476,6 +477,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			return fail(err)
 		}
 		ph.Layouts = ui.dashH
+		// The trust screens keep setups the same way (pagelayout.TrustPages).
+		for _, pg := range pagelayout.TrustPages() {
+			if err := ui.Dashboard.RegisterPage(pg); err != nil {
+				return fail(err)
+			}
+		}
+		fin.trustPages.Layouts = ui.dashH
 	}
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
