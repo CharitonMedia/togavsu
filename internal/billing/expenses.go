@@ -56,6 +56,40 @@ func (s *Service) expense(ctx context.Context, id domain.ID) (Expense, error) {
 	return flatExpense(row), nil
 }
 
+// FlattenExpenses rewrites every older expense that still stores a cost and a markup percent
+// as its one flat amount, once, at core start (Resync). Each rewrite goes through the audited
+// write path, so the core.expenses projection that modules read is refreshed with it; the
+// expense history folds those rows away (flatExpenseHistory). Later starts find none.
+func (s *Service) FlattenExpenses(ctx context.Context) error {
+	rows, err := listOf[Expense](ctx, s.d.Store, kindExpense)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if isZero(int64(r.MarkupPercent)) {
+			continue
+		}
+		id := r.ID
+		if err := s.write(ctx, domain.SystemPrincipal(), func(t *txn) error {
+			var before Expense
+			if err := t.s.d.Store.Get(t.ctx, kindExpense, string(id), &before); err != nil {
+				return err
+			}
+			after := flatExpense(before)
+			if isZero(int64(before.MarkupPercent)) {
+				return nil
+			}
+			if err := t.put(kindExpense, id, after); err != nil {
+				return err
+			}
+			return t.diff("expense", id, before, after, "older expense stored as one flat amount")
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // flatExpense folds a stored markup into the amount, so an expense reads, lists and bills as
 // one flat amount. The firm bills AI and other marked-up costs that way and never shows the
 // underlying cost or the markup (Patrick's rule: cost plus markup as one flat amount). Older

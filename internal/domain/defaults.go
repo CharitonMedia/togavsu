@@ -177,6 +177,10 @@ const ModuleEgressProxyPort = moduleproxy.Port
 // Cached identities are still checked on every request before policy is applied.
 const ModuleCallerRebuildInterval = 5 * time.Second
 
+// AuditWriteWindow is how close in time the audit rows of one billing write fall, so an
+// expense's history can read a markup change with the amount written beside it.
+const AuditWriteWindow = time.Second
+
 // ModuleCoreAlias exists only on the modules Docker network, for listener binding.
 const ModuleCoreAlias = moduleproxy.CoreAlias
 

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"net/http"
 	"testing"
 )
@@ -38,5 +39,42 @@ func TestReleaseDeleteTimeEntryClearsCustomFields(t *testing.T) {
 	}
 	if n := f.count(`SELECT COUNT(*) FROM audit_log WHERE entity_id = $1 AND field = 'custom:phase'`, entry); n < 2 {
 		t.Fatalf("audit rows for the value: %d", n)
+	}
+}
+
+// Codex checkpoint on PR 134 (d483e7b2): an older expense stored as cost plus markup is
+// rewritten as its flat amount at start, in billing_records and in core.expenses, which
+// modules read.
+func TestReleaseOlderExpenseFlattenedInCoreRows(t *testing.T) {
+	f := newFin(t)
+	open, _ := f.matter("Estate of Older Expense", "", nil)
+	expType := str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/expense-types", map[string]any{"name": "AI"}).json, "id")
+	id := str(t, f.staff.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{"matter_id": open,
+		"incurred_on": "2026-06-02", "description": "AI drafting", "amount_cents": 8_00, "expense_type_id": expType, "billable": true}).json, "id")
+	ctx := context.Background()
+	// Store it as the old code did: the cost and a 25 percent markup, in both places.
+	if _, err := f.app.Pool.ExecContext(ctx, `UPDATE billing_records SET body = jsonb_set(jsonb_set(body::jsonb, '{AmountCents}', '800'), '{MarkupPercent}', '25')::text
+WHERE kind = 'expense' AND id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Pool.ExecContext(ctx, `UPDATE core.expenses SET amount_cents = 800, markup_percent = 25 WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.Billing.FlattenExpenses(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var amount int64
+	var markup int
+	if err := f.app.Pool.QueryRowContext(ctx, `SELECT amount_cents, markup_percent FROM core.expenses WHERE id = $1`, id).Scan(&amount, &markup); err != nil {
+		t.Fatal(err)
+	}
+	if amount != 10_00 || markup != 0 {
+		t.Fatalf("core.expenses after the rewrite: %d %d", amount, markup)
+	}
+	if f.count(`SELECT COUNT(*) FROM billing_records WHERE kind = 'expense' AND id = $1 AND (body::jsonb->>'AmountCents')::int = 1000 AND (body::jsonb->>'MarkupPercent')::int = 0`, id) != 1 {
+		t.Fatal("billing_records keeps the cost and markup")
+	}
+	if g := f.staff.must(http.StatusOK, "GET", "/api/v1/expenses/"+id, nil); num(t, g.json, "amount_cents") != 10_00 {
+		t.Fatalf("API amount: %s", g.body)
 	}
 }

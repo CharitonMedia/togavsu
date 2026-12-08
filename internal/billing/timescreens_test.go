@@ -832,3 +832,92 @@ func TestTimerPatchClearsMatterWithNull(t *testing.T) {
 		t.Fatalf("set matter again %d %v", code, tm)
 	}
 }
+
+// Codex checkpoint on PR 134 (d483e7b2): an older expense stored as cost plus a markup
+// percent is rewritten once as its flat amount, and its history never shows the cost or the
+// markup: not in the create record, not in an older amount change, and not in the rewrite.
+func TestOlderExpenseHistoryShowsOnlyFlatAmounts(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, _ := f.matter("Older flat estate", "hourly", 0, 0)
+	date, desc, cost := "2026-06-04", "AI review", domain.Cents(8_00)
+	created, err := f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &date, Description: &desc, AmountCents: &cost, ExpenseTypeID: &f.expType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Rebuild it as the old code stored it: create and edit rows carrying the cost and markup.
+	id := domain.ID("01a1c38b-0000-7000-8000-0000000000e1")
+	older := created
+	older.ID, older.AmountCents, older.MarkupPercent = id, 8_00, 25
+	if err := f.svc.write(f.ctx, f.staff, func(t *txn) error {
+		if err := t.put(kindExpense, id, older); err != nil {
+			return err
+		}
+		return t.created("expense", id, older, "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+	edited := older
+	edited.AmountCents = 9_00
+	if err := f.svc.write(f.ctx, f.staff, func(t *txn) error {
+		if err := t.put(kindExpense, id, edited); err != nil {
+			return err
+		}
+		return t.diff("expense", id, older, edited, "")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(time.Hour)
+
+	if err := f.svc.Resync(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var stored Expense
+	if err := f.st.Get(f.ctx, kindExpense, string(id), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.AmountCents != 11_25 || stored.MarkupPercent != 0 {
+		t.Fatalf("older row must be stored flat: %+v", stored)
+	}
+	// A second start finds nothing to rewrite.
+	before, _ := f.svc.d.Audit.ForEntity(f.ctx, "expense", id)
+	if err := f.svc.Resync(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := f.svc.d.Audit.ForEntity(f.ctx, "expense", id); len(again) != len(before) {
+		t.Fatalf("second start rewrote the expense: %d rows, was %d", len(again), len(before))
+	}
+
+	rows, err := f.svc.History(f.ctx, f.staff, "expense", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var amounts []string
+	for _, r := range rows {
+		for _, v := range []string{r.Field, r.OldValue, r.NewValue} {
+			if strings.Contains(strings.ToLower(v), "markup") || strings.Contains(v, ":800") || strings.Contains(v, ":900") || v == "800" || v == "900" {
+				t.Fatalf("history shows the cost or markup: %+v", r)
+			}
+		}
+		if r.Field == "AmountCents" {
+			amounts = append(amounts, r.OldValue+"->"+r.NewValue)
+		}
+		if r.Field == "create" && !strings.Contains(r.NewValue, `"AmountCents":1000`) {
+			t.Fatalf("create record must show the flat 10.00: %s", r.NewValue)
+		}
+	}
+	if len(amounts) != 1 || amounts[0] != "1000->1125" {
+		t.Fatalf("amount changes: %v", amounts)
+	}
+	code, raw, _ := a.do(f.staff, "GET", "/api/v1/expenses/"+string(id)+"/history", nil)
+	if code != 200 || strings.Contains(strings.ToLower(string(raw)), "markup") || strings.Contains(string(raw), `"800"`) || strings.Contains(string(raw), `"900"`) || strings.Contains(string(raw), `AmountCents\":800`) {
+		t.Fatalf("API history %d %s", code, raw)
+	}
+	_, body := a.page(f.staff, "/billing/expenses/"+string(id))
+	for _, leak := range []string{"8.00", "9.00", "arkup", "25%"} {
+		if i := strings.Index(body, leak); i >= 0 {
+			t.Fatalf("expense page shows %q: ...%s...", leak, body[max(0, i-60):min(len(body), i+60)])
+		}
+	}
+}
