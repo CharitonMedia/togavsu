@@ -285,6 +285,15 @@ func (d *Durable) reload(ctx context.Context) {
 	}
 }
 
+// Reload discards Memory changes whose Postgres rows another service's transaction rolled
+// back. A unit that joins that transaction (audit.WithTx) commits its rows inside it, so a
+// later failure there undoes the rows but not the Memory change.
+func (d *Durable) Reload(ctx context.Context) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	d.reload(ctx)
+}
+
 // stopUnstored ends the process; tests replace it to observe the stop.
 var stopUnstored = func(err error) { log.Fatal(err) }
 

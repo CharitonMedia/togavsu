@@ -807,9 +807,11 @@ func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.
 		if err := t.deleted("time_entry", id, before, ""); err != nil {
 			return err
 		}
-		// The entry's custom field values go with it, in the same transaction.
+		// The entry's custom field values go with it, in the same Postgres transaction. If
+		// that transaction fails later, practice reloads Memory so the values show again.
 		if s.d.Custom != nil {
 			target := practice.CustomTarget{RecordType: practice.RecordTimeEntry, RecordID: id, MatterID: before.MatterID, Action: "time_entry.deleted"}
+			t.rollback = append(t.rollback, s.d.Custom.RestoreCustom)
 			if err := s.d.Custom.ClearRecordCustom(t.ctx, p, target); err != nil {
 				return err
 			}

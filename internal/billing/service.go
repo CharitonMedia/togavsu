@@ -433,6 +433,9 @@ type txn struct {
 	events  []domain.Event
 	mirror  map[domain.ID]Invoice
 	trust   []TrustPosted
+	// rollback runs when the transaction fails, for another service's in-memory change
+	// that joined it (a custom field clear) and does not roll back with Postgres.
+	rollback []func(context.Context)
 }
 
 // write serializes billing writes, runs fn in one store transaction, appends the audit rows
@@ -440,6 +443,10 @@ type txn struct {
 func (s *Service) write(ctx context.Context, p domain.Principal, fn func(t *txn) error) error {
 	t, err := s.commit(ctx, p, fn)
 	if err != nil {
+		// Outside billing's lock, so a reload never waits on billing while holding practice.
+		for _, undo := range t.rollback {
+			undo(context.WithoutCancel(ctx))
+		}
 		return err
 	}
 	// Trust's after-commit effects run outside billing's lock: they publish trust events, and
@@ -451,7 +458,7 @@ func (s *Service) write(ctx context.Context, p domain.Principal, fn func(t *txn)
 }
 
 // commit runs fn in one billing transaction under the write lock and mirrors the invoices
-// it changed.
+// it changed. On failure it still returns the txn, for its rollback steps.
 func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn) error) (*txn, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -478,7 +485,7 @@ func (s *Service) commit(ctx context.Context, p domain.Principal, fn func(t *txn
 		})
 	})
 	if err != nil {
-		return nil, err
+		return t, err
 	}
 	s.mirrorInvoices(context.WithoutCancel(ctx), t.mirror)
 	return t, nil

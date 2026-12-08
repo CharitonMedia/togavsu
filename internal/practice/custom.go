@@ -193,6 +193,15 @@ func (s *Service) ClearRecordCustom(ctx context.Context, p domain.Principal, t C
 	return nil
 }
 
+// RestoreCustom reloads practice's Memory from Postgres. Billing calls it when its own
+// transaction fails after ClearRecordCustom joined it: the cleared values' Postgres rows
+// roll back with billing's, and this puts them back in Memory too.
+func (s *Service) RestoreCustom(ctx context.Context) {
+	if r, ok := s.db.(interface{ Reload(context.Context) }); ok {
+		r.Reload(ctx)
+	}
+}
+
 // CustomWrite is one record's values in SetRecordsCustom.
 type CustomWrite struct {
 	Target CustomTarget
