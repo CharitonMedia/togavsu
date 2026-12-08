@@ -303,6 +303,26 @@ func TestMatterPageUpcomingAfterManyPastEvents(t *testing.T) {
 	lacks(t, panel[:strings.Index(panel, "</section>")], "Past meeting")
 }
 
+// The matter page shows each time entry's amount and hours as billing does: amounts
+// round half away from zero (175.55 an hour for 15 minutes is $43.89, not $43.88), and
+// hours show two decimals (0.25, not 0.2; 0.75, not 0.8).
+func TestMatterPageTimeMatchesBilling(t *testing.T) {
+	e := newEnv(t)
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/billing.time_increment_minutes", map[string]any{"value": "15"})
+	id, _, _ := e.matter("Estate of Rowe", nil)
+	for _, n := range []struct {
+		increments int
+		what       string
+	}{{1, "Quarter hour call"}, {3, "Three quarter review"}} {
+		e.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{
+			"matter_id": id, "worked_on": time.Now().UTC().Format("2006-01-02"), "increments": n.increments,
+			"description": n.what, "activity_type_id": e.activityID, "billable": true, "rate_cents": 175_55})
+	}
+	page := e.atty.must(http.StatusOK, "GET", "/practice/matters/"+id+"?tab=time", nil).body
+	has(t, page, `<td class="num">0.25</td><td class="num">$43.89</td>`, `<td class="num">0.75</td><td class="num">$131.66</td>`)
+	lacks(t, page, "$43.88", `<td class="num">0.2</td>`, `<td class="num">0.8</td>`)
+}
+
 // Move up on the matter page passes a hidden panel: hide Description, and Recent
 // activity moves above the shown panel before it.
 func TestMatterPageMoveUpPassesHiddenPanel(t *testing.T) {
