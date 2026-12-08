@@ -67,25 +67,45 @@ type panelCell struct {
 	V   *view
 	Top bool
 	End bool
+	// Prev and Next are the shown panels above and below in the same column.
+	Prev, Next string
 }
 
-// Cell pairs a panel with the screen's data for the trust-panel template.
-func (v *view) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, V: v, Top: i == firstPanel, End: i == n-1}
+// Cell pairs a panel, at place i of its column col, with the screen's data for the
+// trust-panel template.
+func (v *view) Cell(p pagelayout.Placed, i int, col []pagelayout.Placed) panelCell {
+	c := panelCell{P: p, V: v, Top: i == firstPanel, End: i == len(col)-1}
+	if !c.Top {
+		c.Prev = col[i-1].ID
+	}
+	if !c.End {
+		c.Next = col[i+1].ID
+	}
+	return c
 }
 
 // panelOp is one Customize button on a panel.
 type panelOp struct {
-	Base, CSRF, Back, ID, Title, Op, Label string
+	Base, CSRF, Back, ID, Title, Op, Label, Past string
 }
 
 func (c panelCell) op(op, label string) panelOp {
 	return panelOp{Base: c.V.Layout.Base, CSRF: c.V.CSRF, Back: c.V.Layout.Back, ID: c.P.ID, Title: c.P.Title, Op: op, Label: label}
 }
 
-// Up, Down, Move, Hide and Show are the panel's Customize buttons.
-func (c panelCell) Up() panelOp   { return c.op("up", "Move up") }
-func (c panelCell) Down() panelOp { return c.op("down", "Move down") }
+// Up, Down, Move, Hide and Show are the panel's Customize buttons. Up and Down name the
+// shown panel they pass, so a panel this viewer is not offered is skipped.
+func (c panelCell) Up() panelOp {
+	o := c.op("up", "Move up")
+	o.Past = c.Prev
+	return o
+}
+
+func (c panelCell) Down() panelOp {
+	o := c.op("down", "Move down")
+	o.Past = c.Next
+	return o
+}
 func (c panelCell) Hide() panelOp { return c.op("hide", "Hide") }
 func (c panelCell) Show() panelOp { return c.op("show", "Show") }
 func (c panelCell) Move() panelOp {

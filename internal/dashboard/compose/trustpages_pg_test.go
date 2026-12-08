@@ -153,3 +153,20 @@ func TestTrustPageLayoutsRefuseClients(t *testing.T) {
 		t.Fatalf("client read trust setups: %d", r.code)
 	}
 }
+
+// Move up passes the panel the viewer sees: on a matter with no flat fee to apply, the
+// Apply flat fee panel is not offered, and Post to this matter still moves above
+// Evergreen minimum in one step.
+func TestTrustMatterMoveSkipsPanelsNotOffered(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Vance", nil)
+	path := "/trust/matters/" + id
+	edit := e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body
+	lacks(t, edit, `data-panel="apply-fee"`)
+	has(t, edit, `action="/pages/trust-matter/panels/post-entry/up"`, `name="past" value="evergreen"`)
+	e.atty.form("/pages/trust-matter/panels/post-entry/up", url.Values{"back": {path}, "past": {"evergreen"}})
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	if strings.Index(page, `data-panel="post-entry"`) > strings.Index(page, `data-panel="evergreen"`) {
+		t.Fatal("Post to this matter did not move above Evergreen minimum")
+	}
+}
