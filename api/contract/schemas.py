@@ -870,7 +870,7 @@ SCHEMAS = _register(
                 "markup_percent": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Left out on create: 0 while billing.expense_markup_enabled is off, otherwise the expense type's markup_percent or else billing.expense_markup_percent. A nonzero value is refused while markup is off.",
+                    "description": "Left out on create: 0 while billing.expense_markup_enabled is off, otherwise the expense type's markup_percent or else billing.expense_markup_percent. While markup is off, a new nonzero value is refused; an update may send back the markup the expense already has.",
                 },
                 "receipt_file_id": _null(_uuid()),
                 "source": {"type": "string"},

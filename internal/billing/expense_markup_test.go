@@ -179,6 +179,13 @@ func TestExpenseKeepsStoredMarkupAfterMarkupTurnsOff(t *testing.T) {
 	if e, err = f.svc.UpdateExpense(f.ctx, f.staff, e.ID, ExpenseInput{Description: &desc}); err != nil || e.MarkupPercent != 10 {
 		t.Fatalf("edit with markup off: %+v %v", e, err)
 	}
+	// A client that sends the whole record back, markup included, keeps it too.
+	desc2 := "Courier, three trips"
+	if e, err = f.svc.UpdateExpense(f.ctx, f.staff, e.ID, ExpenseInput{Description: &desc2, MarkupPercent: percent(10)}); err != nil || e.MarkupPercent != 10 {
+		t.Fatalf("edit sending back the stored markup with markup off: %+v %v", e, err)
+	}
+	// A different nonzero markup is still refused while markup is off.
+	wantCode(t, mustErr(f.svc.UpdateExpense(f.ctx, f.staff, e.ID, ExpenseInput{MarkupPercent: percent(12)})), domain.CodeValidation)
 	a := newAPI(t, f)
 	_, page := a.page(f.staff, "/billing/expenses/"+string(e.ID))
 	if !strings.Contains(page, "plus 10% markup") || !strings.Contains(page, "keeps the 10% markup") || strings.Contains(page, `name="markup_percent"`) {
@@ -188,7 +195,7 @@ func TestExpenseKeepsStoredMarkupAfterMarkupTurnsOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := invs[0].Lines[0]; got.AmountCents != 55_00 || got.Description != "2026-06-02 Courier, two trips" {
+	if got := invs[0].Lines[0]; got.AmountCents != 55_00 || got.Description != "2026-06-02 Courier, three trips" {
 		t.Fatalf("stored markup must still bill: %+v", got)
 	}
 }

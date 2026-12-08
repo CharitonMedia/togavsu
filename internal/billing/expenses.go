@@ -143,8 +143,11 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 		if negative(int64(*in.MarkupPercent)) {
 			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
 		}
-		if !isZero(int64(*in.MarkupPercent)) && !s.markupOn(ctx) {
-			return Expense{}, domain.Invalid("markup_percent", "expense markup is turned off in the firm's billing settings; send 0 or leave it out")
+		// While markup is off, a new nonzero markup is refused. An update may send back the
+		// markup the expense already has; that keeps it unchanged.
+		unchanged := !create && *in.MarkupPercent == before.MarkupPercent
+		if !isZero(int64(*in.MarkupPercent)) && !unchanged && !s.markupOn(ctx) {
+			return Expense{}, domain.Invalid("markup_percent", "expense markup is turned off in the firm's billing settings; send 0, leave it out, or send the markup the expense already has")
 		}
 		row.MarkupPercent = *in.MarkupPercent
 	case create && s.markupOn(ctx):
