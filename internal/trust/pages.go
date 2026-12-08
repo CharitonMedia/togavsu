@@ -146,7 +146,7 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "This page didn't load. Reload it to try again."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
 	}
@@ -161,7 +161,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, v 
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, status int, name string, v *view) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, v); err != nil {
-		http.Error(w, "template error", http.StatusInternalServerError)
+		http.Error(w, "This page didn't load. Reload it to try again.", http.StatusInternalServerError)
 		return
 	}
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "trust", Body: template.HTML(buf.String()), Status: status, Notice: v.Notice, Error: v.Error})
@@ -172,7 +172,7 @@ func back(w http.ResponseWriter, r *http.Request, to string, err error, notice s
 	u, _ := url.Parse(to)
 	q := u.Query()
 	if err != nil {
-		msg := "The change was not saved."
+		msg := "The change wasn't saved. Try again."
 		if api, ok := err.(*domain.APIError); ok {
 			msg = api.Message
 		}
@@ -293,7 +293,7 @@ func (h *Handler) activeAccounts(ctx context.Context) []Account {
 func cents(r *http.Request, key string) (int64, error) {
 	c, err := domain.ParseCents(r.FormValue(key))
 	if err != nil {
-		return 0, domain.Invalid(key, "enter an amount such as 125.00")
+		return 0, domain.Invalid(key, "Enter an amount such as 125.00.")
 	}
 	return int64(c), nil
 }
@@ -328,7 +328,7 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Post(r.Context(), p, in, r.FormValue("idempotency_key"))
 	notice := "Posted."
 	if len(res.Flags) > 0 {
-		notice = "Posted. The balance is below zero: a trust flag was raised and the admins and the responsible attorney were emailed."
+		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the responsible attorney."
 	}
 	back(w, r, ret, err, notice)
 }
@@ -342,7 +342,7 @@ func (h *Handler) reversePost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), ReverseInput{Reason: r.FormValue("reason")}, "")
 	notice := "Reversal posted. The original entry is unchanged."
 	if len(res.Flags) > 0 {
-		notice += " The balance is below zero: a trust flag was raised."
+		notice += " The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the responsible attorney."
 	}
 	back(w, r, "/trust/ledger", err, notice)
 }

@@ -130,14 +130,14 @@ func (s *Service) buildTime(ctx context.Context, p domain.Principal, before Time
 	row := before
 	if create {
 		if in.MatterID == nil || in.WorkedOn == nil || in.Increments == nil || in.Description == nil || in.ActivityTypeID == nil {
-			return TimeEntry{}, domain.Invalid("time_entry", "matter_id, worked_on, increments, description and activity_type_id are required")
+			return TimeEntry{}, domain.Invalid("time_entry", "matter_id, worked_on, increments, description, and activity_type_id are required")
 		}
 		row.Billable = true
 		row.UserID = p.UserID
 		row.IncrementMinutes = s.incrementMinutes(ctx)
 		row.Source = sourceOf(p, "")
 	} else if !before.InvoiceID.IsZero() {
-		return TimeEntry{}, domain.Conflict("a billed time entry changes only after its invoice is voided")
+		return TimeEntry{}, domain.Conflict("This time entry is on an invoice. It can change only after that invoice is voided.")
 	}
 	if in.MatterID != nil {
 		row.MatterID = *in.MatterID
@@ -200,14 +200,14 @@ func (s *Service) buildTime(ctx context.Context, p domain.Principal, before Time
 	switch {
 	case in.RateCents != nil:
 		if negative(int64(*in.RateCents)) {
-			return TimeEntry{}, domain.Invalid("rate_cents", "must be zero or greater")
+			return TimeEntry{}, domain.Invalid("rate_cents", "The rate must be zero or greater.")
 		}
 		row.RateCents = *in.RateCents
 	case create:
 		row.RateCents = s.defaultRate(ctx, m, row.UserID)
 	}
 	if _, err := timeAmount(row.RateCents, row.Minutes()); err != nil {
-		return TimeEntry{}, domain.Invalid("rate_cents", "amount does not fit")
+		return TimeEntry{}, domain.Invalid("rate_cents", "The rate is too large.")
 	}
 	return row, nil
 }
@@ -363,7 +363,7 @@ func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter dom
 				continue
 			}
 			if r.RunningSince != nil {
-				return domain.Conflict("a timer is already running on this matter")
+				return domain.Conflict("A timer is already running on this matter.")
 			}
 			before := r
 			r.RunningSince = &now
@@ -398,7 +398,7 @@ func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter dom
 func (s *Service) PauseTimer(ctx context.Context, p domain.Principal, id domain.ID) (Timer, error) {
 	return s.moveTimer(ctx, p, id, func(r *Timer) (string, error) {
 		if r.RunningSince == nil {
-			return "", domain.Conflict("timer is not running")
+			return "", domain.Conflict("This timer isn't running.")
 		}
 		r.AccumulatedSeconds += int64(s.now().Sub(*r.RunningSince).Seconds())
 		r.RunningSince = nil
@@ -410,7 +410,7 @@ func (s *Service) PauseTimer(ctx context.Context, p domain.Principal, id domain.
 func (s *Service) ResumeTimer(ctx context.Context, p domain.Principal, id domain.ID) (Timer, error) {
 	return s.moveTimer(ctx, p, id, func(r *Timer) (string, error) {
 		if r.RunningSince != nil {
-			return "", domain.Conflict("timer is already running")
+			return "", domain.Conflict("This timer is already running.")
 		}
 		now := s.now()
 		r.RunningSince = &now
@@ -429,7 +429,7 @@ func (s *Service) moveTimer(ctx context.Context, p domain.Principal, id domain.I
 			return err
 		}
 		if before.StoppedAt != nil {
-			return domain.Conflict("timer is stopped")
+			return domain.Conflict("This timer is stopped.")
 		}
 		after := before
 		action, err := step(&after)
@@ -465,7 +465,7 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 			return err
 		}
 		if before.StoppedAt != nil {
-			return domain.Conflict("timer is already stopped")
+			return domain.Conflict("This timer is already stopped.")
 		}
 		m, err := s.matter(t.ctx, before.MatterID)
 		if err != nil {
@@ -485,7 +485,7 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 		}
 		activity := s.firstActiveType(t.ctx)
 		if activity.IsZero() {
-			return domain.Conflict("add an active activity type before stopping a timer; the timer keeps running")
+			return domain.Conflict("Add an active activity type before you stop a timer. The timer keeps running.")
 		}
 		inc := s.incrementMinutes(t.ctx)
 		entry = TimeEntry{IncrementMinutes: inc, NeedsReview: true}

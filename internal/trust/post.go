@@ -127,7 +127,7 @@ func (s *Service) checkBulk(ctx context.Context, n int) error {
 // deposit can leave a negative balance: it still posts and flags.
 func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.ID, in ReverseInput, key string) (PostResult, error) {
 	if trimmed(in.Reason) == "" {
-		return PostResult{}, domain.Invalid("reason", "a reason for the reversal is required")
+		return PostResult{}, domain.Invalid("reason", "Type a reason for the reversal.")
 	}
 	orig, err := s.entry(ctx, id)
 	if err != nil {
@@ -148,14 +148,14 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 		var err error
 		res, _, err = idem(ctx, s, who, "trust.reverse:"+string(id), key, in, func() (PostResult, error) {
 			if orig.ReversesEntryID != nil {
-				return PostResult{}, domain.Conflict("a reversal cannot be reversed; post a new entry instead")
+				return PostResult{}, domain.Conflict("A reversal can't be reversed. Post a new entry instead.")
 			}
 			var reversed bool
 			if err := s.q(ctx).QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM trust_ledger WHERE reverses_id = $1)`, string(id)).Scan(&reversed); err != nil {
 				return PostResult{}, err
 			}
 			if reversed {
-				return PostResult{}, domain.Conflict("this entry is already reversed")
+				return PostResult{}, domain.Conflict("This entry is already reversed.")
 			}
 			back := -orig.Signed
 			e, err := s.newEntry(who, orig.TrustAccountID, orig.ClientID, orig.MatterID, orig.StoredType, back, orig.Method, trimmed(in.Reason))
@@ -190,10 +190,10 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		return p, domain.Invalid("reverses_entry_id", "reverses_entry_id must be null; post a reversal through /api/v1/trust-ledger/{trust_entry_id}/reversals")
 	}
 	if !methods[in.Method] {
-		return p, domain.Invalid("method", "method must be cash, check, card, ach, internal_transfer or other")
+		return p, domain.Invalid("method", "method must be cash, check, card, ach, internal_transfer, or other")
 	}
 	if trimmed(in.Description) == "" {
-		return p, domain.Invalid("description", "a description is required")
+		return p, domain.Invalid("description", "Type a description.")
 	}
 	amount := domain.Cents(in.AmountCents)
 	action := domain.ActionTrustWithdraw
@@ -205,7 +205,7 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 		p.signed = -amount
 	case TypeAdjustment:
 		if in.AmountCents == int64(0) {
-			return p, domain.Invalid("amount_cents", "an adjustment amount cannot be zero")
+			return p, domain.Invalid("amount_cents", "An adjustment amount can't be zero.")
 		}
 		if want := direction(in.AmountCents); in.AdjustmentDirection != want {
 			return p, domain.Invalid("adjustment_direction", "credit needs a positive amount and debit a negative amount")
@@ -221,7 +221,7 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 			return p, domain.Invalid("adjustment_direction", "only an adjustment takes a direction")
 		}
 		if !positive(in.AmountCents) {
-			return p, domain.Invalid("amount_cents", "the amount must be greater than zero; the entry type sets the direction")
+			return p, domain.Invalid("amount_cents", "Enter an amount greater than zero. The entry type decides whether money goes in or out.")
 		}
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, action, in.MatterID); err != nil {
@@ -283,7 +283,7 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 		return PostResult{}, err
 	}
 	if !acct.Active {
-		return PostResult{}, domain.Invalid("trust_account_id", "the trust account is inactive")
+		return PostResult{}, domain.Invalid("trust_account_id", "This trust account is inactive. Pick an active one.")
 	}
 	if err := s.insertEntry(ctx, e); err != nil {
 		return PostResult{}, err

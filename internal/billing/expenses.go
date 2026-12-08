@@ -102,13 +102,13 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	row := before
 	if create {
 		if in.MatterID == nil || in.IncurredOn == nil || in.Description == nil || in.AmountCents == nil || in.ExpenseTypeID == nil {
-			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents and expense_type_id are required")
+			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents, and expense_type_id are required")
 		}
 		row.Billable = true
 		row.MarkupPercent = s.settingInt(ctx, "billing.expense_markup_percent")
 		row.Source = sourceOf(p, "")
 	} else if !before.InvoiceID.IsZero() {
-		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
+		return Expense{}, domain.Conflict("This expense is on an invoice. It can change only after that invoice is voided.")
 	}
 	if in.MatterID != nil {
 		row.MatterID = *in.MatterID
@@ -124,7 +124,7 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	}
 	if in.AmountCents != nil {
 		if negative(int64(*in.AmountCents)) {
-			return Expense{}, domain.Invalid("amount_cents", "must be zero or greater")
+			return Expense{}, domain.Invalid("amount_cents", "The amount must be zero or greater.")
 		}
 		row.AmountCents = *in.AmountCents
 	}
@@ -139,7 +139,7 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	}
 	if in.MarkupPercent != nil {
 		if negative(int64(*in.MarkupPercent)) {
-			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
+			return Expense{}, domain.Invalid("markup_percent", "The markup must be zero or greater.")
 		}
 		row.MarkupPercent = *in.MarkupPercent
 	}
@@ -168,7 +168,7 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 		}
 	}
 	if _, err := expenseAmount(row.AmountCents, row.MarkupPercent); err != nil {
-		return Expense{}, domain.Invalid("amount_cents", "amount does not fit")
+		return Expense{}, domain.Invalid("amount_cents", "The amount is too large.")
 	}
 	return row, nil
 }
@@ -280,7 +280,7 @@ func (s *Service) AttachReceipt(ctx context.Context, p domain.Principal, id doma
 		return Expense{}, err
 	}
 	if !row.InvoiceID.IsZero() {
-		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
+		return Expense{}, domain.Conflict("This expense is on an invoice. It can change only after that invoice is voided.")
 	}
 	if s.d.Receipts == nil {
 		return Expense{}, domain.Invalid("receipt_file_id", "receipt files are not available: the file store is not connected to billing")
@@ -302,7 +302,7 @@ func (s *Service) checkReceipt(ctx context.Context, p domain.Principal, matterID
 	if err := s.d.Receipts.CheckReceipt(ctx, p, matterID, fileID); err != nil {
 		var ae *domain.APIError
 		if errors.As(err, &ae) {
-			return domain.Invalid("receipt_file_id", "is not a receipt file on this matter that you can read")
+			return domain.Invalid("receipt_file_id", "Pick a receipt file on this matter that you can open.")
 		}
 		return err
 	}

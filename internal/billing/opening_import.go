@@ -64,7 +64,7 @@ func (s *Service) validateImportCommitSide(ctx context.Context, in InvoiceImport
 	switch in.Status {
 	case StatusDraft, StatusSent, StatusViewed, StatusPaid, StatusVoid:
 	default:
-		return domain.Invalid(field("status"), "must be draft, sent, viewed, paid or void")
+		return domain.Invalid(field("status"), "must be draft, sent, viewed, paid, or void")
 	}
 	for name, v := range map[string]domain.Cents{"interest_cents": in.InterestCents, "amount_paid_cents": in.AmountPaidCents, "write_off_cents": in.WriteOffCents} {
 		if negative(int64(v)) {

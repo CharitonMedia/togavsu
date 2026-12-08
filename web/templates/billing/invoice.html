@@ -58,9 +58,9 @@
   {{end}}
   <fieldset><legend>Add a fee item</legend>
   <label>Fee item <select name="add_fee_item"><option value="">None</option>{{range .FeeItems}}<option value="{{.ID}}">{{.Name}} ({{money .DefaultAmountCents}})</option>{{end}}</select></label>
-  <label>Description <input name="add_fee_description" size="30" placeholder="from the item"></label>
-  <label>Amount <input name="add_fee_amount" inputmode="decimal" size="9" placeholder="from the item"></label>
-  <p class="muted">The item fills in its text and amount. Both stay editable on the line once added.</p>
+  <label>Description <input name="add_fee_description" size="30" placeholder="Item's text"></label>
+  <label>Amount <input name="add_fee_amount" inputmode="decimal" size="9" placeholder="Item's amount"></label>
+  <p class="muted">Leave Description and Amount blank to use the item's own. You can change both on the line after you save.</p>
   </fieldset>
   <fieldset><legend>Add a line</legend>
   <label>Kind <select name="add_kind"><option value="">None</option><option value="flat_fee">Flat fee</option><option value="adjustment">Adjustment</option></select></label>
@@ -165,7 +165,7 @@
 <summary>Void this invoice</summary>
 <form method="post" action="/billing/invoices/{{$inv.ID}}/void">
   {{template "csrf" .CSRF}}
-  <p>Voiding returns its time and expenses to unbilled. Reverse any payments first.</p>
+  <p>Reverse any payments on this invoice first. Voiding puts its time and expenses back in unbilled.</p>
   <label>Reason <input name="reason" size="40" required></label>
   <button type="submit" class="danger">Void invoice</button>
 </form>
