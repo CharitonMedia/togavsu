@@ -63,9 +63,9 @@ Retention deletes only names in this installation's receipt file. Archives alrea
 
 ## Schedule settings
 
-Before each scheduling decision, the supervisor reads these keys from `core.settings` with `psql` over `DATABASE_URL`. A key the admin never saved keeps the environment value below, the one set at install, so an upgrade changes nothing until someone saves. A saved value overrides it, and resetting the setting goes back to it. A saved value that doesn't parse, or a zone that won't load, keeps the value already in use. Times of day are in `firm.time_zone`; a blank zone is UTC. If the read fails, the supervisor keeps the last values it read.
+Before each scheduling decision, the supervisor reads these keys from `core.settings` with `psql` over `DATABASE_URL`. The first read that works saves, as settings, every environment value below that differs from the setting's default. It saves over a key's row only when that row is still the one the core wrote at install, unchanged since; it adds a row where the key has none. Then it adds the row `supervisor.install_values_saved` so it never does that again, and it writes nothing while the table is still empty. After that, a key with no row has the setting's default: saving the default value removes the row. Until that first save works, a key with no row keeps its environment value. A saved value that doesn't parse, or a zone that won't load, keeps the value already in use. Times of day are in `firm.time_zone`; a blank zone is UTC. If the read fails, the supervisor keeps the last values it read.
 
-| Setting | Env value until saved | Env default |
+| Setting | Install value | Env default |
 | --- | --- | --- |
 | `firm.time_zone` | `FIRM_TIMEZONE` | UTC |
 | `updates.window_start` / `updates.window_end` | `UPDATE_WINDOW_START` / `UPDATE_WINDOW_END` | `02:00` / `04:00` |

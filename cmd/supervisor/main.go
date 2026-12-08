@@ -158,12 +158,13 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}
 	// The admin page settings, reread before each scheduling decision. The
-	// environment values apply only until the first read works.
+	// first read that works saves the environment values as settings.
 	fallback, err := cfg.ScheduleSettings()
 	if err != nil {
 		return nil, nil, err
 	}
 	live := supervisor.NewLiveSettings(fallback, supervisor.DatabaseSettings("psql", cfg.DatabaseURL))
+	live.Seed = supervisor.DatabaseSeeder("psql", cfg.DatabaseURL)
 	demoCheck := func(ctx context.Context) (bool, error) { return supervisor.PublicDemoCore(ctx, docker) }
 	updater := &supervisor.Updater{
 		PublicDemo: demoCheck,

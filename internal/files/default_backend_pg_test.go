@@ -2,9 +2,12 @@ package files
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -50,12 +53,79 @@ func TestPGNewFilesGoToTheDefaultBackendSetting(t *testing.T) {
 	if got := landed("d.txt"); got != s3.ID {
 		t.Fatalf("s3 marked default: landed on %s", got)
 	}
-	// An older install that never saved the setting keeps using the marked storage.
-	if _, err := e.reg.Reset(ctx, "files.default_backend", e.admin); err != nil {
+	// Saving local disk again sends new files to local disk, though S3 stays marked
+	// default. Saving the default value removes the setting's row, so a missing row
+	// has to mean local disk.
+	if _, err := e.reg.Set(ctx, "files.default_backend", "local_disk", e.admin); err != nil {
 		t.Fatal(err)
 	}
-	if got := landed("e.txt"); got != s3.ID {
-		t.Fatalf("setting never saved, s3 marked default: landed on %s", got)
+	if got := landed("e.txt"); got != e.local.ID {
+		t.Fatalf("local disk saved, s3 marked default: landed on %s", got)
+	}
+}
+
+// TestPGMigration2100SavesTheMarkedKind: an older install that marked S3 default and
+// never saved files.default_backend gets s3 saved, so new files stay on S3 after the
+// upgrade. A value already saved is left alone.
+func TestPGMigration2100SavesTheMarkedKind(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	_, s3 := e.s3()
+	e.makeDefault(s3)
+	b, err := os.ReadFile("../core/migrations/2100_default_backend_from_marked.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(b), "-- +goose Down")
+	if !strings.Contains(up, "'"+string(domain.SystemUserID)+"'") {
+		t.Fatal("migration 2100 doesn't name the system user that writes the install rows")
+	}
+	saved := func() string {
+		t.Helper()
+		var v string
+		err := e.pool.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'files.default_backend'`).Scan(&v)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := e.pool.ExecContext(ctx, q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec(`DELETE FROM settings WHERE key = 'files.default_backend'`)
+	exec(up)
+	if got := saved(); got != "s3" {
+		t.Fatalf("after migration 2100 with s3 marked default: setting = %q", got)
+	}
+	exec(`UPDATE settings SET value = 'dropbox' WHERE key = 'files.default_backend'`)
+	exec(up)
+	if got := saved(); got != "dropbox" {
+		t.Fatalf("migration 2100 changed a saved value: %q", got)
+	}
+	// The row the reference seed wrote at install counts as never saved.
+	exec(`DELETE FROM settings WHERE key = 'files.default_backend'`)
+	exec(`INSERT INTO settings (id, created_at, updated_at, created_by, key, value) VALUES ('ref', 5, 5, '` + string(domain.SystemUserID) + `', 'files.default_backend', 'local_disk')`)
+	exec(up)
+	if got := saved(); got != "s3" {
+		t.Fatalf("after migration 2100 over the install row: setting = %q", got)
+	}
+	// A row an admin saved since keeps its value.
+	exec(`UPDATE settings SET value = 'local_disk', updated_at = 9 WHERE key = 'files.default_backend'`)
+	exec(up)
+	if got := saved(); got != "local_disk" {
+		t.Fatalf("migration 2100 changed a row an admin saved: %q", got)
+	}
+	exec(`DELETE FROM settings WHERE key = 'files.default_backend'`)
+	exec(`UPDATE storage_backends SET is_default = CASE WHEN id = '` + string(e.local.ID) + `' THEN 1 ELSE 0 END`)
+	exec(up)
+	if got := saved(); got != "" {
+		t.Fatalf("migration 2100 with local disk marked default saved %q", got)
 	}
 }
 

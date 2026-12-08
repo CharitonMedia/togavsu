@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -249,5 +250,139 @@ func TestSchedulerTickUsesSettingsRetention(t *testing.T) {
 	cur := sched.Current()
 	if cur.LocalRetention != 7*24*time.Hour || cur.LogRetention != 60*24*time.Hour || sched.Schedule.TestRestoreDay != 12 {
 		t.Fatalf("retention %+v", cur)
+	}
+}
+
+// fakeSettingsTable behaves like core.settings under the settings registry:
+// saving a setting's default deletes its row.
+type fakeSettingsTable struct {
+	rows    map[string]string
+	seedErr error
+	seeds   int
+}
+
+func (f *fakeSettingsTable) read(context.Context) (map[string]string, error) {
+	out := map[string]string{}
+	for k, v := range f.rows {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (f *fakeSettingsTable) seed(_ context.Context, values map[string]string) error {
+	f.seeds++
+	if f.seedErr != nil {
+		return f.seedErr
+	}
+	if _, done := f.rows[keyInstallSaved]; done {
+		return nil
+	}
+	for k, v := range values {
+		if _, ok := f.rows[k]; !ok {
+			f.rows[k] = v
+		}
+	}
+	f.rows[keyInstallSaved] = "true"
+	return nil
+}
+
+// save is the admin page saving value for key.
+func (f *fakeSettingsTable) save(key, value string) {
+	if value == settingDefaults[key] {
+		delete(f.rows, key)
+		return
+	}
+	f.rows[key] = value
+}
+
+// TestLiveSettingsSavesInstallValuesOnce: the install values become settings on
+// the first read, and after that an admin who saves the default value gets it,
+// though the row is gone.
+func TestLiveSettingsSavesInstallValuesOnce(t *testing.T) {
+	chicago, _ := time.LoadLocation("America/Chicago")
+	fallback := envFallback()
+	fallback.Schedule.Location = chicago
+	fallback.Schedule.Window.Location = chicago
+	fallback.Paused = true
+	fallback.LocalRetention = 90 * 24 * time.Hour
+	table := &fakeSettingsTable{rows: map[string]string{keyBackupTime: "00:45"}}
+	live := NewLiveSettings(fallback, table.read)
+	live.Seed = table.seed
+	ctx := context.Background()
+	cur, err := live.Current(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cur.Paused || cur.LocalRetention != 90*24*time.Hour || cur.Schedule.Location.String() != "America/Chicago" || cur.Schedule.BackupAt != 45*time.Minute {
+		t.Fatalf("after saving install values: %+v", cur)
+	}
+	want := map[string]string{keyUpdatesPaused: "true", keyLocalRetention: "90", keyFirmTimeZone: "America/Chicago", keyBackupTime: "00:45", keyInstallSaved: "true"}
+	if len(table.rows) != len(want) {
+		t.Fatalf("rows = %v", table.rows)
+	}
+	for k, v := range want {
+		if table.rows[k] != v {
+			t.Fatalf("rows = %v", table.rows)
+		}
+	}
+	// Turning pause off saves the default, which deletes the row.
+	table.save(keyUpdatesPaused, "false")
+	table.save(keyLocalRetention, "30")
+	if cur, _ = live.Current(ctx); cur.Paused || cur.LocalRetention != 30*24*time.Hour {
+		t.Fatalf("after saving defaults: %+v", cur)
+	}
+	if table.seeds != 1 {
+		t.Fatalf("seeded %d times", table.seeds)
+	}
+	if _, ok := table.rows[keyUpdatesPaused]; ok {
+		t.Fatalf("pause row came back: %v", table.rows)
+	}
+}
+
+// TestLiveSettingsSeedFailureKeepsInstallValues: until the install values are
+// saved, a key with no row keeps its environment value, and the save is tried again.
+func TestLiveSettingsSeedFailureKeepsInstallValues(t *testing.T) {
+	fallback := envFallback()
+	fallback.Paused = true
+	table := &fakeSettingsTable{rows: map[string]string{}, seedErr: errors.New("psql: permission denied")}
+	live := NewLiveSettings(fallback, table.read)
+	live.Seed = table.seed
+	ctx := context.Background()
+	cur, err := live.Current(ctx)
+	if err == nil || !cur.Paused {
+		t.Fatalf("failed save: %+v %v", cur, err)
+	}
+	table.seedErr = nil
+	if cur, err = live.Current(ctx); err != nil || !cur.Paused || table.rows[keyUpdatesPaused] != "true" {
+		t.Fatalf("second try: %+v %v %v", cur, err, table.rows)
+	}
+}
+
+// TestInstallValuesSkipDefaults: values equal to the admin page default aren't
+// saved, so a plain install adds only the mark.
+func TestInstallValuesSkipDefaults(t *testing.T) {
+	plain := ScheduleSettings{
+		Schedule:       Schedule{Location: time.UTC, Window: Window{Start: 2 * time.Hour, End: 4 * time.Hour, Location: time.UTC}, BackupAt: time.Hour, TestRestoreDay: 1},
+		LocalRetention: 30 * 24 * time.Hour,
+		LogRetention:   400 * 24 * time.Hour,
+	}
+	if got := installValues(plain); len(got) != 0 {
+		t.Fatalf("plain install saves %v", got)
+	}
+	plain.Schedule.Window.Start = 2*time.Hour + 30*time.Minute
+	plain.Schedule.TestRestoreDay = 15
+	got := installValues(plain)
+	if len(got) != 2 || got[keyWindowStart] != "02:30" || got[keyTestRestoreDay] != "15" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+func TestSeedSQLQuotesValues(t *testing.T) {
+	q := seedSQL("core.settings", map[string]string{keyFirmTimeZone: "it's"})
+	if !strings.Contains(q, "'it''s'") || strings.Count(q, "INSERT INTO core.settings") != 2 || strings.Count(q, "UPDATE core.settings") != 1 {
+		t.Fatalf("sql = %s", q)
+	}
+	if q := seedSQL("core.settings", nil); strings.Count(q, "INSERT") != 1 {
+		t.Fatalf("empty seed sql = %s", q)
 	}
 }

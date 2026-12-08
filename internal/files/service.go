@@ -554,17 +554,6 @@ func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, er
 			marked = b
 		}
 	}
-	// An install whose admin never saved this setting keeps sending new files to the
-	// storage marked default, so an older install on S3 doesn't move to local disk.
-	if marked != nil && marked.Kind != kind {
-		saved, err := s.defaultBackendSaved(ctx)
-		if err != nil {
-			return domain.StorageBackend{}, err
-		}
-		if !saved {
-			return *marked, nil
-		}
-	}
 	switch {
 	case first != nil:
 		return *first, nil
@@ -572,30 +561,6 @@ func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, er
 		return *marked, nil
 	}
 	return domain.StorageBackend{}, domain.Conflict("no default storage backend is set")
-}
-
-// settingLister is the settings registry's list side, which says whether a key was saved.
-type settingLister interface {
-	List(ctx context.Context) ([]settings.Entry, error)
-}
-
-// defaultBackendSaved reports whether an admin saved files.default_backend. A reader
-// that can't say is taken as saved, which keeps the setting in charge.
-func (s *Service) defaultBackendSaved(ctx context.Context) (bool, error) {
-	l, ok := s.settings.(settingLister)
-	if !ok {
-		return true, nil
-	}
-	entries, err := l.List(ctx)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range entries {
-		if e.Key == "files.default_backend" {
-			return e.Overridden, nil
-		}
-	}
-	return true, nil
 }
 
 // settingWriter is the settings registry's write side, when Config.Settings has one.
