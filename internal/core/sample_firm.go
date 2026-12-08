@@ -122,9 +122,7 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 	for i, family := range []string{"Story", "Meadow", "Lantern", "Pebble", "Cloud", "Brook", "Willow", "Paper Lantern Bakery"} {
 		in := practice.ContactInput{
 			Kind: practice.KindPerson, GivenName: "Fictional", FamilyName: family,
-			DateOfBirth: fmt.Sprintf("19%02d-%02d-%02d", 58+i*4, i+2, 10+i), Gender: practice.GenderChoices[i%2],
-			MaritalStatus: practice.MaritalStatusChoices[i%len(practice.MaritalStatusChoices)], USCitizen: "yes",
-			Employer: "Fictional " + []string{"Demo Schools", "Demo Hospital", "Demo Rail Co."}[i%3], EmployerTitle: []string{"Teacher", "Nurse", "Engineer"}[i%3],
+			DateOfBirth: fmt.Sprintf("19%02d-%02d-%02d", 58+i*4, i+2, 10+i),
 		}
 		if i == 7 {
 			in = practice.ContactInput{

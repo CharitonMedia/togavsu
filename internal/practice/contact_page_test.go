@@ -47,8 +47,10 @@ type contactFixture struct {
 	db                     *Memory
 	admin, attorney, staff domain.Principal
 	area                   domain.ID
-	county                 domain.County
 	matter, other          domain.Matter
+	// The firm's contact custom fields (PRD 8.14) the fixture defines: details such as
+	// gender, marital status, citizenship and employer are not core contact columns.
+	gender, marital, citizen, employer FieldDef
 }
 
 func newContactFixture(t *testing.T) contactFixture {
@@ -61,14 +63,43 @@ func newContactFixture(t *testing.T) contactFixture {
 	putUser(t, db, f.attorney, "Ada Attorney")
 	putUser(t, db, f.admin, "Abe Admin")
 	f.area = makeArea(t, svc, f.admin, "Probate")
-	county, err := svc.CreateCounty(context.Background(), f.admin, "Adair", "MO")
-	if err != nil {
-		t.Fatal(err)
+	for _, def := range []struct {
+		to *FieldDef
+		in FieldDef
+	}{
+		{&f.gender, FieldDef{Label: "Gender", FieldType: FieldPickList, Options: []string{"Male", "Female"}, SortOrder: 1}},
+		{&f.marital, FieldDef{Label: "Marital status", FieldType: FieldPickList, Options: []string{"Single", "Married", "Widowed"}, SortOrder: 2}},
+		{&f.citizen, FieldDef{Label: "US citizen", FieldType: FieldBoolean, SortOrder: 3}},
+		{&f.employer, FieldDef{Label: "Employer", FieldType: FieldText, SortOrder: 4}},
+	} {
+		def.in.RecordType = RecordContact
+		made, err := svc.CreateField(context.Background(), f.admin, def.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*def.to = made
 	}
-	f.county = county
 	f.matter = makeMatter(t, svc, f.attorney, f.area, "Estate of Vale", "")
 	f.other = makeMatter(t, svc, f.attorney, f.area, "Guardianship of Reyes", "")
 	return f
+}
+
+func cf(def FieldDef) string { return "cf_" + string(def.ID) }
+
+// customValue is a contact's stored value for one custom field.
+func customValue(t *testing.T, svc *Service, p domain.Principal, contact domain.ID, def FieldDef) string {
+	t.Helper()
+	fields, err := svc.CustomFields(context.Background(), p, RecordContact, contact, domain.ID(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range fields {
+		if f.DefinitionID == def.ID {
+			return f.Value
+		}
+	}
+	t.Fatalf("custom field %s not shown", def.Label)
+	return ""
 }
 
 func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
@@ -76,9 +107,20 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	ctx := context.Background()
 	const secret = "123-45-6789"
 	form := getHTML(t, f.svc, f.attorney, "/practice/contacts/new")
-	for _, want := range []string{"Create person", "Prefix", "Middle name", "Marital status", "US citizen", "Employer", `name="ssn_ein"`, "Attach to a matter with a role", "Estate of Vale", "Adair"} {
+	identity := form[strings.Index(form, `id="contact-new-identity"`):strings.Index(form, `id="contact-new-info"`)]
+	for _, want := range []string{"Gender", "Marital status", "US citizen", "Employer", `name="` + cf(f.marital) + `"`, `name="` + cf(f.citizen) + `"`, "Widowed"} {
+		if !strings.Contains(identity, want) {
+			t.Fatalf("new person form's identity section lacks custom field %q", want)
+		}
+	}
+	for _, want := range []string{"Create person", "Prefix", "Middle name", `name="ssn_ein"`, "Attach to a matter with a role", "Estate of Vale"} {
 		if !strings.Contains(form, want) {
 			t.Fatalf("new person form lacks %q", want)
+		}
+	}
+	for _, gone := range []string{`name="county_id"`, `name="gender"`, `name="marital_status"`, `name="employer"`} {
+		if strings.Contains(form, gone) {
+			t.Fatalf("new person form still has core field %q", gone)
 		}
 	}
 	if staffForm := getHTML(t, f.svc, f.staff, "/practice/contacts/new"); strings.Contains(staffForm, `name="ssn_ein"`) {
@@ -87,10 +129,10 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	code, location, body := postPage(t, f.svc, f.attorney, "/practice/contacts", url.Values{
 		"kind": {"person"}, "prefix": {"Ms."}, "given_name": {"Ida"}, "middle_name": {"June"}, "family_name": {"Vale"},
 		"suffix": {"Jr."}, "preferred_name": {"Junie"}, "also_known_as": {"Ida Marsh"}, "date_of_birth": {"1961-03-04"},
-		"gender": {"Female"}, "marital_status": {"Widowed"}, "us_citizen": {"yes"}, "employer": {"Kirksville Schools"},
-		"employer_title": {"Teacher"}, "ssn_ein": {secret}, "email": {"ida@example.com"},
+		cf(f.gender): {"Female"}, cf(f.marital): {"Widowed"}, cf(f.citizen): {"true"}, cf(f.employer): {"Kirksville Schools"},
+		"ssn_ein": {secret}, "email": {"ida@example.com"},
 		"phone_1": {"(660) 555-0101"}, "phone_1_label": {"cell"}, "phone_2": {"660 555 0102"}, "phone_2_label": {"work"},
-		"primary_phone": {"2"}, "line1": {"9 Oak St"}, "city": {"Kirksville"}, "county_id": {string(f.county.ID)},
+		"primary_phone": {"2"}, "line1": {"9 Oak St"}, "city": {"Kirksville"},
 		"region": {"MO"}, "postal_code": {"63501"}, "matter": {"Estate of Vale"}, "role": {"client"},
 	})
 	if code != http.StatusSeeOther {
@@ -102,9 +144,13 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if stored.FullName != "Ms. Ida June Vale Jr." || stored.PreferredName != "Junie" || stored.AlsoKnownAs != "Ida Marsh" ||
-		stored.DateOfBirth != "1961-03-04" || stored.Gender != "Female" || stored.MaritalStatus != "Widowed" ||
-		stored.USCitizen != "yes" || stored.Employer != "Kirksville Schools" || stored.EmployerTitle != "Teacher" {
+		stored.DateOfBirth != "1961-03-04" {
 		t.Fatalf("%+v", stored)
+	}
+	for def, want := range map[*FieldDef]string{&f.gender: "Female", &f.marital: "Widowed", &f.citizen: "true", &f.employer: "Kirksville Schools"} {
+		if got := customValue(t, f.svc, f.attorney, id, *def); got != want {
+			t.Fatalf("%s = %q, want %q", def.Label, got, want)
+		}
 	}
 	if !strings.HasPrefix(stored.SSNEINCiphertext, sealPrefix) || strings.Contains(stored.SSNEINCiphertext, secret) {
 		t.Fatalf("SSN not sealed: %q", stored.SSNEINCiphertext)
@@ -116,7 +162,7 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	emails, _ := f.svc.CurrentEmails(ctx, f.attorney, id)
 	addresses, _ := f.svc.CurrentAddresses(ctx, f.attorney, id)
 	if len(emails) != 1 || emails[0].Email != "ida@example.com" || !emails[0].Primary ||
-		len(addresses) != 1 || addresses[0].CountyID != f.county.ID || addresses[0].City != "Kirksville" || !addresses[0].Primary {
+		len(addresses) != 1 || addresses[0].City != "Kirksville" || !addresses[0].Primary {
 		t.Fatalf("%+v %+v", emails, addresses)
 	}
 	parties, err := f.svc.ListParties(ctx, f.attorney, f.matter.ID, id)
@@ -125,11 +171,20 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	}
 	page := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
 	for _, want := range []string{`data-panel="contact.identity"`, `data-panel="contact.info"`, `data-panel="contact.matters"`,
-		`data-panel="contact.custom_fields"`, `data-panel="contact.history"`, "Goes by Junie", "Widowed", "Kirksville Schools",
-		"On file", "Estate of Vale", "Adair County", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
+		`data-panel="contact.custom_fields"`, `data-panel="contact.history"`, "Goes by Junie",
+		"On file", "Estate of Vale", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("contact page lacks %q", want)
 		}
+	}
+	idPanel := page[strings.Index(page, `id="panel-contact-identity"`):strings.Index(page, `id="panel-contact-info"`)]
+	for _, want := range []string{"Details", "Gender", "Female", "Marital status", "Widowed", "US citizen", "Yes", "Kirksville Schools", `name="panel" value="identity"`} {
+		if !strings.Contains(idPanel, want) {
+			t.Fatalf("identity panel lacks custom field %q", want)
+		}
+	}
+	if strings.Contains(page, `name="county_id"`) || strings.Contains(page, " County") {
+		t.Fatal("contact page still offers an address county")
 	}
 	if strings.Contains(page, secret) || strings.Contains(page, "6789") {
 		t.Fatal("attorney page shows the SSN")
@@ -139,7 +194,8 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 		t.Fatal("staff page shows the SSN or its status")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
-	if status != 200 || !strings.Contains(api, `"marital_status":"Widowed"`) || !strings.Contains(api, `"employer_title":"Teacher"`) || !strings.Contains(api, `"prefix":"Ms."`) {
+	if status != 200 || !strings.Contains(api, `"value":"Widowed"`) || !strings.Contains(api, `"value":"Kirksville Schools"`) || !strings.Contains(api, `"prefix":"Ms."`) ||
+		strings.Contains(api, `"marital_status":"`) || strings.Contains(api, `"employer":"`) {
 		t.Fatalf("api %d %s", status, api)
 	}
 }
@@ -202,6 +258,20 @@ func TestNewContactFormRefusalKeepsValuesButNeverTheSSN(t *testing.T) {
 			t.Fatal("refused form left a contact behind")
 		}
 	}
+	// A custom field value the field does not take is refused the same way, before the
+	// contact exists, and the form keeps what was typed.
+	code, _, body = postPage(t, f.svc, f.attorney, "/practice/contacts", url.Values{
+		"kind": {"person"}, "given_name": {"Rhoda"}, "family_name": {"Quill"}, cf(f.employer): {"Quill Press"}, cf(f.marital): {"Eloped"},
+	})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, "Marital status is not an option") ||
+		!strings.Contains(body, `value="Quill Press"`) || !strings.Contains(body, "<option selected>Eloped</option>") {
+		t.Fatalf("%d %s", code, body)
+	}
+	for _, row := range f.svc.db.Contacts() {
+		if row.FullName == "Rhoda Quill" {
+			t.Fatal("refused custom field left a contact behind")
+		}
+	}
 	code, _, body = postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{
 		"kind": {"person"}, "given_name": {"Rhoda"}, "family_name": {"Quill"}, "ssn_ein": {secret},
 	})
@@ -244,14 +314,14 @@ func TestContactPageEditsPhonesEmailsAndAddresses(t *testing.T) {
 		t.Fatalf("remove: %+v", emails)
 	}
 
-	post("/addresses", url.Values{"line1": {"4 Elm St"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}, "county_id": {string(f.county.ID)}})
+	post("/addresses", url.Values{"line1": {"4 Elm St"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}})
 	addresses, _ := f.svc.CurrentAddresses(ctx, f.staff, row.ID)
-	if len(addresses) != 1 || addresses[0].CountyID != f.county.ID {
+	if len(addresses) != 1 || addresses[0].Line1 != "4 Elm St" {
 		t.Fatalf("%+v", addresses)
 	}
 	post("/addresses/"+string(addresses[0].ID), url.Values{"line1": {"40 Elm St"}, "line2": {"Apt 2"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}, "primary": {"1"}})
 	addresses, _ = f.svc.CurrentAddresses(ctx, f.staff, row.ID)
-	if len(addresses) != 1 || addresses[0].Line1 != "40 Elm St" || addresses[0].Line2 != "Apt 2" || !addresses[0].CountyID.IsZero() || !addresses[0].Primary {
+	if len(addresses) != 1 || addresses[0].Line1 != "40 Elm St" || addresses[0].Line2 != "Apt 2" || !addresses[0].Primary {
 		t.Fatalf("edit: %+v", addresses)
 	}
 	page := getHTML(t, f.svc, f.staff, base)
@@ -280,12 +350,25 @@ func TestContactPageEditsPhonesEmailsAndAddresses(t *testing.T) {
 
 	// Inline edits post only their own field and leave the rest.
 	post("", url.Values{"date_of_birth": {"1970-01-02"}})
-	post("", url.Values{"marital_status": {"Married"}})
 	got, err := f.svc.GetContact(ctx, f.staff, row.ID)
-	if err != nil || got.DateOfBirth != "1970-01-02" || got.MaritalStatus != "Married" || got.FullName != "Otto Brand" {
+	if err != nil || got.DateOfBirth != "1970-01-02" || got.FullName != "Otto Brand" {
 		t.Fatal(err, got)
 	}
-	code, location, _ := postPage(t, f.svc, f.staff, base, url.Values{"date_of_birth": {"02/01/1970"}})
+	// A custom field's inline edit in the Identity panel saves through the custom field
+	// service, goes back to the panel, and leaves the other custom fields alone.
+	post("/custom-fields", url.Values{cf(f.employer): {"Brand Mills"}})
+	code, location, _ := postPage(t, f.svc, f.staff, base+"/custom-fields", url.Values{"panel": {"identity"}, cf(f.marital): {"Married"}})
+	if code != http.StatusSeeOther || location != base+"#panel-contact-identity" {
+		t.Fatalf("inline custom field edit %d %s", code, location)
+	}
+	if customValue(t, f.svc, f.staff, row.ID, f.marital) != "Married" || customValue(t, f.svc, f.staff, row.ID, f.employer) != "Brand Mills" {
+		t.Fatal("inline custom field edit did not save, or cleared another field")
+	}
+	code, location, _ = postPage(t, f.svc, f.staff, base+"/custom-fields", url.Values{"panel": {"identity"}, cf(f.citizen): {"maybe"}})
+	if code != http.StatusSeeOther || !strings.Contains(location, "error=") || !strings.HasSuffix(location, "#panel-contact-identity") {
+		t.Fatalf("bad custom value %d %s", code, location)
+	}
+	code, location, _ = postPage(t, f.svc, f.staff, base, url.Values{"date_of_birth": {"02/01/1970"}})
 	if code != http.StatusSeeOther || !strings.Contains(location, "error=") {
 		t.Fatalf("bad date %d %s", code, location)
 	}

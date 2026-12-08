@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -30,15 +31,15 @@ type ContactScreen struct {
 	IdentifierShown bool
 	IdentifierSet   bool
 	CanSetID        bool
-	Counties        []domain.County
 	MatterChoices   []MatterChoice
 	Roles           []string
 	Initials        string
 	Subline         string
-	Genders         []string
-	MaritalStatuses []string
 	EntityTypes     []string
 	States          []string
+	// Fields are the firm's contact custom fields (PRD 8.14) the new contact form draws
+	// in its identity section. The contact page draws them from the page's ContactFields.
+	Fields []ShownField
 }
 
 // Listed reports whether value is one of the choices, so a select can keep a stored
@@ -56,15 +57,34 @@ type PhoneLine struct {
 // Display is the phone as people read it: (660) 555-0101 for a US number.
 func (p PhoneLine) Display() string { return PhoneDisplay(p.PhoneE164) }
 
-// AddressLine is a current address with its county's name.
+// AddressLine is a current address as the contact page lists it.
 type AddressLine struct {
 	domain.ContactAddress
-	County string
 }
 
+// FieldName is the form name a custom field's value posts under.
+func (ContactScreen) FieldName(f ShownField) string { return "cf_" + string(f.DefinitionID) }
+
 func choices(screen *ContactScreen) {
-	screen.Genders, screen.MaritalStatuses = GenderChoices, MaritalStatusChoices
 	screen.EntityTypes, screen.States = EntityTypeChoices, USStates
+}
+
+// customInputs are the custom field values a form posted as cf_<definition id>. Blank
+// values are left out when skipBlank is set, so a new contact stores only what was given;
+// a required field left blank is still refused.
+func customInputs(f url.Values, skipBlank bool) []CustomInput {
+	var out []CustomInput
+	for key, vals := range f {
+		if !strings.HasPrefix(key, "cf_") || len(key) == len("cf_") || len(vals) == 0 {
+			continue
+		}
+		if skipBlank && strings.TrimSpace(vals[0]) == "" {
+			continue
+		}
+		out = append(out, CustomInput{DefinitionID: domain.ID(key[len("cf_"):]), Value: vals[0]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DefinitionID < out[j].DefinitionID })
+	return out
 }
 
 // newContactPage is the create form the Contacts list's New button and the shell's New
@@ -86,7 +106,10 @@ func (h *Handler) renderNewContact(w http.ResponseWriter, r *http.Request, p dom
 	ctx := r.Context()
 	screen := ContactScreen{Kind: kind, Form: form, CanSetID: h.Svc.CanSetIdentifier(ctx, p)}
 	choices(&screen)
-	screen.Counties, _ = h.Svc.ListCounties(ctx, p)
+	screen.Fields = h.Svc.NewContactFields(ctx, p)
+	for i := range screen.Fields {
+		screen.Fields[i].Value = form.Get(screen.FieldName(screen.Fields[i]))
+	}
 	screen.MatterChoices, _ = h.Svc.MatterChoices(ctx, p)
 	screen.Roles = h.Svc.PartyRoleChoices(ctx)
 	title := "New person"
@@ -109,6 +132,7 @@ func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
 		kind = KindPerson
 	}
 	in := NewContact{Contact: contactInput(kind, f), Email: f.Get("email"), Address: addressInput(f)}
+	in.Contact.Custom = customInputs(f, true)
 	primary := f.Get("primary_phone")
 	for _, n := range []string{"1", "2"} {
 		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || primary == "" && n == "1"})
@@ -179,16 +203,14 @@ func contactInput(kind string, f url.Values) ContactInput {
 	}
 	in.Prefix, in.GivenName, in.MiddleName = f.Get("prefix"), f.Get("given_name"), f.Get("middle_name")
 	in.FamilyName, in.Suffix, in.PreferredName = f.Get("family_name"), f.Get("suffix"), f.Get("preferred_name")
-	in.DateOfBirth, in.Gender, in.MaritalStatus, in.USCitizen = f.Get("date_of_birth"), f.Get("gender"), f.Get("marital_status"), f.Get("us_citizen")
-	in.Employer, in.EmployerTitle = f.Get("employer"), f.Get("employer_title")
+	in.DateOfBirth = f.Get("date_of_birth")
 	return in
 }
 
 func addressInput(f url.Values) domain.ContactAddress {
 	return domain.ContactAddress{
 		Label: f.Get("address_label"), Line1: f.Get("line1"), Line2: f.Get("line2"), City: f.Get("city"),
-		Region: f.Get("region"), PostalCode: f.Get("postal_code"), CountyID: domain.ID(f.Get("county_id")),
-		Primary: f.Get("primary") != "",
+		Region: f.Get("region"), PostalCode: f.Get("postal_code"), Primary: f.Get("primary") != "",
 	}
 }
 
@@ -249,13 +271,8 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	screen.Counties, _ = h.Svc.ListCounties(ctx, p)
-	county := map[domain.ID]string{}
-	for _, c := range screen.Counties {
-		county[c.ID] = c.Name
-	}
 	for _, a := range addresses {
-		screen.Addresses = append(screen.Addresses, AddressLine{ContactAddress: a, County: county[a.CountyID]})
+		screen.Addresses = append(screen.Addresses, AddressLine{ContactAddress: a})
 	}
 	matters, err := h.Svc.ContactMatters(ctx, p, id)
 	if err != nil {
@@ -317,8 +334,8 @@ func ageOn(dob, now time.Time) int {
 	return age
 }
 
-// contactSubline is the short line under the name: age, marital status and city for a
-// person; where and when an organization was formed.
+// contactSubline is the short line under the name: age and city for a person; where and
+// when an organization was formed.
 func contactSubline(c domain.Contact, city string, now time.Time) string {
 	var parts []string
 	if c.Kind == KindOrganization {
@@ -329,9 +346,6 @@ func contactSubline(c domain.Contact, city string, now time.Time) string {
 	} else {
 		if dob, err := time.Parse("2006-01-02", c.DateOfBirth); err == nil && !dob.After(now) {
 			parts = append(parts, "Age "+strconv.Itoa(ageOn(dob, now)))
-		}
-		if c.MaritalStatus != "" {
-			parts = append(parts, c.MaritalStatus)
 		}
 	}
 	if city != "" {
@@ -378,9 +392,8 @@ func (h *Handler) editContactPost(w http.ResponseWriter, r *http.Request) {
 		"prefix": &patch.Prefix, "given_name": &patch.GivenName, "middle_name": &patch.MiddleName,
 		"family_name": &patch.FamilyName, "suffix": &patch.Suffix, "preferred_name": &patch.PreferredName,
 		"also_known_as": &patch.AlsoKnownAs, "date_of_birth": &patch.DateOfBirth, "date_of_death": &patch.DateOfDeath,
-		"gender": &patch.Gender, "marital_status": &patch.MaritalStatus, "us_citizen": &patch.USCitizen,
-		"employer": &patch.Employer, "employer_title": &patch.EmployerTitle, "organization_name": &patch.FullName,
-		"entity_type": &patch.EntityType, "formation_state": &patch.FormationState, "formation_date": &patch.FormationDate,
+		"organization_name": &patch.FullName,
+		"entity_type":       &patch.EntityType, "formation_state": &patch.FormationState, "formation_date": &patch.FormationDate,
 	} {
 		if vals, sent := f[key]; sent && len(vals) > 0 {
 			v := strings.TrimSpace(vals[0])

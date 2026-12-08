@@ -6,6 +6,11 @@ contact.custom_fields and contact.history. Each block takes the page data.
 
 {{define "contact_unset"}}<span class="muted">Not set</span>{{end}}
 
+{{/* One contact custom field (a ShownField): its value as read, and its input by field type. */}}
+{{define "contact_custom_value"}}{{if eq .Value ""}}{{template "contact_unset"}}{{else if eq .FieldType "boolean"}}{{if eq .Value "true"}}Yes{{else}}No{{end}}{{else}}{{.Value}}{{end}}{{end}}
+
+{{define "contact_custom_input"}}{{$name := printf "cf_%s" .DefinitionID}}{{$v := .Value}}{{if eq .FieldType "pick_list"}}{{$listed := false}}<select name="{{$name}}"{{if .Required}} required{{end}}><option value="">Not set</option>{{range .Options}}{{if eq . $v}}{{$listed = true}}{{end}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}{{if and $v (not $listed)}}<option selected>{{$v}}</option>{{end}}</select>{{else if eq .FieldType "boolean"}}<select name="{{$name}}"{{if .Required}} required{{end}}><option value="">Not set</option><option value="true"{{if eq $v "true"}} selected{{end}}>Yes</option><option value="false"{{if eq $v "false"}} selected{{end}}>No</option></select>{{else if eq .FieldType "date"}}<input type="date" name="{{$name}}" value="{{$v}}"{{if .Required}} required{{end}}>{{else if eq .FieldType "long_text"}}<textarea name="{{$name}}" rows="3"{{if .Required}} required{{end}}>{{$v}}</textarea>{{else if eq .FieldType "number"}}<input name="{{$name}}" value="{{$v}}" inputmode="decimal"{{if .Required}} required{{end}}>{{else if eq .FieldType "money"}}<input name="{{$name}}" value="{{$v}}" inputmode="numeric" placeholder="Cents"{{if .Required}} required{{end}}>{{else}}<input name="{{$name}}" value="{{$v}}"{{if .Required}} required{{end}}>{{end}}{{end}}
+
 {{define "contact_phone_labels"}}{{$cur := .}}{{if not (or (eq $cur "") (eq $cur "cell") (eq $cur "home") (eq $cur "work") (eq $cur "fax") (eq $cur "other"))}}<option selected>{{$cur}}</option>{{end}}<option value="cell"{{if or (eq $cur "cell") (eq $cur "")}} selected{{end}}>Cell</option><option value="home"{{if eq $cur "home"}} selected{{end}}>Home</option><option value="work"{{if eq $cur "work"}} selected{{end}}>Work</option><option value="fax"{{if eq $cur "fax"}} selected{{end}}>Fax</option><option value="other"{{if eq $cur "other"}} selected{{end}}>Other</option>{{end}}
 
 {{define "contact_panel_identity"}}{{$s := .ContactScreen}}{{$c := .Contact}}{{$act := printf "/practice/contacts/%s" $c.ID}}
@@ -63,21 +68,6 @@ contact.custom_fields and contact.history. Each block takes the page data.
       <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
         <label><span class="sr-only">Date of birth</span><input type="date" name="date_of_birth" value="{{$c.DateOfBirth}}"></label>
         <button type="submit" class="primary">Save</button></form></details></dd></div>
-    <div class="id-row"><dt>Gender</dt><dd><span>{{if $c.Gender}}{{$c.Gender}}{{else}}{{template "contact_unset"}}{{end}}</span>
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> gender</span></summary>
-      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Gender</span><select name="gender"><option value="">Not set</option>{{range $s.Genders}}<option{{if eq . $c.Gender}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-        <button type="submit" class="primary">Save</button></form></details></dd></div>
-    <div class="id-row"><dt>Marital status</dt><dd><span>{{if $c.MaritalStatus}}{{$c.MaritalStatus}}{{else}}{{template "contact_unset"}}{{end}}</span>
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> marital status</span></summary>
-      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Marital status</span><select name="marital_status"><option value="">Not set</option>{{range $s.MaritalStatuses}}<option{{if eq . $c.MaritalStatus}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-        <button type="submit" class="primary">Save</button></form></details></dd></div>
-    <div class="id-row"><dt>US citizen</dt><dd><span>{{if eq $c.USCitizen "yes"}}Yes{{else if eq $c.USCitizen "no"}}No{{else}}{{template "contact_unset"}}{{end}}</span>
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> US citizen</span></summary>
-      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">US citizen</span><select name="us_citizen"><option value="">Not set</option><option value="yes"{{if eq $c.USCitizen "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq $c.USCitizen "no"}} selected{{end}}>No</option></select></label>
-        <button type="submit" class="primary">Save</button></form></details></dd></div>
   {{end}}
     <div class="id-row"><dt>{{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</dt><dd>
       {{if $s.IdentifierShown}}<span>{{if $s.IdentifierSet}}On file{{else}}<span class="muted">Not on file</span>{{end}}</span>
@@ -87,19 +77,16 @@ contact.custom_fields and contact.history. Each block takes the page data.
           <button type="submit" class="primary">Save</button></form></details>{{end}}
       {{else}}<span class="muted">Attorney only</span>{{end}}</dd></div>
   </dl>
-  {{if ne $c.Kind "organization"}}
-  <h3>Employment</h3>
-  <dl class="id-rows">
-    <div class="id-row"><dt>Employer</dt><dd><span>{{if $c.Employer}}{{$c.Employer}}{{else}}{{template "contact_unset"}}{{end}}</span>
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> employer</span></summary>
-      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Employer</span><input name="employer" value="{{$c.Employer}}"></label>
+  {{if .ContactFields}}
+  <h3>Details</h3>
+  <dl class="id-rows" id="contact-custom-details">
+  {{range .ContactFields}}
+    <div class="id-row"><dt>{{.Label}}</dt><dd><span>{{template "contact_custom_value" .}}</span>
+      <details class="inline-edit"><summary>Edit<span class="sr-only"> {{.Label}}</span></summary>
+      <form method="post" action="{{$act}}/custom-fields"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="panel" value="identity">
+        <label><span class="sr-only">{{.Label}}</span>{{template "contact_custom_input" .}}</label>
         <button type="submit" class="primary">Save</button></form></details></dd></div>
-    <div class="id-row"><dt>Title</dt><dd><span>{{if $c.EmployerTitle}}{{$c.EmployerTitle}}{{else}}{{template "contact_unset"}}{{end}}</span>
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> title</span></summary>
-      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Title</span><input name="employer_title" value="{{$c.EmployerTitle}}"></label>
-        <button type="submit" class="primary">Save</button></form></details></dd></div>
+  {{end}}
   </dl>
   {{end}}
 </section>
@@ -156,13 +143,12 @@ contact.custom_fields and contact.history. Each block takes the page data.
   <h3>Address</h3>
   <ul class="channels">
   {{range $s.Addresses}}
-    <li class="channel address"><span class="channel-main"><span class="address-lines">{{.Line1}}{{if .Line2}}, {{.Line2}}{{end}}<br>{{.City}}{{if .County}} · {{.County}} County{{end}}<br>{{.Region}} {{.PostalCode}}</span>{{if .Label}} <span class="chip-label">{{.Label}}</span>{{end}}{{if .Primary}} <span class="chip-label primary-tag">Primary</span>{{end}}</span>
+    <li class="channel address"><span class="channel-main"><span class="address-lines">{{.Line1}}{{if .Line2}}, {{.Line2}}{{end}}<br>{{.City}}<br>{{.Region}} {{.PostalCode}}</span>{{if .Label}} <span class="chip-label">{{.Label}}</span>{{end}}{{if .Primary}} <span class="chip-label primary-tag">Primary</span>{{end}}</span>
       {{$a := .}}<details class="inline-edit"><summary>Edit<span class="sr-only"> address {{.Line1}}</span></summary>
       <form method="post" action="{{$act}}/addresses/{{.ID}}" class="address-form"><input type="hidden" name="csrf" value="{{$.CSRF}}">
         <label class="span-2">Street<input name="line1" value="{{.Line1}}"></label>
         <label>Apt or suite<input name="line2" value="{{.Line2}}"></label>
         <label>City<input name="city" value="{{.City}}"></label>
-        <label>County<select name="county_id"><option value="">Not set</option>{{range $s.Counties}}<option value="{{.ID}}"{{if eq .ID $a.CountyID}} selected{{end}}>{{.Name}}{{if .State}}, {{.State}}{{end}}</option>{{end}}</select></label>
         <label>State<select name="region"><option value="">Not set</option>{{range $s.States}}<option{{if eq . $a.Region}} selected{{end}}>{{.}}</option>{{end}}{{if and $a.Region (not ($s.Listed $s.States $a.Region))}}<option selected>{{$a.Region}}</option>{{end}}</select></label>
         <label>ZIP<input name="postal_code" value="{{.PostalCode}}" inputmode="numeric"></label>
         <label>Label<input name="address_label" value="{{.Label}}"></label>
@@ -177,7 +163,6 @@ contact.custom_fields and contact.history. Each block takes the page data.
       <label class="span-2">Street<input name="line1"></label>
       <label>Apt or suite<input name="line2"></label>
       <label>City<input name="city"></label>
-      <label>County<select name="county_id"><option value="">Not set</option>{{range $s.Counties}}<option value="{{.ID}}">{{.Name}}{{if .State}}, {{.State}}{{end}}</option>{{end}}</select></label>
       <label>State<select name="region"><option value="">Not set</option>{{range $s.States}}<option>{{.}}</option>{{end}}</select></label>
       <label>ZIP<input name="postal_code" inputmode="numeric"></label>
       <label>Label<input name="address_label" placeholder="Home"></label>
@@ -219,15 +204,18 @@ contact.custom_fields and contact.history. Each block takes the page data.
 <section class="card contact-panel" id="panel-contact-custom-fields" data-panel="contact.custom_fields">
   <h2 id="custom-fields">Custom fields</h2>
   {{if .ContactFields}}
+  <p class="muted small">The firm's contact custom fields show under Identity. Edit them all at once here.</p>
+  <details class="add-row"><summary>Edit all custom fields</summary>
   <form method="post" action="/practice/contacts/{{$c.ID}}/custom-fields">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     {{range .ContactFields}}
       <p><label>{{.Label}}{{if .Required}} (required){{end}}<br>
-        <input name="cf_{{.DefinitionID}}" value="{{.Value}}">
+        {{template "contact_custom_input" .}}
       </label></p>
     {{end}}
     <button type="submit">Save custom fields</button>
   </form>
+  </details>
   {{else}}<p class="muted">No custom fields.</p>{{end}}
 </section>
 {{end}}

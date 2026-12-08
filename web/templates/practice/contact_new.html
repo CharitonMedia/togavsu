@@ -31,10 +31,13 @@
       <label>Preferred name<input name="preferred_name" value="{{$f.Get "preferred_name"}}" autocomplete="nickname"></label>
       <label>Aliases<input name="also_known_as" value="{{$f.Get "also_known_as"}}"></label>
       <label>Date of birth<input type="date" name="date_of_birth" value="{{$f.Get "date_of_birth"}}" autocomplete="bday"></label>
-      <label>Gender<select name="gender"><option value="">Choose</option>{{range $s.Genders}}<option{{if eq . ($f.Get "gender")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-      <label>Marital status<select name="marital_status"><option value="">Choose</option>{{range $s.MaritalStatuses}}<option{{if eq . ($f.Get "marital_status")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-      <label>US citizen<select name="us_citizen"><option value="">Choose</option><option value="yes"{{if eq "yes" ($f.Get "us_citizen")}} selected{{end}}>Yes</option><option value="no"{{if eq "no" ($f.Get "us_citizen")}} selected{{end}}>No</option></select></label>
       {{if $s.CanSetID}}<label>SSN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="123-45-6789"></label>{{end}}
+    </div>
+    {{end}}
+    {{if $s.Fields}}
+    <div class="field-grid custom-grid" id="contact-new-custom-fields">
+      {{range $s.Fields}}<label>{{.Label}}{{if .Required}} (required){{end}}{{template "contact_custom_input" .}}</label>
+      {{end}}
     </div>
     {{end}}
   </fieldset>
@@ -65,25 +68,14 @@
       <label class="span-2">Street<input name="line1" value="{{$f.Get "line1"}}" autocomplete="address-line1"></label>
       <label>Apt or suite<input name="line2" value="{{$f.Get "line2"}}" autocomplete="address-line2"></label>
       <label>City<input name="city" value="{{$f.Get "city"}}" autocomplete="address-level2"></label>
-      <label>County<select name="county_id"><option value="">Choose</option>{{range $s.Counties}}<option value="{{.ID}}"{{if eq (print .ID) ($f.Get "county_id")}} selected{{end}}>{{.Name}}{{if .State}}, {{.State}}{{end}}</option>{{end}}</select></label>
       <label>State<select name="region" autocomplete="address-level1"><option value="">Choose</option>{{range $s.States}}<option{{if eq . ($f.Get "region")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
       <label>ZIP<input name="postal_code" value="{{$f.Get "postal_code"}}" autocomplete="postal-code" inputmode="numeric"></label>
     </div>
   </fieldset>
 
-  {{if not $org}}
-  <fieldset id="contact-new-employment">
-    <legend><span class="step">4</span> Employment</legend>
-    <div class="field-grid">
-      <label>Employer<input name="employer" value="{{$f.Get "employer"}}" autocomplete="organization"></label>
-      <label>Title<input name="employer_title" value="{{$f.Get "employer_title"}}" autocomplete="organization-title"></label>
-    </div>
-  </fieldset>
-  {{end}}
-
   {{if $s.MatterChoices}}
   <fieldset id="contact-new-matter">
-    <legend><span class="step">{{if $org}}4{{else}}5{{end}}</span> Matter</legend>
+    <legend><span class="step">4</span> Matter</legend>
     <details class="attach"{{if $f.Get "matter"}} open{{end}}>
       <summary>Attach to a matter with a role</summary>
       <div class="field-grid">
@@ -102,6 +94,7 @@
     <h2>Notes</h2>
     <p>Email is optional and need not be unique.</p>
     <p>Phones are saved in one format, so (660) 555-0100 and 660-555-0100 match.</p>
+    <p>Details such as gender, marital status or employer are the firm's custom fields for contacts; an admin sets which ones show here.</p>
     <p>Every field can be changed later on the contact page.</p>
   </section>
   <section class="card">

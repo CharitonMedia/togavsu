@@ -64,7 +64,7 @@ func practiceDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	// Apply the core migrations used by this standalone domain after its tables.
-	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql", "1991_contact_details.sql"} {
+	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
 		raw, err := os.ReadFile("../core/migrations/" + name)
 		if err != nil {
 			t.Fatal(err)

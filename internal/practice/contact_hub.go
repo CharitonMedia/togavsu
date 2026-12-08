@@ -9,31 +9,16 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// Choices the new contact form and the contact page offer. Stored values are the
-// option text itself, except US citizen, which stores "yes" or "no".
+// Choices the new contact form and the contact page offer for core contact fields. A
+// detail the core does not hold, such as gender, marital status or employer, is one of
+// the firm's contact custom fields, with the options the firm gave it.
 var (
-	GenderChoices        = []string{"Male", "Female"}
-	MaritalStatusChoices = []string{"Single", "Married", "Divorced", "Widowed"}
-	EntityTypeChoices    = []string{"LLC", "C-Corp", "S-Corp", "Nonprofit", "Trust", "Revocable trust", "Irrevocable trust",
+	EntityTypeChoices = []string{"LLC", "C-Corp", "S-Corp", "Nonprofit", "Trust", "Revocable trust", "Irrevocable trust",
 		"Charity", "Government agency", "Partnership", "Sole proprietorship", "Estate", "Other"}
 	USStates = []string{"AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "DC", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
 		"KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY", "NC", "ND", "OH", "OK",
 		"OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV", "WI", "WY"}
 )
-
-// checkPersonDetails refuses a gender, marital status or citizenship the form does not offer.
-func checkPersonDetails(in ContactInput) error {
-	if g := strings.TrimSpace(in.Gender); g != "" && !containsString(GenderChoices, g) {
-		return domain.Invalid("gender", "choose a gender from the list")
-	}
-	if m := strings.TrimSpace(in.MaritalStatus); m != "" && !containsString(MaritalStatusChoices, m) {
-		return domain.Invalid("marital_status", "choose a marital status from the list")
-	}
-	if c := strings.TrimSpace(in.USCitizen); c != "" && c != "yes" && c != "no" {
-		return domain.Invalid("us_citizen", "US citizen is yes or no")
-	}
-	return nil
-}
 
 // NewPhone is one phone row on the new contact form.
 type NewPhone struct {
@@ -43,7 +28,9 @@ type NewPhone struct {
 }
 
 // NewContact is the whole new contact form: the contact, its first phones, email and
-// address, and an optional matter to attach it to with a role.
+// address, and an optional matter to attach it to with a role. The form's custom field
+// values ride on Contact.Custom; CreateContact checks them before the contact exists and
+// saves them with it.
 type NewContact struct {
 	Contact  ContactInput
 	Phones   []NewPhone
@@ -80,12 +67,6 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 	email := strings.TrimSpace(in.Email)
 	if email != "" && !validEmail(email) {
 		return domain.Contact{}, domain.Invalid("email", "enter an email address")
-	}
-	if err := s.checkCounty(ctx, in.Address.CountyID); err != nil {
-		return domain.Contact{}, err
-	}
-	if err := checkPersonDetails(in.Contact); err != nil {
-		return domain.Contact{}, err
 	}
 	if !in.MatterID.IsZero() {
 		if err := s.gateMatter(ctx, p, in.MatterID, domain.ActionWrite); err != nil {
@@ -384,8 +365,7 @@ func (s *Service) EndEmail(ctx context.Context, p domain.Principal, id domain.ID
 	return row, s.record(ctx, p, changes)
 }
 
-// EditAddress changes every part of an address in place, including its county and
-// primary flag.
+// EditAddress changes every part of an address in place, including its primary flag.
 func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain.ID, next domain.ContactAddress) (_ domain.ContactAddress, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -402,9 +382,6 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	if !addressGiven(next) {
 		return domain.ContactAddress{}, domain.Invalid("line1", "enter a street, city or ZIP")
 	}
-	if err := s.checkCounty(ctx, next.CountyID); err != nil {
-		return domain.ContactAddress{}, err
-	}
 	if next.Primary && !row.Primary {
 		if err := s.clearPrimaryAddress(ctx, p, row.ContactID); err != nil {
 			return domain.ContactAddress{}, err
@@ -413,7 +390,7 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	prev := row
 	row.Label, row.Line1, row.Line2 = strings.TrimSpace(next.Label), strings.TrimSpace(next.Line1), strings.TrimSpace(next.Line2)
 	row.City, row.Region, row.PostalCode = strings.TrimSpace(next.City), strings.TrimSpace(next.Region), strings.TrimSpace(next.PostalCode)
-	row.CountyID, row.Primary = next.CountyID, next.Primary
+	row.Primary = next.Primary
 	if c := strings.TrimSpace(next.Country); c != "" {
 		row.Country = c
 	}
@@ -424,7 +401,7 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	return row, s.record(ctx, p, changedFields("contact_address", row.ID, row.ContactID, "contact.address_updated", "Updated an address", [][3]string{
 		{"label", prev.Label, row.Label}, {"line1", prev.Line1, row.Line1}, {"line2", prev.Line2, row.Line2},
 		{"city", prev.City, row.City}, {"region", prev.Region, row.Region}, {"postal_code", prev.PostalCode, row.PostalCode},
-		{"country", prev.Country, row.Country}, {"county_id", string(prev.CountyID), string(row.CountyID)},
+		{"country", prev.Country, row.Country},
 		{"primary", boolText(prev.Primary), boolText(row.Primary)},
 	}))
 }
@@ -507,14 +484,15 @@ func (s *Service) clearPrimaryAddress(ctx context.Context, p domain.Principal, c
 	return nil
 }
 
-func (s *Service) checkCounty(ctx context.Context, id domain.ID) error {
-	if id.IsZero() {
+// NewContactFields are the firm's contact custom fields the new contact form draws, with
+// no values yet. Like the contact page's custom field card, only a user who may write
+// contacts gets them; anyone else gets none.
+func (s *Service) NewContactFields(ctx context.Context, p domain.Principal) []ShownField {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return nil
 	}
-	if _, err := s.db.County(ctx, id); err != nil {
-		return domain.Invalid("county_id", "choose a county from the list")
-	}
-	return nil
+	fields, _ := s.shownFields(ctx, p, RecordContact, domain.ID(""), domain.ID(""))
+	return fields
 }
 
 // IdentifierStatus says whether p may see that an SSN or EIN is on file (attorney-only

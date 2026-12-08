@@ -139,18 +139,16 @@ VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO contacts (id, created_at, updated_at, created_by, kind, given_name, middle_name, family_name,
 prefix, suffix, full_name, preferred_name, also_known_as, date_of_birth, date_of_death, ssn_ein_ciphertext, entity_type, formation_state,
-formation_date, archived, source, gender, marital_status, us_citizen, employer, employer_title)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) ON CONFLICT (id) DO UPDATE SET
+formation_date, archived, source)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21) ON CONFLICT (id) DO UPDATE SET
 updated_at = EXCLUDED.updated_at, kind = EXCLUDED.kind, given_name = EXCLUDED.given_name, middle_name = EXCLUDED.middle_name,
 family_name = EXCLUDED.family_name, prefix = EXCLUDED.prefix, suffix = EXCLUDED.suffix, full_name = EXCLUDED.full_name,
 preferred_name = EXCLUDED.preferred_name, also_known_as = EXCLUDED.also_known_as, date_of_birth = EXCLUDED.date_of_birth,
 date_of_death = EXCLUDED.date_of_death, ssn_ein_ciphertext = EXCLUDED.ssn_ein_ciphertext, entity_type = EXCLUDED.entity_type,
-formation_state = EXCLUDED.formation_state, formation_date = EXCLUDED.formation_date, archived = EXCLUDED.archived, source = EXCLUDED.source,
-gender = EXCLUDED.gender, marital_status = EXCLUDED.marital_status, us_citizen = EXCLUDED.us_citizen, employer = EXCLUDED.employer,
-employer_title = EXCLUDED.employer_title`,
+formation_state = EXCLUDED.formation_state, formation_date = EXCLUDED.formation_date, archived = EXCLUDED.archived, source = EXCLUDED.source`,
 			append(meta(r.Meta), kind, r.GivenName, r.MiddleName, r.FamilyName, r.Prefix, r.Suffix, r.FullName, r.PreferredName,
 				r.AlsoKnownAs, r.DateOfBirth, r.DateOfDeath, r.SSNEINCiphertext, r.EntityType, r.FormationState, r.FormationDate,
-				bit(r.Archived), r.Source, r.Gender, r.MaritalStatus, r.USCitizen, r.Employer, r.EmployerTitle)...)
+				bit(r.Archived), r.Source)...)
 		return err
 	case domain.ReferralSource:
 		_, err := tx.ExecContext(ctx, `INSERT INTO referral_sources (id, created_at, updated_at, created_by, name, kind, contact_id, active)

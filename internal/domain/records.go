@@ -30,13 +30,6 @@ type Contact struct {
 	FormationDate    string `db:"formation_date"`
 	Archived         bool   `db:"archived"`
 	Source           string `db:"source"`
-	// Gender, MaritalStatus, USCitizen ("yes", "no" or empty), Employer and EmployerTitle
-	// describe a person (core migration 1991).
-	Gender        string `db:"gender"`
-	MaritalStatus string `db:"marital_status"`
-	USCitizen     string `db:"us_citizen"`
-	Employer      string `db:"employer"`
-	EmployerTitle string `db:"employer_title"`
 }
 
 func (Contact) TableName() string { return "contacts" }
@@ -55,8 +48,6 @@ type ContactAddress struct {
 	Country       string `db:"country"`
 	EffectiveFrom string `db:"effective_from"`
 	EffectiveTo   string `db:"effective_to"`
-	// CountyID is the practice county the address sits in, or empty (core migration 1991).
-	CountyID ID `db:"county_id"`
 }
 
 func (ContactAddress) TableName() string { return "contact_addresses" }
