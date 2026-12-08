@@ -626,3 +626,49 @@ func TestRemovedRowsCannotBeEdited(t *testing.T) {
 		t.Fatalf("%+v", phones)
 	}
 }
+
+func TestClearingEmailLabelFromPage(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ida", FamilyName: "Rowe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, err := f.svc.AddEmail(ctx, f.staff, row.ID, "Work", "ida@example.com", "2026-01-01", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/emails/"+string(email.ID),
+		url.Values{"email": {"ida@example.com"}, "label": {"  "}, "primary": {"1"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("%d %s %s", code, location, body)
+	}
+	got, err := f.svc.GetEmail(ctx, f.staff, email.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Label != "" || !got.Primary || got.Email != "ida@example.com" {
+		t.Fatalf("label not cleared: %+v", got)
+	}
+	history, err := f.svc.History(ctx, f.staff, "contact", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, h := range history {
+		if h.EntityID == email.ID && h.Field == "label" && h.Old == "Work" && h.New == "" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no history row for the cleared label: %+v", history)
+	}
+	// Clearing it again changes nothing and adds no history.
+	if _, err := f.svc.EditEmail(ctx, f.staff, email.ID, "ida@example.com", "", true); err != nil {
+		t.Fatal(err)
+	}
+	again, _ := f.svc.History(ctx, f.staff, "contact", row.ID)
+	if len(again) != len(history) {
+		t.Fatalf("history grew from %d to %d", len(history), len(again))
+	}
+}

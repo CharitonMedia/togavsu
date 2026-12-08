@@ -319,27 +319,45 @@ func (s *Service) EditEmail(ctx context.Context, p domain.Principal, id domain.I
 	if !current(prev.EffectiveTo, s.today()) {
 		return domain.ContactEmail{}, domain.Invalid("email", "this email was removed; add it again instead")
 	}
-	row, err := s.ReviseEmail(ctx, p, id, email, strings.TrimSpace(label))
+	label = strings.TrimSpace(label)
+	row, err := s.ReviseEmail(ctx, p, id, email, label)
 	if err != nil {
 		return domain.ContactEmail{}, err
 	}
-	if row.Primary == primary {
+	// ReviseEmail keeps the old label when the new one is blank; on this form a
+	// blank label means clear it.
+	var changes []change
+	if label == "" && row.Label != "" {
+		changes = append(changes, change{
+			ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID, Field: "label",
+			Old: row.Label, New: "", Kind: "update", Action: "contact.email_updated", Summary: "Updated an email",
+		})
+		row.Label = ""
+	}
+	if row.Primary != primary {
+		if primary {
+			if err := s.clearPrimaryEmail(ctx, p, row.ContactID); err != nil {
+				return domain.ContactEmail{}, err
+			}
+		}
+		ch := change{
+			ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID, Field: "primary",
+			Old: boolText(!primary), New: boolText(primary), Kind: "update", Action: "contact.email_updated", Summary: "Updated an email",
+		}
+		if len(changes) != 0 {
+			ch.Action, ch.Summary, ch.SkipEvent = "", "", true
+		}
+		changes = append(changes, ch)
+		row.Primary = primary
+	}
+	if len(changes) == 0 {
 		return row, nil
 	}
-	if primary {
-		if err := s.clearPrimaryEmail(ctx, p, row.ContactID); err != nil {
-			return domain.ContactEmail{}, err
-		}
-	}
-	row.Primary = primary
 	row.UpdatedAt = s.clock()
 	if err := s.db.UpdateEmail(ctx, row); err != nil {
 		return domain.ContactEmail{}, err
 	}
-	return row, s.record(ctx, p, []change{{
-		ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID, Field: "primary",
-		Old: boolText(!primary), New: boolText(primary), Kind: "update", Action: "contact.email_updated", Summary: "Updated an email",
-	}})
+	return row, s.record(ctx, p, changes)
 }
 
 // EndEmail removes an email from the contact by ending it today. The row stays in history.
