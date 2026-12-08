@@ -152,9 +152,17 @@ func TestPublicDemoClientPortalModule(t *testing.T) {
 	if w.Code != http.StatusOK || src == nil || !strings.Contains(w.Body.String(), "Public demo.") {
 		t.Fatal("portal frame page", w.Code, w.Body.String())
 	}
-	w = demoRequest(a, "GET", strings.ReplaceAll(src[1], "&amp;", "&"), "", nil, "")
+	frame := strings.ReplaceAll(src[1], "&amp;", "&")
+	w = demoFrameRequest(a, frame, "iframe")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fictional portal dashboard at /client/home") || strings.Contains(w.Body.String(), "public-demo-banner") {
 		t.Fatal("module frame", w.Code, w.Body.String())
+	}
+	// Opened on its own, the same page carries the demo banner.
+	for _, dest := range []string{"document", ""} {
+		w = demoFrameRequest(a, frame, dest)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fictional portal dashboard at /client/home") || !strings.Contains(w.Body.String(), "Public demo.") {
+			t.Fatal("module page opened on its own", dest, w.Code, w.Body.String())
+		}
 	}
 
 	// The staff roles still land on their own screens.
@@ -316,6 +324,19 @@ func TestPublicDemoModuleTransport(t *testing.T) {
 	}
 }
 
+// demoFrameRequest loads a module page as a browser does: inside the portal's frame
+// (dest "iframe"), on its own ("document"), or with no fetch metadata at all ("").
+func demoFrameRequest(a *App, path, dest string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodGet, path, nil)
+	r.RemoteAddr = "8.8.8.8:51000"
+	if dest != "" {
+		r.Header.Set("Sec-Fetch-Dest", dest)
+	}
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, r)
+	return w
+}
+
 // demoForm posts a dashboard form as a signed-in visitor's browser does.
 func demoForm(a *App, path string, form url.Values, cookies []*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
@@ -357,7 +378,7 @@ func TestPublicDemoMarketplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, id := range []string{"email", "quick-notes"} {
+	for _, id := range []string{"email", "quick-notes", demo.ClientPortal} {
 		if err := os.WriteFile(filepath.Join(dir, id+".signed.json"), demoPackage(t, priv, id), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -389,6 +410,9 @@ func TestPublicDemoMarketplace(t *testing.T) {
 	}
 	if strings.Contains(body, "listing-broken") || strings.Contains(body, `id="listing-client-portal"`) {
 		t.Fatal("catalog listed a file it shouldn't", body)
+	}
+	if w := demoRequest(a, "GET", "/api/v1/marketplace/listings/"+demo.ClientPortal, "", adminCookies, ""); w.Code != http.StatusNotFound {
+		t.Fatal("preloaded module listed in the catalog", w.Code, w.Body.String())
 	}
 	if w := demoRequest(a, "GET", "/api/v1/marketplace/listings?q=quick", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":"quick-notes"`) || strings.Contains(w.Body.String(), `"id":"email"`) {
 		t.Fatal("listings API", w.Code, w.Body.String())

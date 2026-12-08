@@ -240,10 +240,13 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			return
 		}
 		// A module's frame pages sit inside a core page that already carries the
-		// banner, so they pass through as the module wrote them.
+		// banner, so a frame load passes through as the module wrote it. The same page
+		// opened on its own (a top-level load) gets the banner like every other page.
 		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) {
-			next.ServeHTTP(w, r)
-			return
+			if dest := r.Header.Get("Sec-Fetch-Dest"); dest == "iframe" || dest == "frame" {
+				next.ServeHTTP(w, r)
+				return
+			}
 		}
 		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
 		if r.URL.Path == "/hooks/lawpay" {

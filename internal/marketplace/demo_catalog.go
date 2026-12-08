@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/bootstrap"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 )
 
 // The public demo has no route to the internet, so a demo build's client reads the
@@ -25,7 +26,9 @@ type demoEntry struct {
 }
 
 // demoCatalog reads the folder's *.signed.json files. A file that isn't a readable
-// signed package, or names a module another file already lists, is left out.
+// signed package, names a module another file already lists, or names one of the
+// modules the demo preloads (they are installed at every reset and never updated
+// here), is left out.
 func demoCatalog() ([]demoEntry, error) {
 	dir := bootstrap.DemoCatalog()
 	if dir == "" {
@@ -40,7 +43,7 @@ func demoCatalog() ([]demoEntry, error) {
 	out := []demoEntry{}
 	for _, name := range names {
 		e, err := readDemoEntry(name)
-		if err != nil || seen[e.listing.ID] {
+		if err != nil || seen[e.listing.ID] || demo.PreloadedModule(e.listing.ID) {
 			continue
 		}
 		seen[e.listing.ID] = true
