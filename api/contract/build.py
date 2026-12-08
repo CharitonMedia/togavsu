@@ -90,14 +90,14 @@ def build_marketplace() -> dict:
         "info": {
             "title": "Togavsu Marketplace API",
             "version": "1.0.0",
-            "summary": "Read and operator contract for the separate marketplace service.",
+            "summary": "The read and operator contract for the separate marketplace service.",
             "description": (
-                "Proposal only. The core browses and polls this service. "
-                "The operator does not review modules. Signing identifies the publisher. "
-                "No production host is named here."
+                "The core browses and polls this service. The operator doesn't review modules; the signature "
+                "identifies the publisher. The server below is a placeholder, and the core reads the real host "
+                "from the modules.marketplace_url setting."
             ),
         },
-        "servers": [{"url": "https://marketplace.example.invalid", "description": "Placeholder. Not a live host."}],
+        "servers": [{"url": "https://marketplace.example.invalid", "description": "A placeholder, not a live host."}],
         "paths": {},
         "components": {
             "securitySchemes": {
@@ -151,14 +151,14 @@ def build_marketplace() -> dict:
                     "required": ["listing_id", "version", "immutable", "manifest", "digest", "signature", "key_id"],
                     "properties": {
                         "listing_id": {"type": "string", "minLength": 1},
-                        "version": {"type": "string", "minLength": 1, "description": "The requested version. The marketplace does not substitute a later one."},
+                        "version": {"type": "string", "minLength": 1, "description": "The requested version. The marketplace doesn't substitute a later one."},
                         "immutable": {"const": True},
                         "manifest": {"type": "object", "description": "Signed module manifest. The core parses it only after the digest and signature verify."},
                         "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
                         "signature": {"type": "string", "minLength": 1},
-                        "key_id": {"type": "string", "minLength": 1, "description": "Publisher key the core must already trust. A URL is not a signer."},
+                        "key_id": {"type": "string", "minLength": 1, "description": "Publisher key the core must already trust. A URL isn't a signer."},
                     },
-                    "description": "One immutable signed package. The core verifies the digest, signature, and key before any migration or process starts. This response is not an instruction to fetch or execute a URL.",
+                    "description": "One immutable signed package. The core verifies the digest, signature, and key before any migration or process starts. This response isn't an instruction to fetch or run a URL.",
                 },
                 "Alert": {
                     "type": "object",
@@ -246,7 +246,7 @@ def build_marketplace() -> dict:
         "getListingPackage",
         (
             "Signed package for one listing version. The core asks with the listing id and that version. "
-            "Missing listing or version is not_found. A pulled listing or a yanked version is yanked and returns no bytes. "
+            "A missing listing or version is not_found. A pulled listing or a yanked version is yanked and returns no bytes. "
             "A listing hidden after a report returns 410 under_review and no bytes. "
             "A digest mismatch, an invalid signature, or an untrusted key_id is a verification failure and returns no bytes. "
             "A network failure is unavailable. The body is the manifest, digest, signature, and key id. "
@@ -272,7 +272,7 @@ def build_marketplace() -> dict:
     report = spec["paths"]["/v1/reports"]["post"]
     report["responses"]["202"] = report["responses"].pop("200")
     report["responses"]["429"] = {"description": "rate_limited. One report per IP per module every report_window_days (including closed reports), plus reports_per_ip_per_day and the separate per-address report_requests_per_minute setting.", "content": problem}
-    add("get", "/v1/alerts", "listAlerts", "Flags, pulls, malware and restore alerts for module ids the core asks about.", auth=True, response="Alert")
+    add("get", "/v1/alerts", "listAlerts", "Flags, pulls, and malware and restore alerts for module ids the core asks about.", auth=True, response="Alert")
     spec["paths"]["/v1/alerts"]["get"]["parameters"] = [
         {"name": "module_id", "in": "query", "required": False, "schema": {"type": "string"}},
         {"name": "since", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"}},
@@ -301,7 +301,7 @@ def build_marketplace() -> dict:
         "post",
         "/v1/operator/listings/{listing_id}/pull",
         "pullListing",
-        "Operator pull. The listing leaves search and cannot be installed from the marketplace. A local file install remains possible.",
+        "Operator pull. The listing leaves search and can't be installed from the marketplace. A local file install still works.",
         auth=True,
         response="Listing",
     )
@@ -312,8 +312,8 @@ def render_coverage(spec: dict) -> str:
     lines = [
         "# API and MCP coverage",
         "",
-        "Generated from `api/openapi/v1/openapi.json`. This is the contract matrix for AC-002.",
-        "It does not claim the handlers or the MCP server are implemented.",
+        "Generated from `api/openapi/v1/openapi.json`. Each row is one operation and its MCP tool, roles, and scopes.",
+        "docs/api/conventions.md describes where the running core differs from the OpenAPI document.",
         "",
         "| Feature | Method | Path | Operation | MCP | Roles | Scopes |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -400,32 +400,38 @@ def _webhooks() -> dict:
                 "operationId": "deliverModuleEvent",
                 "summary": "Deliver a signed event to a subscribed module.",
                 "description": (
-                    "Before any WebhookEvent body is serialized, the core checks that the module is installed, "
+                    "Before it serializes a WebhookEvent body, the core checks that the module is installed, "
                     "subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. "
-                    "An attorney-only conflict record is not serialized. "
-                    "A module that fails any check receives no POST and no record id or summary. "
+                    "A module that fails any check gets no POST, no record id, and no summary. "
                     "The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. "
-                    "X-Togavsu-Signature is t=<unix>,v1=<hex>, HMAC-SHA256 of decimal timestamp + dot + raw body, keyed with a nonempty module webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes using constant-time comparison. The kit also accepts batch 2 sha256=<hex> raw-body HMAC, checking its unsigned X-Togavsu-Timestamp when present; that form has no timestamp replay protection. Deduplicate event ids for both forms. A plain SHA-256 of the body is not accepted. "
+                    "An event with no read scope, such as conflict.checked, goes to no module. "
+                    "X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. "
+                    "X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. "
+                    "The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. "
+                    "Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. "
                     + MODULE_SENDER_DESCRIPTION
-                    + "X-Togavsu-Timestamp contains decimal Unix seconds. Walled records require an inside-wall delegated viewer. Retries follow webhooks.retry_attempts "
-                    "across webhooks.retry_window_hours. The starting values are 8 attempts and 24 hours. "
-                    "For file.version_created the core also sends X-Togavsu-Task-Authorization and task_authorization in the body. "
-                    "That grant is issued by the core for this delivery's module id, event, file, and version. "
-                    "It names the operations and metadata fields the module may call with no iframe and no viewer context. "
-                    "The module presents the opaque X-Togavsu-Task-Authorization credential on those later calls. "
-                    "The core verifies that credential. A caller-supplied claim object is not a grant. "
-                    "An expired grant, a revoked grant, or a grant whose signature does not check is forbidden. "
+                    + "X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts "
+                    "over api.webhook_window_hours, 8 attempts over 24 hours by default. "
+                    "A grant event carries its grant in the body's task_authorization field and the opaque credential in X-Togavsu-Task-Authorization. "
+                    "The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. "
+                    "A claim object the caller sends isn't a grant. "
+                    "An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. "
                     "A revoked module bearer is unauthenticated. "
-                    "A different module id is forbidden. Another matter, file, or version is not_found. "
-                    "An operation outside the grant is forbidden. A field outside the grant is field_locked. "
-                    "An attorney-only field stays not_found. The approved scopes on each operation are still required. "
-                    "The grant is not an admin or firm-wide bypass. "
+                    "A different module id is forbidden, and another matter, file, or version is not_found. "
+                    "An operation outside the grant is forbidden, and a field outside the grant is field_locked. "
+                    "An attorney-only field stays not_found. Each operation still needs its approved scopes. "
+                    "A grant gives no admin or firm-wide access. "
                     "file.background_authorized delivers background_file_authorization to the installed module that holds files:write. "
-                    "That grant is one matter the service principal can access, the publication sequence, and an expiry. "
+                    "That grant covers one matter the service principal can reach, the publication sequence, and an expiry. "
                     "payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. "
-                    "That grant binds the initialization, payment, matter, contact, amount, and destination. "
+                    "That grant binds the initialization, payment, matter, contact, amount, and destination, and "
                     "createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. "
-                    "An unregistered processor receives no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment source module the same way for updatePaymentRefundStatus."
+                    "An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. "
+                    "payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. "
+                    "The OpenAPI document also describes a grant on file.version_created for a malware scanner, names "
+                    "webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an "
+                    "attorney-only conflict record is never serialized; the running core issues no file.version_created "
+                    "grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery."
                 ),
                 "x-togavsu-task-delivery": MALWARE_DELIVERY,
                 "x-togavsu-processor-delivery": PAYMENT_PROCESSOR,
@@ -441,7 +447,7 @@ def _webhooks() -> dict:
                         "name": "X-Togavsu-Signature",
                         "in": "header",
                         "required": True,
-                        "description": "Core sends t=<unix>,v1=<hex> HMAC-SHA256 of timestamp + dot + raw body; five-minute window, constant-time comparison and nonempty secret. Kit also accepts sha256=<hex> raw-body HMAC with optional unsigned timestamp.",
+                        "description": "The core sends t=<unix>,v1=<hex>, the HMAC-SHA256 of the timestamp, a dot, and the raw body, with a nonempty secret. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC with an optional unsigned timestamp.",
                         "schema": {"type": "string", "pattern": "^t=-?[0-9]+,v1=[a-f0-9]{64}$"},
                     },
                     {
@@ -461,7 +467,7 @@ def _webhooks() -> dict:
                         "name": "X-Togavsu-Sender-Signature",
                         "in": "header",
                         "required": True,
-                        "description": "Lowercase hex HMAC-SHA256 of v2.<unix>.<sender>.<raw body>, using the recipient webhook secret. Timestamp matches v1 and X-Togavsu-Timestamp.",
+                        "description": "Lowercase hex HMAC-SHA256 of v2.<unix>.<sender>.<raw body>, keyed with the recipient's webhook secret. Its timestamp matches the v1 signature and X-Togavsu-Timestamp.",
                         "schema": {"type": "string", "pattern": "^t=-?[0-9]+,v2=[a-f0-9]{64}$"},
                     },
                     {
@@ -469,7 +475,7 @@ def _webhooks() -> dict:
                         "in": "header",
                         "required": False,
                         "schema": {"type": "string"},
-                        "description": "Opaque credential. The core verifies it. The issued claim object is in the matching body field. A caller cannot send that object back as proof. Absent when the event has no task grant.",
+                        "description": "An opaque credential the core verifies. The issued claim object is in the body's task_authorization field, and a caller can't send that object back as proof. Absent when the event carries no task grant.",
                     },
                 ],
                 "requestBody": {
@@ -478,7 +484,7 @@ def _webhooks() -> dict:
                 },
                 "responses": {
                     "2XX": {"description": "The module accepted the event."},
-                    "default": {"description": "The core will retry."},
+                    "default": {"description": "The core retries the delivery."},
                 },
             }
         }
