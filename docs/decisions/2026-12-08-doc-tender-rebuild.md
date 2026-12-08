@@ -17,6 +17,7 @@ What changes:
 - After an edit Doc Tender waits 2 minutes, reads the file again and writes a new summary only past a 10% change. Edits never rename.
 - Each step gets a try at once and then after 1 minute, 10 minutes and 1 hour, the last on the fallback model. What still fails is marked Needs attention: a badge in lists and on the file, one email at 7:00 a.m., Process and Re-run buttons, and a banner if the email stops for 26 hours.
 - Files already present at install are inventoried, and run only when someone presses Process.
+- Laya ships in the alpha release as a 15th image, togavsu-laya, built by the release workflow and signed and verified like the other 14 (core PRD 11.1: REL-01, REL-02, REL-08 and REL-11). The image holds only the model files the service needs to answer.
 - Togavsu keeps its hidden-prompt screen, spend tracking and admin tab, and also saves discovery tags, reads spreadsheets and tries a repair on PDFs whose page count won't read.
 
 This supersedes, in PRD 8.21 and its acceptance cases: an independent check model on every content-reading step, two-model agreement on high-tier categories, filing into category folders, review below 0.90 confidence, the daily summary email with spend, Word and spreadsheet count checks, OCR of pages that already have a text layer, and the rule that categorizing never runs on a local model.
@@ -24,6 +25,7 @@ This supersedes, in PRD 8.21 and its acceptance cases: an independent check mode
 ## Record
 
 - Dec 8, 2026, Patrick: "it's a decision model not a generative model", about Laya, the category model.
-- Dec 8, 2026, Patrick: "ship it with Togavsu and include a help page on how to train it if it slips." Laya ships with Togavsu, runs on the processor when a computer has no graphics card, keeps its model folder as a firm setting, and never packages training data or client documents.
+- Dec 8, 2026, Patrick: "ship it with Togavsu and include a help page on how to train it if it slips." Laya ships with Togavsu, runs on the processor when a computer has no graphics card, keeps its model folder as a setting the firm controls (TOGAVSU_LAYA_MODEL_DIR), and never packages training data or client documents.
 - Dec 8, 2026, Patrick approved the plan document: "go".
+- Dec 7, 2026, 10:45 PM CT (Dec 8, 04:45 UTC), Patrick, when asked whether Laya could go in the alpha release: "We just decided to include it 3.5 hours ago." Laya's image is built and signed like the other 14.
 - Testing runs on a test matter on LawLab with real models, never on a client matter.

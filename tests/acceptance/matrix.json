@@ -5463,6 +5463,46 @@
       {
         "phase": 5,
         "kind": "e2e",
+        "title": "Change category_model_address applies on the next request",
+        "arrange": "Record the process start time. Setting category_model_address on the Doc Tender tab starts at its inventoried default.",
+        "action": "Change category_model_address on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of category_model_address is in effect.",
+          "The audit row for category_model_address has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset category_model_address to its default",
+        "arrange": "category_model_address on the Doc Tender tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on category_model_address and issue the next request.",
+        "expect": [
+          "category_model_address is back to its inventoried default: http://laya:8000."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
         "title": "Change photo_group_quiet_time applies on the next request",
         "arrange": "Record the process start time. Setting photo_group_quiet_time on the Doc Tender tab starts at its inventoried default.",
         "action": "Change photo_group_quiet_time on its admin tab and issue the next request.",
@@ -9011,6 +9051,44 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F3-review_confidence",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change to category_model_address requires a restart",
+        "arrange": "category_model_address on the Doc Tender tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "category_model_address still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves category_model_address changed",
+        "arrange": "category_model_address was changed away from its inventoried default.",
+        "action": "Reset category_model_address and read it.",
+        "expect": [
+          "A value of category_model_address other than http://laya:8000 fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-category_model_address",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
