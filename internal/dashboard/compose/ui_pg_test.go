@@ -580,23 +580,33 @@ func TestUIAdminSettings(t *testing.T) {
 			continue
 		}
 		page := pageFor(d.Tab)
-		row := between(page, `<tr id="s-`+d.Key+`"`, "</tr>")
+		rowOf := func(page string) string {
+			row := between(page, `<article id="s-`+d.Key+`"`, "</article>")
+			// Raw JSON settings show a plain summary in the main list; their default and
+			// reset sit on the editable copy under Advanced.
+			if settings.HasAdvancedJSON(d) {
+				row = between(page, `<article id="s-`+d.Key+`-advanced"`, "</article>")
+			}
+			// Hidden CSRF tokens can contain a short raw default by chance.
+			return regexp.MustCompile(`(<input[^>]*name="csrf"[^>]*value=")[^"]*(")`).ReplaceAllString(row, "${1}${2}")
+		}
+		row := rowOf(page)
 		if row == "" {
 			t.Errorf("PRD default %s is not on its tab %s", d.Key, d.Tab)
 			continue
 		}
-		// Hidden CSRF tokens can contain a short raw default by chance.
-		row = regexp.MustCompile(`(<input[^>]*name="csrf"[^>]*value=")[^"]*(")`).ReplaceAllString(row, "${1}${2}")
 		def := settings.DisplayPlain(d, d.Default)
-		if !strings.Contains(html.UnescapeString(row), def) {
-			t.Errorf("%s does not show its plain default %q on %s", d.Key, def, d.Tab)
+		// A setting at its default offers no reset; a locked one shows its value as text.
+		if v := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+d.Key, nil).json["value"]); (v == d.Default || sameJSON(v, d.Default)) && strings.Contains(row, "Reset to default") {
+			t.Errorf("%s offers Reset to default while it is at its default", d.Key)
 		}
-		if settings.PlainOf(d) == settings.PlainDuration || settings.PlainOf(d) == settings.PlainBytes {
-			if strings.Contains(row, d.Default) && d.Default != def {
-				t.Errorf("%s still shows raw default %q", d.Key, d.Default)
+		if d.Locked {
+			if !strings.Contains(html.UnescapeString(row), def) {
+				t.Errorf("locked %s does not show its plain default %q on %s", d.Key, def, d.Tab)
 			}
+			continue
 		}
-		if d.Locked || d.Secret {
+		if d.Secret {
 			continue
 		}
 		next, ok := altValue(d)
@@ -605,6 +615,19 @@ func TestUIAdminSettings(t *testing.T) {
 			continue
 		}
 		e.admin.form("/admin/settings/"+d.Key, url.Values{"value": {next}, "tab": {d.Tab}, "kind": {d.Kind}})
+		// Once changed, the field offers Reset to default and names the plain default.
+		row = rowOf(e.admin.must(http.StatusOK, "GET", "/admin?tab="+d.Tab, nil).body)
+		if !strings.Contains(row, "Reset to default") {
+			t.Errorf("changed %s offers no Reset to default on %s", d.Key, d.Tab)
+		}
+		if !strings.Contains(html.UnescapeString(row), def) {
+			t.Errorf("%s does not show its plain default %q on %s", d.Key, def, d.Tab)
+		}
+		if settings.PlainOf(d) == settings.PlainDuration || settings.PlainOf(d) == settings.PlainBytes {
+			if strings.Contains(between(row, `class="setting-reset"`, "</div>"), d.Default) && d.Default != def {
+				t.Errorf("%s still shows raw default %q", d.Key, d.Default)
+			}
+		}
 		cur := e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+d.Key, nil)
 		if fmt.Sprint(cur.json["value"]) != next && !sameJSON(fmt.Sprint(cur.json["value"]), next) && !(d.Kind == settings.KindBool && fmt.Sprint(cur.json["value"]) == next) {
 			t.Errorf("%s: set %q, next request reads %v", d.Key, next, cur.json["value"])
@@ -632,7 +655,7 @@ func TestUIAdminSettings(t *testing.T) {
 	// An invalid value is refused with its reason; a non-admin cannot write.
 	if loc := e.admin.form("/admin/settings/billing.time_increment_minutes", url.Values{"value": {"7"}, "tab": {"time_billing"}}).loc; !strings.Contains(loc, "error=") {
 		t.Fatalf("invalid increment accepted: %s", loc)
-	} else if errText := queryParam(loc, "error"); !strings.Contains(errText, "Time Increment") || strings.Contains(errText, "billing.time_increment_minutes") {
+	} else if errText := queryParam(loc, "error"); !strings.Contains(errText, "Time increment") || strings.Contains(errText, "billing.time_increment_minutes") {
 		t.Fatalf("invalid increment error names the key, not the label: %q", errText)
 	}
 	if loc := e.atty.do("POST", "/admin/settings/billing.time_increment_minutes", url.Values{"csrf": {e.atty.csrf}, "value": {"15"}}).loc; !strings.Contains(loc, "error=") {
@@ -669,10 +692,10 @@ func TestUIAdminSettingsLabels(t *testing.T) {
 	const key = "billing.time_increment_minutes"
 	label := settings.LabelOf(key)
 	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
-	if !strings.Contains(page, "<th>Name</th>") || strings.Contains(page, "<th>Setting</th>") {
-		t.Fatalf("settings table heading is not Name")
+	if strings.Contains(page, "settings-table") || strings.Contains(page, "<th>Default</th>") {
+		t.Fatalf("settings should be labeled fields, not a table")
 	}
-	row := between(page, `<tr id="s-`+key+`"`, "</tr>")
+	row := between(page, `<article id="s-`+key+`"`, "</article>")
 	if row == "" {
 		t.Fatalf("row for %s missing", key)
 	}
@@ -685,8 +708,8 @@ func TestUIAdminSettingsLabels(t *testing.T) {
 	if !strings.Contains(row, `<details><summary>Advanced</summary><p class="setting-key">`+key+`</p></details>`) {
 		t.Fatal("raw setting key must stay behind closed Advanced details")
 	}
-	if !strings.Contains(row, `<label class="visually-hidden" for="v-`+key+`">`+label+`</label>`) {
-		t.Fatalf("visually hidden label is not %q: %s", label, row)
+	if !strings.Contains(row, `<label class="setting-label" for="v-`+key+`">`+label+`</label>`) {
+		t.Fatalf("field label is not %q: %s", label, row)
 	}
 	api := e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+key, nil)
 	if api.json["label"] != label || api.json["key"] != key {
@@ -739,6 +762,368 @@ func queryParam(loc, name string) string {
 	return u.Query().Get(name)
 }
 
+// TestUIAdminSettingsLayout covers the admin page layout: tabs sit in a grouped list
+// on the left, the open tab is marked, and each setting is a labeled field that offers
+// Reset to default (posting to the reset address, naming the default) only once changed.
+func TestUIAdminSettingsLayout(t *testing.T) {
+	e := newEnv(t)
+	const key = "billing.time_increment_minutes"
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	nav := between(page, `<nav class="admin-nav" aria-label="Admin tabs">`, "</nav>")
+	last := -1
+	for _, g := range []string{"Firm", "Practice", "Documents", "Look and screens", "System"} {
+		at := strings.Index(nav, `<h2 class="admin-nav-heading">`+g+`</h2>`)
+		if at < 0 || at < last {
+			t.Fatalf("sidebar group %q missing or out of order: %s", g, nav)
+		}
+		last = at
+	}
+	for _, tab := range dashboard.AdminTabIDs() {
+		if strings.Count(nav, `href="/admin?tab=`+tab+`"`) != 1 {
+			t.Errorf("tab %s is not listed exactly once in the sidebar", tab)
+		}
+	}
+	if !strings.Contains(nav, `<a href="/admin?tab=time_billing" aria-current="page" class="active">Time and billing</a>`) {
+		t.Fatal("open tab is not marked in the sidebar")
+	}
+	if strings.Contains(page, `class="tabs"`) {
+		t.Fatal("old tab row still rendered")
+	}
+	row := between(page, `<article id="s-`+key+`" class="setting">`, "</article>")
+	if row == "" || !strings.Contains(row, `id="v-`+key+`"`) || !strings.Contains(row, `<p class="help-text">`) {
+		t.Fatalf("unchanged field missing its input or help: %s", row)
+	}
+	if strings.Contains(row, "Reset to default") || strings.Contains(row, "setting-default") {
+		t.Fatalf("unchanged setting offers a reset: %s", row)
+	}
+	// One Save for the whole tab, at the bottom of one form; no Save beside a field.
+	if strings.Count(page, `action="/admin/settings"`) != 1 || strings.Count(page, ">Save changes</button>") != 1 || strings.Contains(page, ">Save</button>") {
+		t.Fatal("the tab should have exactly one settings form with one Save changes button")
+	}
+	form := between(page, `<form method="post" action="/admin/settings"`, "</form>")
+	if strings.Index(form, ">Save changes</button>") < strings.LastIndex(form, `<article id="s-`) {
+		t.Fatal("Save changes should sit below the last setting")
+	}
+	e.admin.form("/admin/settings/"+key, url.Values{"value": {"15"}, "tab": {"time_billing"}, "kind": {"int"}})
+	page = e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	row = between(page, `<article id="s-`+key+`" class="setting changed">`, "</article>")
+	reset := between(row, `<div class="setting-reset">`, "</div>")
+	if !strings.Contains(reset, `form="reset-`+key+`"`) || !strings.Contains(reset, "Reset to default") || !strings.Contains(reset, `setting-default">6<`) {
+		t.Fatalf("changed setting has no reset control naming its default: %s", row)
+	}
+	// Reset posts its own small form, outside the Save form, so forms never nest and
+	// pressing Enter in a field saves rather than resets.
+	resetForm := between(page, `<form id="reset-`+key+`"`, "</form>")
+	if !strings.Contains(resetForm, `action="/admin/settings/`+key+`/reset"`) || !strings.Contains(resetForm, `name="tab" value="time_billing"`) ||
+		strings.Contains(between(page, `<form method="post" action="/admin/settings"`, "</form>"), `<form id="reset-`) {
+		t.Fatalf("reset form missing or nested: %s", resetForm)
+	}
+	other := between(page, `<article id="s-billing.payment_terms_days"`, "</article>")
+	if other == "" || strings.Contains(other, "Reset to default") {
+		t.Fatalf("an unchanged neighbour offers a reset: %s", other)
+	}
+}
+
+// settingsFormValues reads the admin tab's settings form as a browser would send it.
+func settingsFormValues(page string) url.Values {
+	form := between(page, `<form method="post" action="/admin/settings"`, "</form>")
+	attr := func(tag, name string) (string, bool) {
+		m := regexp.MustCompile(`\s` + name + `="([^"]*)"`).FindStringSubmatch(tag)
+		if m == nil {
+			return "", false
+		}
+		return html.UnescapeString(m[1]), true
+	}
+	bare := func(tag, name string) bool { return regexp.MustCompile(`\s` + name + `[\s>]`).MatchString(tag) }
+	out := url.Values{}
+	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(form, -1) {
+		name, ok := attr(tag, "name")
+		if !ok || bare(tag, "disabled") {
+			continue
+		}
+		typ, _ := attr(tag, "type")
+		if (typ == "checkbox" || typ == "radio") && !bare(tag, "checked") {
+			continue
+		}
+		v, ok := attr(tag, "value")
+		if !ok && typ == "checkbox" {
+			v = "on"
+		}
+		out.Add(name, v)
+	}
+	for _, m := range regexp.MustCompile(`(?s)(<select[^>]*>)(.*?)</select>`).FindAllStringSubmatch(form, -1) {
+		name, _ := attr(m[1], "name")
+		opts := regexp.MustCompile(`(<option[^>]*>)([^<]*)</option>`).FindAllStringSubmatch(m[2], -1)
+		pick := 0
+		for i, o := range opts {
+			if bare(o[1], "selected") {
+				pick = i
+			}
+		}
+		if len(opts) == 0 {
+			continue
+		}
+		v, ok := attr(opts[pick][1], "value")
+		if !ok {
+			v = html.UnescapeString(opts[pick][2])
+		}
+		out.Add(name, v)
+	}
+	for _, m := range regexp.MustCompile(`(?s)(<textarea[^>]*>)(.*?)</textarea>`).FindAllStringSubmatch(form, -1) {
+		name, _ := attr(m[1], "name")
+		out.Add(name, html.UnescapeString(m[2]))
+	}
+	return out
+}
+
+func settingDef(key string) (settings.Definition, bool) {
+	for _, d := range settings.Definitions() {
+		if d.Key == key {
+			return d, true
+		}
+	}
+	return settings.Definition{}, false
+}
+
+// TestUIAdminSettingsSaveOnce covers one Save per tab: sending a tab back untouched saves
+// nothing on any tab; a Save that changes two fields writes and audits both; a Save with
+// one bad field writes nothing, keeps what was typed and names the problem next to that
+// field; money fields carry a $ sign and take dollars.
+func TestUIAdminSettingsSaveOnce(t *testing.T) {
+	e := newEnv(t)
+	audits := func() int {
+		var n int
+		if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'setting' AND field <> 'value'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := audits()
+	for _, tab := range dashboard.AdminTabIDs() {
+		page := e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+		if n := strings.Count(page, `action="/admin/settings"`); n > 1 || n != strings.Count(page, ">Save changes</button>") {
+			t.Errorf("%s tab has %d settings forms", tab, n)
+		}
+		v := settingsFormValues(page)
+		if len(v["keys"]) == 0 {
+			continue
+		}
+		for _, key := range v["keys"] {
+			if d, ok := settingDef(key); !ok || d.Tab != tab {
+				t.Errorf("%s tab's form carries %s from another tab", tab, key)
+			}
+		}
+		if v.Get("tab") != tab {
+			t.Fatalf("%s form carries tab %q", tab, v.Get("tab"))
+		}
+		r := e.admin.form("/admin/settings", v)
+		if notice := queryParam(r.loc, "notice"); notice != "No changes to save." {
+			t.Errorf("unchanged %s tab saved something: %q %q", tab, notice, queryParam(r.loc, "error"))
+		}
+	}
+	if n := audits(); n != before {
+		t.Fatalf("unchanged saves wrote %d audit rows", n-before)
+	}
+
+	page := e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	rate := between(page, `<article id="s-billing.default_hourly_rate_cents"`, "</article>")
+	if !strings.Contains(rate, `<span class="setting-prefix" aria-hidden="true">$</span><input id="v-billing.default_hourly_rate_cents" name="billing.default_hourly_rate_cents:value" inputmode="decimal" value="0.00"`) {
+		t.Fatalf("hourly rate is not a $ field showing 0.00: %s", rate)
+	}
+	if label := between(page, `<label class="setting-label" for="v-payments.processor_pending_grant_days">`, "</label>"); label != `<label class="setting-label" for="v-payments.processor_pending_grant_days">Pending payment window` {
+		t.Fatalf("long label not shortened: %q", label)
+	}
+	for key, unit := range map[string]string{"billing.payment_terms_days": "days", "billing.grace_period_days": "days", "billing.expense_markup_percent": "%", "billing.late_interest_annual_percent": "%", "billing.time_increment_minutes": "minutes"} {
+		if row := between(page, `<article id="s-`+key+`"`, "</article>"); !strings.Contains(row, `<span class="setting-suffix" aria-hidden="true">`+html.EscapeString(unit)+`</span>`) {
+			t.Errorf("%s shows no %q beside its field: %s", key, unit, row)
+		}
+	}
+	for tab, rows := range map[string]map[string]string{
+		"security": {"client_access.days_after_close": "days"},
+		"modules":  {"modules.service_call_limit.getNote": "per minute"},
+	} {
+		other := e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+		for key, unit := range rows {
+			if row := between(other, `<article id="s-`+key+`"`, "</article>"); !strings.Contains(row, `<span class="setting-suffix" aria-hidden="true">`+unit+`</span>`) {
+				t.Errorf("%s shows no %q beside its field: %s", key, unit, row)
+			}
+		}
+	}
+	if row := between(page, `<article id="s-billing.invoice_number_format"`, "</article>"); !strings.Contains(row, `placeholder="INV-YYYY-NNNN"`) || !strings.Contains(row, "INV-2026-0042") {
+		t.Errorf("invoice number format gives no example: %s", row)
+	}
+	if row := between(page, `<article id="s-billing.invoice_number_start"`, "</article>"); !strings.Contains(between(row, "<details>", "</details>"), "dividing line") {
+		t.Errorf("starting invoice number detail should sit behind Advanced: %s", row)
+	}
+	v := settingsFormValues(page)
+	// A field from another tab sent with this tab is ignored.
+	v.Add("keys", "firm.short_name")
+	v.Set("firm.short_name:value", "Elsewhere")
+	v.Set("billing.payment_terms_days:value", "45")
+	v.Set("billing.time_increment_minutes:value", "15")
+	v.Set("billing.default_hourly_rate_cents:value", "$350")
+	r := e.admin.form("/admin/settings", v)
+	if notice := queryParam(r.loc, "notice"); !strings.HasPrefix(notice, "Saved ") || !strings.Contains(notice, "Payment terms: 30 → 45") || !strings.Contains(notice, "Time increment: 6 → 15") || !strings.Contains(notice, "Default hourly rate: $0.00 → $350.00") {
+		t.Fatalf("save notice: %q (error %q)", notice, queryParam(r.loc, "error"))
+	}
+	for key, want := range map[string]string{"billing.payment_terms_days": "45", "billing.time_increment_minutes": "15", "billing.default_hourly_rate_cents": "350.00"} {
+		if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/"+key, nil).json["value"]); got != want {
+			t.Errorf("%s reads %s, want %s", key, got, want)
+		}
+		var n int
+		if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'setting' AND field = $1 AND new_value = $2`, key, want).Scan(&n); err != nil || n != 1 {
+			t.Errorf("%s change audited %d times: %v", key, n, err)
+		}
+	}
+	if n := audits(); n != before+3 {
+		t.Fatalf("one save of three changes wrote %d audit rows", n-before)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/firm.short_name", nil).json["value"]); got == "Elsewhere" {
+		t.Fatal("the Time and billing Save changed a Firm profile setting")
+	}
+
+	// A bad value refuses the whole Save: nothing is written, the typed values stay.
+	page = e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body
+	v = settingsFormValues(page)
+	v.Set("billing.payment_terms_days:value", "60")
+	v.Set("billing.time_increment_minutes:value", "7")
+	v.Set("csrf", e.admin.csrf)
+	bad := e.admin.do("POST", "/admin/settings", v)
+	if bad.code != http.StatusOK || !strings.Contains(bad.body, "Nothing was saved.") {
+		t.Fatalf("refused save: %d %.500s", bad.code, bad.body)
+	}
+	inc := between(bad.body, `<article id="s-billing.time_increment_minutes"`, "</article>")
+	if !strings.Contains(inc, `class="setting changed invalid"`) || !strings.Contains(inc, `<p class="setting-error" id="err-billing.time_increment_minutes" role="alert">`) ||
+		!strings.Contains(inc, "Time increment") || !strings.Contains(inc, `aria-describedby="err-billing.time_increment_minutes"`) {
+		t.Fatalf("refused field shows no reason beside it: %s", inc)
+	}
+	if terms := between(bad.body, `<article id="s-billing.payment_terms_days"`, "</article>"); !strings.Contains(terms, `value="60"`) || strings.Contains(terms, "setting-error") {
+		t.Fatalf("typed payment terms lost on a refused save: %s", terms)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/billing.payment_terms_days", nil).json["value"]); got != "45" {
+		t.Fatalf("a refused save wrote payment terms %s", got)
+	}
+	if n := audits(); n != before+3 {
+		t.Fatalf("a refused save wrote %d audit rows", n-before-3)
+	}
+
+	// Values that cannot be read at all stay as typed, each with its reason, and the
+	// fields that could be read are still checked in the same pass.
+	v = settingsFormValues(page)
+	v.Set("billing.default_hourly_rate_cents:value", "$12.345")
+	v.Set("billing.processor_authorization_lifetime:amount", "half")
+	v.Set("billing.payment_terms_days:value", "abc")
+	v.Set("billing.grace_period_days:value", "20")
+	v.Set("csrf", e.admin.csrf)
+	unread := e.admin.do("POST", "/admin/settings", v)
+	if unread.code != http.StatusOK || !strings.Contains(unread.body, "Nothing was saved.") {
+		t.Fatalf("unreadable save: %d %.500s", unread.code, unread.body)
+	}
+	for key, typed := range map[string]string{
+		"billing.default_hourly_rate_cents":        `value="$12.345"`,
+		"billing.processor_authorization_lifetime": `value="half"`,
+		"billing.payment_terms_days":               `value="abc"`,
+	} {
+		row := between(unread.body, `<article id="s-`+key+`"`, "</article>")
+		if !strings.Contains(row, html.EscapeString(typed)) && !strings.Contains(row, typed) {
+			t.Errorf("%s lost what was typed (%s): %s", key, typed, row)
+		}
+		if !strings.Contains(row, `<p class="setting-error" id="err-`+key+`" role="alert">`) {
+			t.Errorf("%s shows no reason beside it: %s", key, row)
+		}
+	}
+	if row := between(unread.body, `<article id="s-billing.grace_period_days"`, "</article>"); !strings.Contains(row, `value="20"`) || strings.Contains(row, "setting-error") {
+		t.Errorf("a readable value lost or marked on an unreadable save: %s", row)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/billing.grace_period_days", nil).json["value"]); got != "15" {
+		t.Fatalf("an unreadable save wrote grace period %s", got)
+	}
+	if n := audits(); n != before+3 {
+		t.Fatalf("an unreadable save wrote %d audit rows", n-before-3)
+	}
+
+	// A refused Save keeps edits made in the color and notification editors.
+	look := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=appearance", nil).body)
+	look.Set("appearance.colors:color_staff_accent_mode", "custom")
+	look.Set("appearance.colors:color_staff_accent", "#123456")
+	look.Set("appearance.heading_font:value", "No such font")
+	look.Set("csrf", e.admin.csrf)
+	refusedLook := e.admin.do("POST", "/admin/settings", look)
+	if refusedLook.code != http.StatusOK || !strings.Contains(refusedLook.body, "Nothing was saved.") {
+		t.Fatalf("refused appearance save: %d %.300s", refusedLook.code, refusedLook.body)
+	}
+	colors := between(refusedLook.body, `<article id="s-appearance.colors"`, "</article>")
+	if !strings.Contains(colors, `name="appearance.colors:color_staff_accent" value="#123456"`) || !strings.Contains(colors, `name="appearance.colors:color_staff_accent_mode" value="custom" checked`) {
+		t.Errorf("color edit lost on a refused save: %s", colors)
+	}
+	mail := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil).body)
+	box := "notifications.defaults:deadline_reminder.in_app"
+	wasOn := mail.Get(box) != ""
+	if wasOn {
+		mail.Del(box)
+	} else {
+		mail.Set(box, "on")
+	}
+	mail.Set("mail.smtp_timeout_seconds:value", "abc")
+	mail.Set("csrf", e.admin.csrf)
+	refusedMail := e.admin.do("POST", "/admin/settings", mail)
+	if refusedMail.code != http.StatusOK || !strings.Contains(refusedMail.body, "Nothing was saved.") {
+		t.Fatalf("refused mail save: %d %q", refusedMail.code, refusedMail.loc)
+	}
+	grid := between(refusedMail.body, `<article id="s-notifications.defaults"`, "</article>")
+	if checked := strings.Contains(grid, `name="`+box+`" checked`); checked == wasOn {
+		t.Errorf("notification box edit lost on a refused save (was on %v): %s", wasOn, grid)
+	}
+	for _, key := range []string{"appearance.colors", "notifications.defaults"} {
+		var n int
+		if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'setting' AND field = $1`, key).Scan(&n); err != nil || n != 0 {
+			t.Errorf("a refused save wrote %s (%d audit rows, %v)", key, n, err)
+		}
+	}
+
+	// Whole-cent money settings show dollars and store cents.
+	pay := e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body
+	if fee := between(pay, `<article id="s-lawpay.consult_fee_cents"`, "</article>"); !strings.Contains(fee, `value="175.00"`) || !strings.Contains(fee, "setting-prefix") {
+		t.Fatalf("consultation fee should show $ 175.00: %s", fee)
+	}
+	v = settingsFormValues(pay)
+	v.Set("lawpay.consult_fee_cents:value", "200")
+	if notice := queryParam(e.admin.form("/admin/settings", v).loc, "notice"); notice != "Saved Consultation fee: $175.00 → $200.00." {
+		t.Fatalf("whole-cent save notice: %q", notice)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "20000" {
+		t.Fatalf("consultation fee stored %s, want 20000 cents", got)
+	}
+	// An API caller sending dollars to a whole-cent setting is still understood.
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": "175.00"})
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "17500" {
+		t.Fatalf("PATCH 175.00 stored %s, want 17500 cents", got)
+	}
+	// Durations read as the page shows them; JSON settings are named without values.
+	sec := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body)
+	sec.Set("billing.processor_authorization_lifetime:amount", "2")
+	sec.Set("billing.processor_authorization_lifetime:unit", "hours")
+	if notice := queryParam(e.admin.form("/admin/settings", sec).loc, "notice"); notice != "Saved Payment authorization lifetime: 30 minutes → 2 hours." {
+		t.Fatalf("duration save notice: %q", notice)
+	}
+	practice := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body)
+	practice.Set("practice.case_number_examples:value", "23AR-CV00825\n2026-CV-1")
+	if r := e.admin.form("/admin/settings", practice); !strings.Contains(queryParam(r.loc, "notice"), "Case number formats changed") || strings.Contains(r.loc, "23AR") {
+		t.Fatalf("JSON save notice: %q (error %q)", queryParam(r.loc, "notice"), queryParam(r.loc, "error"))
+	}
+	// A reset names a grouped setting with its group, as save and error messages do.
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.service_call_limit.getNote", map[string]any{"value": 60})
+	if notice := queryParam(e.admin.form("/admin/settings/modules.service_call_limit.getNote/reset", url.Values{"tab": {"modules"}}).loc, "notice"); notice != "Reset per-minute limit for Read a note to its default." {
+		t.Fatalf("grouped reset notice: %q", notice)
+	}
+	// A secret left blank keeps what is stored.
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic-token-value"})
+	pay = e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body
+	if r := e.admin.form("/admin/settings", settingsFormValues(pay)); queryParam(r.loc, "notice") != "No changes to save." {
+		t.Fatalf("blank secret saved: %q", queryParam(r.loc, "notice"))
+	}
+}
+
 // TestUIAdminSettingsPlainValues covers desk-fix plain editors: duration and
 // case-number examples convert on the server, Advanced stays closed by default,
 // and raw JSON/regex stay out of the main Firm/Practice/Files/AI tables.
@@ -746,9 +1131,9 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	e := newEnv(t)
 	practice := e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body
 	if !strings.Contains(practice, `id="s-practice.case_number_examples"`) {
-		t.Fatal("Case Number Formats row missing")
+		t.Fatal("Case number formats row missing")
 	}
-	if !strings.Contains(practice, "23AR-CV00825") || strings.Contains(between(practice, `<tr id="s-practice.case_number_examples"`, "</tr>"), `^\d{2}`) {
+	if !strings.Contains(practice, "23AR-CV00825") || strings.Contains(between(practice, `<article id="s-practice.case_number_examples"`, "</article>"), `^\d{2}`) {
 		t.Fatal("examples row should show the sample, not the regexp")
 	}
 	if !strings.Contains(practice, `<details class="settings-advanced">`) || strings.Contains(practice, `<details class="settings-advanced" open`) {
@@ -770,8 +1155,10 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("idle timeout stored %v, want %s", cur.json["value"], (6 * time.Hour).String())
 	}
 	sec := e.admin.must(http.StatusOK, "GET", "/admin?tab=security", nil).body
-	row := between(sec, `<tr id="s-security.idle_timeout"`, "</tr>")
-	if !strings.Contains(row, `value="6"`) || !strings.Contains(row, `value="hours" selected`) || strings.Contains(row, "6h0m0s") {
+	row := between(sec, `<article id="s-security.idle_timeout"`, "</article>")
+	// The hidden field holding the stored value the form was drawn with is not shown.
+	visible := strings.Replace(row, `<input type="hidden" name="security.idle_timeout:shown" value="6h0m0s">`, "", 1)
+	if !strings.Contains(row, `value="6"`) || !strings.Contains(row, `value="hours" selected`) || strings.Contains(visible, "6h0m0s") {
 		t.Fatalf("idle timeout should show plain amount 6 hours: %s", row)
 	}
 	if !strings.Contains(row, `setting-default">12 hours<`) {
@@ -791,13 +1178,13 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("patterns: %v", pat.json["value"])
 	}
 	files := e.admin.must(http.StatusOK, "GET", "/admin?tab=files_storage", nil).body
-	if !strings.Contains(between(files, `<tr id="s-files.max_upload_bytes"`, "</tr>"), "2 GB") {
-		t.Fatal("Largest Upload should show 2 GB")
+	if r := between(files, `<article id="s-files.max_upload_bytes"`, "</article>"); !strings.Contains(r, `value="2"`) || !strings.Contains(r, `value="GB" selected`) {
+		t.Fatal("Largest upload should show 2 GB")
 	}
 	// Non-MB-aligned stored bytes keep unit "bytes" so an unchanged Save does not rescale.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/files.max_upload_bytes", map[string]any{"value": 1500000})
 	files = e.admin.must(http.StatusOK, "GET", "/admin?tab=files_storage", nil).body
-	uploadRow := between(files, `<tr id="s-files.max_upload_bytes"`, "</tr>")
+	uploadRow := between(files, `<article id="s-files.max_upload_bytes"`, "</article>")
 	if !strings.Contains(uploadRow, `value="1500000"`) || !strings.Contains(uploadRow, `value="bytes" selected`) {
 		t.Fatalf("non-aligned bytes should pre-fill amount 1500000 unit bytes: %s", uploadRow)
 	}
@@ -814,27 +1201,30 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		"value": []string{`^\d{4}-CV-\d+$`},
 	})
 	customPractice := e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body
-	exRow := between(customPractice, `<tr id="s-practice.case_number_examples"`, "</tr>")
+	exRow := between(customPractice, `<article id="s-practice.case_number_examples"`, "</article>")
 	if !strings.Contains(exRow, "Custom patterns are in use; see Advanced.") {
 		t.Fatalf("custom patterns hint missing: %s", exRow)
 	}
-	// Current-value cell shows the hint instead of the stored examples; Default may still list them.
-	valueCell := between(exRow, "<td>", `<td class="setting-default"`)
+	// The field shows the hint instead of the stored examples; the default note may still list them.
+	valueCell := exRow
+	if i := strings.Index(exRow, `class="setting-reset"`); i >= 0 {
+		valueCell = exRow[:i]
+	}
 	if strings.Contains(valueCell, "23AR-CV00825") || strings.Contains(valueCell, "2026-CV-1") {
 		t.Fatalf("examples should not fill the current value when custom patterns are in use: %s", valueCell)
 	}
 	ai := e.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
-	if !strings.Contains(between(ai, `<tr id="s-ai.model_prices"`, "</tr>"), "None set") {
-		t.Fatal("Model Prices plain summary missing")
+	if !strings.Contains(between(ai, `<article id="s-ai.model_prices"`, "</article>"), "None set") {
+		t.Fatal("Model prices plain summary missing")
 	}
-	if strings.Contains(between(ai, `<tr id="s-ai.model_prices"`, "</tr>"), `name="value"`) {
-		t.Fatal("Model Prices main row should be read-only")
+	if strings.Contains(between(ai, `<article id="s-ai.model_prices"`, "</article>"), `name="value"`) {
+		t.Fatal("Model prices main row should be read-only")
 	}
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/ai.model_prices", map[string]any{
 		"value": map[string]any{"gpt-frac": map[string]any{"input": 0.4, "output": 15.5}},
 	})
 	ai = e.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
-	priceRow := between(ai, `<tr id="s-ai.model_prices"`, "</tr>")
+	priceRow := between(ai, `<article id="s-ai.model_prices"`, "</article>")
 	if !strings.Contains(priceRow, "0.4 in") || !strings.Contains(priceRow, "15.5 out") {
 		t.Fatalf("model prices must show fractional cents exactly: %s", priceRow)
 	}
@@ -848,7 +1238,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 		t.Fatalf("party roles form save: %v", roles.json["value"])
 	}
 	practice = e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body
-	rolesDefault := between(between(practice, `<tr id="s-practice.party_roles"`, "</tr>"), `setting-default">`, "<")
+	rolesDefault := between(between(practice, `<article id="s-practice.party_roles"`, "</article>"), `setting-default">`, "<")
 	if !strings.Contains(rolesDefault, "\n") {
 		t.Fatalf("party roles Default must keep one role per line in HTML: %q", rolesDefault)
 	}
@@ -882,7 +1272,7 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	// Sub-millisecond search.delay round-trips through the plain editor.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/search.delay", map[string]any{"value": "500µs"})
 	lists := e.admin.must(http.StatusOK, "GET", "/admin?tab=lists_search", nil).body
-	delayRow := between(lists, `<tr id="s-search.delay"`, "</tr>")
+	delayRow := between(lists, `<article id="s-search.delay"`, "</article>")
 	if !strings.Contains(delayRow, `value="500"`) || !strings.Contains(delayRow, `value="microseconds" selected`) {
 		t.Fatalf("500µs should pre-fill 500 microseconds: %s", delayRow)
 	}
