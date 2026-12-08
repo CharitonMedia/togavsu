@@ -43,25 +43,25 @@ Sidebar > Contacts lists people and organizations by name and kind. Archived con
 <!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization, date of birth, custom fields, attach to matter -->
 Click **Person** or **Organization** at the top.
 
-For a person, type the name parts you have: prefix, first, middle, and last name, and suffix. Preferred name, aliases, and date of birth are optional. For an organization, type the legal name. Entity type, DBA, formation state, and formation date are optional.
+For a person, fill in at least one name box: prefix, first, middle, last, or suffix. Preferred name, aliases, and date of birth are optional. For an organization, type the legal name. Entity type, DBA, formation state, and formation date are optional.
 
-Under Identity, the form also shows the firm's custom fields for contacts. Details such as gender, marital status, or employer show up there once an admin sets them up as custom fields.
+Gender, marital status, employer, and other details the firm tracks are custom fields. They show under Identity once an admin sets them up.
 
-Add an email, a phone with its label, and an address if you have them. **Add phone** opens a second phone; pick which phone is primary. To put the contact on a matter now, open **Attach to a matter with a role**, search for the matter by name or number, and pick the role. The list suggests your newest open matters. For an older one, type its full number or name.
+Add an email, a phone with its label, and an address if you have them. Type a phone with or without dashes and parentheses. Start a number outside the US with +, and leave off any extension. **Add phone** opens a second phone; pick which phone is primary. To put the contact on a matter now, open **Attach to a matter with a role**, search for the matter by name or number, and pick the role. The list suggests your newest open matters. For an older one, type its full number or name.
 
 Attorneys and admins can type the SSN or EIN here. Togavsu encrypts it and never shows it again.
 
-Click **Create person** or **Create organization**. Togavsu saves the contact and opens the contact screen. **Cancel** goes back to the list.
+Click **Create person** or **Create organization**. Togavsu saves the contact and opens the contact screen. If it refuses a value, it saves nothing and shows the form again with the problem at the top. Everything you typed stays except the SSN or EIN. **Cancel** goes back to the list.
 
 ## Contact screen {#practice-contact}
 <!-- template: practice/contact.html | path: /practice/contacts/{contact_id} | where: Sidebar > Contacts > a contact | keywords: phones, emails, addresses, custom fields, ssn, date of birth, date of death, link to matter -->
 The top of the contact screen shows whether it's a person or an organization, any preferred name or DBA, and whether it's archived. **Archive contact** keeps the contact and its history. **Unarchive contact** brings it back.
 
-The Identity panel lists the name and the other identity fields. A person's include date of birth and date of death; an organization's include entity type, DBA, formation state, and formation date. Click **Edit** beside a field, change it, and click **Save**. The name opens a box for each part; click **Save contact** when you're done.
+The Identity panel lists the name and every other identity field, such as date of death for a person or formation state for an organization. Click **Edit** beside a field, change it, and click **Save**. The name opens a box for each part; click **Save contact** when you're done.
 
 The firm's contact custom fields show under Details in the Identity panel, each with its own **Edit**. To change them all at once, open **Edit all custom fields** in the Custom fields panel and click **Save custom fields**.
 
-The Contact info panel lists emails, phones, and addresses. Click **Add email**, **Add phone**, or **Add address** to add one, and tick Primary to make it the main one. **Edit** changes a row and **Remove** takes it off. A removed row ends today and stays in the edit history. When you change the number, email, or address itself, the old row ends today and a new row starts, so the edit history keeps both. Changing only the label or the Primary tick edits the row as it is.
+The Contact info panel lists emails, phones, and addresses. Click **Add email**, **Add phone**, or **Add address** to add one, and tick Primary to make it the main one. **Edit** changes a row and **Remove** takes it off. A removed row ends today and stays in the edit history. Changing the number, email, or address itself ends the old row today and starts a new one; the edit history keeps both. A change to only the label or the Primary tick edits the row in place.
 
 The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 

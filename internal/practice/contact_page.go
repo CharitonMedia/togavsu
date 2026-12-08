@@ -428,7 +428,7 @@ func (h *Handler) contactIdentifierPost(w http.ResponseWriter, r *http.Request) 
 	}
 	id := domain.ID(r.PathValue("contact_id"))
 	_, err := h.Svc.SetIdentifier(r.Context(), p, id, r.PostForm.Get("ssn_ein"))
-	h.contactBack(w, r, id, "identity", "Saved", err)
+	h.contactBack(w, r, id, "identity", "Number saved. It now shows as On file.", err)
 }
 
 func (h *Handler) contactPhonePost(w http.ResponseWriter, r *http.Request) {
@@ -534,7 +534,7 @@ func (h *Handler) contactAddressPost(w http.ResponseWriter, r *http.Request) {
 			_, err = h.Svc.EditAddress(ctx, p, addressID, addr)
 		}
 	} else if !addressGiven(addr) {
-		err = domain.Invalid("line1", "enter a street, city or ZIP")
+		err = domain.Invalid("line1", "enter a street, city, or ZIP")
 	} else {
 		addr.ContactID, addr.EffectiveFrom, addr.Country = id, h.Svc.today(), "US"
 		_, err = h.Svc.AddAddress(ctx, p, addr)
