@@ -10,9 +10,9 @@ Togavsu is the from-scratch successor to the practice software Patrick Nolan bui
 
 Enter an OpenAI or Anthropic key, or the address and key of an OpenAI-compatible service, under Administrative > AI and inference. Until then, files are stored and listed while their jobs wait. Doc Tender sends each file's contents to that provider. A local model can't stand in for the key.
 
-Doc Tender checks every PDF page against a second read before it trusts the text. Phone photos of one multi-page document become a single PDF once the matter goes 10 minutes (by default) without a new photo. Files on a closed matter wait until it reopens.
+Doc Tender keeps a PDF page's own text layer when it's usable and sends scanned pages to the OCR model. Phone photos of one multi-page document become a single PDF once the matter goes 10 minutes (by default) without a new photo. Files on a closed matter wait until it reopens.
 
-Only exceptions reach the review queue, which attorneys and admins see. A file Doc Tender can't match to a matter lands there, along with any file type it can't read and any name or category it scored below 0.90 confidence by default. A reprocess leaves alone any name, category, or matter someone picked by hand.
+Only exceptions reach the review queue, which attorneys and admins see. A file Doc Tender can't match to a matter lands there, along with any file type it can't read and any label or category that still failed after its retries. A reprocess leaves alone any name, category, or matter someone picked by hand.
 
 ## Togavsu can only add to the trust ledger
 

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -102,6 +103,10 @@ type Deps struct {
 	Media MediaTool
 	// Docs converts Word-family documents (wordcraft-cli).
 	Docs DocConverter
+	// Laya is the client for the category model service (doctender.laya_url). Nil uses
+	// http.DefaultClient; the request is bound to the job's context, with no timeout of
+	// its own.
+	Laya *http.Client
 	// System is Doc Tender's principal: Source system with the user id written to
 	// saved_by and made_by.
 	System domain.Principal
@@ -260,8 +265,8 @@ func (s *Service) boolSetting(ctx context.Context, key string) (bool, error) {
 	return strconv.ParseBool(raw)
 }
 
-// threshold is doctender.review_confidence: below it an item goes to review, and a
-// check whose agreement score is below it fails.
+// threshold is doctender.review_confidence: the category model's pick is applied only
+// when it is at least this sure; below it the language model decides.
 func (s *Service) threshold(ctx context.Context) (float64, error) {
 	raw, err := s.setting(ctx, "doctender.review_confidence")
 	if err != nil {

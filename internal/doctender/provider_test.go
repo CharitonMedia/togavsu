@@ -43,7 +43,13 @@ type fakeAI struct {
 	splitGroups map[string]bool
 	// failGrouping fails every grouping call to the given models (failure injection).
 	failGrouping map[string]bool
-	calls        []string
+	// badGrouping makes a model's grouping answer name a photo that does not exist,
+	// so it is not a valid grouping.
+	badGrouping map[string]bool
+	// writeUp overrides a video write-up's answer; failWriteUp fails it.
+	writeUp     string
+	failWriteUp bool
+	calls       []string
 }
 
 func newFakeAI(t *testing.T) *fakeAI {
@@ -201,7 +207,35 @@ func (f *fakeAI) chat(w http.ResponseWriter, r *http.Request) {
 			}
 			answer = jsonText(alone)
 		}
-	case strings.HasPrefix(system, labelPrompt[:30]):
+		if f.badGrouping[req.Model] {
+			answer = jsonText(groupAnswer{Groups: []groupEntry{{Title: "nothing", Kind: "document", Photos: []int{99}}}})
+		}
+	case strings.HasPrefix(system, "The following are ") || strings.HasPrefix(system, "These are frames from one video segment"):
+		// A video segment: one line per frame, by its t= label and its color.
+		task = "segment"
+		var lines []string
+		for k, img := range images {
+			at := ""
+			if k < len(texts) {
+				at = texts[k]
+			}
+			lines = append(lines, at+": a solid "+colorName(img)+" frame")
+		}
+		answer = strings.Join(lines, "\n")
+	case strings.HasPrefix(system, "You are preparing a factual evidence write-up"):
+		task = "writeup"
+		f.mu.Lock()
+		fail := f.failWriteUp
+		answer = f.writeUp
+		f.mu.Unlock()
+		if fail {
+			http.Error(w, "injected write-up failure", http.StatusInternalServerError)
+			return
+		}
+		if answer == "" {
+			answer = fakeWriteUp(body)
+		}
+	case strings.Contains(system, "You are a filing assistant for a law firm"):
 		task = "labeling"
 		answer = jsonText(f.labelFor(body))
 	case strings.HasPrefix(system, "You file documents"):
@@ -426,6 +460,25 @@ func (f *fakeAI) transcribe(w http.ResponseWriter, r *http.Request) {
 	f.calls = append(f.calls, "transcription:"+model)
 	f.mu.Unlock()
 	_ = json.NewEncoder(w).Encode(map[string]any{"text": "steady tone", "duration": float64(len(pcm)) / float64(per), "segments": segs})
+}
+
+// fakeWriteUp is a write-up in the staff portal's sections that repeats the first
+// segment line and the first transcript line it was given, so a test sees it read both.
+func fakeWriteUp(body string) string {
+	seen, said := "nothing on screen", "nothing said"
+	for _, ln := range strings.Split(body, "\n") {
+		ln = strings.TrimSpace(ln)
+		if seen == "nothing on screen" && strings.Contains(ln, "a solid ") {
+			seen = ln
+		}
+		if said == "nothing said" && strings.HasPrefix(ln, "[00:") {
+			said = ln
+		}
+	}
+	return "**Overview**\n\nA short test video of colored frames \u2014 first " + seen + ".\n\n" +
+		"## Chronological account\n\nt=0s\u2013t=2s: the frames change color. Heard: " + said + "\n\n" +
+		"## Key moments\n\n| Time | Event | Source |\n|---|---|---|\n| t=0s | red frame | video |\n\n" +
+		"## Gaps and inconsistencies\n\nNone noted."
 }
 
 func (f *fakeAI) callCount(prefix string) int {
