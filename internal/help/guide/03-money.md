@@ -37,8 +37,10 @@ Lists payments with their destination, method and status, and records new ones. 
 Unbilled time, time by user, AR aging, payments received and write-offs, each with CSV export.
 
 ## Trust overview {#trust-ledger}
-<!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal -->
+<!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
 The append-only trust ledger. The New entry button posts deposits (staff and up), withdrawals, transfers to operating and refunds (attorneys and admins). Corrections are reversal entries; no entry is ever edited or deleted.
+
+**Arranging the trust pages.** Each trust page (ledger, balances, replenishment, flags, a flag, reconciliation and a matter's trust page) shows its parts as panels. Choose **Customize** to move a panel up or down, move it to the side column, or hide it; hidden panels list under Hidden panels with a Show button. Each page keeps your own arrangement, and **Save as**, the setup picker, **Manage setups** and **Reset** keep named setups per page, as on the matter screen. Arranging a page never changes the ledger or its totals.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->

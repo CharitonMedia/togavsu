@@ -313,6 +313,17 @@ td.nowrap{white-space:nowrap}
 .area-trust .debit{color:var(--danger)}
 .area-trust tr.reversal td{font-style:italic}
 .area-trust .notes li.unread{font-weight:600}
+/* Trust panels (trust/partials.html) stay inside a phone screen in both modes: grid
+   children may shrink, the setup bar and panel heads wrap, and a wide table scrolls
+   inside its panel body. */
+.area-trust .matter-grid>*,.area-trust .matter-grid .panel,.area-trust .hidden-panels,.area-trust .customize-hint{min-width:0;max-width:100%}
+.area-trust .panel-body{min-width:0;max-width:100%;overflow-x:auto}
+.area-trust .panel-head{flex-wrap:wrap;min-width:0}
+.area-trust .panel-ops{min-width:0}
+.area-trust .page-setups,.area-trust .page-setups .setup-picker{flex-wrap:wrap;max-width:100%;min-width:0}
+.area-trust .page-setups select{max-width:100%}
+.area-trust .facts{grid-template-columns:minmax(0,140px) minmax(0,1fr)}
+.area-trust .facts dd{margin:0;overflow-wrap:anywhere}
 .area-calendar .toolbar{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between}
 .area-calendar .toolbar h2{margin:.4rem 0}
 .area-calendar .pager{display:flex;gap:.4rem}
