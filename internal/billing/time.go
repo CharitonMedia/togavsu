@@ -386,9 +386,11 @@ func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter
 			return err
 		}
 		now := s.now()
+		// The cap counts the timers the caller can see and act on, as Timers lists them: a
+		// timer on a matter later walled from the caller is hidden, so it does not count.
 		var active int
 		for _, r := range rows {
-			if r.UserID == p.UserID && r.StoppedAt == nil {
+			if r.UserID == p.UserID && r.StoppedAt == nil && s.allow(t.ctx, p, domain.ResTime, domain.ActionRead, r.MatterID) == nil {
 				active++
 			}
 		}

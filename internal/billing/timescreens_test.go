@@ -921,3 +921,37 @@ func TestOlderExpenseHistoryShowsOnlyFlatAmounts(t *testing.T) {
 		}
 	}
 }
+
+// Codex checkpoint on PR 134 (4ddeee3b): a timer on a matter later walled from its owner is
+// hidden from them, so it does not count toward billing.timers_active_max; they can still
+// start timers up to the cap, and the popout's count matches.
+func TestTimerCapIgnoresWalledTimers(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	restore := overrideSettings(f.svc, settingOverride{"billing.timers_active_max": "2"})
+	defer restore()
+	walled, _ := f.matter("Walled timer estate", "hourly", 0, 0)
+	one, _ := f.matter("Open timer one", "hourly", 0, 0)
+	two, _ := f.matter("Open timer two", "hourly", 0, 0)
+	three, _ := f.matter("Open timer three", "hourly", 0, 0)
+	if _, _, err := f.svc.StartTimer(f.ctx, f.staff, walled.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ps.SetWall(f.ctx, f.admin, walled.ID, []domain.ID{f.attorney.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := f.svc.Timers(f.ctx, f.staff); len(rows) != 0 {
+		t.Fatalf("walled timer must be hidden: %+v", rows)
+	}
+	for _, m := range []domain.ID{one.ID, two.ID} {
+		if _, _, err := f.svc.StartTimer(f.ctx, f.staff, m); err != nil {
+			t.Fatalf("start up to the cap: %v", err)
+		}
+	}
+	if _, _, err := f.svc.StartTimer(f.ctx, f.staff, three.ID); err == nil || !strings.Contains(err.Error(), "you have 2 timers") {
+		t.Fatalf("past the cap must be refused: %v", err)
+	}
+	if _, body := a.page(f.staff, "/billing/ui/timers"); !strings.Contains(body, "2 of 2 used") {
+		t.Fatalf("popout count:\n%s", body)
+	}
+}
