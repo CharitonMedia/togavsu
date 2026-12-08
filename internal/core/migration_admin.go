@@ -135,7 +135,7 @@ func (m *migrationAdmin) csv(r *http.Request, p domain.Principal) (string, error
 	seen := m.previewHash[p.UserID] == hash
 	m.mu.Unlock()
 	if !seen {
-		return "", domain.Invalid("commit", "preview this CSV first: upload it once without Commit after preview ticked")
+		return "", domain.Invalid("commit", "preview this CSV first: upload it once with Commit after preview left unticked")
 	}
 	// Parse-error rows never reach BulkInvoicesDetailed: refuse the commit so nothing
 	// is written when the preview named a bad amount (IMP-03).

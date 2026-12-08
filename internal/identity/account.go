@@ -739,7 +739,7 @@ func (s *Service) checkFactor(ctx context.Context, caller Caller, factor Factor,
 		n++
 	}
 	if !singleFactor(n) {
-		return domain.Unauthenticated("give your current password, a two-factor code, a recovery code, or a reauthentication token")
+		return domain.Unauthenticated("give exactly one of these: your current password, a two-factor code, a recovery code, or a reauthentication token")
 	}
 	user, err := s.users.Get(ctx, caller.Principal.UserID)
 	if err != nil {

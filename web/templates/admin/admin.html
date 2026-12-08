@@ -146,7 +146,7 @@
 
 <section class="card" id="module-alerts"><h2>Marketplace alerts</h2>
 {{if .CheckError}}<p class="error" role="alert">The marketplace check failed: {{.CheckError}}</p>{{end}}
-<p class="muted">Last check: {{if .Check.AttemptedAt.IsZero}}not run yet{{else}}{{when .Check.AttemptedAt}}{{if .Check.LastError}} (failed: {{.Check.LastError}}){{end}}{{end}}. Nothing is switched off remotely: you decide whether to keep, disable, update, or remove a module.</p>
+<p class="muted">Last check: {{if .Check.AttemptedAt.IsZero}}not run yet{{else}}{{when .Check.AttemptedAt}}{{if .Check.LastError}} (failed: {{.Check.LastError}}){{end}}{{end}}. Nothing is switched off remotely: you decide what to do with a flagged module; it keeps running until you disable, update, or remove it.</p>
 {{if .Alerts}}<ul class="alerts">{{range .Alerts}}<li id="alert-{{.ID}}" class="warning"><strong>{{.ModuleID}}</strong> {{if .InstalledVersion}}{{.InstalledVersion}}{{end}} · {{.Kind}} · {{.Warning}} <span class="muted">{{when .RaisedAt}}</span></li>{{end}}</ul>
 {{else}}<p class="hint">No alerts for the installed modules.</p>{{end}}
 </section>
@@ -155,9 +155,9 @@
 {{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
 <h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
 {{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
-{{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls anyone can make, only with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
+{{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Pages anyone can open without signing in: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Calls a visitor can make with the required core-signed public credential, sent as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>: {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
 {{if not .HasNetwork}}<p class="muted">This module doesn't connect to the internet.</p>{{end}}
-{{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Price the author lists: {{.PriceDisplay}}. Togavsu never charges it.</p>{{end}}
+{{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
 {{if .Undecided}}<form method="post" action="/admin/modules/permissions" class="form-grid permissions"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
 <p>This module asks for these permissions. Declining a required one cancels the install.</p>
 {{range .Permissions}}{{if eq .Decision "pending"}}<fieldset><legend>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}}{{if .Required}} (required){{end}}</legend><p>{{.Reason}}</p>
@@ -221,7 +221,7 @@
 {{if .Banners}}<ul>{{range .Banners}}<li><code>{{.ModuleID}}</code></li>{{end}}</ul>
 <form method="post" action="/admin/modules/banner-order" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="banner-order-input">Module ids in order, separated by commas or spaces</label>
-<input id="banner-order-input" name="order" value="{{range $i, $id := .BannerOrder}}{{if $i}} {{end}}{{$id}}{{end}}" placeholder="phone intake">
+<input id="banner-order-input" name="order" value="{{range $i, $id := .BannerOrder}}{{if $i}} {{end}}{{$id}}{{end}}" placeholder="first-module second-module">
 <div><button type="submit">Save banner order</button></div></form>
 {{else}}<p class="hint">No installed module has a staff banner.</p>{{end}}
 </section>
@@ -230,7 +230,7 @@
 <p class="hint">Chariton Media (built in) is trusted by default. You can remove it and restore it here, but you can't edit its name or key.</p>
 {{if .Keys}}<table><thead><tr><th>Name</th><th>Key id</th><th></th></tr></thead><tbody>{{range .Keys}}<tr id="key-{{.ID}}"><td>{{.Name}}{{if .BuiltIn}} <span class="muted">Built in{{if .Removed}}; removed{{end}}</span>{{end}}</td><td><code class="clip">{{.KeyID}}</code></td>
 <td>{{if and .BuiltIn .Removed}}<form method="post" action="/admin/modules/key-restore" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit">Restore</button></form>{{else}}<form method="post" action="/admin/modules/key-delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit" class="danger">Remove</button></form>{{end}}</td></tr>{{end}}</tbody></table>
-{{end}}<p class="hint">Over https or loopback, keys published through the marketplace are trusted without being listed here. Loopback means the marketplace address points at this same computer.</p>
+{{end}}<p class="hint">Over https or loopback, keys published through the marketplace are trusted without being listed here. Loopback means an address such as localhost or 127.0.0.1.</p>
 <form method="post" action="/admin/modules/key-add" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="key-name">Name</label><input id="key-name" name="name" required maxlength="200" placeholder="Our patched builds">
 <label for="key-pem">Ed25519 public key (PEM)</label><textarea id="key-pem" name="public_key_pem" rows="4" required></textarea>
@@ -249,7 +249,7 @@
 <label for="oi-amount">Amount due</label><input id="oi-amount" name="amount_due" inputmode="decimal" required placeholder="0.00">
 <label for="oi-paid">Amount paid to date (optional)</label><input id="oi-paid" name="amount_paid" inputmode="decimal" placeholder="0.00">
 <label for="oi-msg">Message (optional)</label><input id="oi-msg" name="message" size="40">
-<label for="oi-dor">File id of the old invoice, if it's in the matter's files (optional)</label><input id="oi-dor" name="document_of_record_file_id" placeholder="Optional">
+<label for="oi-dor">File id of the old invoice, if it's in the matter's files (optional; the client sees this file in the portal)</label><input id="oi-dor" name="document_of_record_file_id" placeholder="Optional">
 <label for="oi-dor-name">Or its file name in the matter (optional)</label><input id="oi-dor-name" name="document_file_name" placeholder="opening-4521.pdf">
 <label for="oi-contact">Contact email (optional)</label><input id="oi-contact" name="contact_email" type="email">
 <label for="oi-ref">Reference from your old system (optional)</label><input id="oi-ref" name="external_ref">

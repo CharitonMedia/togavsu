@@ -297,7 +297,7 @@ func checkUserFields(roles []domain.Role, in UserInput) error {
 	}
 	for _, f := range []*string{in.Name, in.Email, in.BarNumber, in.Phone} {
 		if f != nil && utf8.RuneCountInString(*f) > fixed.FieldMax {
-			return domain.Invalid("name", "a name, email, bar number, or phone is too long")
+			return domain.Invalid("name", "name, email, and bar number can each be up to 200 characters, and phone up to 40; shorten the long one")
 		}
 	}
 	return nil
