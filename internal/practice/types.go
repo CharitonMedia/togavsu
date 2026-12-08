@@ -381,9 +381,10 @@ type AgingRow struct {
 
 // PartyLine is a party shown with the contact's name.
 type PartyLine struct {
-	Role    string
-	Name    string
-	Primary bool
+	ContactID domain.ID
+	Role      string
+	Name      string
+	Primary   bool
 }
 
 // Glance is the matter At a Glance card.

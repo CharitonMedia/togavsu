@@ -12,6 +12,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
@@ -50,6 +51,8 @@ type pageData struct {
 	Backends     []BackendView
 	Moves        []moveRowView
 	Alerts       []Alert
+	// Layout is the viewer's arrangement of the page's panels and its setup bar.
+	Layout pagelayout.Arrangement
 	// File page.
 	File     *fileRowView
 	Matter   string
@@ -82,7 +85,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 
 func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, name string, data pageData, notice string) {
 	var buf bytes.Buffer
-	if err := h.Templates.ExecuteTemplate(&buf, name, data); err != nil {
+	if err := h.Templates.ExecuteTemplate(&buf, name, &data); err != nil {
 		http.Error(w, "the page could not be drawn", http.StatusInternalServerError)
 		return
 	}
@@ -239,6 +242,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		h.pageError(w, r, err)
 		return
 	}
+	back := viewPath("/practice/matters/"+string(matterID)+"/files", q, "folder_id", "trashed", "q")
+	if err := h.arrange(r, p, pagelayout.MatterFilesLayout(), back, &data); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
 	h.render(w, r, "matter_files.html", data)
 }
 
@@ -392,6 +400,10 @@ func (h *Handler) storagePage(w http.ResponseWriter, r *http.Request) {
 		data.Moves = append(data.Moves, moveRowView{MoveView: m, From: names[m.FromBackendID], To: names[m.ToBackendID], Label: moveLabels[m.Status], Started: started})
 	}
 	if data.Alerts, err = h.Svc.Alerts(ctx, p); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	if err := h.arrange(r, p, pagelayout.FileStorageLayout(), "/files/admin/storage", &data); err != nil {
 		h.pageError(w, r, err)
 		return
 	}

@@ -951,7 +951,7 @@ func TestMarkersAPIAndScreen(t *testing.T) {
 		t.Fatal("marker was not audited")
 	}
 	page := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
-	if !strings.Contains(page, "Set marker") || !strings.Contains(page, "Sam Staff") || !strings.Contains(page, "2026-06-15 15:00") || !strings.Contains(page, "Opened matter") {
+	if !strings.Contains(page, "Set marker") || !strings.Contains(page, "Sam Staff") || !strings.Contains(page, "Jun 15, 2026 3:00 PM") || !strings.Contains(page, "Opened matter") {
 		t.Fatal(page)
 	}
 	token, _ := csrf(t, svc, staff, "/practice/matters/"+string(matter.ID))
@@ -1750,7 +1750,13 @@ func TestPracticeScreensCreateEditAndDecide(t *testing.T) {
 		t.Fatalf("edit %d %s", code, text)
 	}
 	page := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
-	if !strings.Contains(page, "Screen matter") || !strings.Contains(page, "Responsible attorney Ada Attorney") || !strings.Contains(page, "Add party") || !strings.Contains(page, "Add note") || !strings.Contains(page, "Run conflict check") {
+	if !strings.Contains(page, "Screen matter") || !strings.Contains(page, "Lead attorney <b>Ada Attorney</b>") || !strings.Contains(page, "Add note") {
+		t.Fatal(page)
+	}
+	if page := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=people"); !strings.Contains(page, "Add party") {
+		t.Fatal(page)
+	}
+	if page := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=conflicts"); !strings.Contains(page, "Run conflict check") {
 		t.Fatal(page)
 	}
 	contact, err := svc.CreateContact(ctx, staff, ContactInput{Kind: KindPerson, GivenName: "Party", FamilyName: "One"})
@@ -1774,7 +1780,7 @@ func TestPracticeScreensCreateEditAndDecide(t *testing.T) {
 	if code != http.StatusSeeOther {
 		t.Fatalf("note %d %s", code, text)
 	}
-	page = getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
+	page = getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=notes")
 	if !strings.Contains(page, "Party One") || !strings.Contains(page, "Hearing") {
 		t.Fatal(page)
 	}

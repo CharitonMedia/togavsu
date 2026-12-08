@@ -187,7 +187,7 @@ func TestFinalNoGoAttorneyOnlyAndRedaction(t *testing.T) {
 			}
 		}
 	}
-	staffPage := f.staff.must(200, "GET", "/practice/matters/"+matter, nil)
+	staffPage := f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=conflicts", nil)
 	if strings.Contains(staffPage.body, "never disclose this reason") || !strings.Contains(staffPage.body, "No confirmed payment") {
 		t.Fatal("staff page lacks redacted outcome", staffPage.body)
 	}

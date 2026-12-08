@@ -131,7 +131,7 @@ var definitions = []Definition{
 	{Key: "doctender.video_frame_interval", Label: "Video Frame Interval", Kind: KindDuration, Default: "1s", Min: int64(time.Second), Max: int64(time.Minute), HasMin: true, HasMax: true, Tab: TabDocTender, Help: "How often a video frame is described. Default 1 second.", PRD: true},
 	{Key: "doctender.provider_down_threshold", Label: "Provider Outage Threshold", Kind: KindDuration, Default: "1h0m0s", Min: int64(time.Minute), Max: int64(48 * time.Hour), HasMin: true, HasMax: true, Tab: TabDocTender, Help: "How long a provider stays down before an exception. Default 1 hour.", PRD: true},
 
-	{Key: "home.max_saved_layouts", Label: "Saved Layouts per User", Kind: KindInt, Default: "10", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabHome, Help: "Saved layouts allowed per user. Default 10.", PRD: true},
+	{Key: "home.max_saved_layouts", Label: "Saved Layouts per User", Kind: KindInt, Default: "10", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabHome, Help: "Saved layouts allowed per user on each page. Default 10.", PRD: true},
 
 	{Key: "search.min_chars", Label: "Search Start", Kind: KindInt, Default: strconv.Itoa(domain.SearchMinChars), Min: 1, Max: 10, HasMin: true, HasMax: true, Tab: TabSearch, Help: "Characters before search runs. Default 2.", PRD: true},
 	{Key: "search.delay", Label: "Search Delay", Kind: KindDuration, Default: "180ms", Min: 0, Max: int64(5 * time.Second), HasMin: true, HasMax: true, Tab: TabSearch, Help: "Delay after typing stops. Default 180 ms.", PRD: true},
