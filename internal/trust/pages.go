@@ -172,7 +172,7 @@ func back(w http.ResponseWriter, r *http.Request, to string, err error, notice s
 	u, _ := url.Parse(to)
 	q := u.Query()
 	if err != nil {
-		msg := "The change wasn't saved. Try again."
+		msg := "The change wasn't saved because of a server error. Try again; if it still fails, tell your admin."
 		if api, ok := err.(*domain.APIError); ok {
 			msg = api.Message
 		}

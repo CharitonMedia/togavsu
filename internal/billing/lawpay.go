@@ -61,7 +61,7 @@ func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
 }
 func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	if st.trust == "" || st.trustID.IsZero() || s.lawpay.TrustAccount == nil {
-		return domain.Conflict("Choose an active Togavsu trust account in Administrative > Payments.")
+		return domain.Conflict("Under Administrative > Payments, fill in LawPay Trust Account and enter the id of an active trust account in Togavsu Trust Account.")
 	}
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }
@@ -113,7 +113,7 @@ func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bo
 		return &PaymentError{Message: fmt.Sprintf("Minimum deposit is $%.2f.", float64(s.settingInt(ctx, "lawpay.min_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if n > domain.Cents(s.settingInt(ctx, "lawpay.max_deposit_cents")) {
-		return &PaymentError{Message: fmt.Sprintf("The most you can deposit online is $%.2f, so no charge was made.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: fmt.Sprintf("The most you can deposit online is $%.2f, so no charge was made. A larger deposit has to go through the firm.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	return nil
 }
@@ -315,7 +315,7 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
 		}
 		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error(), ua, "")
-		return &PaymentError{Message: "The payment couldn't be processed. The card may or may not have been charged.", HTTPStatus: http.StatusInternalServerError}
+		return &PaymentError{Message: "The payment hit an error. Togavsu couldn't confirm whether the card was charged.", HTTPStatus: http.StatusInternalServerError}
 	}
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")
