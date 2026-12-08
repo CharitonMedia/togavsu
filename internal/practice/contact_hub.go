@@ -140,10 +140,25 @@ var (
 	usWithCountry = regexp.MustCompile(`^1[2-9][0-9]{9}$`)
 )
 
+// usStored is a stored US number in E.164, split into area code, exchange and line.
+var usStored = regexp.MustCompile(`^\+1([2-9][0-9]{2})([0-9]{3})([0-9]{4})$`)
+
+// PhoneDisplay shows a stored US number as (660) 555-0101. Any other number is shown as
+// stored. Links keep the E.164 value.
+func PhoneDisplay(e164 string) string {
+	if !usStored.MatchString(e164) {
+		return e164
+	}
+	return usStored.ReplaceAllString(e164, "($1) $2-$3")
+}
+
 // NormalizePhone turns a typed US or international number into E.164: ten digits get +1,
 // eleven starting with 1 get +, a number that starts with + keeps its digits.
 func NormalizePhone(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
+	if strings.ContainsAny(strings.ToLower(raw), "x#") {
+		return "", domain.Invalid("phone", "enter the phone number without an extension")
+	}
 	var digits strings.Builder
 	for _, r := range raw {
 		if r >= '0' && r <= '9' {
@@ -166,11 +181,12 @@ func NormalizePhone(raw string) (string, error) {
 	return out, nil
 }
 
-// current reports whether a phone, email or address row is still in effect.
+// current reports whether a row has not been ended. A row that starts later is not
+// ended; the lists below use domain.EffectiveOn, which also leaves it out until it starts.
 func current(to, today string) bool { return to == "" || to > today }
 
-// CurrentPhones, CurrentEmails and CurrentAddresses list a contact's rows still in effect,
-// primary first. Ended rows stay in the edit history.
+// CurrentPhones, CurrentEmails and CurrentAddresses list a contact's rows in effect today
+// (started and not ended), primary first. Ended rows stay in the edit history.
 func (s *Service) CurrentPhones(ctx context.Context, p domain.Principal, contact domain.ID) ([]domain.ContactPhone, error) {
 	rows, err := s.ListPhones(ctx, p, contact)
 	if err != nil {
@@ -179,7 +195,7 @@ func (s *Service) CurrentPhones(ctx context.Context, p domain.Principal, contact
 	today := s.today()
 	var out []domain.ContactPhone
 	for _, row := range rows {
-		if current(row.EffectiveTo, today) {
+		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
 			out = append(out, row)
 		}
 	}
@@ -195,7 +211,7 @@ func (s *Service) CurrentEmails(ctx context.Context, p domain.Principal, contact
 	today := s.today()
 	var out []domain.ContactEmail
 	for _, row := range rows {
-		if current(row.EffectiveTo, today) {
+		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
 			out = append(out, row)
 		}
 	}
@@ -211,7 +227,7 @@ func (s *Service) CurrentAddresses(ctx context.Context, p domain.Principal, cont
 	today := s.today()
 	var out []domain.ContactAddress
 	for _, row := range rows {
-		if current(row.EffectiveTo, today) {
+		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
 			out = append(out, row)
 		}
 	}
@@ -227,6 +243,13 @@ func (s *Service) EditPhone(ctx context.Context, p domain.Principal, id domain.I
 	e164, err := NormalizePhone(phone)
 	if err != nil {
 		return domain.ContactPhone{}, err
+	}
+	prev, err := s.GetPhone(ctx, p, id)
+	if err != nil {
+		return domain.ContactPhone{}, err
+	}
+	if !current(prev.EffectiveTo, s.today()) {
+		return domain.ContactPhone{}, domain.Invalid("phone", "this phone was removed; add it again instead")
 	}
 	row, err := s.RevisePhone(ctx, p, id, e164, "", strings.TrimSpace(label))
 	if err != nil {
@@ -289,6 +312,13 @@ func (s *Service) EditEmail(ctx context.Context, p domain.Principal, id domain.I
 	if strings.TrimSpace(email) == "" {
 		return domain.ContactEmail{}, domain.Invalid("email", "enter an email address")
 	}
+	prev, err := s.GetEmail(ctx, p, id)
+	if err != nil {
+		return domain.ContactEmail{}, err
+	}
+	if !current(prev.EffectiveTo, s.today()) {
+		return domain.ContactEmail{}, domain.Invalid("email", "this email was removed; add it again instead")
+	}
 	row, err := s.ReviseEmail(ctx, p, id, email, strings.TrimSpace(label))
 	if err != nil {
 		return domain.ContactEmail{}, err
@@ -347,6 +377,9 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	}
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactAddress{}, err
+	}
+	if !current(row.EffectiveTo, s.today()) {
+		return domain.ContactAddress{}, domain.Invalid("line1", "this address was removed; add it again instead")
 	}
 	if !addressGiven(next) {
 		return domain.ContactAddress{}, domain.Invalid("line1", "enter a street, city or ZIP")

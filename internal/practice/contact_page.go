@@ -41,11 +41,20 @@ type ContactScreen struct {
 	States          []string
 }
 
+// Listed reports whether value is one of the choices, so a select can keep a stored
+// value the list does not offer instead of dropping it on the next save.
+func (ContactScreen) Listed(choices []string, value string) bool {
+	return containsString(choices, value)
+}
+
 // PhoneLine is a current phone with the module actions beside it.
 type PhoneLine struct {
 	domain.ContactPhone
 	Items []PhoneAction
 }
+
+// Display is the phone as people read it: (660) 555-0101 for a US number.
+func (p PhoneLine) Display() string { return PhoneDisplay(p.PhoneE164) }
 
 // AddressLine is a current address with its county's name.
 type AddressLine struct {
@@ -298,6 +307,16 @@ func firstLetter(s string) string {
 	return ""
 }
 
+// ageOn is the age in whole years on now's calendar day, by month and day so leap years
+// do not move a birthday.
+func ageOn(dob, now time.Time) int {
+	age := now.Year() - dob.Year()
+	if now.Month() < dob.Month() || now.Month() == dob.Month() && now.Day() < dob.Day() {
+		age--
+	}
+	return age
+}
+
 // contactSubline is the short line under the name: age, marital status and city for a
 // person; where and when an organization was formed.
 func contactSubline(c domain.Contact, city string, now time.Time) string {
@@ -308,14 +327,8 @@ func contactSubline(c domain.Contact, city string, now time.Time) string {
 			parts = append(parts, formed)
 		}
 	} else {
-		if dob, err := time.Parse("2006-01-02", c.DateOfBirth); err == nil {
-			age := now.Year() - dob.Year()
-			if now.YearDay() < dob.YearDay() {
-				age--
-			}
-			if !dob.After(now) {
-				parts = append(parts, "Age "+strconv.Itoa(age))
-			}
+		if dob, err := time.Parse("2006-01-02", c.DateOfBirth); err == nil && !dob.After(now) {
+			parts = append(parts, "Age "+strconv.Itoa(ageOn(dob, now)))
 		}
 		if c.MaritalStatus != "" {
 			parts = append(parts, c.MaritalStatus)
@@ -439,6 +452,9 @@ func (h *Handler) ownedPhone(r *http.Request, p domain.Principal, contact, id do
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("phone")
 	}
+	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+		err = domain.Invalid("phone", "this phone was already removed")
+	}
 	return err
 }
 
@@ -478,6 +494,9 @@ func (h *Handler) ownedEmail(r *http.Request, p domain.Principal, contact, id do
 	row, err := h.Svc.GetEmail(r.Context(), p, id)
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("email")
+	}
+	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+		err = domain.Invalid("email", "this email was already removed")
 	}
 	return err
 }
@@ -521,6 +540,9 @@ func (h *Handler) ownedAddress(r *http.Request, p domain.Principal, contact, id 
 	row, err := h.Svc.GetAddress(r.Context(), p, id)
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("address")
+	}
+	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+		err = domain.Invalid("address", "this address was already removed")
 	}
 	return err
 }

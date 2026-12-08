@@ -21,7 +21,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
     <div class="id-row"><dt>Entity type</dt><dd><span>{{if $c.EntityType}}{{$c.EntityType}}{{else}}{{template "contact_unset"}}{{end}}</span>
       <details class="inline-edit"><summary>Edit<span class="sr-only"> entity type</span></summary>
       <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Entity type</span><select name="entity_type"><option value="">Not set</option>{{range $s.EntityTypes}}<option{{if eq . $c.EntityType}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+        <label><span class="sr-only">Entity type</span><select name="entity_type"><option value="">Not set</option>{{range $s.EntityTypes}}<option{{if eq . $c.EntityType}} selected{{end}}>{{.}}</option>{{end}}{{if and $c.EntityType (not ($s.Listed $s.EntityTypes $c.EntityType))}}<option selected>{{$c.EntityType}}</option>{{end}}</select></label>
         <button type="submit" class="primary">Save</button></form></details></dd></div>
     <div class="id-row"><dt>DBA</dt><dd><span>{{if $c.AlsoKnownAs}}{{$c.AlsoKnownAs}}{{else}}{{template "contact_unset"}}{{end}}</span>
       <details class="inline-edit"><summary>Edit<span class="sr-only"> DBA</span></summary>
@@ -31,7 +31,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
     <div class="id-row"><dt>Formation state</dt><dd><span>{{if $c.FormationState}}{{$c.FormationState}}{{else}}{{template "contact_unset"}}{{end}}</span>
       <details class="inline-edit"><summary>Edit<span class="sr-only"> formation state</span></summary>
       <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label><span class="sr-only">Formation state</span><select name="formation_state"><option value="">Not set</option>{{range $s.States}}<option{{if eq . $c.FormationState}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+        <label><span class="sr-only">Formation state</span><select name="formation_state"><option value="">Not set</option>{{range $s.States}}<option{{if eq . $c.FormationState}} selected{{end}}>{{.}}</option>{{end}}{{if and $c.FormationState (not ($s.Listed $s.States $c.FormationState))}}<option selected>{{$c.FormationState}}</option>{{end}}</select></label>
         <button type="submit" class="primary">Save</button></form></details></dd></div>
     <div class="id-row"><dt>Formation date</dt><dd><span>{{if $c.FormationDate}}{{$c.FormationDate}}{{else}}{{template "contact_unset"}}{{end}}</span>
       <details class="inline-edit"><summary>Edit<span class="sr-only"> formation date</span></summary>
@@ -133,15 +133,15 @@ contact.custom_fields and contact.history. Each block takes the page data.
   <h3 id="contact-phones">Phone</h3>
   <ul class="channels">
   {{range $s.Phones}}
-    <li class="channel"><span class="channel-main"><a href="tel:{{.PhoneE164}}">{{.PhoneE164}}</a>{{if .Label}} <span class="chip-label">{{.Label}}</span>{{end}}{{if .Primary}} <span class="chip-label primary-tag">Primary</span>{{end}}</span>
+    <li class="channel"><span class="channel-main"><a href="tel:{{.PhoneE164}}">{{.Display}}</a>{{if .Label}} <span class="chip-label">{{.Label}}</span>{{end}}{{if .Primary}} <span class="chip-label primary-tag">Primary</span>{{end}}</span>
       {{range .Items}}<a class="button" href="{{.Path}}">{{.Title}} ({{.Name}})</a>{{end}}
-      <details class="inline-edit"><summary>Edit<span class="sr-only"> {{.PhoneE164}}</span></summary>
+      <details class="inline-edit"><summary>Edit<span class="sr-only"> {{.Display}}</span></summary>
       <form method="post" action="{{$act}}/phones/{{.ID}}" class="channel-form"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-        <label>Phone<input type="tel" name="phone" value="{{.PhoneE164}}" required></label>
+        <label>Phone<input type="tel" name="phone" value="{{.Display}}" required></label>
         <label>Label<select name="label">{{template "contact_phone_labels" .Label}}</select></label>
         <label class="check"><input type="checkbox" name="primary" value="1"{{if .Primary}} checked{{end}}> Primary</label>
         <button type="submit" class="primary">Save</button></form></details>
-      <form method="post" action="{{$act}}/phones/{{.ID}}/remove" class="channel-remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="link danger">Remove<span class="sr-only"> {{.PhoneE164}}</span></button></form>
+      <form method="post" action="{{$act}}/phones/{{.ID}}/remove" class="channel-remove"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="link danger">Remove<span class="sr-only"> {{.Display}}</span></button></form>
     </li>
   {{else}}<li class="muted">No phone numbers.</li>{{end}}
   </ul>
@@ -163,7 +163,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
         <label>Apt or suite<input name="line2" value="{{.Line2}}"></label>
         <label>City<input name="city" value="{{.City}}"></label>
         <label>County<select name="county_id"><option value="">Not set</option>{{range $s.Counties}}<option value="{{.ID}}"{{if eq .ID $a.CountyID}} selected{{end}}>{{.Name}}{{if .State}}, {{.State}}{{end}}</option>{{end}}</select></label>
-        <label>State<select name="region"><option value="">Not set</option>{{range $s.States}}<option{{if eq . $a.Region}} selected{{end}}>{{.}}</option>{{end}}{{if and $a.Region (not (eq (len $a.Region) 2))}}<option selected>{{$a.Region}}</option>{{end}}</select></label>
+        <label>State<select name="region"><option value="">Not set</option>{{range $s.States}}<option{{if eq . $a.Region}} selected{{end}}>{{.}}</option>{{end}}{{if and $a.Region (not ($s.Listed $s.States $a.Region))}}<option selected>{{$a.Region}}</option>{{end}}</select></label>
         <label>ZIP<input name="postal_code" value="{{.PostalCode}}" inputmode="numeric"></label>
         <label>Label<input name="address_label" value="{{.Label}}"></label>
         <label class="check"><input type="checkbox" name="primary" value="1"{{if .Primary}} checked{{end}}> Primary</label>

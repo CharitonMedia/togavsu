@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -125,7 +126,7 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	page := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(id))
 	for _, want := range []string{`data-panel="contact.identity"`, `data-panel="contact.info"`, `data-panel="contact.matters"`,
 		`data-panel="contact.custom_fields"`, `data-panel="contact.history"`, "Goes by Junie", "Widowed", "Kirksville Schools",
-		"On file", "Estate of Vale", "Adair County", "16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
+		"On file", "Estate of Vale", "Adair County", "(660) 555-0102", "(660) 555-0101", "tel:&#43;16605550102", "ida@example.com", "Save contact", "Archive contact", "Edit history"} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("contact page lacks %q", want)
 		}
@@ -406,5 +407,222 @@ func TestNormalizePhone(t *testing.T) {
 		if _, err := NormalizePhone(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+func TestPhoneDisplay(t *testing.T) {
+	for in, want := range map[string]string{
+		"+16605550101": "(660) 555-0101", "+442079460958": "+442079460958", "+1555": "+1555", "": "",
+	} {
+		if got := PhoneDisplay(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestContactPageShowsUSPhonesReadably(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Dot", FamilyName: "Lane"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddPhone(ctx, f.staff, row.ID, "cell", "+16605550177", "2026-01-01", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddPhone(ctx, f.staff, row.ID, "work", "+442079460958", "2026-01-01", false); err != nil {
+		t.Fatal(err)
+	}
+	page := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID))
+	info := page[strings.Index(page, `id="panel-contact-info"`):strings.Index(page, `id="panel-contact-custom-fields"`)]
+	for _, want := range []string{">(660) 555-0177</a>", `href="tel:&#43;16605550177"`, `value="(660) 555-0177"`, ">&#43;442079460958</a>"} {
+		if !strings.Contains(info, want) {
+			t.Fatalf("contact info lacks %q:\n%s", want, info)
+		}
+	}
+	if strings.Contains(info, ">&#43;16605550177<") {
+		t.Fatal("US phone shown raw")
+	}
+}
+
+func TestContactAddressKeepsRegionNotInList(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Nell", FamilyName: "Fraser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := f.svc.AddAddress(ctx, f.staff, domain.ContactAddress{ContactID: row.ID, Line1: "1 King St", City: "Toronto", Region: "ON", PostalCode: "M5H 1A1", Country: "CA", Primary: true, EffectiveFrom: "2026-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/practice/contacts/" + string(row.ID)
+	page := getHTML(t, f.svc, f.staff, base)
+	if !strings.Contains(page, "<option selected>ON</option>") {
+		t.Fatal("edit form drops a region the list does not offer")
+	}
+	code, location, _ := postPage(t, f.svc, f.staff, base+"/addresses/"+string(addr.ID), url.Values{
+		"line1": {"2 King St"}, "city": {"Toronto"}, "region": {"ON"}, "postal_code": {"M5H 1A1"}, "primary": {"1"},
+	})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("%d %s", code, location)
+	}
+	got, _ := f.svc.CurrentAddresses(ctx, f.staff, row.ID)
+	if len(got) != 1 || got[0].Region != "ON" || got[0].Line1 != "2 King St" {
+		t.Fatalf("%+v", got)
+	}
+	org, err := f.svc.CreateContact(ctx, f.attorney, ContactInput{Kind: KindOrganization, FullName: "Maple Trading Ltd", EntityType: "Corporation", FormationState: "ON"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgPage := getHTML(t, f.svc, f.attorney, "/practice/contacts/"+string(org.ID))
+	if !strings.Contains(orgPage, "<option selected>Corporation</option>") || !strings.Contains(orgPage, "<option selected>ON</option>") {
+		t.Fatal("identity selects drop stored values the list does not offer")
+	}
+}
+
+func TestPhoneWithExtensionIsRefused(t *testing.T) {
+	for _, in := range []string{"660-555-0100 x123", "(660) 555-0100 ext. 5", "660 555 0100 #12", "660-555-0100X9"} {
+		if got, err := NormalizePhone(in); err == nil || !strings.Contains(err.Error(), "extension") {
+			t.Errorf("%q: %q %v", in, got, err)
+		}
+	}
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ezra", FamilyName: "Kell"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, location, _ := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/phones", url.Values{"phone": {"660-555-0100 ext 123"}})
+	if code != http.StatusSeeOther || !strings.Contains(location, "error=") || !strings.Contains(location, "extension") {
+		t.Fatalf("%d %s", code, location)
+	}
+	if phones, _ := f.svc.CurrentPhones(ctx, f.staff, row.ID); len(phones) != 0 {
+		t.Fatalf("extension folded into a number: %+v", phones)
+	}
+	code, _, body := postPage(t, f.svc, f.staff, "/practice/contacts", url.Values{"given_name": {"Ezra"}, "family_name": {"Two"}, "phone_1": {"660-555-0100 x7"}})
+	if code != http.StatusUnprocessableEntity || !strings.Contains(body, "without an extension") {
+		t.Fatalf("%d %s", code, body)
+	}
+}
+
+func TestFutureRowsAreNotCurrent(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Lark", FamilyName: "Moss"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const later = "2099-01-01"
+	if _, err := f.svc.AddPhone(ctx, f.staff, row.ID, "cell", "+16605550188", later, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddEmail(ctx, f.staff, row.ID, "", "later@example.com", later, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AddAddress(ctx, f.staff, domain.ContactAddress{ContactID: row.ID, Line1: "77 Future Rd", City: "Kirksville", Region: "MO", Country: "US", EffectiveFrom: later}); err != nil {
+		t.Fatal(err)
+	}
+	phones, _ := f.svc.CurrentPhones(ctx, f.staff, row.ID)
+	emails, _ := f.svc.CurrentEmails(ctx, f.staff, row.ID)
+	addresses, _ := f.svc.CurrentAddresses(ctx, f.staff, row.ID)
+	if len(phones)+len(emails)+len(addresses) != 0 {
+		t.Fatalf("future rows listed as current: %+v %+v %+v", phones, emails, addresses)
+	}
+	page := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID))
+	info := page[strings.Index(page, `id="panel-contact-info"`):strings.Index(page, `id="panel-contact-custom-fields"`)]
+	if strings.Contains(info, "555-0188") || strings.Contains(info, "later@example.com") || strings.Contains(info, "77 Future Rd") {
+		t.Fatal("contact info shows rows that start later")
+	}
+}
+
+func TestAgeOnUsesMonthAndDay(t *testing.T) {
+	day := func(s string) time.Time {
+		d, err := time.Parse("2006-01-02", s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	for _, c := range []struct {
+		dob, on string
+		want    int
+	}{
+		{"1960-03-04", "2026-03-04", 66},
+		{"1961-03-04", "2028-03-03", 66},
+		{"1961-03-04", "2028-03-04", 67},
+		{"1960-02-29", "2027-02-28", 66},
+		{"1960-02-29", "2027-03-01", 67},
+	} {
+		if got := ageOn(day(c.dob), day(c.on)); got != c.want {
+			t.Errorf("born %s on %s: %d, want %d", c.dob, c.on, got, c.want)
+		}
+	}
+	if got := contactSubline(domain.Contact{Kind: KindPerson, DateOfBirth: "1961-03-04"}, "", day("2028-03-03")); got != "Age 66" {
+		t.Fatalf("subline %q", got)
+	}
+}
+
+func TestRemovedRowsCannotBeEdited(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Gus", FamilyName: "Penn"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/practice/contacts/" + string(row.ID)
+	phone, err := f.svc.AddPhone(ctx, f.staff, row.ID, "cell", "+16605550150", "2026-01-01", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	email, err := f.svc.AddEmail(ctx, f.staff, row.ID, "", "gus@example.com", "2026-01-01", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr, err := f.svc.AddAddress(ctx, f.staff, domain.ContactAddress{ContactID: row.ID, Line1: "5 Pine St", City: "Kirksville", Region: "MO", Country: "US", EffectiveFrom: "2026-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, err := f.svc.EndPhone(ctx, f.staff, phone.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.EndEmail(ctx, f.staff, email.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.EndAddress(ctx, f.staff, addr.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(path string, form url.Values) {
+		t.Helper()
+		code, location, body := postPage(t, f.svc, f.staff, base+path, form)
+		if code != http.StatusSeeOther || !strings.Contains(location, "error=") || !strings.Contains(location, "removed") {
+			t.Fatalf("%s %d %s %s", path, code, location, body)
+		}
+	}
+	refused("/phones/"+string(phone.ID), url.Values{"phone": {"(660) 555-0150"}, "primary": {"1"}})
+	refused("/phones/"+string(phone.ID)+"/remove", url.Values{})
+	refused("/emails/"+string(email.ID), url.Values{"email": {"gus@example.com"}, "primary": {"1"}})
+	refused("/emails/"+string(email.ID)+"/remove", url.Values{})
+	refused("/addresses/"+string(addr.ID), url.Values{"line1": {"5 Pine St"}, "primary": {"1"}})
+	refused("/addresses/"+string(addr.ID)+"/remove", url.Values{})
+	if _, err := f.svc.EditPhone(ctx, f.staff, phone.ID, "(660) 555-0151", "cell", true); err == nil {
+		t.Fatal("service edited a removed phone")
+	}
+	if _, err := f.svc.EditEmail(ctx, f.staff, email.ID, "gus@example.com", "", true); err == nil {
+		t.Fatal("service edited a removed email")
+	}
+	if _, err := f.svc.EditAddress(ctx, f.staff, addr.ID, domain.ContactAddress{Line1: "5 Pine St", Primary: true}); err == nil {
+		t.Fatal("service edited a removed address")
+	}
+	gotPhone, _ := f.svc.GetPhone(ctx, f.staff, phone.ID)
+	gotEmail, _ := f.svc.GetEmail(ctx, f.staff, email.ID)
+	gotAddr, _ := f.svc.GetAddress(ctx, f.staff, addr.ID)
+	if gotPhone.Primary || gotPhone.EffectiveTo != ended.EffectiveTo || gotPhone.PhoneE164 != "+16605550150" ||
+		gotEmail.Primary || gotEmail.EffectiveTo != ended.EffectiveTo || gotAddr.Primary || gotAddr.EffectiveTo != ended.EffectiveTo {
+		t.Fatalf("removed rows changed: %+v %+v %+v", gotPhone, gotEmail, gotAddr)
+	}
+	if phones, _ := f.svc.CurrentPhones(ctx, f.staff, row.ID); len(phones) != 0 {
+		t.Fatalf("%+v", phones)
 	}
 }
