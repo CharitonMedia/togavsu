@@ -1,8 +1,10 @@
 # Calendar, files and the editor
 
 ## Calendar {#calendar}
-<!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event -->
+<!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
 Day, week and month views, per user or firm-wide, filtered by matter and kind. The New event button adds an event. Today's calendar on Home opens today in day view.
+
+**Arranging the calendar pages.** The calendar, an event, deadlines, a deadline, available dates and calendar feeds are each made of panels, such as Overdue deadlines, Reminders, New event, Filters and the calendar itself. Choose **Customize** to hide a panel, move it up or down, or move it to the narrow side column and back. Each page keeps your own arrangement, and **Save as**, the setup picker, **Manage setups** (rename, delete, make default) and **Reset** work as on the matter screen. Overdue deadlines and Reminders show only when they have something in them, except while you customize.
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
