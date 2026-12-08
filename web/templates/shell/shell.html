@@ -60,8 +60,7 @@
     </select>
     <div id="search-results" class="search-results" role="listbox" aria-label="Search results"></div>
   </form>
-  {{if .CanTime}}<details class="menu timers"><summary class="icon-btn" aria-label="Timers" hx-get="/ui/timers" hx-target="#timer-panel" hx-trigger="click once">{{template "icon" "timer"}}<span class="label">Timers</span></summary>
-    <div class="panel" id="timer-panel"><a href="/timers">Open timers</a></div></details>{{end}}
+  {{if .CanTime}}<a class="icon-btn timers" href="/billing/timers" data-popout="/billing/ui/timers" aria-label="Timers">{{template "icon" "timer"}}<span class="label">Timers</span></a>{{end}}
   <details class="menu bell"><summary class="icon-btn" aria-label="Notifications, {{.Unread}} unread" hx-get="/ui/notifications" hx-target="#notify-panel" hx-trigger="click once">{{template "icon" "bell"}}{{if .Unread}}<span class="count" data-unread="{{.Unread}}">{{.Unread}}</span>{{end}}</summary>
     <div class="panel" id="notify-panel"><a href="/notifications">Open notifications</a></div></details>
   <a class="icon-btn" href="/help" aria-label="Help">{{template "icon" "help"}}<span class="label">Help</span></a>
@@ -69,7 +68,7 @@
     <div class="panel"><ul class="menu-list">
       {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
       {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
-      {{if .CanTime}}<li><a href="/billing/time?new=1#new-time">Log time</a></li>{{end}}
+      {{if .CanTime}}<li><a href="/billing/time/log" data-popout="/billing/ui/log-time">Log time</a></li>{{end}}
     </ul></div></details>{{end}}
   <details class="menu user"><summary class="chip" aria-label="Account menu for {{.UserName}}">{{if .Picture}}<img class="avatar" src="{{.Picture}}" alt="" width="32" height="32">{{else}}{{.Initials}}{{end}}</summary>
     <div class="panel"><ul class="menu-list">
@@ -94,6 +93,8 @@
 
 {{define "shell-bottom"}}
 </main>
+<div class="popout-scrim" id="popout-scrim" hidden></div>
+<aside class="popout" id="popout" role="dialog" aria-modal="true" aria-labelledby="popout-title" hidden><div id="popout-body"></div></aside>
 <nav class="tabbar" aria-label="Phone tabs">
   <a href="/">{{template "icon" "home"}}<span>Home</span></a>
   <a href="/search?scope=matters">{{template "icon" "briefcase"}}<span>Matters</span></a>
