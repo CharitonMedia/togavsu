@@ -20,7 +20,7 @@ Change the user's name, email, phone, roles, and default hourly rate here, plus 
 
 **Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
 
-The Account, Matter walls, and Deactivate panels can be arranged and kept as named setups, the same as on the [Administrative page](/help/topics/admin).
+You can move or hide the Account, Matter walls, and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
@@ -193,7 +193,7 @@ One topic of this guide, opened from a screen's **?** icon. It explains the scre
 <!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
 Pick a tab across the top. Each tab's topic above says what it holds.
 
-Tabs that hold more than settings show their parts as panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** to hide a panel, move it up or down, or move it to the side column. Each change is kept as you make it. **Save as** keeps the arrangement as a named setup, and **Reset**, **Manage setups**, and the **Page setup** picker sit above the panels, the same as on the [Matter screen](/help/topics/practice-matter). Your setups are yours alone: one set for the whole Administrative page and one for the Edit a user page. The settings on a tab stay where they are.
+Nine tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move it or hide it; each click saves right away. The setup controls sit above the panels and work as on the [Matter screen](/help/topics/practice-matter). One set of setups covers the whole Administrative page, and only you see yours. Settings on a tab never move.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->

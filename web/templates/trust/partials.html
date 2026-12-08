@@ -43,11 +43,11 @@ its setup bar and the viewer's arrangement of its panels; trust-panel draws one 
 by id. The bodies are the screens' own markup, unchanged in what they read or post. */}}
 {{define "trust-layout"}}{{$l := .Layout}}
 {{$l.Tools}}
-{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "trust-panel" ($.Cell $p $i $side)}}{{end}}

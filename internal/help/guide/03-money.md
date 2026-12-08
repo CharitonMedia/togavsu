@@ -106,7 +106,7 @@ An entry that takes a balance below zero still posts. It raises a trust flag and
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
 
-Each trust page shows its parts as panels: the ledger, balances, replenishment, flags, a flag, reconciliation, and a matter's trust page. Click **Customize** to move a panel up or down, move it to the side column, or hide it. **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker keep named setups for each page, the same as on the [Matter screen](/help/topics/practice-matter). Arranging a page never changes the ledger or its totals.
+Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->

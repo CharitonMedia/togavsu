@@ -10,7 +10,7 @@ posts to .Base and, off home, carries back so it returns to the page it came fro
         <label for="layout-name">{{if .Home}}Layout name{{else}}Setup name{{end}}</label><input id="layout-name" name="name" required maxlength="80">
         <label class="check"><input type="checkbox" name="default"> Make this my default</label>
         <button type="submit">Save {{.Noun}}</button>
-      </form>{{else}}<p>You have {{.Limit}} saved {{.Noun}}s, the most allowed. Overwrite or delete one {{if .Home}}below{{else}}first{{end}}.</p>{{end}}
+      </form>{{else}}<p>You have {{.Limit}} saved {{.Noun}}s, the most allowed. Overwrite or delete one {{if .Home}}below{{else}}under Manage setups{{end}}.</p>{{end}}
     </div></details>{{end}}
 
 {{define "layout-reset"}}<details class="menu layouts" id="reset"><summary class="button">Reset</summary>

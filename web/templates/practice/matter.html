@@ -40,12 +40,12 @@
   {{range $s.Tabs}}<a href="{{.Href}}"{{if .Current}} class="active" aria-current="page"{{end}}{{if .Module}} data-module="{{.Module}}"{{end}}>{{.Title}}</a>{{end}}
 </nav>
 
-{{if $s.Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this tab: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if $s.Layout.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 
 {{$main := $s.Layout.In $s.Tab false false}}{{$side := $s.Layout.In $s.Tab true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "matter-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $s.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "matter-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $s.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "matter-panel" ($.Cell $p $i $side)}}{{end}}
@@ -102,7 +102,7 @@
     </details>
   </div>
   {{end}}
-  <p class="muted panel-foot">Each change is kept in the edit history.</p>
+  <p class="muted panel-foot">Each saved change goes in the edit history on the Timeline tab.</p>
 
   {{else if eq $id "upcoming"}}
   {{if .M.Upcoming}}<ul class="rows">{{range .M.Upcoming}}<li><span class="when">{{.When}}</span> <a href="/calendar/events/{{.ID}}">{{.Title}}</a>{{if .Location}} <span class="muted">{{.Location}}</span>{{end}}</li>{{end}}</ul>

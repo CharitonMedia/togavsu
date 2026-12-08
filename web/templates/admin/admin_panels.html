@@ -6,7 +6,7 @@ the cell: $.CSRF is the form token and .V is the page's data. */}}
 {{/* admin-arranged is the top of an admin tab: the setup bar, the Customize hint, a
 just-issued token, and the tab's panels (the AI call log draws below the settings). */}}
 {{define "admin-arranged"}}{{$g := .Grid}}{{if $g.Any}}{{.Layout.Tools}}
-{{if $g.Editing}}<p class="customize-hint" id="customize-hint">Customize this tab: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}{{end}}
+{{if $g.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}{{end}}
 {{with .Issued}}<section class="card issued" role="status" id="issued-token"><h2>Token issued: {{.Name}}</h2>
 <p>Copy this token now. Togavsu won't show it again.</p>
 <p><code class="secret" id="token-secret">{{.Secret}}</code></p>
@@ -16,7 +16,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{define "admin-grid"}}{{if .Any}}
 <div class="matter-grid admin-grid{{if not .Side}} one{{end}}">
   <div class="matter-main">
-    {{range .Main}}{{template "admin-panel" .}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range .Main}}{{template "admin-panel" .}}{{else}}<p class="muted">Every panel here is hidden.{{if not $.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if .Side}}<aside class="matter-side" aria-label="Side panels">
     {{range .Side}}{{template "admin-panel" .}}{{end}}

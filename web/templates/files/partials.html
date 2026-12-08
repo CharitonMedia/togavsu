@@ -2,11 +2,11 @@
 {{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{define "doc-grid"}}{{$d := .}}
-{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := .Main}}{{$side := .Side}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "doc-panel" ($d.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $d.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "doc-panel" ($d.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $d.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "doc-panel" ($d.Cell $p $i $side)}}{{end}}
