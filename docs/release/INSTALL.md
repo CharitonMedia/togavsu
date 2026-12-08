@@ -51,7 +51,7 @@ Togavsu updates itself with no restart and no interruption:
 
 - Each night in the update window the supervisor checks the registry for a newer core image, verifies its Cosign signature against the Togavsu release public key that ships in the supervisor image (`/usr/share/togavsu/cosign.pub`, the same file as `deploy/release/cosign.pub` in the repository), backs up the database, runs the migrations, starts the new core, waits for its health check, switches caddy to it and stops the old one. You install no key.
 - Release signatures are made off GitHub by the Togavsu integration lead with a private key that is never stored on GitHub, and they are not written to the public Sigstore transparency log. That is why compose.yaml sets `COSIGN_VERIFY_FLAGS` to `--insecure-ignore-tlog=true`: it skips only the log lookup. The signature itself is always checked against the release key, and an unsigned image, or one signed by any other key, is refused.
-- To check a release yourself: `cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core:<version>` (and the same for `togavsu-supervisor`).
+- To check a release yourself: `cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core:<version>` (and the same for `togavsu-supervisor` and `togavsu-laya`, Doc Tender's category model).
 - A failed signature check, migration or health check stops the update and keeps the running version. The supervisor does not replay the pre-update backup on its own, so commits made after that snapshot are kept; if a migration failed, restore that backup by hand (Restore, below). Automatic rollback of a failed migration is pending (docs/platform/pending.md, AC-016).
 - The failure notice for the admins is written to the supervisor's mail outbox (`mail-outbox.jsonl` in the supervisor data volume). Sending it through the firm's mail is pending (`PONYTAIL-DEBT.md`).
 - Administrative > Updates sets the window and pauses updates. Starting an update now and the update history are in the API today (`POST` and `GET /api/v1/updates`, admin role or an `updates:admin` token); the dashboard buttons for them are pending. Updates never run outside the window unless an admin starts one.
@@ -69,8 +69,9 @@ To turn the limits on, follow this order:
 
 1. Pull the new release's `compose.yaml` and its matching `deploy/` files (from the
    install zip), keeping the existing Compose project and volumes.
-2. Pull the release's images with `docker compose pull`. Verify the core and
-   supervisor signatures using the Cosign command above before starting them.
+2. Pull the release's images with `docker compose pull`. Verify the core,
+   supervisor and `togavsu-laya` signatures using the Cosign command above before
+   starting them.
    Local images built from source have no release signatures to verify.
 3. Recreate the supervisor with `docker compose up -d --force-recreate supervisor`
    so it uses the new image and module network configuration.
