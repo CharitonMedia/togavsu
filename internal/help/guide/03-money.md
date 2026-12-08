@@ -46,7 +46,7 @@ For several entries at once, open **Bulk entry**. It has five rows, with the tim
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
-Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per Person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
+Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
 
 To start one, pick the matter or leave it at No matter yet, and type what you're working on. Click **Add timer**. You can pick the matter later, before you save.
 
@@ -70,11 +70,11 @@ To attach a receipt, open the expense after you record it and upload the receipt
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
-Expense markup is the firm's choice, and it's off until an admin turns on Mark Up Expenses on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's Expense Markup percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**.
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**.
 
-An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on Show Expense Markup on Invoices.
+An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
 
-An install that marked up expenses before these settings existed starts with both of them off. To keep marking up new expenses, an admin turns on Mark Up Expenses. To keep showing the cost and markup on invoice lines, an admin also turns on Show Expense Markup on Invoices.
+An install that marked up expenses before these settings existed starts with both of them off. To keep marking up new expenses, an admin turns on **Mark up expenses**. To keep showing the cost and markup on invoice lines, an admin also turns on **Show expense markup on invoices**.
 
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->

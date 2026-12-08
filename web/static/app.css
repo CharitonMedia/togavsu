@@ -81,20 +81,62 @@ th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertic
 .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 16px}
 .tabs a{padding:6px 10px;border-radius:6px;text-decoration:none;border:1px solid var(--line);background:var(--surface);font-size:.9rem}
 .tabs a.active{background:var(--accent);border-color:var(--accent);color:#000;font-weight:700}
-.settings-table{width:100%;table-layout:fixed}
-.settings-table th:nth-child(1),.settings-table td:nth-child(1){width:28%}
-.settings-table th:nth-child(2),.settings-table td:nth-child(2){width:42%}
-.settings-table th:nth-child(3),.settings-table td:nth-child(3){width:18%}
-.settings-table th:nth-child(4),.settings-table td:nth-child(4){width:12%}
-.settings-table code,.setting-default,.setting-value{font-size:.82rem;overflow-wrap:anywhere;word-break:break-word;white-space:pre-line}
+/* Admin page: grouped tab list on the left, settings as labeled fields on the right. */
+.admin-layout{display:grid;grid-template-columns:13.5rem minmax(0,1fr);gap:24px;align-items:start}
+.admin-main{min-width:0}
+.admin-nav{position:sticky;top:72px;max-height:calc(100vh - 88px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 0 12px}
+.admin-nav-heading{font-family:var(--font-body);font-size:.72rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:16px 16px 4px}
+.admin-nav-group:first-child .admin-nav-heading{margin-top:10px}
+.admin-nav ul{list-style:none;margin:0;padding:0}
+.admin-nav a{display:block;padding:6px 16px 6px 13px;border-left:3px solid transparent;text-decoration:none;font-size:.92rem;line-height:1.3}
+.admin-nav a:hover,.admin-nav a:focus-visible{background:rgba(127,127,127,.1)}
+.admin-nav a.active{border-left-color:var(--accent);background:rgba(127,127,127,.12);font-weight:700}
+/* Settings: labels in a left column, every control the same width in a right column.
+   The columns stack when the settings area is narrow (a phone, or a tablet beside two lists). */
+.admin-main{container-type:inline-size;container-name:admin}
+.settings-form{--field-w:22rem;margin:0}
+.setting-list{display:flex;flex-direction:column}
+.setting{display:grid;grid-template-columns:13rem minmax(0,1fr);gap:6px 28px;padding:16px 0;border-top:1px solid var(--line)}
+.setting:first-child{border-top:0;padding-top:6px}
+.setting-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;padding-top:6px;min-width:0}
+.setting-label{font-weight:600;line-height:1.35}
+.setting-body{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-width:0}
+.setting-body>.setting-value{padding-top:6px}
+.setting-control{width:min(var(--field-w),100%);max-width:100%}
+.setting-control>input:not([type=checkbox]):not([type=radio]):not([type=color]),.setting-control>select,.setting-control>textarea{display:block;width:100%;box-sizing:border-box;min-height:2.25rem}
+.setting-control>textarea{resize:vertical}
+.setting-split,.setting-money{display:flex;width:100%;min-width:0}
+.setting-split input{flex:1 1 auto;min-width:0;width:auto;border-radius:6px 0 0 6px;box-sizing:border-box}
+.setting-split select{flex:0 0 8.5rem;min-width:0;border-radius:0 6px 6px 0;border-left:0;box-sizing:border-box}
+.setting-prefix{display:flex;align-items:center;padding:0 10px;border:1px solid var(--line);border-right:0;border-radius:6px 0 0 6px;background:var(--page);color:var(--muted)}
+.setting-affix{display:flex;width:100%;min-width:0}
+.setting-affix input,.setting-affix select{flex:1 1 auto;min-width:0;width:auto;border-radius:6px 0 0 6px;box-sizing:border-box}
+.setting-suffix{display:flex;align-items:center;flex:0 0 auto;min-width:3rem;justify-content:center;padding:0 10px;border:1px solid var(--line);border-left:0;border-radius:0 6px 6px 0;background:var(--page);color:var(--muted);font-size:.9rem}
+.help-more{margin:4px 0 2px;color:var(--muted);font-size:.82rem;max-width:44rem}
+.setting-money input{flex:1 1 auto;min-width:0;width:auto;border-radius:0 6px 6px 0;box-sizing:border-box}
+.setting.invalid .setting-control input,.setting.invalid .setting-control select,.setting.invalid .setting-control textarea{border-color:var(--danger)}
+.setting-error{margin:0;color:var(--danger);font-size:.85rem;font-weight:600}
+.setting-body .help-text{margin:0;max-width:44rem}
+.setting-body>details summary{cursor:pointer;color:var(--muted);font-size:.75rem}
+.setting-reset{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;font-size:.85rem}
+.setting-default-note{color:var(--muted);font-size:.82rem}
+.setting-default,.setting-value{font-size:.82rem;overflow-wrap:anywhere;word-break:break-word;white-space:pre-line}
 .help-text{margin:2px 0 0;color:var(--muted);font-size:.85rem}
 .setting-key{margin:2px 0 0;color:var(--muted);font-size:.75rem}
-.setting-form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:100%}
-.setting-form textarea,.setting-form input:not([type=checkbox]):not([type=radio]):not([type=color]),.setting-form select{max-width:100%;min-width:0;box-sizing:border-box}
-.setting-form textarea{width:100%;min-width:0}
-.setting-amount{width:5rem}
 .settings-advanced{margin-top:1rem}
 .settings-advanced summary{cursor:pointer;font-weight:600;padding:.4rem 0}
+.settings-actions{position:sticky;bottom:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:12px -18px -14px;padding:12px 18px;background:var(--surface);border-top:1px solid var(--line);border-radius:0 0 10px 10px}
+.settings-actions .muted{font-size:.82rem}
+@media (max-width:430px){
+  .setting{grid-template-columns:minmax(0,1fr);gap:6px}
+  .setting-head{padding-top:0}
+  .setting-control{width:100%}
+}
+@container admin (max-width:40rem){
+  .setting{grid-template-columns:minmax(0,1fr);gap:6px}
+  .setting-head{padding-top:0}
+  .setting-control{width:100%}
+}
 .notify-grid{width:100%;font-size:.9rem;display:flex;flex-direction:column;gap:4px}
 .notify-head,.notify-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:center}
 .notify-head{font-weight:600;color:var(--muted);font-size:.8rem}
@@ -149,21 +191,19 @@ tr.changed td:first-child{border-left:3px solid var(--accent)}
   .form-grid{grid-template-columns:1fr}
   .topic-list{columns:1}
   .grid-stack:not(.gs-ready) .grid-stack-item{grid-column:1/-1}
-  /* Stack settings rows. Drop table-layout:fixed and the desktop nth-child % widths so
-     four width:100% columns cannot inflate the table min-width past the viewport. */
-  .settings-table{table-layout:auto;width:100%;max-width:100%}
-  .settings-table,.settings-table thead,.settings-table tbody,.settings-table tr,.settings-table th,.settings-table td{display:block;width:auto;max-width:100%}
-  .settings-table th:nth-child(n),.settings-table td:nth-child(n){width:auto;max-width:100%}
-  .settings-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-  .settings-table tr{border:1px solid var(--line);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--surface);max-width:100%}
-  .settings-table td{border:0;padding:4px 0}
-  .settings-table td:nth-child(3)::before{content:"Default: ";color:var(--muted);font-size:.85rem}
-  .settings-table td:nth-child(4) form,.settings-table td:nth-child(4) button{max-width:100%}
+  /* Admin tab list stacks above the content as wrapping groups of links. */
+  .admin-layout{grid-template-columns:minmax(0,1fr);gap:12px}
+  .admin-nav{position:static;max-height:none;overflow:visible;padding:2px 12px 12px}
+  .admin-nav-heading,.admin-nav-group:first-child .admin-nav-heading{margin:10px 0 6px}
+  .admin-nav ul{display:flex;flex-wrap:wrap;gap:6px}
+  .admin-nav a{border:1px solid var(--line);border-radius:6px;padding:4px 10px;font-size:.85rem;max-width:100%}
+  .admin-nav a.active{background:var(--accent);border-color:var(--accent);color:#000}
   .tabs{max-width:100%}
   .tabs a{max-width:100%;box-sizing:border-box}
-  .setting-form{flex-direction:column;align-items:stretch;max-width:100%}
+  .settings-actions{margin:12px -12px -14px;padding:10px 12px}
   .color-row{flex-direction:column;align-items:flex-start}
   .card{max-width:100%;min-width:0}
+  .card.settings{padding:12px}
   /* Modules marketplace catalog: keep listings and search inside a phone viewport. */
   #marketplace,.listing,.market-search{max-width:100%;min-width:0;overflow-wrap:anywhere;word-break:break-word}
   .market-search{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
