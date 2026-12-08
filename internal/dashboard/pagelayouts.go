@@ -313,19 +313,20 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 		peer := func(j int) bool {
 			return isSide(ws[j]) == isSide(cur) && def.tabOf(ws[j].WidgetID) == tab && !ws[j].Hidden
 		}
-		swap := -1
+		var swap int
+		found := false
 		for j := at + step; uint(j) < uint(len(ws)); j += step {
 			if ws[j].WidgetID == past && peer(j) {
-				swap = j
+				swap, found = j, true
 				break
 			}
 		}
-		for j := at + step; swap < 0 && uint(j) < uint(len(ws)); j += step {
+		for j := at + step; !found && uint(j) < uint(len(ws)); j += step {
 			if peer(j) {
-				swap = j
+				swap, found = j, true
 			}
 		}
-		if swap >= 0 {
+		if found {
 			ws[at].Y, ws[swap].Y = ws[swap].Y, ws[at].Y
 		}
 	default:
