@@ -205,6 +205,6 @@
   },
   {
     "id": "AC-052",
-    "requirement": "With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers no local endpoint for labeling or categorizing."
+    "requirement": "With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers a local endpoint for labeling and categorizing as it does for every other task."
   }
 ]
