@@ -623,7 +623,7 @@ func (a *Accounts) Me(ctx context.Context, p domain.Principal) (MyProfile, error
 
 func checkPhone(ph string) error {
 	if utf8.RuneCountInString(ph) > fixed.PhoneMax {
-		return domain.Invalid("phone", "the phone number is too long")
+		return domain.Invalid("phone", "a phone number can be up to 40 characters; shorten it")
 	}
 	for _, r := range ph {
 		if !strings.ContainsRune("0123456789+-(). x", r) {
