@@ -69,7 +69,7 @@ func TestPGEditorAPIOverHTTP(t *testing.T) {
 	path := "/api/v1/files/" + string(f.ID)
 
 	res, b := call(t, srv, "staff", "GET", "/api/v1/editor", nil)
-	if res.StatusCode != 200 || !strings.Contains(string(b), `"commit":"770a8fab12392485c0c2789fb254da7d9296df4d"`) || !strings.Contains(string(b), `"read_only":true`) {
+	if res.StatusCode != 200 || !strings.Contains(string(b), `"commit":"24a879acbc03d061e5899f07b86e59344bccb2b3"`) || !strings.Contains(string(b), `"read_only":true`) {
 		t.Fatalf("GET /api/v1/editor = %d %s", res.StatusCode, b)
 	}
 	res, b = call(t, srv, "staff", "GET", "/api/v1/editor/commands", nil)
@@ -159,7 +159,7 @@ func TestPGEditPageOpensSavesAndShowsTheLock(t *testing.T) {
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "frame-src 'self'") || strings.Contains(csp, "unsafe-inline") {
 		t.Fatalf("edit page CSP = %q", csp)
 	}
-	if !strings.Contains(html, "770a8fab12392485c0c2789fb254da7d9296df4d") || !strings.Contains(html, "/matters/"+string(e.matter)+"/pleadings/new") {
+	if !strings.Contains(html, "24a879acbc03d061e5899f07b86e59344bccb2b3") || !strings.Contains(html, "/matters/"+string(e.matter)+"/pleadings/new") {
 		t.Fatal("the edit page lacks the commit or New Pleading")
 	}
 	// The page sends the current version in, and saves what the editor hands back.

@@ -1652,7 +1652,7 @@ SPECS = {
         "recheck_phases": [7],
         "extra_dependencies": [],
         "legacy_failures": [],
-        "note": "LawCraft commit 770a8fab12392485c0c2789fb254da7d9296df4d. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.",
+        "note": "LawCraft commit 24a879acbc03d061e5899f07b86e59344bccb2b3. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.",
         "positive": [
             _c("P1", 4, "e2e", "DOCX saves a version and opens in Word",
                "Synthetic DOCX on a matter.",
@@ -1675,7 +1675,7 @@ SPECS = {
             _c("P4", 4, "e2e", "Document editor tab shows the pinned commit",
                "Admin session.",
                "Open the Document editor tab.",
-               ["The tab shows 770a8fab12392485c0c2789fb254da7d9296df4d."],
+               ["The tab shows 24a879acbc03d061e5899f07b86e59344bccb2b3."],
                _EVIDENCE),
         ],
         "failure": [
