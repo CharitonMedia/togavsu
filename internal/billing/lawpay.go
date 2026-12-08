@@ -319,7 +319,7 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 	}
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")
-		return &PaymentError{Message: "The card payment didn't go through, so no charge was made.", Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status) + ". No charge was made.", Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(expected) {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+tx.Status, ua, "")
