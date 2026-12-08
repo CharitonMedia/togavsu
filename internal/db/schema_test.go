@@ -253,6 +253,37 @@ func TestMigrationRunner(t *testing.T) {
 	}
 }
 
+func TestMovedMigrationIsNotRunTwice(t *testing.T) {
+	ctx := context.Background()
+	db := openDB(t)
+	saved := movedMigrations
+	movedMigrations = []movedMigration{{owner: "mod_moved", from: 3, to: 30}, {owner: "mod_moved", from: 4, to: 40}}
+	t.Cleanup(func() { movedMigrations = saved })
+	table := "CREATE TABLE moved_once (id TEXT);\n"
+	old := []Migration{
+		{Version: 3, Name: "0003_moved_once", SQL: table},
+		{Version: 4, Name: "0004_edited", SQL: "SELECT 1;\n"},
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: old}); err != nil {
+		t.Fatal(err)
+	}
+	// The renumbered copy would fail if it ran again; the edited one must still run.
+	moved := []Migration{
+		{Version: 30, Name: "0030_moved_once", SQL: table},
+		{Version: 40, Name: "0040_edited", SQL: "CREATE TABLE moved_edited (id TEXT);\n"},
+	}
+	if err := Apply(ctx, db, ApplySpec{Owner: "mod_moved", Dialect: "postgres", Migrations: moved}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version IN (30, 40)`).Scan(&n); err != nil || n != 2 {
+		t.Fatal(n, err)
+	}
+	if _, err := db.ExecContext(ctx, `SELECT id FROM moved_edited`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMigrationRejectsNoTransaction(t *testing.T) {
 	forms := []string{
 		"-- +goose NO TRANSACTION\n-- +goose Up\nCREATE TABLE kept (id TEXT);\nINSERT INTO missing_table (id) VALUES ('x');\n",

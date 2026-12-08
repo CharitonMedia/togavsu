@@ -20,6 +20,47 @@ type ledgerStore struct {
 
 func (s *ledgerStore) Tablename() string { return "schema_migrations" }
 
+// movedMigration is a migration that kept its SQL and took a new version number.
+type movedMigration struct {
+	owner    string
+	from, to int64
+}
+
+// movedMigrations lists renumbered migrations. An install that ran the old number with
+// the same checksum has already run the new one, so the new number is recorded as run
+// instead of running the SQL a second time.
+var movedMigrations = []movedMigration{
+	{owner: CoreOwner, from: 201, to: 1801}, // matter intake, moved to the LawPay range
+}
+
+// carryMoved records each moved migration this install already ran under its old number.
+func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) error {
+	for _, m := range movedMigrations {
+		sum, ok := s.checksums[m.to]
+		if m.owner != s.owner || !ok {
+			continue
+		}
+		var old string
+		err := db.QueryRowContext(ctx, Rebind(`SELECT checksum FROM schema_migrations WHERE owner = ? AND version = ?`, s.dialect), s.owner, m.from).Scan(&old)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && old != sum) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var n int
+		if err := db.QueryRowContext(ctx, Rebind(`SELECT COUNT(*) FROM schema_migrations WHERE owner = ? AND version = ?`, s.dialect), s.owner, m.to).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if err := s.Insert(ctx, db, goosedb.InsertRequest{Version: m.to}); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (s *ledgerStore) ensureBaseline(ctx context.Context, db goosedb.DBTxConn) error {
 	return s.Insert(ctx, db, goosedb.InsertRequest{Version: 0})
 }
