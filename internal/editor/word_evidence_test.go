@@ -3,7 +3,9 @@ package editor
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,10 +16,13 @@ import (
 
 // AC-041's Word check (docs/release/evidence/AC-041-word.md) ran Microsoft Word on one DOCX
 // the browser editor saved. wordEvidenceDiff says whether a DOCX saved now is that same
-// package: the same parts in the same order, each stored the same way with the same bytes.
-// The only values allowed to differ are the two dates in docProps/core.xml (when the test
-// made the file and when it saved it), and each must still be a W3CDTF UTC time. When the
-// diff is empty, Word's verdict on the recorded file is its verdict on this one.
+// package: the same archive comment and the same parts in the same order, each with the
+// same zip headers (flags, versions, method, CRC-32, sizes, extra fields, attributes,
+// comment) and the same compressed bytes. Only each entry's modified time, and the two
+// dates in docProps/core.xml (when the test made the file and when it saved it) with that
+// part's CRC-32, sizes and compressed bytes, may differ; its decompressed bytes must match
+// once the dates are blanked, and each date must still be a W3CDTF UTC time. When the diff
+// is empty, Word's verdict on the recorded file is its verdict on this one.
 
 // wordEvidencePath is the committed file Word opened.
 func wordEvidencePath(t *testing.T) string {
@@ -43,8 +48,12 @@ func normalizeCoreDates(b []byte) ([]byte, error) {
 	return out, bad
 }
 
+func docxArchive(b []byte) (*zip.Reader, error) {
+	return zip.NewReader(bytes.NewReader(b), int64(len(b)))
+}
+
 func docxParts(b []byte) ([]*zip.File, error) {
-	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	zr, err := docxArchive(b)
 	if err != nil {
 		return nil, err
 	}
@@ -60,17 +69,51 @@ func partBytes(f *zip.File) ([]byte, error) {
 	return io.ReadAll(rc)
 }
 
+func rawBytes(f *zip.File) ([]byte, error) {
+	r, err := f.OpenRaw()
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(r)
+}
+
+const coreProps = "docProps/core.xml"
+
+// headerDiff lists the zip header fields of one part that differ. The modified time never
+// counts; for docProps/core.xml the CRC-32 and sizes follow its dates and are left out.
+func headerDiff(w, h *zip.File) []string {
+	var diff []string
+	add := func(field string, got, want any) {
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			diff = append(diff, fmt.Sprintf("%s %s %v, recorded %v", w.Name, field, got, want))
+		}
+	}
+	add("method", h.Method, w.Method)
+	add("flags", h.Flags, w.Flags)
+	add("creator version", h.CreatorVersion, w.CreatorVersion)
+	add("reader version", h.ReaderVersion, w.ReaderVersion)
+	add("extra", h.Extra, w.Extra)
+	add("external attributes", h.ExternalAttrs, w.ExternalAttrs)
+	add("comment", h.Comment, w.Comment)
+	if w.Name != coreProps {
+		add("CRC-32", h.CRC32, w.CRC32)
+		add("compressed size", h.CompressedSize64, w.CompressedSize64)
+		add("size", h.UncompressedSize64, w.UncompressedSize64)
+	}
+	return diff
+}
+
 // wordEvidenceDiff lists how got differs from the recorded file; empty means the same package.
 func wordEvidenceDiff(recorded, got []byte) ([]string, error) {
-	want, err := docxParts(recorded)
+	wz, err := docxArchive(recorded)
 	if err != nil {
 		return nil, fmt.Errorf("recorded file: %w", err)
 	}
-	have, err := docxParts(got)
+	hz, err := docxArchive(got)
 	if err != nil {
 		return []string{"not a zip package: " + err.Error()}, nil
 	}
-	var diff []string
+	want, have := wz.File, hz.File
 	names := func(fs []*zip.File) []string {
 		out := make([]string, 0, len(fs))
 		for _, f := range fs {
@@ -81,10 +124,27 @@ func wordEvidenceDiff(recorded, got []byte) ([]string, error) {
 	if fmt.Sprint(names(want)) != fmt.Sprint(names(have)) {
 		return []string{fmt.Sprintf("parts %v, recorded %v", names(have), names(want))}, nil
 	}
+	var diff []string
+	if hz.Comment != wz.Comment {
+		diff = append(diff, fmt.Sprintf("archive comment %q, recorded %q", hz.Comment, wz.Comment))
+	}
 	for i, w := range want {
 		h := have[i]
-		if w.Method != h.Method {
-			diff = append(diff, fmt.Sprintf("%s stored with method %d, recorded %d", w.Name, h.Method, w.Method))
+		diff = append(diff, headerDiff(w, h)...)
+		if w.Name != coreProps {
+			wr, err := rawBytes(w)
+			if err != nil {
+				return nil, fmt.Errorf("recorded %s: %w", w.Name, err)
+			}
+			hr, err := rawBytes(h)
+			if err != nil {
+				diff = append(diff, fmt.Sprintf("%s does not read: %v", h.Name, err))
+				continue
+			}
+			if !bytes.Equal(wr, hr) {
+				diff = append(diff, fmt.Sprintf("%s compressed bytes differ (%d, recorded %d)", w.Name, len(hr), len(wr)))
+			}
+			continue
 		}
 		wb, err := partBytes(w)
 		if err != nil {
@@ -95,14 +155,12 @@ func wordEvidenceDiff(recorded, got []byte) ([]string, error) {
 			diff = append(diff, fmt.Sprintf("%s does not read: %v", h.Name, err))
 			continue
 		}
-		if w.Name == "docProps/core.xml" {
-			if wb, err = normalizeCoreDates(wb); err != nil {
-				return nil, fmt.Errorf("recorded file: %w", err)
-			}
-			if hb, err = normalizeCoreDates(hb); err != nil {
-				diff = append(diff, err.Error())
-				continue
-			}
+		if wb, err = normalizeCoreDates(wb); err != nil {
+			return nil, fmt.Errorf("recorded file: %w", err)
+		}
+		if hb, err = normalizeCoreDates(hb); err != nil {
+			diff = append(diff, err.Error())
+			continue
 		}
 		if !bytes.Equal(wb, hb) {
 			diff = append(diff, fmt.Sprintf("%s differs (%d bytes, recorded %d)", w.Name, len(hb), len(wb)))
@@ -142,24 +200,59 @@ func checkWordEvidence(t *testing.T, saved []byte) {
 	t.Logf("AC-041 word evidence: differs, repeat the Word check: %v", diff)
 }
 
-func rewriteDOCX(t *testing.T, b []byte, change func(name string, data []byte) []byte, extra string) []byte {
+// rebuildDOCX copies b part by part with each part's own headers and compressed bytes, as
+// the editor's writer laid them out. change may replace a part's data; a replaced part is
+// compressed again with its own method and gets a new CRC-32 and sizes. header may edit a
+// part's headers. extra adds a part.
+func rebuildDOCX(t *testing.T, b []byte, change func(name string, data []byte) []byte, header func(*zip.FileHeader), extra string) []byte {
 	t.Helper()
-	parts, err := docxParts(b)
+	zr, err := docxArchive(b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
-	for _, f := range parts {
+	if err := zw.SetComment(zr.Comment); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		fh := f.FileHeader
 		data, err := partBytes(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: f.Method})
+		raw, err := rawBytes(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Write(change(f.Name, data)); err != nil {
+		if changed := change(f.Name, data); !bytes.Equal(changed, data) {
+			fh.CRC32 = crc32.ChecksumIEEE(changed)
+			fh.UncompressedSize64 = uint64(len(changed))
+			raw = changed
+			if fh.Method == zip.Deflate {
+				var c bytes.Buffer
+				fw, err := flate.NewWriter(&c, flate.DefaultCompression)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := fw.Write(changed); err != nil {
+					t.Fatal(err)
+				}
+				if err := fw.Close(); err != nil {
+					t.Fatal(err)
+				}
+				raw = c.Bytes()
+			}
+			fh.CompressedSize64 = uint64(len(raw))
+		}
+		if header != nil {
+			header(&fh)
+		}
+		w, err := zw.CreateRaw(&fh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(raw); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -178,6 +271,35 @@ func rewriteDOCX(t *testing.T, b []byte, change func(name string, data []byte) [
 	return out.Bytes()
 }
 
+// rewriteDOCX writes the same part contents with Go's own zip writer: same data, but not
+// the package Word opened (other flags, data descriptors, compression).
+func rewriteDOCX(t *testing.T, b []byte) []byte {
+	t.Helper()
+	parts, err := docxParts(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	zw := zip.NewWriter(&out)
+	for _, f := range parts {
+		data, err := partBytes(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: f.Method})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
 func TestWordEvidenceComparison(t *testing.T) {
 	recorded, err := os.ReadFile(wordEvidencePath(t))
 	if err != nil {
@@ -187,66 +309,74 @@ func TestWordEvidenceComparison(t *testing.T) {
 		t.Fatal(err)
 	}
 	keep := func(_ string, d []byte) []byte { return d }
-	redate := func(name string, d []byte) []byte {
-		if name != "docProps/core.xml" {
+	only := func(part string, edit func([]byte) []byte) func(string, []byte) []byte {
+		return func(name string, d []byte) []byte {
+			if name == part {
+				return edit(d)
+			}
 			return d
 		}
-		return coreDate.ReplaceAll(d, []byte("${1}2031-02-03T04:05:06Z${4}"))
 	}
+	redate := only(coreProps, func(d []byte) []byte { return coreDate.ReplaceAll(d, []byte("${1}2031-02-03T04:05:06Z${4}")) })
 	cases := []struct {
-		name  string
-		file  []byte
-		wantN int
+		name    string
+		file    []byte
+		differs bool
 	}{
-		{"the recorded file", recorded, 0},
-		{"a rewritten zip with the same parts", rewriteDOCX(t, recorded, keep, ""), 0},
-		{"new created and modified dates", rewriteDOCX(t, recorded, redate, ""), 0},
-		{"a changed body", rewriteDOCX(t, recorded, func(name string, d []byte) []byte {
-			if name == "word/document.xml" {
-				return bytes.Replace(d, []byte("Typed in"), []byte("Typed on"), 1)
+		{"the recorded file", recorded, false},
+		{"the same parts with their own headers and bytes", rebuildDOCX(t, recorded, keep, nil, ""), false},
+		{"new entry times", rebuildDOCX(t, recorded, keep, func(fh *zip.FileHeader) { fh.Modified = fh.Modified.AddDate(3, 0, 0) }, ""), false},
+		{"new created and modified dates", rebuildDOCX(t, recorded, redate, nil, ""), false},
+		{"the same contents in another zip layout", rewriteDOCX(t, recorded), true},
+		{"a changed body", rebuildDOCX(t, recorded, only("word/document.xml", func(d []byte) []byte {
+			return bytes.Replace(d, []byte("Typed in"), []byte("Typed on"), 1)
+		}), nil, ""), true},
+		{"a changed author", rebuildDOCX(t, recorded, only(coreProps, func(d []byte) []byte {
+			return bytes.Replace(d, []byte("Sam Staff"), []byte("Pat Staff"), 1)
+		}), nil, ""), true},
+		{"a malformed date", rebuildDOCX(t, recorded, only(coreProps, func(d []byte) []byte {
+			return coreDate.ReplaceAll(d, []byte("${1}yesterday${4}"))
+		}), nil, ""), true},
+		{"a data descriptor flag", rebuildDOCX(t, recorded, keep, func(fh *zip.FileHeader) {
+			if fh.Name == "word/document.xml" {
+				fh.Flags |= 0x8
 			}
-			return d
-		}, ""), 1},
-		{"a changed author", rewriteDOCX(t, recorded, func(name string, d []byte) []byte {
-			if name == "docProps/core.xml" {
-				return bytes.Replace(d, []byte("Sam Staff"), []byte("Pat Staff"), 1)
+		}, ""), true},
+		{"a zip64 extra field", rebuildDOCX(t, recorded, keep, func(fh *zip.FileHeader) {
+			if fh.Name == "word/styles.xml" {
+				fh.Extra = append(fh.Extra, 0x01, 0x00, 0x00, 0x00)
 			}
-			return d
-		}, ""), 1},
-		{"a malformed date", rewriteDOCX(t, recorded, func(name string, d []byte) []byte {
-			if name == "docProps/core.xml" {
-				return coreDate.ReplaceAll(d, []byte("${1}yesterday${4}"))
+		}, ""), true},
+		{"other attributes", rebuildDOCX(t, recorded, keep, func(fh *zip.FileHeader) {
+			if fh.Name == coreProps {
+				fh.ExternalAttrs ^= 0x01
 			}
-			return d
-		}, ""), 1},
-		{"an extra part", rewriteDOCX(t, recorded, keep, "word/extra.xml"), 1},
-		{"not a zip", []byte("not a zip"), 1},
+		}, ""), true},
+		{"an extra part", rebuildDOCX(t, recorded, keep, nil, "word/extra.xml"), true},
+		{"not a zip", []byte("not a zip"), true},
 	}
 	for _, c := range cases {
 		diff, err := wordEvidenceDiff(recorded, c.file)
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if len(diff) != c.wantN {
-			t.Errorf("%s: diff %v, want %d entries", c.name, diff, c.wantN)
+		if (len(diff) > 0) != c.differs {
+			t.Errorf("%s: diff %v, want a difference %v", c.name, diff, c.differs)
 		}
 	}
-	// A part stored another way is a different package too.
-	stored := rewriteDOCX(t, recorded, keep, "")
-	parts, _ := docxParts(stored)
+	// The same compressed contents under a new archive comment are another package too.
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
-	for i, f := range parts {
-		data, _ := partBytes(f)
-		m := f.Method
-		if i == 0 {
-			m = zip.Store
-		}
-		w, _ := zw.CreateHeader(&zip.FileHeader{Name: f.Name, Method: m})
-		_, _ = w.Write(data)
+	zr, _ := docxArchive(rebuildDOCX(t, recorded, keep, nil, ""))
+	for _, f := range zr.File {
+		fh := f.FileHeader
+		raw, _ := rawBytes(f)
+		w, _ := zw.CreateRaw(&fh)
+		_, _ = w.Write(raw)
 	}
+	_ = zw.SetComment("rewritten")
 	_ = zw.Close()
 	if diff, err := wordEvidenceDiff(recorded, out.Bytes()); err != nil || len(diff) != 1 {
-		t.Errorf("a part stored uncompressed: diff %v, err %v", diff, err)
+		t.Errorf("a new archive comment: diff %v, err %v", diff, err)
 	}
 }

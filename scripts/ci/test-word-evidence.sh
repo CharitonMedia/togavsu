@@ -2,9 +2,9 @@
 # AC-041's reproduction check. The Word part of AC-041 is a manual run recorded in
 # docs/release/evidence/AC-041-word.md on one DOCX the browser editor saved. This saves a
 # new one the same way, inside the core image (its wordcraft-cli and browser editor), and
-# fails unless it is the same package: same parts, same order, same storage, same bytes,
-# with only the two docProps/core.xml dates allowed to differ (internal/editor
-# word_evidence_test.go). When it passes, the recorded Word verdict holds for what this
+# fails unless it is the same package: same parts and order, same zip headers, same
+# compressed bytes, with only entry times and the two docProps/core.xml dates allowed to
+# differ (internal/editor word_evidence_test.go). When it passes, the recorded Word verdict holds for what this
 # revision saves, and scripts/release/full_acceptance.py keeps AC-041's evidence current
 # even though a watched path changed. When it fails, repeat the Word check.
 # TOGAVSU_WORD_EVIDENCE_OUT, if set, receives the saved DOCX for that check.
