@@ -158,10 +158,9 @@ FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
 		// Adopt an unsent, untried pre-batch daily email on upgrade. Sent or tried
 		// emails stay untouched; only the newly claimed host belongs in a follow-up batch.
 		id = egressNoticeID(module, day, string(u.ID), "mail")
-		var sent int64
-		var attempts int
-		err = q.QueryRowContext(ctx, `SELECT sent_at,attempts FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&sent, &attempts)
-		if err == nil && sent == int64(0) && attempts == 0 {
+		var untouched bool
+		err = q.QueryRowContext(ctx, `SELECT sent_at=0 AND attempts=0 FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&untouched)
+		if err == nil && untouched {
 			hosts = allHosts
 		} else if err == nil {
 			fresh, err := domain.NewID()
