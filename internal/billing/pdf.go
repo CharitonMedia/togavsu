@@ -195,7 +195,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 		y -= L.Line + 1
 	}
 	header()
-	for _, sec := range s.pdfSections(ctx, inv) {
+	for _, sec := range pdfSections(inv) {
 		if y-(L.Line*3+L.Section) < L.BodyBottom {
 			newPage()
 			header()

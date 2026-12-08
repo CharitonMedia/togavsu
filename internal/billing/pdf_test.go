@@ -129,21 +129,38 @@ func TestInvoicePDFSectionsAndFormats(t *testing.T) {
 	}
 }
 
-// A line whose description was edited on the draft keeps the edited text and takes its date,
-// hours and rate from the time entry; flat fees and adjustments get their own sections; an
+// The PDF reads a line's date, person, hours and rate from the snapshot the line took when
+// it was drafted, and only while the line's text still carries each one: a detail removed by
+// editing the line stays off the PDF. Flat fees and adjustments get their own sections; an
 // empty section is omitted.
 func TestInvoicePDFRows(t *testing.T) {
 	f := newFx(t)
 	m, _ := f.matter("Rows", "hourly", 0, 0)
 	te := f.logTime(f.attorney, m.ID, "2026-11-17", 5, nil)
 	ex := f.expense(m.ID, 10_00, 10)
+	timed, err := f.svc.timeLine(f.ctx, te)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spent, err := expenseLine(ex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if timed.On != "2026-11-17" || timed.By != "Ada Attorney" || timed.Minutes != 30 || timed.RateCents != 250_00 || spent.On != "2026-06-02" {
+		t.Fatalf("snapshot: %+v %+v", timed, spent)
+	}
+	edit := func(l Line, text string) Line { l.Description = text; return l }
 	inv := Invoice{Lines: []Line{
-		{Kind: LineTime, SourceID: te.ID, Description: "Edited by staff", AmountCents: 125_00},
-		{Kind: LineExpense, SourceID: ex.ID, Description: "Edited expense", AmountCents: 11_00},
+		timed,
+		edit(timed, "2026-11-17 Ada Attorney: Revised pleading (0.50 h at 250.00/h)"),
+		edit(timed, "2026-11-17 Revised pleading (0.50 h at 250.00/h)"),
+		edit(timed, "Edited by staff"),
+		spent,
+		edit(spent, "Edited expense"),
 		{Kind: LineFlatFee, Description: "Will package", AmountCents: 3_000_00},
 		{Kind: LineAdjustment, Description: "Courtesy credit", AmountCents: -50_00},
 	}}
-	secs := f.svc.pdfSections(f.ctx, inv)
+	secs := pdfSections(inv)
 	var titles []string
 	for _, s := range secs {
 		titles = append(titles, s.title)
@@ -151,23 +168,34 @@ func TestInvoicePDFRows(t *testing.T) {
 	if strings.Join(titles, ",") != "Time,Expenses,Flat fees,Adjustments" {
 		t.Fatalf("sections: %v", titles)
 	}
-	if r := secs[0].rows[0]; r.text != "Edited by staff" || r.date != "Nov 17, 2026" || r.who != "Ada Attorney" || r.unit != "0.50 h" || r.rate != "$250.00/h" || r.total != "$125.00" {
-		t.Fatalf("edited time row: %+v", r)
+	for i, want := range []printRow{
+		{date: "Nov 17, 2026", who: "Ada Attorney", text: "Draft pleading", unit: "0.50 h", rate: "$250.00/h", total: "$125.00"},
+		{date: "Nov 17, 2026", who: "Ada Attorney", text: "Revised pleading", unit: "0.50 h", rate: "$250.00/h", total: "$125.00"},
+		{date: "Nov 17, 2026", text: "Revised pleading", unit: "0.50 h", rate: "$250.00/h", total: "$125.00"},
+		{text: "Edited by staff", total: "$125.00"},
+	} {
+		if r := secs[0].rows[i]; r != want {
+			t.Fatalf("time row %d: %+v, want %+v", i, r, want)
+		}
 	}
-	if r := secs[1].rows[0]; r.text != "Edited expense" || r.date != "Jun 2, 2026" || r.unit != "1" || r.rate != "" || r.total != "$11.00" {
+	if r := secs[1].rows[0]; r != (printRow{date: "Jun 2, 2026", text: "Court filing fee ($10.00 plus 10%)", unit: "1", total: "$11.00"}) {
+		t.Fatalf("expense row: %+v", r)
+	}
+	if r := secs[1].rows[1]; r != (printRow{text: "Edited expense", unit: "1", total: "$11.00"}) {
 		t.Fatalf("edited expense row: %+v", r)
 	}
-	line, err := expenseLine(ex)
-	if err != nil {
-		t.Fatal(err)
+	// A line drafted before the snapshot is read from its text alone.
+	old := Line{Kind: LineTime, SourceID: te.ID, Description: "2026-11-17 Ada Attorney: Draft pleading (0.50 h at 250.00/h)", AmountCents: 125_00}
+	if r := pdfRow(old); r != secs[0].rows[0] {
+		t.Fatalf("pre-snapshot line: %+v", r)
 	}
-	if r := f.svc.pdfRow(f.ctx, line); r.text != "Court filing fee ($10.00 plus 10%)" || r.date != "Jun 2, 2026" || r.total != "$11.00" {
-		t.Fatalf("expense row: %+v", r)
+	if r := pdfRow(edit(old, "Edited by staff")); r != (printRow{text: "Edited by staff", total: "$125.00"}) {
+		t.Fatalf("pre-snapshot edited line: %+v", r)
 	}
 	if secs[2].subtotal != 3_000_00 || secs[2].rows[0].total != "$3,000.00" || secs[3].rows[0].total != "-$50.00" || secs[3].rows[0].unit != "" {
 		t.Fatalf("flat fee and adjustment: %+v %+v", secs[2], secs[3])
 	}
-	if got := f.svc.pdfSections(f.ctx, Invoice{Lines: []Line{{Kind: LineFlatFee, Description: "Fee", AmountCents: 1}}}); len(got) != 1 || got[0].title != "Flat fees" {
+	if got := pdfSections(Invoice{Lines: []Line{{Kind: LineFlatFee, Description: "Fee", AmountCents: 1}}}); len(got) != 1 || got[0].title != "Flat fees" {
 		t.Fatalf("empty sections are omitted: %+v", got)
 	}
 	for in, want := range map[domain.Cents]string{0: "$0.00", 5: "$0.05", 999_99: "$999.99", 1_000_00: "$1,000.00", 1_234_567_89: "$1,234,567.89", -1_250_00: "-$1,250.00"} {

@@ -1,7 +1,6 @@
 package billing
 
 import (
-	"context"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,9 +9,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// pdfRow is one invoice line as the PDF prints it: a meta line (date and who did the work),
+// printRow is one invoice line as the PDF prints it: a meta line (date and who did the work),
 // the billing item text, and the Unit, Rate and Total columns.
-type pdfRow struct {
+type printRow struct {
 	date, who, text   string
 	unit, rate, total string
 }
@@ -20,7 +19,7 @@ type pdfRow struct {
 // pdfSection is one headed block of the line table, with its own subtotal.
 type pdfSection struct {
 	title    string
-	rows     []pdfRow
+	rows     []printRow
 	subtotal domain.Cents
 }
 
@@ -32,8 +31,8 @@ var sectionOrder = []struct{ kind, title string }{
 	{LineAdjustment, "Adjustments"},
 }
 
-// legacyTime and legacyExpense read the description timeLine and expenseLine write, so a
-// stored line splits back into its date, person, hours and rate without a source lookup.
+// legacyTime and legacyExpense read the description timeLine and expenseLine write, for a
+// line drafted before lines carried a snapshot of their source.
 var (
 	legacyTime    = regexp.MustCompile(`(?s)^(\d{4}-\d{2}-\d{2}) (.*?): (.*) \((\d+\.\d{2}) h at (-?\d+\.\d{2})/h\)$`)
 	legacyExpense = regexp.MustCompile(`(?s)^(\d{4}-\d{2}-\d{2}) (.*)$`)
@@ -41,7 +40,7 @@ var (
 
 // pdfSections groups the invoice lines by kind, in sectionOrder, skipping empty sections.
 // A kind outside sectionOrder prints last under "Other".
-func (s *Service) pdfSections(ctx context.Context, inv Invoice) []pdfSection {
+func pdfSections(inv Invoice) []pdfSection {
 	index := map[string]int{}
 	var out []pdfSection
 	for _, k := range sectionOrder {
@@ -58,7 +57,7 @@ func (s *Service) pdfSections(ctx context.Context, inv Invoice) []pdfSection {
 				out = append(out, pdfSection{title: "Other"})
 			}
 		}
-		out[i].rows = append(out[i].rows, s.pdfRow(ctx, l))
+		out[i].rows = append(out[i].rows, pdfRow(l))
 		if next, err := out[i].subtotal.Add(l.AmountCents); err == nil {
 			out[i].subtotal = next
 		}
@@ -72,40 +71,47 @@ func (s *Service) pdfSections(ctx context.Context, inv Invoice) []pdfSection {
 	return kept
 }
 
-// pdfRow splits one line into the PDF columns. A time or expense line whose description was
-// edited on the draft keeps the edited text; its date, person, hours and rate come from the
-// time entry or expense it bills.
-func (s *Service) pdfRow(ctx context.Context, l Line) pdfRow {
-	row := pdfRow{text: l.Description, total: dollars(l.AmountCents)}
+// pdfRow splits one line into the PDF columns from what the invoice stored, never from the
+// time entry or expense as it reads today, so a reprint matches what was sent. The date,
+// person, and hours and rate come from the line's snapshot, each only while the line's text
+// still carries it where timeLine or expenseLine put it: a detail someone removed when
+// editing the line on the draft stays off the PDF. A line without a snapshot is read from
+// its text; one that no longer has that shape prints its text alone.
+func pdfRow(l Line) printRow {
+	row := printRow{text: l.Description, total: dollars(l.AmountCents)}
 	switch l.Kind {
 	case LineTime:
-		if m := legacyTime.FindStringSubmatch(l.Description); m != nil {
-			row.date, row.who, row.text = longDate(m[1]), m[2], m[3]
-			row.unit = m[4] + " h"
-			if c, ok := parseCents(m[5]); ok {
-				row.rate = dollars(c) + "/h"
+		if l.On == "" {
+			if m := legacyTime.FindStringSubmatch(l.Description); m != nil {
+				row.date, row.who, row.text = longDate(m[1]), m[2], m[3]
+				row.unit = m[4] + " h"
+				if c, ok := parseCents(m[5]); ok {
+					row.rate = dollars(c) + "/h"
+				}
 			}
 			return row
 		}
-		if l.SourceID.IsZero() {
-			break
+		text := l.Description
+		if rest, ok := strings.CutPrefix(text, l.On+" "); ok {
+			row.date, text = longDate(l.On), rest
 		}
-		if e, err := s.timeEntry(ctx, l.SourceID); err == nil {
-			row.date, row.who = longDate(e.WorkedOn), s.userName(ctx, e.UserID)
-			row.unit = hours(e.Minutes()) + " h"
-			row.rate = dollars(e.RateCents) + "/h"
+		if rest, ok := strings.CutPrefix(text, l.By+": "); ok && l.By != "" {
+			row.who, text = l.By, rest
 		}
+		if rest, ok := strings.CutSuffix(text, timeSuffix(l.Minutes, l.RateCents)); ok {
+			row.unit, row.rate, text = hours(l.Minutes)+" h", dollars(l.RateCents)+"/h", rest
+		}
+		row.text = text
 	case LineExpense:
 		row.unit = "1"
-		if m := legacyExpense.FindStringSubmatch(l.Description); m != nil {
-			row.date, row.text = longDate(m[1]), m[2]
+		if l.On == "" {
+			if m := legacyExpense.FindStringSubmatch(l.Description); m != nil {
+				row.date, row.text = longDate(m[1]), m[2]
+			}
 			return row
 		}
-		if l.SourceID.IsZero() {
-			break
-		}
-		if e, err := s.expense(ctx, l.SourceID); err == nil {
-			row.date = longDate(e.IncurredOn)
+		if rest, ok := strings.CutPrefix(l.Description, l.On+" "); ok {
+			row.date, row.text = longDate(l.On), rest
 		}
 	case LineFlatFee:
 		row.unit = "1"

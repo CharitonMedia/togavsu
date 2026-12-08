@@ -497,3 +497,75 @@ func TestRealFilesInvoiceLogoOnlyLibrary(t *testing.T) {
 		}
 	}
 }
+
+// A voided invoice's PDF reprints from the lines it stored. Editing the time entries and the
+// expense after the void, including one whose line text was rewritten on the draft, changes
+// nothing on the PDF and stores no new version.
+func TestRealFilesVoidedInvoicePDFIgnoresLaterSourceEdits(t *testing.T) {
+	r := realFilesFx(t)
+	m, _ := r.matterPG("Void estate")
+	kept := r.logTime(r.attorney, m.ID, "2026-06-01", 5, nil)
+	reworded := r.logTime(r.attorney, m.ID, "2026-06-03", 5, nil)
+	cost := r.expense(m.ID, 25_00, 0)
+	drafts, err := r.svc.DraftInvoices(r.ctx, r.staff, DraftRequest{MatterID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := drafts[0].ID
+	var lines []LineInput
+	for _, l := range drafts[0].Lines {
+		li := LineInput{Kind: l.Kind, SourceID: l.SourceID, Description: l.Description}
+		switch l.SourceID {
+		case reworded.ID:
+			li.Description = "Research memo"
+		case cost.ID:
+			li.Description = "Filing fee"
+		}
+		lines = append(lines, li)
+	}
+	if _, err := r.svc.EditDraft(r.ctx, r.staff, id, DraftEdit{Lines: lines}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.ApproveInvoice(r.ctx, r.attorney, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.SendInvoice(r.ctx, r.attorney, id, "file"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.VoidInvoice(r.ctx, r.attorney, id, "billed to the wrong matter"); err != nil {
+		t.Fatal(err)
+	}
+	before, inv, err := r.svc.InvoicePDF(r.ctx, r.attorney, id)
+	if err != nil || inv.PDFFileID.IsZero() {
+		t.Fatalf("voided invoice PDF: %v %+v", err, inv.PDFFileID)
+	}
+	stored := len(r.versions(inv.PDFFileID))
+
+	day, incr, desc, rate := "2026-07-01", 10, "Changed after the void", domain.Cents(400_00)
+	for _, te := range []TimeEntry{kept, reworded} {
+		if _, err := r.svc.UpdateTime(r.ctx, r.attorney, te.ID, TimeInput{WorkedOn: &day, Increments: &incr, Description: &desc, RateCents: &rate}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.svc.UpdateExpense(r.ctx, r.staff, cost.ID, ExpenseInput{IncurredOn: &day, Description: &desc}); err != nil {
+		t.Fatal(err)
+	}
+
+	after, inv, err := r.svc.InvoicePDF(r.ctx, r.attorney, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) || len(r.versions(inv.PDFFileID)) != stored {
+		t.Fatalf("editing the sources changed the voided invoice's PDF:\n%s", strings.Join(pdfStrings(after), "\n"))
+	}
+	got := pdfStrings(after)
+	text := strings.Join(got, "\n")
+	if !inOrder(got, "Draft pleading", "Jun 1, 2026 · Ada Attorney", "Research memo", "Filing fee") {
+		t.Fatalf("stored lines:\n%s", text)
+	}
+	for _, not := range []string{"Changed after the void", "$400.00/h", "Jul 1, 2026", "Jun 3, 2026"} {
+		if strings.Contains(text, not) {
+			t.Fatalf("PDF printed %q from the edited source:\n%s", not, text)
+		}
+	}
+}
