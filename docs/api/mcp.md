@@ -1,6 +1,15 @@
-# MCP parity
+# The /mcp endpoint
 
-`POST /mcp` is JSON-RPC 2.0. It is the transport, not a tool that calls itself. Auth is the same bearer token or session cookie as the HTTP API. `tools/list` and `tools/call` are the methods an agent uses. `tools/call` takes:
+`POST /mcp` speaks JSON-RPC 2.0. An agent uses it to call the same operations as the REST API under `/api/v1`, with the same credentials: a bearer token, or a session cookie with its CSRF token. Each tool call runs through the REST handler for that operation. Roles, scopes, walls, and redaction apply exactly as they do on REST.
+
+Methods:
+
+- `initialize` answers protocol version `2025-06-18` with a `tools` capability.
+- `tools/list` lists the operations this install serves, one tool per OpenAPI `operationId`.
+- `tools/call` runs one.
+- `ping` answers `{}`. `notifications/initialized` answers HTTP 202 with no body.
+
+A `tools/call` looks like this:
 
 ```json
 {
@@ -18,9 +27,48 @@
 }
 ```
 
-`name` is the OpenAPI `operationId`. Arguments use one shape: `path` and `query` objects, then `idempotency_key` on writes, `headers` when the operation has header parameters, `body` for JSON, and `body_base64` for raw octets. A delegated call adds `context_token`, forwarded only as `X-Togavsu-Context-Token`. A noninteractive call also adds `task_authorization`, forwarded only as `X-Togavsu-Task-Authorization`. Those arguments do not accept `Authorization`, `Host`, or a `roles` list. The viewer role, bearer scopes, current approvals, extension tables, published views, walls, balances, and stored ownership come from the verified server context. A cookie session is authorized by role. A bearer with no scopes is `scope_denied`. An absent approval list and an explicit empty list both deny; neither is replaced by a wider grant. Confirmation is read from the input the operation publishes (`confirm` or `confirm_quarantine` on the query, or `confirm_quarantine` on the archive body). `x-togavsu-mcp.transfer.arguments` lists those keys in that order, and `mcp-tools.json` copies the same object. A failure sets the JSON-RPC error `data` to the problem+json body.
+`name` is the operation's `operationId`. The arguments:
 
-Chunk upload:
+| Argument | Use |
+| --- | --- |
+| `path` | Every path parameter. A missing one is error `-32602`. |
+| `query` | Query parameters. Values that aren't strings are sent as JSON text. |
+| `body` | The JSON request body. |
+| `idempotency_key` | Sent as `Idempotency-Key`. Refused on an operation that doesn't list it. |
+| `headers` | Only the headers the operation declares. `Authorization` and `Host` are always refused. |
+| `context_token` | Sent only as `X-Togavsu-Context-Token`, for a call made on a user's behalf. |
+
+Role, bearer scopes, module approvals, walls, balances, and record ownership are read on the server, from the `/mcp` request's credentials and any signed context token. An argument such as `roles` is ignored.
+
+The `/mcp` request's own `Authorization`, `Cookie`, `X-CSRF-Token`, `Idempotency-Key`, `X-Togavsu-Task-Authorization`, `X-Togavsu-Context-Token`, and `X-Togavsu-Public-Step` headers are passed through to the operation. A module running a background task sends its task authorization that way, as the `X-Togavsu-Task-Authorization` header on the `/mcp` request.
+
+## Answers
+
+A tool call that reaches its operation always comes back as a JSON-RPC `result`, even when the operation fails:
+
+- `content`: one text item holding the operation's response body.
+- `structuredContent`: the parsed body when it is JSON. A JSON array or plain value is wrapped as `{"result": ...}`.
+- `isError`: `true` when the operation answered HTTP 400 or higher. Then `structuredContent` is the problem+json body.
+
+In the OpenAPI document, `postMcp` says a failed tool comes back as a JSON-RPC error with the problem body as its data.
+
+JSON-RPC errors are only for the request itself: `-32600` for a malformed request, `-32601` for an unknown method, and `-32602` for bad arguments or an unknown tool. A missing or failed credential gets an HTTP problem+json error instead of a JSON-RPC answer. A request body over 4 MiB is refused.
+
+Every method except `notifications/initialized` needs a session or a bearer token, `initialize` and `tools/list` included. A caller with neither can't reach setup, login, or any other public operation through `/mcp`; use their REST routes. The OpenAPI description of `postMcp` says `initialize`, `tools/list`, and public tools need no credential.
+
+## Raw files
+
+`/mcp` sends JSON bodies only and returns the operation's response body as one text item. Use the REST routes for binary uploads and downloads.
+
+The OpenAPI document gives some operations base64 arguments and results. `/mcp` ignores those arguments and returns raw bytes as text:
+
+- `body_base64` request bodies: `putFileChunk`, `createBackupUpload`, and `postInboundWebhook`.
+- `package_base64` module packages: `installModule` and `updateModule`. Their JSON `body` works through `/mcp`.
+- Base64 results: `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, `createFileArchive`, `getHelpGuidePdf`, `downloadBackup`, and `postInboundWebhook`. For `getInvoicePdf`, `/mcp` asks for `application/pdf`.
+
+Sixteen payment, file, and AI-call operations also take a `task_authorization` argument; `api/openapi/v1/mcp-tools.json` lists it in each one's `transfer.arguments`. `/mcp` ignores that argument. Send the task authorization as the `X-Togavsu-Task-Authorization` header on the `/mcp` request.
+
+Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `idempotency_key`, `headers`, and `context_token` from it, and ignores `body_base64` and `task_authorization`:
 
 ```json
 {
@@ -42,22 +90,18 @@ Chunk upload:
 }
 ```
 
-`putFileChunk.transfer.body.encoding` is `base64` and `transfer.headers` includes `Content-Range`. `downloadFileVersion`, `downloadFileRendition`, `getInvoicePdf`, and `createFileArchive` set `transfer.result.encoding` to `base64`. The result is `{ "media_type": "application/octet-stream", "body_base64": "..." }` (or `application/pdf` or `application/zip`).
+## Where the tool list comes from
 
-`installModule` accepts either JSON `body` (`ModuleInstall`) or multipart `package_base64` (`ModulePackageUpload`). `transfer.body.encoding` is `one_of`. `createBackupUpload` is `body_base64` of the archive.
-
-Every operation carries `x-togavsu-mcp`:
+`api/openapi/v1/openapi.json` gives every operation an `x-togavsu-mcp` object. Its `transfer.arguments` lists the argument keys in order, and `api/openapi/v1/mcp-tools.json` copies the same object. `parity` is one of:
 
 | `parity` | Meaning |
 | --- | --- |
-| `required` | `tool` equals `operationId`. The tool is in `api/openapi/v1/mcp-tools.json`. |
-| `alias` | Browser path for a canonical tool. `/help/guide` aliases `getHelpGuide`. `/api/v1/llms.txt` aliases `getLlmsTxt`. `/api/v1/health` aliases `getHealthz`. |
-| `transport` | Only `postMcp`. |
+| `required` | The tool name equals the `operationId`, and the tool is in `mcp-tools.json`. |
+| `alias` | A browser path for a tool named in `canonical`. `/help/guide` aliases `getHelpGuide`, `/help/guide.pdf` aliases `getHelpGuidePdf`, `/api/v1/llms.txt` aliases `getLlmsTxt`, and `/api/v1/health` aliases `getHealthz`. |
+| `transport` | Only `postMcp`, the `/mcp` endpoint itself. It isn't a tool. |
 
-A feature in the coverage matrix is reachable on `/api/v1` (or the public path the product scope names) and through one of these tools. The matrix is `docs/api/coverage.md`. Generating that file is part of `python3 -m contract.build`. Handlers and the MCP server are later work. This document is the mapping they have to match.
+`tools/list` leaves out any tool whose route this install doesn't serve. `docs/api/coverage.md` is the full matrix of operations and tools. `sh api/check.sh` fails when these files are out of date. Regenerate them from the repository root with `PYTHONPATH=api python3 -m contract.build`.
 
-Module record reads use the same scopes and service-layer walls as REST. Walled gets
-require a context token for a user inside the wall; service calls answer `not_found`.
-Events grant no extra access. `tools/list` exposes the headers declared by each operation.
-`tools/call` rejects unknown header keys, Authorization and Host and never takes bearer
-credentials from arguments. Context-token arguments are verified like the context header.
+## Module records and walls
+
+Module record reads use the same scopes and service-layer walls as REST. A read of a walled record needs a context token for a user inside the wall; a module's own service call gets `not_found`. Events grant no extra access.

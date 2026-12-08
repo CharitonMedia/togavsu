@@ -1,9 +1,7 @@
-# Contributing
+# Contributing: GitHub issues only during the alpha
 
-Bug reports and feature requests are welcome as [GitHub issues](https://github.com/CharitonMedia/togavsu/issues).
-Include your Togavsu version and enough detail to explain the problem or request.
-Leave out client information and other private details.
-Report security problems privately as described in [SECURITY.md](SECURITY.md).
+Togavsu takes no outside pull requests during the alpha because it has no contributor agreement yet. An outside pull request is closed with a link to this file.
 
-We aren't accepting outside pull requests during the alpha because there's no contributor agreement yet.
-An outside pull request will be closed with a pointer to this file.
+Bug reports and feature requests are welcome as [GitHub issues](https://github.com/CharitonMedia/togavsu/issues). Give your Togavsu version and enough detail to reproduce the bug or follow the request. Leave client information and other private details out.
+
+Report a security problem privately, as [SECURITY.md](SECURITY.md) describes.
