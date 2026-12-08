@@ -3523,7 +3523,7 @@ SCHEMAS = _register(
                 "pages": _arr(_ref("ManifestHelpPage")),
             },
             [],
-            "Module guide. The core adds these pages to the help center when the module comes up.",
+            "Module guide. Install adds these pages to the help center, and an update replaces them.",
         ),
         "ManifestTab": _obj(
             {
@@ -3714,7 +3714,7 @@ SCHEMAS = _register(
             ["id", "name", "version", "author", "container"],
             "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. "
             "A widget without a click-through target fails install. "
-            "The core adds the help pages to the help center when the module comes up.",
+            "Install adds the help pages to the help center.",
         ),
         "ModulePackageUpload": _obj(
             {

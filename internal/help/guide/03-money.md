@@ -70,7 +70,7 @@ To attach a receipt, open the expense after you record it and upload the receipt
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
-Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename or remove expense types** opens the Activity and expense types screen.
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename, or remove expense types** opens the Activity and expense types screen.
 
 An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
 

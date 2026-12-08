@@ -1,6 +1,7 @@
 package practice
 
 import (
+	"html/template"
 	"net/http"
 	"net/url"
 	"strings"
@@ -50,7 +51,31 @@ func TestIdentifierRefusalIsAPage(t *testing.T) {
 	if code != http.StatusForbidden {
 		t.Fatalf("staff set an SSN: %d", code)
 	}
-	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Only an attorney can add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
+	if strings.Contains(body, `"code"`) || !strings.Contains(body, "Only an attorney or admin can add or replace an SSN or EIN.") || !strings.Contains(body, "Back to the contact") {
 		t.Fatalf("refusal is not the not-allowed page: %s", body)
+	}
+}
+
+// A field error link the app didn't make can't put its own words on the page: it
+// shows a fixed line, and a real one moved to another field does the same.
+func TestMatterFieldErrorLinkCantBeCrafted(t *testing.T) {
+	f := newContactFixture(t)
+	path := "/practice/matters/" + string(f.matter.ID)
+	_, location, _ := postPage(t, f.svc, f.attorney, path+"/field", url.Values{"field": {"flat_fee"}, "value": {"lots"}})
+	u, err := url.Parse(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	real := u.Query()
+	crafted := url.Values{"tab": {"overview"}, "field": {"flat_fee"}, "field_error": {"Your account is locked. Call 555-0100."}, "field_check": {real.Get("field_check")}}
+	moved := url.Values{"tab": {"overview"}, "field": {"matter_rate"}, "field_error": {real.Get("field_error")}, "field_check": {real.Get("field_check")}}
+	for name, q := range map[string]url.Values{"crafted text": crafted, "moved field": moved} {
+		page := getHTML(t, f.svc, f.attorney, path+"?"+q.Encode())
+		field := q.Get("field")
+		row := page[strings.Index(page, `data-field="`+field+`"`):]
+		row = row[:strings.Index(row, "</form>")]
+		if strings.Contains(page, "Call 555-0100") || !strings.Contains(row, template.HTMLEscapeString(fieldErrorFallback)) {
+			t.Fatalf("%s: %s", name, row)
+		}
 	}
 }

@@ -1109,8 +1109,13 @@ class ContractTest(unittest.TestCase):
         )
 
     def test_naming_refuses_a_status_token(self):
+        # The core refuses a status token with validation on pattern, so neither
+        # settings write lists status_token_refused.
         operation = self.spec["paths"]["/api/v1/doc-tender/naming"]["put"]
-        self.assertIn("status_token_refused", operation["x-togavsu-error-codes"])
+        self.assertNotIn("status_token_refused", operation.get("x-togavsu-error-codes", []))
+        self.assertIn("returns validation on pattern", operation["description"])
+        update = self.spec["paths"]["/api/v1/settings/{setting_key}"]["patch"]
+        self.assertNotIn("status_token_refused", update.get("x-togavsu-error-codes", []))
 
     def test_settings_defaults_and_locked_admin_totp(self):
         rows = {item["key"]: item for item in self.spec["x-togavsu-settings"]}

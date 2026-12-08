@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
-	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // Admin page settings the scheduler follows.
@@ -78,16 +77,18 @@ func databaseSettings(bin, databaseURL, table string) SettingsReader {
 
 // LiveSettings rereads the admin page's schedule settings on every call.
 // When the database can't be read it returns the last values it read, or
-// the environment defaults before any read has worked.
+// the environment values before any read has worked.
 type LiveSettings struct {
 	read SettingsReader
 	mu   sync.Mutex
+	env  ScheduleSettings
 	last ScheduleSettings
 }
 
-// NewLiveSettings starts from fallback, the environment values.
+// NewLiveSettings starts from fallback, the environment values the server
+// was installed with. They stay in force for every key the admin never saved.
 func NewLiveSettings(fallback ScheduleSettings, read SettingsReader) *LiveSettings {
-	return &LiveSettings{read: read, last: fallback}
+	return &LiveSettings{read: read, env: fallback, last: fallback}
 }
 
 // Current returns the settings to use now. The error is the read failure,
@@ -102,7 +103,7 @@ func (l *LiveSettings) Current(ctx context.Context) (ScheduleSettings, error) {
 	if err != nil {
 		return l.last, err
 	}
-	l.last = applySettings(l.last, saved)
+	l.last = applySettings(l.env, l.last, saved)
 	return l.last, nil
 }
 
@@ -112,54 +113,61 @@ func (l *LiveSettings) Settings(ctx context.Context) ScheduleSettings {
 	return cur
 }
 
-// applySettings builds the schedule from saved values. A key the admin never
-// saved takes the admin page default. A value that doesn't parse keeps prev.
-func applySettings(prev ScheduleSettings, saved map[string]string) ScheduleSettings {
-	value := func(key string) string {
-		if v, ok := saved[key]; ok {
-			return strings.TrimSpace(v)
+// applySettings lays saved values over env, the install values. A key the
+// admin never saved keeps its env value, so an upgrade changes nothing until
+// someone saves. A saved value that doesn't parse, or a zone that won't load,
+// keeps the value in prev.
+func applySettings(env, prev ScheduleSettings, saved map[string]string) ScheduleSettings {
+	next := env
+	value := func(key string) (string, bool) {
+		v, ok := saved[key]
+		return strings.TrimSpace(v), ok
+	}
+	if v, ok := value(keyFirmTimeZone); ok {
+		// Blank means UTC, as on the admin page.
+		loc, err := domain.LoadZone(v)
+		if err != nil {
+			loc = prev.Schedule.Location
 		}
-		return settingDefault(key)
+		next.Schedule.Location = loc
+		next.Schedule.Window.Location = loc
 	}
-	next := prev
-	loc, err := domain.LoadZone(value(keyFirmTimeZone))
-	if err != nil {
-		loc = time.UTC
+	clock := func(key string, envVal, prevVal time.Duration) time.Duration {
+		v, ok := value(key)
+		if !ok {
+			return envVal
+		}
+		if d, err := ParseClock(v); err == nil {
+			return d
+		}
+		return prevVal
 	}
-	next.Schedule.Location = loc
-	next.Schedule.Window.Location = loc
-	if d, err := ParseClock(value(keyWindowStart)); err == nil {
-		next.Schedule.Window.Start = d
+	next.Schedule.Window.Start = clock(keyWindowStart, env.Schedule.Window.Start, prev.Schedule.Window.Start)
+	next.Schedule.Window.End = clock(keyWindowEnd, env.Schedule.Window.End, prev.Schedule.Window.End)
+	next.Schedule.BackupAt = clock(keyBackupTime, env.Schedule.BackupAt, prev.Schedule.BackupAt)
+	if v, ok := value(keyUpdatesPaused); ok {
+		next.Paused = prev.Paused
+		if b, err := strconv.ParseBool(v); err == nil {
+			next.Paused = b
+		}
 	}
-	if d, err := ParseClock(value(keyWindowEnd)); err == nil {
-		next.Schedule.Window.End = d
+	if v, ok := value(keyTestRestoreDay); ok {
+		next.Schedule.TestRestoreDay = prev.Schedule.TestRestoreDay
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 28 {
+			next.Schedule.TestRestoreDay = n
+		}
 	}
-	if d, err := ParseClock(value(keyBackupTime)); err == nil {
-		next.Schedule.BackupAt = d
+	days := func(key string, envVal, prevVal time.Duration) time.Duration {
+		v, ok := value(key)
+		if !ok {
+			return envVal
+		}
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+			return time.Duration(n) * 24 * time.Hour
+		}
+		return prevVal
 	}
-	if b, err := strconv.ParseBool(value(keyUpdatesPaused)); err == nil {
-		next.Paused = b
-	}
-	if n, err := strconv.Atoi(value(keyTestRestoreDay)); err == nil && n >= 1 && n <= 28 {
-		next.Schedule.TestRestoreDay = n
-	}
-	if n, err := strconv.Atoi(value(keyLocalRetention)); err == nil && n >= 1 {
-		next.LocalRetention = time.Duration(n) * 24 * time.Hour
-	}
-	if n, err := strconv.Atoi(value(keyLogRetentionDays)); err == nil && n >= 1 {
-		next.LogRetention = time.Duration(n) * 24 * time.Hour
-	}
+	next.LocalRetention = days(keyLocalRetention, env.LocalRetention, prev.LocalRetention)
+	next.LogRetention = days(keyLogRetentionDays, env.LogRetention, prev.LogRetention)
 	return next
-}
-
-var scheduleDefaults = sync.OnceValue(func() map[string]string {
-	out := map[string]string{}
-	for _, def := range settings.Definitions() {
-		out[def.Key] = def.Default
-	}
-	return out
-})
-
-func settingDefault(key string) string {
-	return scheduleDefaults()[key]
 }

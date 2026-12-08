@@ -812,7 +812,7 @@ func fixedSite(path, fn string) bool {
 		}
 	case strings.HasSuffix(slash, "internal/files/files.go"):
 		// Rune offsets inside a search excerpt; its length is search.excerpt_chars.
-		return fn == "excerpt"
+		return fn == "excerpt" || fn == "excerptOf"
 	case strings.HasSuffix(slash, "internal/calendar/ical.go"):
 		// RFC 5545 folds content lines at 75 octets. A protocol width, not a firm setting.
 		return fn == "foldWidth"

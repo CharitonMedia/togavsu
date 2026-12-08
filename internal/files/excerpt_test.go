@@ -51,6 +51,58 @@ func TestPGSearchExcerptUsesTheSetting(t *testing.T) {
 	}
 }
 
+func TestExcerptOfSettlesOnceTheWindowIsRead(t *testing.T) {
+	head := "the zephyr doctrine " + strings.Repeat("filler ", 20)
+	if _, settled := excerptOf(head, "zephyr", 40); !settled {
+		t.Fatal("a match with the whole window read isn't settled")
+	}
+	if _, settled := excerptOf("the zephyr", "zephyr", 40); settled {
+		t.Fatal("a match at the end of what's read is settled")
+	}
+	if _, settled := excerptOf(strings.Repeat("filler ", 20), "zephyr", 40); settled {
+		t.Fatal("no match yet is settled")
+	}
+}
+
+// TestPGSearchExcerptReadsLittleAndNeverAlerts: a bad copy gives an error and no
+// admin alert; a long copy is read only as far as the excerpt or the cap.
+func TestPGSearchExcerptReadsLittleAndNeverAlerts(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.attorney, NewFile{Name: "memo.docx", MatterID: e.open}, "docx bytes")
+	md := "Counsel cites the zephyr doctrine. " + strings.Repeat("more filler. ", 40)
+	r, err := e.svc.AddRendition(ctx, e.attorney, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader(md), int64(len(md)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	corruptLocal(t, e, r.ID)
+	mails := e.mail.count()
+	for i := 0; i < 3; i++ {
+		if got, err := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "zephyr"); err == nil || got != "" {
+			t.Fatalf("corrupt copy = %q %v", got, err)
+		}
+	}
+	if e.mail.count() != mails {
+		t.Fatal("search emailed the admins about a corrupt copy")
+	}
+	if alerts, err := e.svc.Alerts(ctx, e.admin); err != nil || len(alerts) != 0 {
+		t.Fatalf("search stored alerts: %+v %v", alerts, err)
+	}
+
+	// Past the cap, a match isn't found; before it, it is.
+	long := e.create(e.attorney, NewFile{Name: "long.docx", MatterID: e.open}, "docx bytes")
+	big := "early quartz note. " + strings.Repeat("x", searchReadCap) + " late zephyr note"
+	if _, err := e.svc.AddRendition(ctx, e.attorney, long.ID, *long.CurrentVersionID, "markdown", strings.NewReader(big), int64(len(big))); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, long.ID, "quartz"); err != nil || !strings.Contains(got, "quartz") {
+		t.Fatalf("early match = %q %v", got, err)
+	}
+	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, long.ID, "zephyr"); err != nil || got != "" {
+		t.Fatalf("match past the cap = %q %v", got, err)
+	}
+}
+
 // about allows for the edge space the excerpt trims.
 func about(s string, n int) bool {
 	l := len([]rune(s))

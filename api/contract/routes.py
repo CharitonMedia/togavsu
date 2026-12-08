@@ -4026,7 +4026,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/naming",
         operation_id="putDocTenderNaming",
         summary="Set the naming pattern",
-        description="Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays. The OpenAPI document names the error status_token_refused; the running core returns validation.",
+        description="Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=ADMIN,
@@ -4034,7 +4034,6 @@ def _doc_tender(api: Contract) -> None:
         body="NamingPattern",
         response="NamingPattern",
         events=["setting.updated"],
-        error_codes=["status_token_refused"],
     )
 
 
@@ -4662,7 +4661,7 @@ def _admin(api: Contract) -> None:
         body="SettingUpdate",
         response="Setting",
         events=["setting.updated"],
-        error_codes=["setting_locked", "use_provider_endpoint", "local_endpoint_refused", "status_token_refused"],
+        error_codes=["setting_locked", "use_provider_endpoint", "local_endpoint_refused"],
     )
     api.add(
         "post",

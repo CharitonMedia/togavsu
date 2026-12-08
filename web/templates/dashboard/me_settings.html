@@ -10,9 +10,11 @@
   <input id="time_zone" name="time_zone" value="{{.Settings.TimeZone}}" placeholder="Such as America/Chicago; blank uses the firm's">
   <h2>Reminders</h2>
   <label for="event_reminders">Event reminders, in days before (such as 5, 1)</label>
-  <input id="event_reminders" name="event_reminders" value="{{range $i, $d := .Settings.EventReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
+  <input id="event_reminders" name="event_reminders" aria-describedby="event_reminders_source" value="{{range $i, $d := .Settings.EventReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
+  <p class="hint" id="event_reminders_source">{{if .Reminders.OwnEvent}}Your own setting; the firm's is {{range $i, $d := .Reminders.FirmEventDays}}{{if $i}}, {{end}}{{$d}}{{else}}none{{end}}. Enter the firm's days to follow it again.{{else}}Following the firm's setting, so a change there reaches you. Enter other days to set your own.{{end}} Leave it blank for no reminders.</p>
   <label for="deadline_reminders">Deadline reminders, in days before (such as 5, 1)</label>
-  <input id="deadline_reminders" name="deadline_reminders" value="{{range $i, $d := .Settings.DeadlineReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
+  <input id="deadline_reminders" name="deadline_reminders" aria-describedby="deadline_reminders_source" value="{{range $i, $d := .Settings.DeadlineReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
+  <p class="hint" id="deadline_reminders_source">{{if .Reminders.OwnDeadline}}Your own setting; the firm's is {{range $i, $d := .Reminders.FirmDeadlineDays}}{{if $i}}, {{end}}{{$d}}{{else}}none{{end}}. Enter the firm's days to follow it again.{{else}}Following the firm's setting, so a change there reaches you. Enter other days to set your own.{{end}} Leave it blank for no reminders.</p>
   <h2>Sign-out</h2>
   <label for="idle_minutes">Sign me out after this many idle minutes (the firm allows at most {{.FirmIdle}})</label>
   <input id="idle_minutes" name="idle_minutes" type="number" min="1" max="{{.FirmIdle}}" value="{{idleMinutes .Settings.IdleTimeoutSeconds}}">

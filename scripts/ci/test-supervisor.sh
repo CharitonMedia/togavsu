@@ -46,6 +46,8 @@ cp -a "$root/internal/ledgerseal" "$work/internal/ledgerseal"
 cp -a "$root/internal/demo" "$work/internal/demo"
 cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
 cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
+cp -a "$root/internal/fieldkey" "$work/internal/fieldkey"
+cp -a "$root/internal/domain" "$work/internal/domain"
 printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
 cd "$work"
 go test -timeout 0 ./internal/supervisor/ ./cmd/supervisor/

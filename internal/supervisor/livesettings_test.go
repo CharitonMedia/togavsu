@@ -78,13 +78,30 @@ func TestLiveSettingsUsesFirmZoneAcrossDST(t *testing.T) {
 	}
 }
 
-func TestLiveSettingsZoneFallsBackToUTC(t *testing.T) {
-	for _, zone := range []string{"", "Mars/Olympus"} {
-		live := NewLiveSettings(envFallback(), fixedReader(map[string]string{"firm.time_zone": zone}, nil))
-		cur, _ := live.Current(context.Background())
-		if cur.Schedule.Location != time.UTC || cur.Schedule.Window.Location != time.UTC {
-			t.Fatalf("zone %q: got %v", zone, cur.Schedule.Location)
-		}
+func TestLiveSettingsBadZoneKeepsPreviousZone(t *testing.T) {
+	chicago, _ := time.LoadLocation("America/Chicago")
+	fallback := envFallback()
+	fallback.Schedule.Location = chicago
+	fallback.Schedule.Window.Location = chicago
+	saved := map[string]string{"firm.time_zone": "America/New_York"}
+	live := NewLiveSettings(fallback, fixedReader(saved, nil))
+	if cur, _ := live.Current(context.Background()); cur.Schedule.Location.String() != "America/New_York" {
+		t.Fatalf("saved zone: %v", cur.Schedule.Location)
+	}
+	saved["firm.time_zone"] = "Mars/Olympus"
+	cur, _ := live.Current(context.Background())
+	if cur.Schedule.Location.String() != "America/New_York" || cur.Schedule.Window.Location.String() != "America/New_York" {
+		t.Fatalf("bad zone: got %v", cur.Schedule.Location)
+	}
+	// A bad zone on the first read keeps the install zone.
+	first, _ := NewLiveSettings(fallback, fixedReader(map[string]string{"firm.time_zone": "Mars/Olympus"}, nil)).Current(context.Background())
+	if first.Schedule.Location != chicago {
+		t.Fatalf("bad zone on first read: %v", first.Schedule.Location)
+	}
+	// Blank is UTC, as the admin page says.
+	blank, _ := NewLiveSettings(fallback, fixedReader(map[string]string{"firm.time_zone": ""}, nil)).Current(context.Background())
+	if blank.Schedule.Location != time.UTC {
+		t.Fatalf("blank zone: %v", blank.Schedule.Location)
 	}
 }
 
@@ -113,19 +130,46 @@ func TestLiveSettingsReadsEveryScheduleKey(t *testing.T) {
 	}
 }
 
-func TestLiveSettingsUnsavedKeysUseAdminDefaults(t *testing.T) {
+func TestLiveSettingsUnsavedKeysKeepInstallValues(t *testing.T) {
+	chicago, _ := time.LoadLocation("America/Chicago")
 	fallback := envFallback()
+	fallback.Schedule.Location = chicago
+	fallback.Schedule.Window.Location = chicago
 	fallback.Schedule.BackupAt = 5 * time.Hour
+	fallback.Schedule.Window.Start = 6 * time.Hour
+	fallback.Schedule.Window.End = 7 * time.Hour
+	fallback.Schedule.TestRestoreDay = 9
 	fallback.Paused = true
-	fallback.LocalRetention = 3 * 24 * time.Hour
-	cur, err := NewLiveSettings(fallback, fixedReader(map[string]string{}, nil)).Current(context.Background())
+	fallback.LocalRetention = 90 * 24 * time.Hour
+	fallback.LogRetention = 800 * 24 * time.Hour
+	saved := map[string]string{}
+	live := NewLiveSettings(fallback, fixedReader(saved, nil))
+	cur, err := live.Current(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cur.Schedule.BackupAt != time.Hour || cur.Paused || cur.LocalRetention != 30*24*time.Hour ||
-		cur.LogRetention != 400*24*time.Hour || cur.Schedule.TestRestoreDay != 1 ||
-		cur.Schedule.Window.Start != 2*time.Hour || cur.Schedule.Window.End != 4*time.Hour {
-		t.Fatalf("defaults %+v", cur)
+	if cur.Schedule.Location != chicago || cur.Schedule.BackupAt != 5*time.Hour || !cur.Paused ||
+		cur.LocalRetention != 90*24*time.Hour || cur.LogRetention != 800*24*time.Hour ||
+		cur.Schedule.TestRestoreDay != 9 || cur.Schedule.Window.Start != 6*time.Hour || cur.Schedule.Window.End != 7*time.Hour {
+		t.Fatalf("unsaved keys didn't keep install values: %+v", cur)
+	}
+	// A saved key overrides; a reset key goes back to the install value.
+	saved["updates.paused"] = "false"
+	saved["backups.local_retention_days"] = "10"
+	if cur, _ = live.Current(context.Background()); cur.Paused || cur.LocalRetention != 10*24*time.Hour {
+		t.Fatalf("saved keys: %+v", cur)
+	}
+	delete(saved, "updates.paused")
+	delete(saved, "backups.local_retention_days")
+	if cur, _ = live.Current(context.Background()); !cur.Paused || cur.LocalRetention != 90*24*time.Hour {
+		t.Fatalf("reset keys: %+v", cur)
+	}
+	// A saved value that doesn't parse keeps the value in use.
+	saved["backups.nightly_time"] = "03:15"
+	live.Current(context.Background())
+	saved["backups.nightly_time"] = "25:99"
+	if cur, _ = live.Current(context.Background()); cur.Schedule.BackupAt != 3*time.Hour+15*time.Minute {
+		t.Fatalf("bad saved value: %+v", cur)
 	}
 }
 

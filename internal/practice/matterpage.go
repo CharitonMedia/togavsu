@@ -2,6 +2,10 @@ package practice
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"html/template"
 	"net/http"
@@ -458,7 +462,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.Edit = r.URL.Query().Get("field")
-	m.EditError = r.URL.Query().Get("field_error")
+	m.EditError = fieldErrorFrom(r.URL.Query(), view.Matter.ID, m.Edit)
 	m.Areas, _ = h.Svc.ListAreas(ctx, p)
 	for _, a := range m.Areas {
 		if a.ID == view.Matter.PracticeAreaID {
@@ -802,6 +806,41 @@ func (h *Handler) matterFieldPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+url.Values{"tab": {TabOverview}, "notice": {"Saved " + strings.ToLower(label) + "."}}.Encode()+"#details", http.StatusSeeOther)
 }
 
+// fieldErrorKey signs the refusal messages this process puts in a matter page link.
+// A new key each start only costs an open link its exact wording.
+var fieldErrorKey = func() []byte {
+	k := make([]byte, sha256.Size)
+	if _, err := rand.Read(k); err != nil {
+		panic("practice: no randomness for the field error key: " + err.Error())
+	}
+	return k
+}()
+
+// fieldErrorCheck ties a refusal message to the matter and field it was made for.
+func fieldErrorCheck(matter domain.ID, field, msg string) string {
+	mac := hmac.New(sha256.New, fieldErrorKey)
+	mac.Write([]byte(string(matter) + "\x00" + field + "\x00" + msg))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// fieldErrorFrom is the refusal message a matter page link carries for field. Only a
+// message this app signed shows as written; anything else shows a fixed line, so a
+// crafted link can't put its own words beside a field.
+func fieldErrorFrom(q url.Values, matter domain.ID, field string) string {
+	msg := q.Get("field_error")
+	if msg == "" {
+		return ""
+	}
+	want := fieldErrorCheck(matter, field, msg)
+	if hmac.Equal([]byte(want), []byte(q.Get("field_check"))) {
+		return msg
+	}
+	return fieldErrorFallback
+}
+
+// fieldErrorFallback shows for a refusal link the app didn't make or no longer knows.
+const fieldErrorFallback = "That change wasn't saved. Check the value and try again."
+
 // fieldRefused answers a Details field save that failed. A refusal the person can fix goes
 // back to the matter page with the field open and its plain message beside it. A role
 // refusal gets the not-allowed page; a missing or walled matter, a post that names no
@@ -816,6 +855,7 @@ func (h *Handler) fieldRefused(w http.ResponseWriter, r *http.Request, id domain
 		h.notAllowed(w, r, "You don't have permission to change this matter.", "/practice/matters/"+string(id), "Back to the matter")
 		return
 	}
-	q := url.Values{"tab": {TabOverview}, "field": {key}, "field_error": {sentence(api.Message)}}
+	msg := sentence(api.Message)
+	q := url.Values{"tab": {TabOverview}, "field": {key}, "field_error": {msg}, "field_check": {fieldErrorCheck(id, key, msg)}}
 	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+q.Encode()+"#details", http.StatusSeeOther)
 }

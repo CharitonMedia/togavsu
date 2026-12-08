@@ -10,6 +10,7 @@ COPY internal/demo ./internal/demo
 COPY internal/bootstrap ./internal/bootstrap
 COPY internal/moduleproxy ./internal/moduleproxy
 COPY internal/fieldkey ./internal/fieldkey
+COPY internal/domain ./internal/domain
 RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > go.mod \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor
 

@@ -883,11 +883,12 @@ func (h *Handler) timersPage(w http.ResponseWriter, r *http.Request, p domain.Pr
 // --- My settings and profile ---
 
 type meView struct {
-	Settings MeSettings
-	Prefs    []NotificationPref
-	Labels   map[string]string
-	FirmIdle int
-	Error    string
+	Settings  MeSettings
+	Reminders ReminderSource
+	Prefs     []NotificationPref
+	Labels    map[string]string
+	FirmIdle  int
+	Error     string
 }
 
 func (h *Handler) meSettingsPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -908,7 +909,11 @@ func (h *Handler) meSettingsPage(w http.ResponseWriter, r *http.Request, p domai
 			labels[row.Kind] = row.Label
 		}
 	}
-	return "me_settings.html", "My settings", meView{Settings: m, Prefs: prefs, Labels: labels, FirmIdle: h.Svc.FirmIdleSeconds(r.Context()) / 60, Error: r.URL.Query().Get("error")}, nil
+	rem, err := h.Svc.Reminders(r.Context(), p)
+	if err != nil {
+		return "", "", nil, err
+	}
+	return "me_settings.html", "My settings", meView{Settings: m, Reminders: rem, Prefs: prefs, Labels: labels, FirmIdle: h.Svc.FirmIdleSeconds(r.Context()) / 60, Error: r.URL.Query().Get("error")}, nil
 }
 
 func dayList(s string) (*[]int, error) {
@@ -935,6 +940,19 @@ func (h *Handler) meSettingsPost(r *http.Request, p domain.Principal) (string, s
 	}
 	if in.DeadlineReminderDays, err = dayList(r.FormValue("deadline_reminders")); err != nil {
 		return "/me/settings", "", err
+	}
+	// The boxes start at the firm's days for someone who follows the firm. Days
+	// that match the firm's keep (or go back to) following it, so a later firm
+	// change still reaches this person.
+	rem, err := h.Svc.Reminders(r.Context(), p)
+	if err != nil {
+		return "/me/settings", "", err
+	}
+	if sameDays(*in.EventReminderDays, rem.FirmEventDays) {
+		in.EventReminderDays, in.EventFollowFirm = nil, true
+	}
+	if sameDays(*in.DeadlineReminderDays, rem.FirmDeadlineDays) {
+		in.DeadlineReminderDays, in.DeadlineFollowFirm = nil, true
 	}
 	tz, mode, size := r.FormValue("time_zone"), r.FormValue("mode"), r.FormValue("text_size")
 	in.TimeZone, in.Mode, in.TextSize = &tz, &mode, &size

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"strconv"
@@ -528,7 +529,8 @@ func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io
 
 // newFileBackend is where new files go: a storage of the kind files.default_backend
 // names. Among several of that kind, the one marked default wins, then the oldest.
-// With none of that kind, the storage marked default takes new files.
+// A drop folder is skipped there, since it's where files come in. With none of that
+// kind, the storage marked default takes new files.
 func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, error) {
 	kind, err := s.settings.Get(ctx, "files.default_backend")
 	if err != nil {
@@ -541,10 +543,11 @@ func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, er
 	var marked, first *domain.StorageBackend
 	for i := range rows {
 		b := &rows[i]
-		if b.Kind == kind && b.IsDefault {
+		usable := b.Kind == kind && !b.DropFolder
+		if usable && b.IsDefault {
 			return *b, nil
 		}
-		if b.Kind == kind && first == nil {
+		if usable && first == nil {
 			first = b
 		}
 		if b.IsDefault {
@@ -601,23 +604,26 @@ type settingWriter interface {
 }
 
 // keepDefaultKind saves a storage newly marked default as files.default_backend, so
-// the setting and the marked storage agree on where new files go.
-func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b domain.StorageBackend) error {
+// the setting and the marked storage agree on where new files go. It runs after the
+// storage change commits, so a failed save is logged, not returned.
+func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b domain.StorageBackend) {
 	w, ok := s.settings.(settingWriter)
 	if !ok || !b.IsDefault {
-		return nil
+		return
 	}
 	cur, err := s.settings.Get(ctx, "files.default_backend")
-	if err != nil || cur == b.Kind {
-		return err
+	if err == nil && cur == b.Kind {
+		return
 	}
 	if p.UserID.IsZero() {
 		p.UserID = domain.SystemUserID
 	}
-	if _, err := w.Set(ctx, "files.default_backend", b.Kind, p); err != nil {
-		return fmt.Errorf("files: save the default storage kind: %w", err)
+	if err == nil {
+		_, err = w.Set(ctx, "files.default_backend", b.Kind, p)
 	}
-	return nil
+	if err != nil {
+		log.Printf("files: storage %s is marked default, but saving files.default_backend=%s failed: %v", b.ID, b.Kind, err)
+	}
 }
 
 // putObject stores r under key where new files go.

@@ -52460,7 +52460,7 @@
       "put": {
         "operationId": "putDocTenderNaming",
         "summary": "Set the naming pattern",
-        "description": "Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays. The OpenAPI document names the error status_token_refused; the running core returns validation.",
+        "description": "Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays.",
         "tags": [
           "Doc Tender"
         ],
@@ -52573,9 +52573,6 @@
           {
             "bearerAuth": []
           }
-        ],
-        "x-togavsu-error-codes": [
-          "status_token_refused"
         ],
         "requestBody": {
           "required": true,
@@ -61262,8 +61259,7 @@
         "x-togavsu-error-codes": [
           "setting_locked",
           "use_provider_endpoint",
-          "local_endpoint_refused",
-          "status_token_refused"
+          "local_endpoint_refused"
         ],
         "requestBody": {
           "required": true,
@@ -87187,7 +87183,7 @@
             }
           }
         },
-        "description": "Module guide. The core adds these pages to the help center when the module comes up."
+        "description": "Module guide. Install adds these pages to the help center, and an update replaces them."
       },
       "ManifestTab": {
         "type": "object",
@@ -87953,7 +87949,7 @@
           "author",
           "container"
         ],
-        "description": "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. A widget without a click-through target fails install. The core adds the help pages to the help center when the module comes up."
+        "description": "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. A widget without a click-through target fails install. Install adds the help pages to the help center."
       },
       "ModulePackageUpload": {
         "type": "object",
@@ -94595,7 +94591,7 @@
       "default": "UTC",
       "secret": false,
       "locked": false,
-      "help": "The firm's time zone, such as America/Chicago. Togavsu stores times in UTC and shows them in this zone."
+      "help": "The firm's time zone, such as America/Chicago. Togavsu stores times in UTC and shows them in this zone. Until an admin saves this setting, backups and updates use the zone set when the server was installed."
     },
     {
       "key": "firm.matter_number_format",
@@ -95112,7 +95108,7 @@
       "default": "all",
       "secret": false,
       "locked": false,
-      "help": "Storages backups copy: all, or a list of storage ids, kinds or names. Type all, or a JSON list such as [\"s3\", \"Office NAS\"]. A storage with backups turned off in its own settings is skipped either way."
+      "help": "Which storages backups copy: all, or a list of ids, kinds, or names. Type all, or a JSON list such as [\"s3\", \"Office NAS\"]. A storage with backups turned off in its own settings is skipped either way."
     },
     {
       "key": "files.default_backend",
@@ -95880,7 +95876,7 @@
       "default": "02:00",
       "secret": false,
       "locked": false,
-      "help": "When automatic updates may start, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. Togavsu checks this before each scheduled update. An update an admin starts through POST /api/v1/updates doesn't wait for the window."
+      "help": "When automatic updates may start, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. Togavsu checks this before each scheduled update. An update an admin starts through POST /api/v1/updates doesn't wait for the window. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "updates.window_end",
@@ -95889,7 +95885,7 @@
       "default": "04:00",
       "secret": false,
       "locked": false,
-      "help": "When automatic updates may no longer start, in the firm's time zone. An update that started inside the window finishes even if it runs past this time. An end earlier than the start makes the window run past midnight."
+      "help": "When automatic updates may no longer start, in the firm's time zone. An update that started inside the window finishes even if it runs past this time. An end earlier than the start makes the window run past midnight. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "updates.paused",
@@ -95898,7 +95894,7 @@
       "default": false,
       "secret": false,
       "locked": false,
-      "help": "Turn on to stop automatic updates. Togavsu checks this before each scheduled update. Nothing installs on its own until you turn it off. An admin can still start an update through POST /api/v1/updates."
+      "help": "Turn on to stop automatic updates. Togavsu checks this before each scheduled update. Nothing installs on its own until you turn it off. An admin can still start an update through POST /api/v1/updates. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "backups.nightly_time",
@@ -95907,7 +95903,7 @@
       "default": "01:00",
       "secret": false,
       "locked": false,
-      "help": "When the nightly backup runs, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. On the night clocks spring forward, a time that's skipped runs at the first minute after it."
+      "help": "When the nightly backup runs, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. On the night clocks spring forward, a time that's skipped runs at the first minute after it. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "backups.local_retention_days",
@@ -95918,7 +95914,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 36500,
-      "help": "Days Togavsu keeps backups on this server before deleting them. Older local backups are deleted at the supervisor's next check. Copies at a backup destination follow that destination's own retention."
+      "help": "Days Togavsu keeps backups on this server before deleting them. Older local backups are deleted at the supervisor's next check. Copies at a backup destination follow that destination's own retention. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "backups.test_restore_day",
@@ -95929,7 +95925,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 28,
-      "help": "Day of the month the test restore runs, after the nightly backup time. The test restore opens the newest backup and checks its row counts against the ones recorded when it was made. It doesn't touch the live database."
+      "help": "Day of the month the test restore runs, after the nightly backup time. The test restore opens the newest backup and checks its row counts against the ones recorded when it was made. It doesn't touch the live database. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "backups.log_retention_days",
@@ -95940,7 +95936,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 36500,
-      "help": "Days the supervisor keeps files in its log folder. Togavsu's services log to Docker, and Docker's own settings decide how long those logs last. Togavsu writes no files to the supervisor's log folder today."
+      "help": "Days the supervisor keeps files in its log folder. Togavsu's services log to Docker, and Docker's own settings decide how long those logs last. Togavsu writes no files to the supervisor's log folder today. Until an admin saves this setting, the value set when the server was installed applies."
     },
     {
       "key": "api.webhook_attempts",

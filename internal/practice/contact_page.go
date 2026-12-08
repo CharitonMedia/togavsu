@@ -448,7 +448,7 @@ func (h *Handler) contactIdentifierPost(w http.ResponseWriter, r *http.Request) 
 	id := domain.ID(r.PathValue("contact_id"))
 	_, err := h.Svc.SetIdentifier(r.Context(), p, id, r.PostForm.Get("ssn_ein"))
 	if forbidden(err) {
-		h.notAllowed(w, r, "Only an attorney can add or replace an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
+		h.notAllowed(w, r, "Only an attorney or admin can add or replace an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
 		return
 	}
 	h.contactBack(w, r, id, "identity", "Number saved. It now shows as On file.", err)
