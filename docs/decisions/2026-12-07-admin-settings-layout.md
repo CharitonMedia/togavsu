@@ -15,7 +15,7 @@ Patrick's review of the first build added five rules, and a follow-up review add
 3. Money settings (the registry's cents kind) show a $ sign and take a dollar amount, such as $ 0.00.
 4. Labels are in sentence case ("Time increment"), with acronyms and names kept (API, AI, URL, PDF, SMTP, LawPay, Togavsu).
 5. Labels are a few words. A longer label moves its detail into the explanation line; "Days a Payment Service Can Update a Pending Payment" is now "Pending payment window".
-6. Units sit beside the box: % on percent settings, days on day settings, minutes or characters where they apply. The explanation line is one sentence of about 15 words or fewer; anything longer goes under Advanced. A format setting shows an example in its explanation and as the empty box's placeholder.
+6. Units sit beside the box: % on percent settings, days on day settings, minutes or characters where they apply. The explanation line is one sentence of about 15 words or fewer; anything longer goes under Advanced. A format setting shows an example in its explanation and as the empty box's placeholder. A label that only reads inside its group keeps the group in messages, such as "per-minute limit for Read a note".
 
 ## Record
 

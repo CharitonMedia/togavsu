@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -126,5 +127,53 @@ func TestMoneyPlain(t *testing.T) {
 	}
 	if _, err := settings.ParsePlainForm(rate, url.Values{"value": {"12.345"}}); !errors.Is(err, settings.ErrInvalid) {
 		t.Fatalf("three decimals accepted: %v", err)
+	}
+}
+
+// TestWholeCentsTakesDollars keeps API callers that send a dollar amount working for a
+// money setting stored in whole cents: "175.00" is stored as "17500", and a whole
+// number is still read as cents.
+func TestWholeCentsTakesDollars(t *testing.T) {
+	ctx := context.Background()
+	reg, err := settings.New(settings.NewMemory(), &recordAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ in, stored string }{{"200.50", "20050"}, {"175.00", "17500"}, {"30000", "30000"}} {
+		if _, err := reg.Set(ctx, "lawpay.consult_fee_cents", c.in, actor()); err != nil {
+			t.Fatalf("set %q: %v", c.in, err)
+		}
+		if got, _ := reg.Get(ctx, "lawpay.consult_fee_cents"); got != c.stored {
+			t.Fatalf("%q stored as %q, want %q", c.in, got, c.stored)
+		}
+	}
+	if _, err := reg.Set(ctx, "lawpay.consult_fee_cents", "1.234", actor()); !errors.Is(err, settings.ErrInvalid) {
+		t.Fatalf("1.234 accepted: %v", err)
+	}
+	changes, err := reg.SetMany(ctx, []settings.Update{{Key: "lawpay.min_deposit_cents", Value: "2.50"}}, actor())
+	if err != nil || len(changes) != 1 || changes[0].New != "250" {
+		t.Fatalf("batch dollars: %+v %v", changes, err)
+	}
+}
+
+// TestHelpLinesFollowLayoutRule6 holds the admin page's layout rule 6: the line under
+// each setting is one short sentence or two (15 words at most; detail goes in More),
+// and a count of days shows "days" beside its box.
+func TestHelpLinesFollowLayoutRule6(t *testing.T) {
+	const maxWords = 15
+	for _, d := range settings.Definitions() {
+		if n := len(strings.Fields(d.Help)); n > maxWords {
+			t.Errorf("%s help is %d words; move the detail into More: %q", d.Key, n, d.Help)
+		}
+		if strings.Contains(d.Help+d.More, "—") {
+			t.Errorf("%s help has an em dash", d.Key)
+		}
+		countsDays := strings.HasSuffix(d.Key, "_days") || strings.Contains(d.Key, ".days_")
+		if d.Kind == settings.KindInt && countsDays && d.Suffix != "days" {
+			t.Errorf("%s counts days but shows %q beside its box", d.Key, d.Suffix)
+		}
+	}
+	if got := settings.MessageLabel("modules.service_call_limit.getNote"); got != "per-minute limit for Read a note" {
+		t.Errorf("module call limit named %q in messages", got)
 	}
 }

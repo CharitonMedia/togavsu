@@ -33,9 +33,13 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 	}
 	switch row.Plain {
 	case settings.PlainDuration:
-		row.Amount, row.Unit, _ = settings.DurationParts(e.Value)
+		var n int64
+		n, row.Unit, _ = settings.DurationParts(e.Value)
+		row.Amount = fmt.Sprint(n)
 	case settings.PlainBytes:
-		row.Amount, row.Unit, _ = settings.BytesParts(e.Value)
+		var n int64
+		n, row.Unit, _ = settings.BytesParts(e.Value)
+		row.Amount = fmt.Sprint(n)
 	case settings.PlainMoney:
 		row.Money = settings.MoneyInput(e.Definition, e.Value)
 	case settings.PlainLines, settings.PlainCaseExamples, settings.PlainRetry:

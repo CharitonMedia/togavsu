@@ -1086,7 +1086,7 @@ type settingRow struct {
 	DefaultPlain   string
 	ValuePlain     string
 	CustomPatterns bool
-	Amount         int64
+	Amount         string // the number in an amount-and-unit field
 	Unit           string
 	Lines          string
 	Notify         []settings.NotifyRow

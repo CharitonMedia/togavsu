@@ -938,6 +938,17 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 			t.Errorf("%s shows no %q beside its field: %s", key, unit, row)
 		}
 	}
+	for tab, rows := range map[string]map[string]string{
+		"security": {"client_access.days_after_close": "days"},
+		"modules":  {"modules.service_call_limit.getNote": "per minute"},
+	} {
+		other := e.admin.must(http.StatusOK, "GET", "/admin?tab="+tab, nil).body
+		for key, unit := range rows {
+			if row := between(other, `<article id="s-`+key+`"`, "</article>"); !strings.Contains(row, `<span class="setting-suffix" aria-hidden="true">`+unit+`</span>`) {
+				t.Errorf("%s shows no %q beside its field: %s", key, unit, row)
+			}
+		}
+	}
 	if row := between(page, `<article id="s-billing.invoice_number_format"`, "</article>"); !strings.Contains(row, `placeholder="INV-YYYY-NNNN"`) || !strings.Contains(row, "INV-2026-0042") {
 		t.Errorf("invoice number format gives no example: %s", row)
 	}
@@ -996,6 +1007,41 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 		t.Fatalf("a refused save wrote %d audit rows", n-before-3)
 	}
 
+	// Values that cannot be read at all stay as typed, each with its reason, and the
+	// fields that could be read are still checked in the same pass.
+	v = settingsFormValues(page)
+	v.Set("billing.default_hourly_rate_cents:value", "$12.345")
+	v.Set("billing.processor_authorization_lifetime:amount", "half")
+	v.Set("billing.payment_terms_days:value", "abc")
+	v.Set("billing.grace_period_days:value", "20")
+	v.Set("csrf", e.admin.csrf)
+	unread := e.admin.do("POST", "/admin/settings", v)
+	if unread.code != http.StatusOK || !strings.Contains(unread.body, "Nothing was saved.") {
+		t.Fatalf("unreadable save: %d %.500s", unread.code, unread.body)
+	}
+	for key, typed := range map[string]string{
+		"billing.default_hourly_rate_cents":        `value="$12.345"`,
+		"billing.processor_authorization_lifetime": `value="half"`,
+		"billing.payment_terms_days":               `value="abc"`,
+	} {
+		row := between(unread.body, `<article id="s-`+key+`"`, "</article>")
+		if !strings.Contains(row, html.EscapeString(typed)) && !strings.Contains(row, typed) {
+			t.Errorf("%s lost what was typed (%s): %s", key, typed, row)
+		}
+		if !strings.Contains(row, `<p class="setting-error" id="err-`+key+`" role="alert">`) {
+			t.Errorf("%s shows no reason beside it: %s", key, row)
+		}
+	}
+	if row := between(unread.body, `<article id="s-billing.grace_period_days"`, "</article>"); !strings.Contains(row, `value="20"`) || strings.Contains(row, "setting-error") {
+		t.Errorf("a readable value lost or marked on an unreadable save: %s", row)
+	}
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/billing.grace_period_days", nil).json["value"]); got != "15" {
+		t.Fatalf("an unreadable save wrote grace period %s", got)
+	}
+	if n := audits(); n != before+3 {
+		t.Fatalf("an unreadable save wrote %d audit rows", n-before-3)
+	}
+
 	// Whole-cent money settings show dollars and store cents.
 	pay := e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body
 	if fee := between(pay, `<article id="s-lawpay.consult_fee_cents"`, "</article>"); !strings.Contains(fee, `value="175.00"`) || !strings.Contains(fee, "setting-prefix") {
@@ -1006,6 +1052,11 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	e.admin.form("/admin/settings", v)
 	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "20000" {
 		t.Fatalf("consultation fee stored %s, want 20000 cents", got)
+	}
+	// An API caller sending dollars to a whole-cent setting is still understood.
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": "175.00"})
+	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "17500" {
+		t.Fatalf("PATCH 175.00 stored %s, want 17500 cents", got)
 	}
 	// A secret left blank keeps what is stored.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic-token-value"})
