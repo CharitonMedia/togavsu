@@ -417,6 +417,9 @@ func TestContactPageEditsDateOfDeathInline(t *testing.T) {
 	if panel = identity(); !strings.Contains(panel, "2025-11-30") || !strings.Contains(panel, `value="2025-11-30"`) {
 		t.Fatal("saved date of death not shown:\n" + panel)
 	}
+	if page := getHTML(t, f.svc, f.staff, base); !strings.Contains(page, "Died at 85") || strings.Contains(page, "Age 8") {
+		t.Fatal("header still shows a living age after a date of death")
+	}
 	code, location, _ = postPage(t, f.svc, f.staff, base, url.Values{"date_of_death": {"11/30/2025"}})
 	if code != http.StatusSeeOther || !strings.Contains(location, "error=") {
 		t.Fatalf("bad date %d %s", code, location)
@@ -683,6 +686,20 @@ func TestAgeOnUsesMonthAndDay(t *testing.T) {
 	}
 	if got := contactSubline(domain.Contact{Kind: KindPerson, DateOfBirth: "1961-03-04"}, "", day("2028-03-03")); got != "Age 66" {
 		t.Fatalf("subline %q", got)
+	}
+	// A person who has died shows their age at death, which stays put.
+	for _, c := range []struct {
+		dob, dod, want string
+	}{
+		{"1940-05-06", "2025-11-30", "Died at 85 · Kirksville, MO"},
+		{"1940-05-06", "2025-05-05", "Died at 84 · Kirksville, MO"},
+		{"", "2025-11-30", "Deceased · Kirksville, MO"},
+		{"1940-05-06", "2030-01-01", "Age 86 · Kirksville, MO"},
+	} {
+		got := contactSubline(domain.Contact{Kind: KindPerson, DateOfBirth: c.dob, DateOfDeath: c.dod}, "Kirksville, MO", day("2026-12-08"))
+		if got != c.want {
+			t.Errorf("born %q died %q: %q, want %q", c.dob, c.dod, got, c.want)
+		}
 	}
 }
 

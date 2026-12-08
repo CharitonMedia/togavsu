@@ -334,7 +334,8 @@ func ageOn(dob, now time.Time) int {
 	return age
 }
 
-// contactSubline is the short line under the name: age and city for a person; where and
+// contactSubline is the short line under the name: age (or age at death) and city for a
+// person; where and
 // when an organization was formed.
 func contactSubline(c domain.Contact, city string, now time.Time) string {
 	var parts []string
@@ -344,7 +345,15 @@ func contactSubline(c domain.Contact, city string, now time.Time) string {
 			parts = append(parts, formed)
 		}
 	} else {
-		if dob, err := time.Parse("2006-01-02", c.DateOfBirth); err == nil && !dob.After(now) {
+		dob, dobErr := time.Parse("2006-01-02", c.DateOfBirth)
+		if dod, err := time.Parse("2006-01-02", c.DateOfDeath); err == nil && !dod.After(now) {
+			// A person who has died shows their age at death, not a living age.
+			if dobErr == nil && !dob.After(dod) {
+				parts = append(parts, "Died at "+strconv.Itoa(ageOn(dob, dod)))
+			} else {
+				parts = append(parts, "Deceased")
+			}
+		} else if dobErr == nil && !dob.After(now) {
 			parts = append(parts, "Age "+strconv.Itoa(ageOn(dob, now)))
 		}
 	}
