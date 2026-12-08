@@ -160,6 +160,9 @@ func (c *Client) read(ctx context.Context, path string, q url.Values, limit int6
 
 // Listings searches the marketplace. Pulled listings never come back.
 func (c *Client) Listings(ctx context.Context, query string) ([]Listing, error) {
+	if demo.Enabled {
+		return demoListings(query)
+	}
 	var out struct {
 		Data []Listing `json:"data"`
 	}
@@ -181,6 +184,10 @@ func (c *Client) Listing(ctx context.Context, id string) (Listing, error) {
 	if !ValidModuleID(id) {
 		return Listing{}, ErrNotFound
 	}
+	if demo.Enabled {
+		l, _, err := demoListing(id)
+		return l, err
+	}
 	var out Listing
 	if err := c.do(ctx, "/v1/listings/"+url.PathEscape(id), nil, &out); err != nil {
 		return Listing{}, err
@@ -199,6 +206,13 @@ func (c *Client) Package(ctx context.Context, id, version string) (SignedPackage
 	if !ValidModuleID(id) || !ValidVersion(version) {
 		return SignedPackage{}, ErrNotFound
 	}
+	if demo.Enabled {
+		_, sp, err := demoListing(id)
+		if err == nil && sp.Version != version {
+			err = ErrNotFound
+		}
+		return sp, err
+	}
 	var out SignedPackage
 	// The package travels as base64 inside JSON: four bytes per three, plus the manifest.
 	limit := fixed.MaxPackageBytes/3*4 + fixed.MaxResponseBytes
@@ -214,6 +228,9 @@ func (c *Client) Package(ctx context.Context, id, version string) (SignedPackage
 
 // Alerts lists flags and pulls on the given modules.
 func (c *Client) Alerts(ctx context.Context, moduleIDs []string, since time.Time) ([]Alert, error) {
+	if demo.Enabled {
+		return []Alert{}, nil // the demo catalog flags and pulls nothing
+	}
 	var all []Alert
 	for start := 0; start < len(moduleIDs); start += fixed.MaxQueryModuleIDs {
 		end := start + fixed.MaxQueryModuleIDs
@@ -240,6 +257,9 @@ func (c *Client) Alerts(ctx context.Context, moduleIDs []string, since time.Time
 
 // SigningKeys lists the verified author keys the marketplace publishes.
 func (c *Client) SigningKeys(ctx context.Context) ([]SigningKey, error) {
+	if demo.Enabled {
+		return []SigningKey{}, nil // the demo trusts only keys the core already trusts
+	}
 	var out struct {
 		Data []SigningKey `json:"data"`
 	}

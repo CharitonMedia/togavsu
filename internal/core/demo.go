@@ -61,7 +61,74 @@ func demoSameOrigin(r *http.Request) bool {
 
 // These routes can invoke remote services, execute module code, change storage
 // paths, or change the security policy. MCP re-enters Handler and gets this gate.
-func demoUnavailable(path string) bool {
+// demoModuleRoute is the part of the module and marketplace surface a demo build opens.
+// The modules it runs (demo.RunsModule) get their frame and public pages and the
+// runtime routes they call back to the core with their own token: context tokens,
+// their settings and secrets, published views and module-to-module contracts. Each
+// handler still holds the caller to its scopes; secrets and contracts take module-only
+// scopes a visitor's session never has. A visitor may read the module list and browse
+// the demo marketplace. The Modules tab's install, permission, enable, disable and
+// remove forms reach the module service, which refuses them for every module but the
+// one a visitor may install (demo.VisitorInstallable). Nothing here installs from a
+// file, updates, changes settings, switches a domain or touches signing keys.
+func demoModuleRoute(method, path string) bool {
+	for _, prefix := range []string{"/m/", "/p/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			id, _, sub := strings.Cut(rest, "/")
+			return demo.RunsModule(id) && (sub || prefix == "/p/")
+		}
+	}
+	if action, ok := strings.CutPrefix(path, "/admin/modules/"); ok {
+		switch action {
+		case "install-listing", "permissions", "enable", "disable", "uninstall":
+			return method == http.MethodPost
+		}
+		return false
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/v1/marketplace/listings"); ok {
+		id, one := strings.CutPrefix(rest, "/")
+		return method == http.MethodGet && (rest == "" || (one && !strings.Contains(id, "/")))
+	}
+	if path == "/api/v1/modules" {
+		return method == http.MethodGet
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/modules/")
+	if !ok {
+		return false
+	}
+	id, sub, nested := strings.Cut(rest, "/")
+	if id == "contracts" {
+		// Contract calls between the demo's own modules; contracts:call and
+		// contracts:provide are module-only scopes.
+		return nested && sub != ""
+	}
+	if !nested {
+		// One module's record, or the contract links and banners lists: reads only.
+		return method == http.MethodGet && id != ""
+	}
+	if view, ok := strings.CutPrefix(sub, "views/"); ok {
+		// A published view read; the module handler holds it to the caller's grants.
+		return method == http.MethodGet && id != "" && view != "" && !strings.Contains(view, "/")
+	}
+	if !demo.RunsModule(id) {
+		return false
+	}
+	switch {
+	case method == http.MethodPost && (sub == "context-tokens" || sub == "context-tokens/verify"):
+		return true
+	case method == http.MethodGet && sub == "settings":
+		return true
+	case strings.HasPrefix(sub, "secrets/"):
+		// module_secrets:write is a module-only scope, and a module reads only its own.
+		return true
+	}
+	return false
+}
+
+func demoUnavailable(method, path string) bool {
+	if demoModuleRoute(method, path) {
+		return false
+	}
 	if path == fileBytesPath {
 		return true
 	}
@@ -172,10 +239,20 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(demoBannerCSS))
 			return
 		}
+		// A module's frame pages sit inside a core page that already carries the
+		// banner, so a frame load from the demo's own pages passes through as the module
+		// wrote it. The same page opened on its own, or framed by another site, gets the
+		// banner like every other page.
+		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
+			if dest := r.Header.Get("Sec-Fetch-Dest"); dest == "iframe" || dest == "frame" {
+				next.ServeHTTP(w, r)
+				return
+			}
+		}
 		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)
-		} else if demoUnavailable(r.URL.Path) {
+		} else if demoUnavailable(r.Method, r.URL.Path) {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				writeErr(dw, domain.Forbidden(demo.Unavailable))
 			} else {

@@ -435,6 +435,7 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/settings", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin?tab="+url.QueryEscape(r.URL.Query().Get("tab")), http.StatusSeeOther)
 	})
+	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
@@ -1104,6 +1105,52 @@ var adminTabs = []struct{ ID, Label string }{
 	{settings.TabMigration, "Migration import"}, {"system", "System"},
 }
 
+// adminTabGroup is one headed group of tabs in the admin page's left-hand list.
+type adminTabGroup struct {
+	Label string
+	Tabs  []struct{ ID, Label string }
+}
+
+// adminGroupOrder places each tab under a sidebar heading. A tab missing here lands in
+// System, so a new tab is never left out of the list.
+var adminGroupOrder = []struct {
+	Label string
+	IDs   []string
+}{
+	{"Firm", []string{settings.TabFirm, tabUsers, settings.TabSecurity}},
+	{"Practice", []string{settings.TabPractice, settings.TabCalendar, settings.TabTrust, settings.TabBilling, settings.TabPayments}},
+	{"Documents", []string{settings.TabFiles, settings.TabEditor, settings.TabDocTender}},
+	{"Look and screens", []string{settings.TabHome, settings.TabAppearance, settings.TabSearch, "help"}},
+	{"System", []string{settings.TabMail, settings.TabAI, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
+}
+
+// adminTabGroups returns the sidebar groups; every tab in adminTabs appears once.
+func adminTabGroups() []adminTabGroup {
+	byID := map[string]struct{ ID, Label string }{}
+	for _, t := range adminTabs {
+		byID[t.ID] = t
+	}
+	placed := map[string]bool{}
+	out := make([]adminTabGroup, 0, len(adminGroupOrder))
+	for _, g := range adminGroupOrder {
+		grp := adminTabGroup{Label: g.Label}
+		for _, id := range g.IDs {
+			if t, ok := byID[id]; ok && !placed[id] {
+				grp.Tabs = append(grp.Tabs, t)
+				placed[id] = true
+			}
+		}
+		out = append(out, grp)
+	}
+	last := &out[len(out)-1]
+	for _, t := range adminTabs {
+		if !placed[t.ID] {
+			last.Tabs = append(last.Tabs, t)
+		}
+	}
+	return out
+}
+
 // AdminTabIDs lists every admin tab id, for the guide coverage check.
 func AdminTabIDs() []string {
 	out := make([]string, len(adminTabs))
@@ -1124,6 +1171,22 @@ func tabLabel(id string) string {
 
 type PaymentProcessorChoice struct{ ID, Label string }
 
+// withStoredProcessor keeps the stored processor in the dropdown when it is no
+// longer offered (its module was disabled or lost payments:write). Without it the
+// browser would post the first choice, and saving any other field on the tab would
+// quietly move the firm to that processor.
+func withStoredProcessor(choices []PaymentProcessorChoice, stored string) []PaymentProcessorChoice {
+	if stored == "" {
+		return choices
+	}
+	for _, c := range choices {
+		if c.ID == stored {
+			return choices
+		}
+	}
+	return append([]PaymentProcessorChoice{{ID: stored, Label: stored + " (not enabled)"}}, choices...)
+}
+
 type settingRow struct {
 	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
@@ -1132,7 +1195,7 @@ type settingRow struct {
 	DefaultPlain   string
 	ValuePlain     string
 	CustomPatterns bool
-	Amount         int64
+	Amount         string // the number in an amount-and-unit field
 	Unit           string
 	Lines          string
 	Notify         []settings.NotifyRow
@@ -1140,6 +1203,9 @@ type settingRow struct {
 	NamingSample   string
 	ReadOnlyPlain  bool
 	AdvancedHelp   string
+	Money          string // dollar amount shown after the $ sign
+	Error          string // why the last Save refused this field
+	Shown          string // stored value the form was drawn from; Save writes only what differs from it
 }
 
 type roleLayoutView struct {
@@ -1152,6 +1218,7 @@ type roleLayoutView struct {
 type adminView struct {
 	DemoUnavailable  string
 	Tabs             []struct{ ID, Label string }
+	TabGroups        []adminTabGroup
 	Tab              string
 	LawPayWebhookURL string
 	Settings         []settingRow
@@ -1197,11 +1264,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if !known {
 		tab = adminTabs[0].ID
 	}
-	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
 	if demo.Enabled {
 		switch tab {
-		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
+		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
 			v.DemoUnavailable = demo.Unavailable
+		case settings.TabModules:
+			v.DemoUnavailable = demo.ModulesBrowseOnly
 		}
 	}
 	if tab == settings.TabPayments {
@@ -1253,6 +1322,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			if err != nil {
 				return "", "", nil, err
 			}
+			row.ProcessorChoices = withStoredProcessor(row.ProcessorChoices, e.Value)
 		}
 		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
 			adv := row
@@ -1293,7 +1363,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			}
 		}
 	case settings.TabModules:
-		if h.Modules != nil && !demo.Enabled {
+		if h.Modules != nil {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
 			}
@@ -1389,31 +1459,24 @@ func (h *Handler) settingPost(r *http.Request, p domain.Principal) (string, stri
 	}
 	key := r.PathValue("setting_key")
 	value := r.FormValue("value")
-	if r.FormValue("kind") == settings.KindBool && value == "" {
-		value = "false"
-	}
 	if plain := r.FormValue("plain"); plain != "" && plain != settings.PlainRaw && plain != settings.PlainAdvancedOnly {
-		var def settings.Definition
-		for _, d := range settings.Definitions() {
-			if d.Key == key {
-				def = d
-				break
-			}
-		}
-		if def.Key == "" {
+		def, ok := definitionOf(key)
+		if !ok {
 			return back, "", settingErr(key, settings.ErrUnknown)
 		}
-		parsed, err := settings.ParsePlainForm(def, r.Form)
+		parsed, err := formSettingValue(def, r.Form)
 		if err != nil {
 			return back, "", settingErr(key, err)
 		}
 		value = parsed
+	} else if r.FormValue("kind") == settings.KindBool && value == "" {
+		value = "false"
 	}
 	ch, err := h.Svc.d.Settings.Set(r.Context(), key, value, p)
 	if err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, fmt.Sprintf("Saved %s: %s → %s.", settings.LabelOf(key), ch.Old, ch.New), nil
+	return back, savedNotice([]settings.Change{ch}), nil
 }
 
 func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string, string, error) {
@@ -1425,7 +1488,7 @@ func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string,
 	if _, err := h.Svc.d.Settings.Reset(r.Context(), key, p); err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, "Reset " + settings.LabelOf(key) + " to its default.", nil
+	return back, "Reset " + settings.MessageLabel(key) + " to its default.", nil
 }
 
 func (h *Handler) appearancePost(r *http.Request, p domain.Principal) (string, string, error) {
