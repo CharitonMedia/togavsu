@@ -401,11 +401,13 @@ var loadFonts = sync.OnceValue(func() pdfFonts {
 func fitPrefix(w string, f pdfFont, size, width float64) int {
 	var cut int
 	var used float64
+	first := true
 	for i, r := range w {
 		used += textWidth(string(r), f, size)
-		if used > width && cut > 0 {
+		if used > width && !first {
 			return cut
 		}
+		first = false
 		cut = i + len(string(r))
 	}
 	return cut
