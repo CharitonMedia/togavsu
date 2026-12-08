@@ -78,15 +78,18 @@ func expenseView(e Expense) expenseJSON {
 
 type timerJSON struct {
 	metaJSON
-	MatterID           domain.ID `json:"matter_id"`
-	UserID             domain.ID `json:"user_id"`
-	StartedAt          string    `json:"started_at"`
-	AccumulatedSeconds int64     `json:"accumulated_seconds"`
-	Status             string    `json:"status"`
+	MatterID           domain.ID  `json:"matter_id"`
+	UserID             domain.ID  `json:"user_id"`
+	StartedAt          string     `json:"started_at"`
+	AccumulatedSeconds int64      `json:"accumulated_seconds"`
+	Status             string     `json:"status"`
+	Description        string     `json:"description"`
+	ActivityTypeID     *domain.ID `json:"activity_type_id"`
 }
 
 func timerView(t Timer) timerJSON {
-	return timerJSON{metaOf(t.Meta), t.MatterID, t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status()}
+	return timerJSON{metaOf(t.Meta), t.MatterID, t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status(),
+		t.Description, idOrNil(domain.ID(t.ActivityType))}
 }
 
 type stoppedJSON struct {
@@ -255,8 +258,11 @@ type auditJSON struct {
 
 func auditView(a domain.AuditEntry) auditJSON {
 	kind := "update"
-	if a.Field == "create" {
+	switch a.Field {
+	case "create":
 		kind = "create"
+	case "delete":
+		kind = "delete"
 	}
 	actorKind := "staff"
 	switch a.Source {

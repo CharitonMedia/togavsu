@@ -13,8 +13,16 @@ Lists invoices by status with the draft count in the sidebar. Open one to approv
 Shows the lines, totals, payments and balance. Attorneys approve and send; the PDF goes by system mail or downloads. The Collections panel applies trust, records an outside payment or requests replenishment for the balance.
 
 ## Time Entries {#billing-time}
-<!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, bulk entry, increments -->
-Log time against a matter in the firm's increment (6 minutes by default) with the New time entry button, run timers, and review drafts from stopped timers.
+<!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
+Filter entries by staff, matter, dates, billable and billed status; the totals row and Unbilled WIP add up the entries in view. + Log time adds an entry in hours, rounded up to the firm's increment (6 minutes by default). Edit or delete an unbilled entry in its row; a billed entry is locked until its invoice is voided. Drafts from older timer stops wait here for review.
+
+## Log time {#billing-time-log}
+<!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time, or a matter's Log time button | keywords: log time, hours, logged for, description -->
+Logs one entry: the matter, who it is for, the date, the hours, the activity, a description clients read on the invoice, and whether it is billable. It opens as a side panel; a matter's Log time button opens it with that matter chosen.
+
+## Timers {#billing-timers}
+<!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
+Up to three timers run at once, each on a matter with a description. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->

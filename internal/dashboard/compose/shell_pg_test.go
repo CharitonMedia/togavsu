@@ -59,6 +59,10 @@ var notScreens = map[string]string{
 	"/modules/{module_id}/matter-items/{item}/context-token": "JSON for a module frame bridge; not a screen",
 	"/modules/{module_id}/device-connect":                    "device grant QR/connect page is module-owned; core TestCORE27 covers it",
 	"/modules/{module_id}/banner":                            "staff banner iframe content (CORE-34); shell slot checked in core TestCORE34StaffBanner",
+	"/billing/ui/timers":                                     "timers popout fragment",
+	"/billing/ui/log-time":                                   "log time popout fragment",
+	"/billing/ui/time/{time_entry_id}/edit":                  "time table row fragment",
+	"/billing/ui/time/{time_entry_id}/row":                   "time table row fragment",
 }
 
 // routePattern finds a GET route's pattern in Go source: "GET /path".
@@ -156,6 +160,8 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/billing":                            "/billing",
 		"/billing/time":                       "/billing/time",
 		"/billing/time/{time_entry_id}":       "/billing/time/" + timeEntry,
+		"/billing/time/log":                   "/billing/time/log",
+		"/billing/timers":                     "/billing/timers",
 		"/billing/expenses":                   "/billing/expenses",
 		"/billing/expenses/{expense_id}":      "/billing/expenses/" + expense,
 		"/billing/invoices":                   "/billing/invoices",

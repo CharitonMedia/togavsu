@@ -204,7 +204,10 @@ type Deps struct {
 	// fields). While it is nil, records show no custom fields and the PUT routes refuse.
 	Custom CustomFields
 	// Logo returns the bytes of the firm logo file. A JPEG is drawn on the invoice PDF.
-	Logo  func(ctx context.Context, fileID domain.ID) ([]byte, error)
+	Logo func(ctx context.Context, fileID domain.ID) ([]byte, error)
+	// Users lists the firm's users for the time screens' staff filter and "Logged for"
+	// picker. While it is nil, those lists hold only the caller.
+	Users func(ctx context.Context) ([]domain.User, error)
 	Now   func() time.Time
 	NewID func() (domain.ID, error)
 }
@@ -581,6 +584,16 @@ func (t *txn) created(entity string, id domain.ID, v any, reason string) error {
 		return err
 	}
 	t.audit(entity, id, "create", "", string(b), reason)
+	return nil
+}
+
+// deleted records a delete as one row with the whole record as the old value.
+func (t *txn) deleted(entity string, id domain.ID, v any, reason string) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	t.audit(entity, id, "delete", string(b), "", reason)
 	return nil
 }
 

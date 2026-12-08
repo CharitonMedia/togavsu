@@ -20,7 +20,7 @@ Your first day as the firm's admin:
 1. **Sign in and two-factor.** The admin creates your account. Sign in at /login. Two-factor is optional unless the admin requires it for attorneys; you can turn it on yourself under My profile.
 2. **Home screen.** Home shows your time today and this week, the running timer, your open matters, upcoming deadlines, today's calendar, trust alerts and pending conflict checks. Move and resize widgets with Edit layout, then Save as to keep the layout by name.
 3. **Open a matter.** Use the search box in the header (Ctrl-K) or sidebar > Matters. The matter screen has tabs for parties, time, expenses, invoices, trust, calendar and deadlines, notes and files.
-4. **Log time.** Header > Timers starts and stops timers; Quick create > Log time records time directly.
+4. **Log time.** Header > Timers starts, pauses and saves timers; Quick create > Log time records time directly.
 5. **Decide conflicts.** On a new matter, run the conflict check and record clear, escalate or no go on each hit. Reasons are attorney-only.
 6. **Approve and send invoices.** Money > Billing / Generate drafts invoices from unbilled time; open a draft under Money > Invoices to approve and send it.
 7. **Trust.** Money > Trust holds the ledger, balances and replenishment requests. Attorneys post withdrawals and transfers to operating and resolve trust flags with a note.

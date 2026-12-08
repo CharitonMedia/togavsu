@@ -813,9 +813,11 @@ SCHEMAS = _register(
                 "started_at": _dt(),
                 "accumulated_seconds": {"type": "integer", "minimum": 0, "description": "Seconds already counted. Pause stores them. Resume does not zero them."},
                 "status": _enum(["running", "paused"]),
+                "description": {"type": "string", "description": "What the work is. Copied to the time entry when the timer is saved or stopped."},
+                "activity_type_id": _null(_uuid("Activity type chosen for the time entry, if any.")),
             },
             ["matter_id", "user_id", "started_at", "accumulated_seconds", "status"],
-            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume.",
+            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most 3 active timers.",
         ),
         "StoppedTimer": _obj(
             {
@@ -832,9 +834,27 @@ SCHEMAS = _register(
             "Terminal timer. status is stopped. It is not an active timer and is not returned by list or resume.",
         ),
         "TimerWrite": _obj(
-            {"matter_id": _uuid()},
+            {"matter_id": _uuid(), "description": {"type": "string"}},
             ["matter_id"],
-            "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer.",
+            "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict.",
+        ),
+        "TimerPatch": _obj(
+            {"matter_id": _uuid(), "description": {"type": "string"}, "activity_type_id": _uuid()},
+            None,
+            "Changes the timer's matter, description or activity type. Omitted fields stay as they are. Moving to a matter that already has the caller's active timer is a conflict.",
+        ),
+        "TimerSave": _obj(
+            {
+                "matter_id": _uuid("Defaults to the timer's matter."),
+                "user_id": _uuid("Defaults to the caller."),
+                "worked_on": _date("Defaults to today."),
+                "increments": {"type": "integer", "minimum": 0, "description": "Defaults to the timed seconds rounded up to the firm's increment."},
+                "description": {"type": "string", "description": "Defaults to the timer's description. Required one way or the other."},
+                "activity_type_id": _uuid("Defaults to the timer's activity type. Required one way or the other."),
+                "billable": {"type": "boolean"},
+            },
+            None,
+            "Stops the timer and saves one reviewed time entry from it. The entry does not need review.",
         ),
         "TimerStopResult": _obj(
             {"timer": _ref("StoppedTimer"), "time_entry": _ref("TimeEntry")},

@@ -34,6 +34,16 @@ const (
 	NotesPageSize               = 25
 )
 
+// Time screen bounds that match the staff portal, not firm settings: how many timers one
+// person runs at once, how many entries the time table shows, newest first, the most hours
+// one entry holds, and the smallest time increment (to the minute).
+const (
+	TimersActiveMax         = 3
+	TimeScreenRowsMax       = 500
+	TimeEntryHoursMax       = 24
+	TimeIncrementMinutesMin = 1
+)
+
 // Fixed API bounds, not firm settings: the contract's Idempotency-Key maxLength, and the
 // shortest provider key whose last four characters the AI tab shows.
 const (

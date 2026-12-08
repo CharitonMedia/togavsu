@@ -92,11 +92,16 @@ func (h *Handler) Routes() http.Handler {
 	api("POST /api/v1/time-entries:bulk", h.bulkTime)
 	api("GET /api/v1/time-entries/{time_entry_id}", h.getTime)
 	api("PATCH /api/v1/time-entries/{time_entry_id}", h.patchTime)
+	api("DELETE /api/v1/time-entries/{time_entry_id}", h.deleteTime)
 	api("GET /api/v1/time-entries/{time_entry_id}/history", h.history("time_entry", "time_entry_id"))
 	api("PUT /api/v1/time-entries/{time_entry_id}/custom-fields", h.putCustom(practice.RecordTimeEntry, "time_entry_id"))
 	api("GET /api/v1/timers", h.listTimers)
 	api("POST /api/v1/timers", h.startTimer)
 	api("GET /api/v1/timers/{timer_id}", h.getTimer)
+	api("PATCH /api/v1/timers/{timer_id}", h.patchTimer)
+	api("DELETE /api/v1/timers/{timer_id}", h.discardTimer)
+	api("POST /api/v1/timers/{timer_id}/reset", h.moveTimer(h.Svc.ResetTimer))
+	api("POST /api/v1/timers/{timer_id}/save", h.saveTimer)
 	api("POST /api/v1/timers/{timer_id}/pause", h.moveTimer(h.Svc.PauseTimer))
 	api("POST /api/v1/timers/{timer_id}/resume", h.moveTimer(h.Svc.ResumeTimer))
 	api("POST /api/v1/timers/{timer_id}/stop", h.stopTimer)
@@ -183,6 +188,10 @@ func respond(w http.ResponseWriter, code int, body any, err error) {
 		writeErr(w, err)
 		return
 	}
+	if code == http.StatusNoContent {
+		w.WriteHeader(code)
+		return
+	}
 	writeJSON(w, code, body)
 }
 
@@ -236,8 +245,12 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 			writeJSON(w, http.StatusConflict, domain.APIError{Code: "idempotency_conflict", Message: "this Idempotency-Key was used with a different body"})
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Idempotent-Replay", "true")
+		if rec.Status == http.StatusNoContent {
+			w.WriteHeader(rec.Status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(rec.Status)
 		_, _ = w.Write(rec.Body)
 		return
@@ -248,6 +261,11 @@ func (h *Handler) write(w http.ResponseWriter, r *http.Request, p domain.Princip
 	code, body, err := fn()
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	if code == http.StatusNoContent {
+		_ = h.Svc.d.Store.Put(context.WithoutCancel(r.Context()), kindIdem, id, idemRecord{Fingerprint: fp, Status: code, Body: json.RawMessage("null")})
+		w.WriteHeader(code)
 		return
 	}
 	enc, err := json.Marshal(body)
@@ -544,6 +562,12 @@ func (h *Handler) patchTime(w http.ResponseWriter, r *http.Request, p domain.Pri
 	})
 }
 
+func (h *Handler) deleteTime(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	h.write(w, r, p, nil, func() (int, any, error) {
+		return http.StatusNoContent, nil, h.Svc.DeleteTime(r.Context(), p, domain.ID(r.PathValue("time_entry_id")))
+	})
+}
+
 func (h *Handler) history(entity, param string) func(http.ResponseWriter, *http.Request, domain.Principal) {
 	return func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 		rows, err := h.Svc.History(r.Context(), p, entity, domain.ID(r.PathValue(param)))
@@ -560,10 +584,11 @@ func (h *Handler) listTimers(w http.ResponseWriter, r *http.Request, p domain.Pr
 
 func (h *Handler) startTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
-		MatterID domain.ID `json:"matter_id"`
+		MatterID    domain.ID `json:"matter_id"`
+		Description string    `json:"description"`
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
-		row, created, err := h.Svc.StartTimer(r.Context(), p, body.MatterID)
+		row, created, err := h.Svc.StartTimerWith(r.Context(), p, body.MatterID, body.Description)
 		code := http.StatusCreated
 		if !created {
 			code = http.StatusOK
@@ -587,6 +612,47 @@ func (h *Handler) moveTimer(fn func(context.Context, domain.Principal, domain.ID
 			return http.StatusOK, timerView(row), err
 		})
 	}
+}
+
+func (h *Handler) patchTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		MatterID       *domain.ID `json:"matter_id"`
+		Description    *string    `json:"description"`
+		ActivityTypeID *domain.ID `json:"activity_type_id"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		row, err := h.Svc.UpdateTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), TimerInput{body.MatterID, body.Description, body.ActivityTypeID})
+		return http.StatusOK, timerView(row), err
+	})
+}
+
+func (h *Handler) discardTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	h.write(w, r, p, nil, func() (int, any, error) {
+		return http.StatusNoContent, nil, h.Svc.DiscardTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")))
+	})
+}
+
+// saveTimer stops the timer and saves its time entry in one step.
+func (h *Handler) saveTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	var body struct {
+		MatterID       *domain.ID `json:"matter_id"`
+		UserID         *domain.ID `json:"user_id"`
+		WorkedOn       *string    `json:"worked_on"`
+		Increments     *int       `json:"increments"`
+		Description    *string    `json:"description"`
+		ActivityTypeID *domain.ID `json:"activity_type_id"`
+		Billable       *bool      `json:"billable"`
+	}
+	h.write(w, r, p, &body, func() (int, any, error) {
+		in := TimeInput{MatterID: body.MatterID, UserID: body.UserID, WorkedOn: body.WorkedOn, Increments: body.Increments,
+			Description: body.Description, ActivityTypeID: body.ActivityTypeID, Billable: body.Billable}
+		tm, entry, err := h.Svc.SaveTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), in)
+		if err != nil {
+			return 0, nil, err
+		}
+		stopped := stoppedJSON{tm.ID, tm.MatterID, tm.UserID, ts(tm.StartedAt), ts(*tm.StoppedAt), tm.AccumulatedSeconds, "stopped", tm.TimeEntryID}
+		return http.StatusOK, map[string]any{"timer": stopped, "time_entry": h.timeView(entry)}, nil
+	})
 }
 
 func (h *Handler) stopTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
