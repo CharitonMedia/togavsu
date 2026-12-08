@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // before reports that a comes before b in body.
@@ -129,4 +130,23 @@ func TestDocumentPagesArrangeAndNamedSetups(t *testing.T) {
 	// Agents read both pages' panels through the API.
 	pages := e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
 	has(t, pages, `"id":"matter-files"`, `"id":"file-storage"`, `"id":"upload"`, `"id":"alerts"`)
+}
+
+// A client-only user still opens their own matter's Files tab, with the layout store
+// wired: they get the page's standard arrangement and no setup controls, and cannot
+// change a document page's layout.
+func TestDocumentPagesClientGetsStandardArrangement(t *testing.T) {
+	e := newEnv(t)
+	id, _, clientID := e.matter("Estate of Ashby", nil)
+	e.createUser("Cal Client", "cal@client.example", domain.ID(clientID), domain.RoleClient)
+	cl := e.signIn("Cal Client", "cal@client.example")
+	path := "/practice/matters/" + id + "/files"
+	for _, p := range []string{path, path + "?edit=1"} {
+		page := cl.must(http.StatusOK, "GET", p, nil).body
+		has(t, page, `data-panel="upload"`, `data-panel="folders"`, `data-panel="files"`, `class="matter-grid one"`)
+		lacks(t, page, `id="page-setups"`, `class="panel-ops"`, `id="hidden-panels"`, `id="customize-hint"`)
+	}
+	if r := cl.do("POST", "/pages/matter-files/panels/upload/hide", url.Values{"csrf": {cl.csrf}, "back": {path}}); r.code != http.StatusNotFound {
+		t.Fatalf("client changed the files layout: %d", r.code)
+	}
 }

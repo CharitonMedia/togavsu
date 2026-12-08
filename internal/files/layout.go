@@ -14,9 +14,11 @@ import (
 // Customize mode the panel buttons and the hidden panels.
 
 // arrange fills data.Layout with p's arrangement of pg. back is the page with its
-// view (folder, trash, search) so the setup forms return to the same view.
+// view (folder, trash, search) so the setup forms return to the same view. A client
+// reading their own matter's files keeps no layouts (the store is for firm users), so
+// they get the page's declared arrangement with no setup controls.
 func (h *Handler) arrange(r *http.Request, p domain.Principal, pg pagelayout.Page, back string, data *pageData) error {
-	if h.Layouts == nil {
+	if h.Layouts == nil || !keepsLayouts(p) {
 		data.Layout = pagelayout.Default(pg, back)
 		return nil
 	}
@@ -27,6 +29,17 @@ func (h *Handler) arrange(r *http.Request, p domain.Principal, pg pagelayout.Pag
 	a.Back = back
 	data.Layout = a
 	return nil
+}
+
+// keepsLayouts reports a viewer the layout store serves: anyone holding a role other
+// than client, as the dashboard decides.
+func keepsLayouts(p domain.Principal) bool {
+	for _, r := range p.Roles {
+		if r != domain.RoleClient {
+			return true
+		}
+	}
+	return false
 }
 
 // viewPath is path with the query keys that pick a view, and no others (no edit,
