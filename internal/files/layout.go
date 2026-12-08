@@ -51,6 +51,9 @@ func (d *pageData) Hidden() []pagelayout.Placed {
 	return d.Layout.HiddenIn("")
 }
 
+// first is a column's first place.
+const first = int(0)
+
 // panelCell is one panel and the page it sits on, for the doc-panel template.
 type panelCell struct {
 	P   pagelayout.Placed
@@ -61,7 +64,7 @@ type panelCell struct {
 
 // Cell pairs a panel with the page data.
 func (d *pageData) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, D: d, Top: i == 0, End: i == n-1}
+	return panelCell{P: p, D: d, Top: i == first, End: i == n-1}
 }
 
 // panelOp is one Customize button on a panel.
