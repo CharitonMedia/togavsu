@@ -58,6 +58,8 @@ type finance struct {
 	Billing *billing.Service
 	trustH  http.Handler
 	billH   http.Handler
+	// bill is the billing screens' handler, for the core to give it the layout store.
+	bill *billing.Handler
 }
 
 // openFinance wires trust and billing on the core pool, so a billing write and the trust
@@ -130,7 +132,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 		return nil, err
 	}
 	bh.Scopes = scopes
-	f.billH = bh.Routes()
+	f.billH, f.bill = bh.Routes(), bh
 	return f, nil
 }
 

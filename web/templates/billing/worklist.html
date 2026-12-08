@@ -1,7 +1,7 @@
 {{template "subnav" .}}
-<section aria-labelledby="flat-h">
-<h2 id="flat-h">Flat-fee matters</h2>
-{{if .Worklist.Flat}}
+{{template "billing-panels" .}}
+
+{{define "bp-flat-fees"}}{{if .Worklist.Flat}}
 <div class="scroll"><table>
 <thead><tr><th>Matter</th><th>Client</th><th class="num">Flat fee</th><th class="num">Trust balance</th><th>Status</th><th></th></tr></thead>
 <tbody>
@@ -29,12 +29,10 @@
 </tbody>
 </table></div>
 {{else}}<p class="muted">No open flat-fee matters.</p>{{end}}
-</section>
+{{end}}
 
-<section aria-labelledby="hourly-h">
-<h2 id="hourly-h">Hourly and mixed matters with unbilled work</h2>
-{{if .Worklist.Hourly}}
-<form method="post" action="/billing/generate">
+{{define "bp-hourly"}}{{if .Worklist.Hourly}}
+<form method="post" action="/billing/generate" class="block">
 {{template "csrf" .CSRF}}
 <div class="scroll"><table>
 <thead><tr><th><span class="sr">Select</span></th><th>Matter</th><th>Client</th><th class="num">Unbilled</th><th></th></tr></thead>
@@ -53,4 +51,4 @@
 {{if .CanWrite}}<p><button type="submit">Generate drafts for selected rows</button></p>{{end}}
 </form>
 {{else}}<p class="muted">Nothing unbilled.</p>{{end}}
-</section>
+{{end}}

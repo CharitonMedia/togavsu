@@ -110,6 +110,8 @@ type page struct {
 	Time        []TimeEntry
 	Timers      []Timer
 	Matters     []domain.Matter
+	// screenLayout is the arranged panels (layouts.go).
+	screenLayout
 	// MatterOptions is Matters as <option> elements, built once per page so a form with
 	// several matter pickers does not range over every matter in each (AC-017).
 	MatterOptions template.HTML
@@ -153,6 +155,9 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			}
 			pg := h.basePage(w, r, p)
 			name, err := fn(w, r, p, pg)
+			if err == nil {
+				err = h.arrange(r, p, pg, name)
+			}
 			if err != nil {
 				writeErr(w, err)
 				return

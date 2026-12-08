@@ -17,9 +17,10 @@
 <p class="muted">To attach a receipt, open the expense after recording it and upload the receipt there.</p>
 </div>
 </details>
-<details class="card">
-<summary>Bulk entry</summary>
-<form method="post" action="/billing/expenses/bulk">
+{{end}}
+{{template "billing-panels" .}}
+
+{{define "bp-expenses-bulk"}}<form method="post" action="/billing/expenses/bulk">
   {{template "csrf" .CSRF}}
   <p class="muted">Fill as many rows as you need; blank rows are skipped. Every row saves, or none do.</p>
   <div class="scroll"><table>
@@ -35,11 +36,9 @@
   </tr>{{end}}</tbody></table></div>
   <button type="submit">Record all rows</button>
 </form>
-</details>
 {{end}}
-<section aria-labelledby="list-h">
-<h2 id="list-h">Recent expenses</h2>
-{{if .Expenses}}
+
+{{define "bp-expenses-recent"}}{{if .Expenses}}
 <div class="scroll"><table>
 <thead><tr><th>Date</th><th>Matter</th><th>Description</th><th>Type</th><th class="num">Amount</th><th class="num">Markup</th><th>Billed</th></tr></thead>
 <tbody>{{range .Expenses}}<tr><td><a href="/billing/expenses/{{.ID}}">{{.IncurredOn}}</a></td><td>{{index $.MatterNames .MatterID}}</td>
@@ -48,4 +47,4 @@
 <td>{{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">invoice</a>{{else}}unbilled{{end}}</td></tr>{{end}}</tbody>
 </table></div>
 {{else}}<p class="muted">No expenses.</p>{{end}}
-</section>
+{{end}}

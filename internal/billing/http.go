@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -34,6 +35,10 @@ type Handler struct {
 	Scopes    func(r *http.Request, need ...string) error
 	Templates *template.Template
 	FS        fs.FS
+	// Layouts keeps each user's arrangement and named setups of the billing screens
+	// (layouts.go). The core sets it to the dashboard; nil draws each screen's declared
+	// arrangement with no setup controls.
+	Layouts pagelayout.Layouts
 }
 
 // NewHandler parses the billing templates in fsys. fsys may be nil for an API-only handler.

@@ -477,6 +477,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		}
 		ph.Layouts = ui.dashH
 	}
+	if err := wireBillingLayouts(ui, fin); err != nil {
+		return fail(err)
+	}
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {
 		return ext.Modules.Schemas().Holders(ctx, "files", id)
