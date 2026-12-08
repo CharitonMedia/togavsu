@@ -46,7 +46,7 @@ Each backup carries the field encryption key, sealed with that passphrase. The k
 
 A Mac with Docker Desktop is fine for a trial run.
 
-Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Codex do it with the [setup skill](skills/togavsu-setup/SKILL.md). The guide starts from either the 1.0.0-alpha.1 install zip on the release page or a build of this repository. The agent asks you for every password and passphrase.
+Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Codex do it with the [setup skill](skills/togavsu-setup/SKILL.md). The guide starts from the install zip on the [release page](https://github.com/CharitonMedia/togavsu/releases) once a signed release is listed there. Until then, it builds from this repository. The agent asks you for every password and passphrase.
 
 - Claude Code: run `/plugin install togavsu-setup --marketplace CharitonMedia/togavsu` (on versions before 2.1.275, run `/plugin marketplace add CharitonMedia/togavsu`, then `/plugin install togavsu-setup@togavsu`), and ask it to install Togavsu.
 - Codex: open this repository and ask it to install Togavsu. [AGENTS.md](AGENTS.md) points it at the skill.
@@ -54,9 +54,9 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 
 ## Twelve modules, all free and signed
 
-Modules add features such as email, a client portal, intake, and QuickBooks sync. The core release page carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository.
+Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 
-To install a module:
+To install a module once a signed release is listed:
 
 1. Download its `<id>.signed.json` from the core release page.
 2. Open Administrative > Modules and marketplace. Under **Install from a file**, pick the file and click **Install**.
