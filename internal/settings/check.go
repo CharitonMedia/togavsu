@@ -565,10 +565,12 @@ func fixedSite(path, fn string) bool {
 		// Plain admin editors convert stored Go durations and byte counts to amount+unit
 		// forms. Unit sizes (ns/µs/ms/s/min/h/day, 1<<20 MB, 1<<30 GB) are the Go/IEC
 		// scales, not firm tunables; the stored values remain the registry settings.
+		// A dollar is 100 cents, and 20 places covers any stored price.
 		switch fn {
 		case "FormatDurationPlain", "DurationParts", "ParseDurationPlain", "scaleDuration",
 			"FormatBytesPlain", "BytesParts", "ParseBytesPlain", "scaleBytes",
-			"parsePlainDelay", "FormatModelPricesPlain", "plural":
+			"parsePlainDelay", "FormatModelPricesPlain", "plural",
+			"centsToDollars", "dollarsToCents", "ratText":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/settings/case_pattern.go"):
@@ -808,6 +810,9 @@ func fixedSite(path, fn string) bool {
 		case "archiveZipPath", "resolveArchive", "Archive", "createArchive", "validateArchiveEntry":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/files/files.go"):
+		// Rune offsets inside a search excerpt; its length is search.excerpt_chars.
+		return fn == "excerpt"
 	case strings.HasSuffix(slash, "internal/calendar/ical.go"):
 		// RFC 5545 folds content lines at 75 octets. A protocol width, not a firm setting.
 		return fn == "foldWidth"

@@ -366,6 +366,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "expense-markup-option",
                 "doc-tender-summaries",
                 "doc-tender-rerun",
+                "settings-and-manifest-match-core",
             },
         )
 

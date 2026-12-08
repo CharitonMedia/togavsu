@@ -158,7 +158,7 @@ func schemaExists(ctx context.Context, bin, databaseURL, name string) (bool, err
 // sealed with a field key the restore did not have. Each store is checked on its own,
 // value by value, because an older install may keep its secret settings in plain text
 // while its other stores are sealed: secret settings by key, storage backends and
-// modules by name, and counts of two-factor enrollments and client records. A setting
+// modules by name (a module's secrets and its secret settings), and counts of two-factor enrollments and client records. A setting
 // line is "Setting: <key>"; the core shows it with the setting's label.
 func unopenedSecrets(ctx context.Context, bin, target string, key []byte) ([]string, error) {
 	var out []string
@@ -182,6 +182,13 @@ func unopenedSecrets(ctx context.Context, bin, target string, key []byte) ([]str
 	if err != nil {
 		return nil, err
 	}
+	// A module's secret settings are sealed the same way as its secrets; plain
+	// settings never carry the v1: seal prefix the modules service writes.
+	settingRows, err := hexPairs(ctx, bin, target, "core.module_settings", "module_id", "value", "value LIKE 'v1:%'")
+	if err != nil {
+		return nil, err
+	}
+	rows = append(rows, settingRows...)
 	for _, name := range failing(rows, func(v string) bool { return fieldkey.OpensModuleSecret(key, v) }) {
 		out = append(out, "Module secrets: "+name)
 	}

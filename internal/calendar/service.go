@@ -56,6 +56,12 @@ type UsersFunc func(ctx context.Context, id domain.ID) (domain.User, error)
 // Get calls f.
 func (f UsersFunc) Get(ctx context.Context, id domain.ID) (domain.User, error) { return f(ctx, id) }
 
+// Leads reads a user's own event reminder lead times, in days, from My settings. ok
+// is false when the user hasn't set any; an empty list set by the user means none.
+type Leads interface {
+	EventReminderDays(ctx context.Context, user domain.ID) (days []int, ok bool, err error)
+}
+
 // Mailer sends one system mail. Nil leaves reminders in-app only.
 type Mailer interface {
 	Send(ctx context.Context, to, subject, body string) error
@@ -71,6 +77,9 @@ type Deps struct {
 	Settings *settings.Registry
 	Audit    *audit.Service
 	Mailer   Mailer
+	// Leads gives each user's own event reminder lead times. Nil uses the firm's
+	// calendar.event_reminder_days for everyone.
+	Leads Leads
 	// BaseURL prefixes iCal links, such as https://firm.example. Empty gives a path.
 	BaseURL string
 	Now     func() time.Time
@@ -130,15 +139,20 @@ func (s *Service) meta(p domain.Principal) (domain.Meta, error) {
 
 // Zone is the firm time zone. An unset or unreadable zone is UTC.
 func (s *Service) Zone(ctx context.Context) *time.Location {
-	name, err := s.d.Settings.Get(ctx, settingZone)
-	if err != nil {
-		return time.UTC
-	}
-	loc, err := domain.LoadZone(name)
+	loc, err := s.zone(ctx)
 	if err != nil {
 		return time.UTC
 	}
 	return loc
+}
+
+// zone is the firm's time zone, or the error reading or loading it.
+func (s *Service) zone(ctx context.Context) (*time.Location, error) {
+	name, err := s.setting(ctx, settingZone)
+	if err != nil {
+		return nil, err
+	}
+	return domain.LoadZone(name)
 }
 
 // Today is the firm-local calendar date.

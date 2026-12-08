@@ -8,6 +8,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -563,6 +564,62 @@ func (s *Service) Search(ctx context.Context, p domain.Principal, text string, l
 	}
 	out, _, err := s.List(ctx, p, ListQuery{Text: text, Limit: limit})
 	return out, err
+}
+
+// SearchExcerpt is the text of the file's Markdown copy around the first match of
+// query, search.excerpt_chars characters long. It's empty when there's no copy, the
+// copy doesn't hold query, or the copy's bytes failed their check (that alerts the admins).
+func (s *Service) SearchExcerpt(ctx context.Context, p domain.Principal, fileID domain.ID, query string) (string, error) {
+	n, err := s.intSetting(ctx, "search.excerpt_chars")
+	if err != nil {
+		return "", err
+	}
+	_, body, err := s.MarkdownCopy(ctx, p, fileID)
+	var api *domain.APIError
+	switch {
+	case errors.As(err, &api) && api.Code == domain.CodeNotFound:
+		return "", nil
+	case errors.Is(err, storage.ErrIntegrity) || errors.Is(err, storage.ErrNotFound):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return excerpt(string(body), query, int(n)), nil
+}
+
+// excerpt is up to n characters of text centred on the first case-insensitive match
+// of query, with runs of white space as one space. No match gives "".
+func excerpt(text, query string, n int) string {
+	body := []rune(strings.Join(strings.Fields(text), " "))
+	q := []rune(strings.Join(strings.Fields(query), " "))
+	if len(q) == 0 || n <= 0 {
+		return ""
+	}
+	at := -1
+	for i := 0; i+len(q) <= len(body) && at < 0; i++ {
+		at = i
+		for j, r := range q {
+			if unicode.ToLower(body[i+j]) != unicode.ToLower(r) {
+				at = -1
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return ""
+	}
+	start := at - (n-len(q))/2
+	if start+n > len(body) {
+		start = len(body) - n
+	}
+	if start < 0 {
+		start = 0
+	}
+	end := start + n
+	if end > len(body) {
+		end = len(body)
+	}
+	return strings.TrimSpace(string(body[start:end]))
 }
 
 // matterVisible hides a walled matter from everyone outside its wall.

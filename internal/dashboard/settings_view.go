@@ -45,6 +45,9 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 		row.Amount = fmt.Sprint(n)
 	case settings.PlainMoney:
 		row.Money = settings.MoneyInput(e.Definition, e.Value)
+	case settings.PlainModelPrices:
+		// The setting stores cents; the admin page shows and takes dollars.
+		row.Value = settings.ModelPricesDollars(e.Value)
 	case settings.PlainLines, settings.PlainCaseExamples, settings.PlainRetry:
 		row.Lines, _ = settings.FormatLinesPlain(e.Value)
 		if row.Plain == settings.PlainRetry {
@@ -67,7 +70,7 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 func advancedHelp(key string) string {
 	switch key {
 	case "ai.model_prices":
-		return `JSON object of model name to {"input": cents, "output": cents} per million tokens.`
+		return `JSON object of model name to {"input": dollars, "output": dollars} per million tokens, such as {"gpt-6.1-sol": {"input": 3, "output": 15}}.`
 	case "ai.task_overrides":
 		return `JSON object of task name to provider and model fields.`
 	default:

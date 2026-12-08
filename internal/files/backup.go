@@ -110,13 +110,20 @@ func (s *Service) ExportBytes(ctx context.Context, p domain.Principal, w io.Writ
 	return rep, tw.Close()
 }
 
+// inScope reports whether files.backup_scope covers b. The setting is all, or a JSON
+// list naming storages by id, kind or name.
 func inScope(scope string, b domain.StorageBackend) bool {
+	scope = strings.TrimSpace(scope)
 	if scope == "" || scope == "all" {
 		return true
 	}
-	for _, part := range strings.Split(scope, ",") {
+	var parts []string
+	if err := json.Unmarshal([]byte(scope), &parts); err != nil {
+		return false
+	}
+	for _, part := range parts {
 		part = strings.TrimSpace(part)
-		if part == string(b.ID) || part == b.Kind || part == b.Name {
+		if part == string(b.ID) || part == b.Kind || strings.EqualFold(part, b.Name) {
 			return true
 		}
 	}

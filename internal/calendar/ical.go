@@ -229,7 +229,10 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	loc := s.Zone(ctx)
+	loc, err := s.zone(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var b icsWriter
 	b.line("BEGIN:VCALENDAR")
 	b.line("VERSION:2.0")

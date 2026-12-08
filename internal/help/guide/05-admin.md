@@ -68,7 +68,7 @@ Trust flag emails always go to the admins and the matter's responsible attorney.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
-By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
+By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. A user who sets their own event reminder days in My settings gets theirs instead. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
 
 ## Files and storage {#admin-files_storage}
 <!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | keywords: storage backend, encryption, largest upload, default folders, drop folder -->
