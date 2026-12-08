@@ -38,7 +38,9 @@ func TestDocumentPagesArrangeAndNamedSetups(t *testing.T) {
 	before(t, page, `data-panel="folders"`, `data-panel="files"`)
 	edit := e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body
 	has(t, edit, `id="customize-hint"`, `id="edit-done"`, `id="hidden-panels"`, "No hidden panels on this page.",
-		`action="/pages/matter-files/panels/upload/hide"`, `action="/pages/matter-files/panels/folders/side"`, `name="back" value="`+path+`"`)
+		`action="/pages/matter-files/panels/upload/hide"`, `action="/pages/matter-files/panels/folders/side"`, `name="back" value="`+path+`"`,
+		// Move up names the shown panel it passes, so a hidden one between is skipped.
+		`action="/pages/matter-files/panels/files/up" class="inline panel-op"><input type="hidden" name="csrf"`, `<input type="hidden" name="past" value="folders">`)
 
 	// A panel change returns to the view the user was on, in Customize.
 	form := func(c *client, p, back string, extra url.Values) string {
