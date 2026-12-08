@@ -4,13 +4,15 @@ Decision owner: Patrick Nolan, product owner.
 
 ## Decision
 
-Every staff page gets the layout controls the Home page has. A user can arrange, show and hide a page's panels and save named setups for each page. This widens core PRD section 8.6, which had user layouts on Home only.
+Every staff page gets the layout controls the Home page has. A user can arrange, show and hide a page's panels and save named setups for each page. This overrides core PRD section 8.6, which limits user layouts to the Home screen; PR 133 carries the matching PRD edit.
 
-The screen redesigns are approved to merge: contacts, the matter page, settings, the invoice PDF and time tracking, plus the arranged-panel layouts for documents, calendar, billing, admin and trust. Time tracking follows Patrick's staff portal: the timer and Log Time popouts, timers that start without a matter, the per-person timer limit and the time entries page.
+The screen redesigns are approved to merge once their checks pass: contacts, the matter page, settings, the invoice PDF and time tracking, plus the arranged-panel layouts for documents, calendar, billing, admin and trust.
+
+Time tracking uses the same system as Patrick's staff portal, as he asked. In that system (nolan-pms-unified, staff_timers and /api/timers) a timer's matter is optional and one person can run at most 3 timers. This overrides the core PRD "Time and expenses" timers line ("one running timer per user per matter") and the shell Timers line: a timer may start before its matter is picked, and a firm setting caps how many timers one person runs (default 3). A time entry still needs a matter. PR 134 carries the matching PRD edits.
 
 The expense markup change in the time tracking work is not approved: no change folds a stored markup into older expenses, and existing expense records are left as they are.
 
-Expense markup is the firm's option, not a rule the software imposes. Rules differ by state, so Togavsu gives the attorney the choice: markup is off by default (0 percent), the firm can turn it on or off and set the percent, including a different percent for each expense type, and nothing in the code forbids marking up any type of expense.
+Expense markup is the firm's option, not a rule the software imposes. Rules differ by state, so Togavsu gives the attorney the choice: markup is off by default (0 percent), the firm can turn it on or off and set the percent, including a different percent for each expense type, and nothing in the code forbids marking up any type of expense. This adds to the core PRD expenses line and the Time and billing settings line; the expense markup PR carries those edits.
 
 ## Record
 
