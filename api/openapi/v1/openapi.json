@@ -94055,6 +94055,57 @@
     "domain.switched": [
       "modules:read"
     ],
+    "matter.marker_removed": [
+      "matters:read"
+    ],
+    "matter.marker_set": [
+      "matters:read"
+    ],
+    "matter.party_added": [
+      "matters:read"
+    ],
+    "matter.party_updated": [
+      "matters:read"
+    ],
+    "matter.wall_set": [
+      "matters:read"
+    ],
+    "contact.address_added": [
+      "contacts:read"
+    ],
+    "contact.address_updated": [
+      "contacts:read"
+    ],
+    "contact.email_added": [
+      "contacts:read"
+    ],
+    "contact.email_updated": [
+      "contacts:read"
+    ],
+    "contact.phone_added": [
+      "contacts:read"
+    ],
+    "contact.phone_changed": [
+      "contacts:read"
+    ],
+    "contact.phone_updated": [
+      "contacts:read"
+    ],
+    "contact.tag_added": [
+      "contacts:read"
+    ],
+    "contact.tag_updated": [
+      "contacts:read"
+    ],
+    "invoice.paid": [
+      "invoices:read"
+    ],
+    "invoice.send_undone": [
+      "invoices:read"
+    ],
+    "invoice.viewed": [
+      "invoices:read"
+    ],
     "doc_tender.exception_opened": [
       "doc_tender:read"
     ]
