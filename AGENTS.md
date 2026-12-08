@@ -4,6 +4,6 @@ To install or set up Togavsu for a firm, follow [skills/togavsu-setup/SKILL.md](
 
 - Never invent a password. Ask the person setting up the install for each one.
 - Never turn on Sign In Without a Password.
-- On an install from the signed release, check the core and supervisor image signatures with the two `cosign verify` commands in the install guide before you start Togavsu. A build from source makes local images with no signatures; report that no check was possible.
+- On an install from the signed release, check the core, supervisor and Laya image signatures with the three `cosign verify` commands in the install guide before you start Togavsu. A build from source makes local images with no signatures; report that no check was possible.
 
 Agents working on Togavsu's own code follow [docs/build/AGENTS.md](docs/build/AGENTS.md) instead.
