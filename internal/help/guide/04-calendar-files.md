@@ -25,12 +25,12 @@ Lists the days an attorney is free for a hearing and formats them as a pleading 
 Read-only iCal feeds for you and the firm with revocable secret links.
 
 ## Matter files {#files-matter}
-<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status -->
-Upload by drag and drop (8 MB chunks that resume), move files between folders, mark draft, final, executed or filed, download one file, a version, or a zip, and restore an older version as a new one. Each file shows its Doc Tender status: Doc Tender reads, names, categorizes and files every new file as it arrives, and anything it can't settle goes to its review queue with the file still available. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how names are made.
+<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status, customize, page setups -->
+Upload by drag and drop (8 MB chunks that resume), move files between folders, mark draft, final, executed or filed, download one file, a version, or a zip, and restore an older version as a new one. Each file shows its Doc Tender status: Doc Tender reads, names, categorizes and files every new file as it arrives, and anything it can't settle goes to its review queue with the file still available. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how names are made. Choose **Customize** to hide the Upload, Folders or Files panel, move one up or down, or move it to the side column; **Save as** keeps the arrangement as a named setup, as on the matter screen.
 
 ## Storage {#files-storage}
-<!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption -->
-Storage backends with a Test button each, the default backend and Move files between backends.
+<!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption, customize, page setups -->
+Storage backends with a Test button each, the default backend and Move files between backends. Customize and the setup picker arrange its panels the same way.
 
 ## Document editor {#editor-edit}
 <!-- template: editor/edit.html | path: /files/{file_id}/edit | where: Matter screen > Files > Edit | keywords: lawcraft, edit lock, save version -->
