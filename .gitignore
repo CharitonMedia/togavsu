@@ -18,4 +18,5 @@ dist/
 .build-state/
 
 # A firm's retrained category models and training files (compose.yaml laya).
-/laya-models/
+/laya-models/*
+!/laya-models/.gitkeep

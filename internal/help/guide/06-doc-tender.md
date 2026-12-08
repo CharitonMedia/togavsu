@@ -40,7 +40,7 @@ The category model picks a category from the firm's list and says how sure it is
 You need admin access, a terminal on the computer that runs Togavsu, opened in the Togavsu folder (the one with compose.yaml), and at least 50 categorized documents. The trainer stops if it has fewer. It knows the categories Togavsu ships with; documents in a category your firm added are skipped, and the categorizing model on the AI tab keeps deciding those.
 
 ### 1. Download the training file
-Make a folder named laya-models in the Togavsu folder if it isn't there. On [Administrative > Doc Tender](/admin/doc-tender), under Categories, choose **Download training file** and save it in laya-models as category-training.jsonl. It holds the text of every categorized document you can open. Keep it on firm equipment and delete it once you're done.
+On [Administrative > Doc Tender](/admin/doc-tender), under Categories, choose **Download training file**. Save it as category-training.jsonl in the laya-models folder inside the Togavsu folder. It holds the text of every categorized document you can open. Keep it on firm equipment and delete it once you're done.
 
 ### 2. Train
 On Linux, let the trainer write as you first:
