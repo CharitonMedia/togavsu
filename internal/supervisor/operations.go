@@ -830,7 +830,7 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	}
 	if len(saved.Reenter) > 0 && o.Outbox != nil {
 		_ = o.Outbox.Notify(context.Background(), "Restore finished: enter these secrets again",
-			"The backup doesn't carry the field encryption key that sealed these secrets, so Togavsu can't open them here. Enter each one again under Administrative:\n"+strings.Join(saved.Reenter, "\n"))
+			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter the listed settings, storage backends, and module secrets again under Administrative. Users counted under two-factor sign-in set it up again. Sealed client identifiers are SSNs and EINs; enter them again on each client's contact record.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
 }
@@ -1061,7 +1061,7 @@ func (o *Operations) finishCommittedUnjournaled(rec RestoreRecord, stopped []Con
 			reason = "catalog_unobserved"
 		}
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "The restore commit was not recorded, so Togavsu can't tell which database is current. Writers were not restarted, so the core stays stopped. Neither database was deleted. Cause: "+Scrub(cause.Error()))
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "The restore commit was not recorded, so Togavsu can't tell which database is current. Writers were not restarted: the core stays stopped, and neither database was deleted. Togavsu checks again the next time the supervisor starts. Cause: "+Scrub(cause.Error()))
 		}
 		return o.keepPending(rec, phaseSwapIntended, reason, cause)
 	}
@@ -1127,7 +1127,7 @@ func (o *Operations) finishUncertain(rec RestoreRecord, stopped []ContainerInfo,
 		rec.Status = "running"
 		rec.Recovery = "configured_database_absent"
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: database missing", "Togavsu can't find the database it's set to use. Writers were not restarted, so the core stays stopped.")
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: database missing", "Togavsu can't find the database it's set to use. The core stays stopped. Togavsu checks again the next time the supervisor starts.")
 		}
 		rec, _ = o.persist(rec, phaseSwapIntended, nil)
 		return rec, cause
@@ -1139,7 +1139,7 @@ func (o *Operations) finishUncertain(rec RestoreRecord, stopped []ContainerInfo,
 			rec.Recovery = "catalog_unobserved"
 		}
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "Togavsu couldn't confirm which database is current, so it treats neither one as current. Writers were not restarted, so the core stays stopped.")
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "Togavsu couldn't confirm which database is current and has not restarted the core. It checks again the next time the supervisor starts.")
 		}
 		rec, _ = o.persist(rec, phaseSwapIntended, nil)
 		return rec, cause

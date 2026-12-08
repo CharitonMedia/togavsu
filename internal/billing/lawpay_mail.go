@@ -68,7 +68,7 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	if len(to) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
 	}
-	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu could not record it. Nothing retries it. Find the transaction in the LawPay console and record the money in Togavsu yourself."
+	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	if strings.Contains(account, "No-Go refund") {
 		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued this No-Go refund, but Togavsu could not record its reversal. Togavsu still shows the payment as completed. Don't refund it again in LawPay."
 	}

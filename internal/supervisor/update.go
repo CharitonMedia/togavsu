@@ -226,7 +226,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		u.notify(ctx, "Update refused: database migration failed", "A database migration in the new version failed. The current version is still running. Togavsu doesn't undo a failed migration; to put the database back, restore the pre-update backup yourself.")
+		u.notify(ctx, "Update refused: database migration failed", "A database migration in the new version failed. The current version is still running. If the migration had already changed the database, another email names the pre-update backup and how to restore it.")
 		return mergeRollback(UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
 	}
 	nextName, err := nextCoreName(u.now())
@@ -293,7 +293,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.NextID = next.ID
 			rec.NextName = next.Name
 		})
-		u.notify(ctx, "Update needs attention: web server may still use the new core", "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running.")
+		u.notify(ctx, "Update needs attention: web server may still use the new core", "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running. Togavsu checks again the next time the supervisor starts and before the next update.")
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "proxy_unreconciled"}, switchErr
 	}
 	routed, routeErr := u.finishSwitch(ctx, opID, current, next, upstream, switchErr)
@@ -335,7 +335,7 @@ func (u *Updater) abort(ctx context.Context, backupID string, migrated bool, sta
 		if err := confirmAbsent(started.ID, u.Runtime); err != nil {
 			out.Mode = "cleanup_unreconciled"
 			out.Err = fmt.Errorf("%w: %v", ErrCleanupUnreconciled, err)
-			u.notify(cleanCtx, "Update needs attention: stopped core container not removed", "The new core container from the stopped update is still there. It isn't serving requests. Togavsu refuses another update until that container is removed.")
+			u.notify(cleanCtx, "Update needs attention: stopped core container not removed", "The new core container from the stopped update is still there. It isn't serving requests. Togavsu refuses another update until it's gone, and tries to remove it again the next time the supervisor starts and before the next update.")
 		}
 	}
 	if migrated && backupID != "" {
@@ -374,7 +374,7 @@ func (u *Updater) rollback(ctx context.Context, backupID string) rollbackOutcome
 	}
 	err := fn(ctx, backupID)
 	if errors.Is(err, ErrPreserveWrites) {
-		u.notify(ctx, "Update stopped: pre-update backup not restored", "Togavsu didn't restore backup "+backupID+", so changes made after that backup are still in the database. To go back to it, restore it yourself with POST /api/v1/restores, which stops the core first.")
+		u.notify(ctx, "Update stopped: pre-update backup not restored", "Togavsu didn't restore backup "+backupID+", so changes made after that backup are still in the database. To go back to it, restore it yourself with POST /api/v1/restores. That stops the core and drops every change made since the backup.")
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
 	if err != nil {
