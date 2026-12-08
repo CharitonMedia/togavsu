@@ -240,7 +240,7 @@
 
 {{if eq .Tab "migration"}}
 <section class="card" id="opening-invoices"><h2>Opening invoices</h2>
-<p class="muted">Enter each client's open balance as a sent invoice with one Balance forward line. It keeps its old number, outside the normal sequence. Set Starting Invoice Number (<code>billing.invoice_number_start</code>) on Time and billing first; an old number at or above it is refused.</p>
+<p class="muted">Enter each client's open balance as a sent invoice with one Balance forward line. It keeps its old number, outside the normal sequence. Set Starting Invoice Number on the Time and billing tab first; an old number at or above it is refused.</p>
 <form method="post" action="/admin/migration/opening-invoice" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="oi-matter">Matter id</label><input id="oi-matter" name="matter_id" required placeholder="Last part of the matter's page address">
 <label for="oi-number">Old invoice number</label><input id="oi-number" name="number" required>
@@ -257,7 +257,7 @@
 </form>
 </section>
 <section class="card" id="opening-csv"><h2>CSV upload</h2>
-<p class="muted">Columns: matter_id, number, issued_on, amount_due, due_on, message, contact_email, document_file_name, amount_paid, external_ref. The first upload previews every row and writes nothing. The whole file goes in at once or not at all. A document_file_name has to match a file already in that matter, and a contact_email has to belong to a client on the matter.</p>
+<p class="muted">Columns: matter_id, number, issued_on, amount_due, due_on, message, contact_email, document_file_name, amount_paid, external_ref. The first upload previews every row and writes nothing. The whole file goes in at once or not at all. A document_file_name has to match a file already in that matter, and the client sees that file in the portal. A contact_email has to belong to a client on the matter.</p>
 <form method="post" action="/admin/migration/opening-csv" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="oi-csv">CSV file</label><input id="oi-csv" type="file" name="csv" accept=".csv,text/csv" required>
 <label class="check"><input type="checkbox" name="commit" value="1"> Commit after preview (tick this and upload the same file again to write it)</label>
