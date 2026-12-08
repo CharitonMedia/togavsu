@@ -53,6 +53,8 @@ const (
 	MatterPeopleRows       = 5
 	MatterUpcomingRows     = 5
 	MatterPartyChoices     = 50
+	// MatterFilesCountMax caps the matter page's file count; more shows as "1000+".
+	MatterFilesCountMax = 1000
 )
 
 // Page layouts off home: a page's panels sit in two columns, main and side, on the same

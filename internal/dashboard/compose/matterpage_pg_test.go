@@ -1,6 +1,8 @@
 package compose
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 )
 
 // idInput finds a form field that takes a raw user or contact id.
@@ -349,4 +352,25 @@ func TestMatterPageMoveUpPassesHiddenPanel(t *testing.T) {
 		t.Fatalf("Recent activity is not above %s (%d, %d)", prev, a, p)
 	}
 	lacks(t, page, `data-panel="description"`)
+}
+
+// The matter page's document count is the matter's live files the viewer may read, in
+// At a glance and on the Documents panel; a matter with none says 0.
+func TestMatterPageCountsTheMattersFiles(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Halloway", nil)
+	empty, _, _ := e.matter("Estate of Quill", nil)
+	p := e.principal(e.atty)
+	for _, name := range []string{"Inventory.txt", "Petition.txt"} {
+		body := []byte("synthetic " + name)
+		if _, err := e.app.Files.Create(context.Background(), p, files.NewFile{Name: name, MatterID: domain.ID(id), MediaType: "text/plain"},
+			bytes.NewReader(body), int64(len(body))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := "/practice/matters/" + id
+	has(t, e.atty.must(http.StatusOK, "GET", path, nil).body, `<span class="label">Documents</span><span class="value">2</span>`)
+	has(t, e.atty.must(http.StatusOK, "GET", path+"?tab=documents", nil).body, "2 documents on this matter.")
+	has(t, e.atty.must(http.StatusOK, "GET", "/practice/matters/"+empty, nil).body, `<span class="label">Documents</span><span class="value">0</span>`)
+	has(t, e.atty.must(http.StatusOK, "GET", "/practice/matters/"+empty+"?tab=documents", nil).body, "0 documents on this matter.")
 }

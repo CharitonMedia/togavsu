@@ -79,7 +79,7 @@
     <div><span class="label">Time logged</span><span class="value">{{.TimeHours}} h</span><span class="sub">{{.TimeEntries}} entries</span></div>
     <div><span class="label">Days open</span><span class="value">{{.DaysOpen}}</span></div>
     <div><span class="label">Invoices</span><span class="value">{{.Invoices}}</span></div>
-    <div><span class="label">Documents</span><span class="value">{{.Files}}</span></div>
+    {{with $.M.Extras}}{{if .HasFiles}}<div><span class="label">Documents</span><span class="value">{{.Files}}{{if .FilesMore}}+{{end}}</span></div>{{end}}{{end}}
   </div>{{end}}
 
   {{else if eq $id "details"}}
@@ -195,7 +195,7 @@
   </form>
 
   {{else if eq $id "documents"}}
-  <p>{{.Pg.Matter.Glance.Files}} documents on this matter.</p>
+  {{with .M.Extras}}{{if .HasFiles}}<p>{{.Files}}{{if .FilesMore}}+{{end}} {{if and (eq .Files 1) (not .FilesMore)}}document{{else}}documents{{end}} on this matter.</p>{{end}}{{end}}
   <p><a class="button" href="/practice/matters/{{$m.ID}}/files">Open files</a></p>
 
   {{else if eq $id "time-entries"}}

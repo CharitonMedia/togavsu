@@ -9,6 +9,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/trust"
 )
@@ -102,6 +103,17 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 				return out, err
 			}
 			out.Upcoming = lines(soon)
+		case !denied(err):
+			return out, err
+		}
+	}
+	if app.Files != nil {
+		// The count the Documents panel and At a glance show: the matter's live files the
+		// viewer may read, through the files service's own wall and role checks.
+		list, next, err := app.Files.List(ctx, p, files.ListQuery{MatterID: m.ID, Limit: domain.MatterFilesCountMax})
+		switch {
+		case err == nil:
+			out.HasFiles, out.Files, out.FilesMore = true, len(list), next != ""
 		case !denied(err):
 			return out, err
 		}

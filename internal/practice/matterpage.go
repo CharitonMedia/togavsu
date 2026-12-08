@@ -109,6 +109,12 @@ type MatterExtras struct {
 	Events      []EventLine
 	// Upcoming is read on its own, from today forward, for the Upcoming dates panel.
 	Upcoming []EventLine
+	// HasFiles is true when the viewer may list the matter's files. Files counts the
+	// live files the viewer may read, up to domain.MatterFilesCountMax; FilesMore is
+	// true when there are more than that.
+	HasFiles  bool
+	Files     int
+	FilesMore bool
 }
 
 // TimeLine is one time entry on the matter page.
