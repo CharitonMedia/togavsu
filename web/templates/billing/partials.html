@@ -11,3 +11,58 @@
 <tbody>{{range .}}<tr><td class="nowrap">{{.When}}</td><td>{{.Who}}</td><td>{{.Role}}</td><td>{{.Field}}</td><td class="clip">{{.Old}}</td><td class="clip">{{.New}}</td><td>{{.Kind}}</td><td class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>
 </details>
 {{end}}
+
+{{/* The billing screens' panels, arranged as the matter page arranges its own
+(internal/pagelayout): the setup bar, the main and side columns, and in Customize each
+panel's buttons and the hidden panels. A screen's panel bodies are its bp-* templates. */}}
+{{define "billing-panels"}}{{$l := .Layout}}
+{{$l.Tools}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
+<div class="matter-grid billing-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "billing-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "billing-panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "billing-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "billing-panel"}}{{$id := .P.ID}}{{$k := .Key}}
+{{if .Fold}}<details class="card panel fold" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
+{{else}}<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .Pg.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "billing-panel-op" .Up}}{{end}}{{if not .End}}{{template "billing-panel-op" .Down}}{{end}}{{template "billing-panel-op" .Move}}{{template "billing-panel-op" .Hide}}</div>{{end}}
+  </div>
+{{end}}
+{{if eq $k "billing-generate/flat-fees"}}{{template "bp-flat-fees" .Pg}}
+{{else if eq $k "billing-generate/hourly"}}{{template "bp-hourly" .Pg}}
+{{else if eq $k "billing-invoices/overdue"}}{{template "bp-overdue" .Pg}}
+{{else if eq $k "billing-invoices/invoices"}}{{template "bp-invoices" .Pg}}
+{{else if eq $k "billing-invoice/summary"}}{{template "bp-invoice-summary" .Pg}}
+{{else if eq $k "billing-invoice/draft"}}{{template "bp-invoice-draft" .Pg}}
+{{else if eq $k "billing-invoice/notes"}}{{template "bp-invoice-notes" .Pg}}
+{{else if eq $k "billing-invoice/collections"}}{{template "bp-invoice-collections" .Pg}}
+{{else if eq $k "billing-invoice/payments"}}{{template "bp-invoice-payments" .Pg}}
+{{else if eq $k "billing-invoice/void"}}{{template "bp-invoice-void" .Pg}}
+{{else if eq $k "billing-invoice/history"}}{{template "bp-history" .Pg.History}}
+{{else if eq $k "billing-payments/payments"}}{{template "bp-payments" .Pg}}
+{{else if eq $k "billing-reports/options"}}{{template "bp-report-options" .Pg}}
+{{else if eq $k "billing-reports/rows"}}{{template "bp-report-rows" .Pg}}
+{{else if eq $k "billing-expenses/bulk"}}{{template "bp-expenses-bulk" .Pg}}
+{{else if eq $k "billing-expenses/recent"}}{{template "bp-expenses-recent" .Pg}}
+{{end}}
+{{if .Fold}}</details>{{else}}</section>{{end}}
+{{end}}
+
+{{define "bp-history"}}<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Role</th><th>Field</th><th>Old</th><th>New</th><th>Kind</th><th>Note</th></tr></thead>
+<tbody>{{range .}}<tr><td class="nowrap">{{.When}}</td><td>{{.Who}}</td><td>{{.Role}}</td><td>{{.Field}}</td><td class="clip">{{.Old}}</td><td class="clip">{{.New}}</td><td>{{.Kind}}</td><td class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>{{end}}

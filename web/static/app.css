@@ -268,7 +268,7 @@ ul.rows li,ol.rows li{padding:6px 0;border-bottom:1px solid var(--line)}
 .area-billing form.inline,.area-trust .inline{display:inline-flex;gap:.4rem;align-items:center;margin:0;flex-wrap:wrap}
 .area-billing .card form{margin:.6rem 0;display:flex;gap:.5rem;align-items:end;flex-wrap:wrap}
 .area-billing .card form h3{width:100%;margin:.2rem 0;font-size:1rem}
-/* Billing screens on the page layout (billing/layout.html): panels fill their column, and Customize buttons, inline row forms and the generate form keep their own flow inside a panel. */
+/* Billing screens on the page layout (billing/partials.html): panels fill their column, and Customize buttons, inline row forms and the generate form keep their own flow inside a panel. */
 .area-billing .billing-grid .card{max-width:none}
 .area-billing .card form.inline,.area-billing .panel-head form,.area-billing .saved-layouts form{display:inline-flex;margin:0}
 .area-billing .card form.block{display:block}

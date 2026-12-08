@@ -13,7 +13,7 @@ import (
 // The billing screens' panel registry: valid, distinct page ids, distinct panels, a
 // standard setup in the main column with nothing hidden, and a body for every panel.
 func TestBillingLayoutRegistry(t *testing.T) {
-	src, err := os.ReadFile("../../web/templates/billing/layout.html")
+	src, err := os.ReadFile("../../web/templates/billing/partials.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestBillingLayoutRegistry(t *testing.T) {
 			}
 			panels[p.ID] = true
 			if !strings.Contains(string(src), `eq $k "`+pg.ID+"/"+p.ID+`"`) {
-				t.Fatalf("no body for %s/%s in layout.html", pg.ID, p.ID)
+				t.Fatalf("no body for %s/%s in partials.html", pg.ID, p.ID)
 			}
 		}
 	}
