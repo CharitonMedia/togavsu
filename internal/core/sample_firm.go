@@ -306,6 +306,22 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			summary.Deadlines++
 		}
 	}
+	// Three items on the run day, so a home screen view of today has something to show
+	// after every hourly reset. The admin, Attorney, and Staff sign-ins attend each one.
+	for _, item := range []struct {
+		title, kind, place   string
+		hour, minute, matter int
+	}{
+		{"Fictional check-in call with the Story family", calendar.KindClientMeeting, "Fictional Demo Office, Room A", 9, 0, 0},
+		{"Fictional status hearing on the Meadow parenting plan", calendar.KindCourtDate, "Fictional Demo Courthouse, Courtroom 2", 11, 30, 1},
+		{"Fictional lease signing with the Lantern client", calendar.KindClientMeeting, "Fictional Demo Office, Room B", 14, 0, 2},
+	} {
+		at := time.Date(today.Year(), today.Month(), today.Day(), item.hour, item.minute, 0, 0, a.Calendar.Zone(ctx))
+		if _, e = a.Calendar.CreateEvent(ctx, admin, calendar.EventInput{Title: item.title, Kind: item.kind, StartsAt: at, EndsAt: at.Add(time.Hour), MatterID: matters[item.matter].ID, Attendees: []domain.ID{admin.UserID, attorneys[0].ID, staff[0].ID}, Location: item.place}); e != nil {
+			return summary, e
+		}
+		summary.Events++
+	}
 	for _, index := range []int{3, 8} {
 		if _, _, e = a.Practice.CloseMatter(ctx, admin, matters[index].ID, practice.CloseInput{Reason: "Fictional example completed", Acknowledge: true}); e != nil {
 			return summary, e
