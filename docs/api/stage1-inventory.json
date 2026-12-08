@@ -79,7 +79,7 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "e28368bb92af0536a8f9735a1360dfe056aac3c5ed96c6aa054a9782fcbb2fc3",
+    "api/openapi/v1/openapi.json": "a0663a6642748f1eca447dcb70b2de9300b4a11840f23498f416022a42a88070",
     "api/openapi/marketplace/openapi.json": "d3491b780180f391a9c27eacdcc200d8d5961d8972b49eb80b0ce5e5ed1d76e7",
     "api/openapi/v1/mcp-tools.json": "3cd4795f6a4006afefd62c7c1b2466b37c0cf5ebc945b39eafc276a226f1b922",
     "docs/api/coverage.md": "b96bc4493825b7f1f3e686059cde1901a2d5b94439f11ab8fe21f05ac548aa6f"
@@ -241,6 +241,13 @@
         "api/openapi/v1/openapi.json"
       ],
       "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password."
+    },
+    {
+      "id": "expense-markup-option",
+      "files": [
+        "api/openapi/v1/openapi.json"
+      ],
+      "change": "Expense markup is the firm's option (decision 2026-12-08). The settings catalog renames billing.default_expense_markup_percent to the runtime key billing.expense_markup_percent (maximum 1000) and adds billing.expense_markup_enabled and billing.expense_markup_show_on_invoice, both default false. ExpenseType and ExpenseTypeWrite gain a nullable markup_percent; ExpenseWrite.markup_percent describes the refusal while markup is off."
     },
     {
       "id": "doc-tender-summaries",
