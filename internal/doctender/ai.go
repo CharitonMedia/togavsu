@@ -278,8 +278,8 @@ func namedModelTask(task string) bool { return task == TaskLabeling || task == T
 
 // Route implements Models (PRD 8.7): labeling and categorizing default to gpt-6.1-sol
 // on OpenAI once an OpenAI key is set, otherwise the primary provider's strong model;
-// each check model defaults to the secondary provider's model for that task, or to the
-// primary provider's other tier when there is no secondary.
+// each check model defaults to the secondary provider's strong model, else its fast
+// model, or to the primary provider's other tier when there is no secondary.
 func (r *Router) Route(ctx context.Context, task string, check bool) (Route, error) {
 	ov, err := r.overrides(ctx)
 	if err != nil {
@@ -297,6 +297,7 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 	pStrong, _ := r.get(ctx, "ai.primary_strong_model")
 	pFast, _ := r.get(ctx, "ai.primary_fast_model")
 	sStrong, _ := r.get(ctx, "ai.secondary_strong_model")
+	sFast, _ := r.get(ctx, "ai.secondary_fast_model")
 	stt, _ := r.get(ctx, "ai.speech_to_text_model")
 	openaiKey, err := r.key(ctx, ProviderOpenAI)
 	if err != nil {
@@ -338,6 +339,8 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 			return Route{}, ErrNoCheckModel
 		case secondary != "" && sStrong != "":
 			rt = Route{secondary, sStrong}
+		case secondary != "" && sFast != "":
+			rt = Route{secondary, sFast}
 		default:
 			rt = Route{primary, pFast}
 		}
@@ -352,10 +355,22 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 }
 
 // fallbackRoute is the secondary provider's model of the same tier, used when the
-// primary call fails or times out.
+// primary call fails or times out. A call on the primary's fast model falls back to
+// the secondary's fast model; when the secondary has only one model set, that one.
 func (r *Router) fallbackRoute(ctx context.Context, task string, rt Route) (Route, bool) {
 	secondary, _ := r.get(ctx, "ai.secondary_provider")
 	model, _ := r.get(ctx, "ai.secondary_strong_model")
+	sFast, _ := r.get(ctx, "ai.secondary_fast_model")
+	if primary, _ := r.get(ctx, "ai.primary_provider"); rt.Provider == primary && sFast != "" {
+		pFast, _ := r.get(ctx, "ai.primary_fast_model")
+		pStrong, _ := r.get(ctx, "ai.primary_strong_model")
+		if rt.Model == pFast && rt.Model != pStrong {
+			model = sFast
+		}
+	}
+	if model == "" {
+		model = sFast
+	}
 	if task == TaskTranscription {
 		model, _ = r.get(ctx, "ai.speech_to_text_model")
 	}

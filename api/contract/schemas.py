@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from contract.metadata import CORE_EXTENSION_TARGETS, CORE_PAGE_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION, TRUSTED_KEY_DESCRIPTION
+from contract.metadata import CORE_EXTENSION_TARGETS, MODULE_ID_PATTERN, MODULE_SENDER_DESCRIPTION, TRUSTED_KEY_DESCRIPTION
 from contract.settings import SETTINGS, setting_keys
 
 PROBLEM_CODES = [
@@ -259,6 +259,11 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
     return schemas
 
 
+# Core records a module may extend or add fields to (internal/modules/manifest.go coreRecords).
+MODULE_DATA_RECORDS = sorted([
+    "matter", "contact", "user", "invoice", "payment", "time_entry", "expense", "file", "note",
+    "calendar_event", "deadline", "trust_entry", "practice_area", "fee_agreement", "payment_refund", "trust_account",
+])
 _ROLE = _enum(["admin", "attorney", "staff", "accountant", "client"], "One role. A user may hold several.")
 _KIND = _enum(["person", "organization"])
 _MATTER_STATUS = _enum(["prospect", "open", "on_hold", "closed", "conflict_no_go"])
@@ -2009,7 +2014,7 @@ SCHEMAS = _register(
         "EditLock": _obj(
             {"file_id": _uuid(), "user_id": _uuid(), "since": _dt(), "renewed_at": _dt()},
             ["file_id", "user_id", "since", "renewed_at"],
-            "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default; this document names the setting editor.lock_timeout_seconds.",
+            "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default.",
         ),
         "Folder": _meta(
             {"matter_id": _uuid(), "name": {"type": "string"}, "sort_order": {"type": "integer"}},
@@ -2618,7 +2623,7 @@ SCHEMAS = _register(
                 "time_zone": {"type": "string", "description": "Personal display zone. Empty uses the firm zone."},
                 "mode": _enum(["light", "dark", "device", "firm"]),
                 "text_size": _enum(["sm", "md", "lg", "firm"]),
-                "idle_timeout_seconds": {"type": "integer", "minimum": 60, "description": "At most the firm security.idle_timeout_seconds."},
+                "idle_timeout_seconds": {"type": "integer", "minimum": 60, "description": "At most the firm security.idle_timeout."},
             },
             ["event_reminder_offsets_days", "deadline_reminder_offsets_days", "time_zone", "mode", "text_size", "idle_timeout_seconds"],
         ),
@@ -2664,7 +2669,7 @@ SCHEMAS = _register(
                 "widgets": _arr(_ref("LayoutWidget")),
             },
             ["page", "name", "default", "widgets"],
-            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count.",
+            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit. The working layout is a separate resource and doesn't count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -3443,310 +3448,273 @@ SCHEMAS = _register(
             ["secret"],
             "Body for exchangeModuleDeviceGrant.",
         ),
-        "ManifestMigration": _obj(
-            {
-                "version": {"type": "integer", "minimum": 1},
-                "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
-                "checksum": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
-            },
-            ["version", "name", "checksum"],
-            "One numbered migration and its checksum. The core applies new migrations in order at install and update, and refuses a package that changes or drops a migration that already ran.",
-        ),
-        "ManifestExtension": _obj(
-            {
-                "core_record": _enum([row[0] for row in CORE_EXTENSION_TARGETS]),
-                "table": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
-                "primary_key": {"const": "id"},
-                "foreign_key": {"const": "id"},
-            },
-            ["core_record", "table", "primary_key", "foreign_key"],
-            "Extension table whose primary key is the core record id. The foreign key points at that same id.",
-        ),
-        "ManifestView": _obj(
-            {
-                "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"},
-                "core_record": _enum([row[0] for row in CORE_EXTENSION_TARGETS]),
-                "key_column": {"const": "id"},
-                "columns": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$"}},
-                "scope": {"type": "string", "pattern": "^views:" + MODULE_ID_PATTERN[1:-1] + r"\.[a-z0-9_]+:read$"},
-            },
-            ["name", "core_record", "key_column", "columns", "scope"],
-            "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read.",
-        ),
-        "ManifestCustomField": {
-            "description": (
-                "A module-owned custom field. The running core reads record, key, label, and type and refuses any other field. It needs a core record name in record, a label that isn't blank, and a key of up to 63 lowercase letters, digits, or underscores that doesn't start with a digit. "
-                "An entry shaped by this schema is refused: the core doesn't read record_type, field_type, sort_order, required, options, or practice_area_ids, and this schema's dotted, module-namespaced key fails the core's key rule. Adding a field doesn't change the database schema."
-            ),
+        "ManifestPrice": {
+            "description": "Shown on the install screen. The core never charges it. A plain string is a price note.",
             "oneOf": [
+                {"type": "string"},
                 _obj(
                     {
-                        "record_type": _enum(["matter", "contact", "time_entry", "expense"]),
-                        "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z][a-z0-9_]{0,62}$"},
-                        "label": {"type": "string", "minLength": 1},
-                        "field_type": _enum(["text", "long_text", "number", "money", "date", "boolean", "contact"]),
-                        "required": {"type": "boolean", "description": "Defaults to false when omitted."},
-                        "sort_order": {"type": "integer"},
-                        "practice_area_ids": _arr(_uuid(), "When present, the field shows only on those practice areas."),
+                        "amount_cents": {"type": "integer", "minimum": 0},
+                        "currency": {"type": "string", "description": "Three-letter code. Required when amount_cents is above 0."},
+                        "interval": _enum(["month", "year"], "Required when amount_cents is above 0."),
+                        "note": {"type": "string"},
                     },
-                    ["record_type", "key", "label", "field_type", "sort_order"],
-                ),
-                _obj(
-                    {
-                        "record_type": _enum(["matter", "contact", "time_entry", "expense"]),
-                        "key": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z][a-z0-9_]{0,62}$"},
-                        "label": {"type": "string", "minLength": 1},
-                        "field_type": {"const": "pick_list"},
-                        "required": {"type": "boolean"},
-                        "sort_order": {"type": "integer"},
-                        "options": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
-                        "practice_area_ids": _arr(_uuid(), "When present, the field shows only on those practice areas."),
-                    },
-                    ["record_type", "key", "label", "field_type", "sort_order", "options"],
+                    [],
                 ),
             ],
         },
+        "ManifestContainer": _obj(
+            {
+                "image": {"type": "string", "minLength": 1},
+                "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+                "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+                "events": {"type": "string", "description": "Module path that gets signed event webhooks."},
+                "system_mail": {"type": "string", "description": "Module path that gets core system mail. Needs mail:system."},
+            },
+            ["image", "digest", "port"],
+            "The image the supervisor runs, pinned by digest.",
+        ),
+        "ManifestPermission": _obj(
+            {
+                "scope": {"type": "string", "minLength": 1},
+                "required": {"type": "boolean", "default": True},
+                "reason": {"type": "string"},
+            },
+            ["scope"],
+            "One requested scope. Declining a required scope cancels the install.",
+        ),
+        "ManifestWidgetTarget": _obj(
+            {
+                "tab": {"type": "string", "description": "A tab id in this manifest."},
+                "page": {"type": "string", "description": "A core page path on this site."},
+                "params": _arr({"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"}, "Filter parameters passed through."),
+            },
+            [],
+            "Set exactly one of tab or page.",
+        ),
+        "ManifestSize": _obj({"w": {"type": "integer", "minimum": 1}, "h": {"type": "integer", "minimum": 1}}, ["w", "h"]),
+        "ManifestWidget": _obj(
+            {
+                "id": {"type": "string", "minLength": 1},
+                "title": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "pattern": "^/", "description": "Module path that serves the widget."},
+                "size": _ref("ManifestSize"),
+                "sizes": _arr(_ref("ManifestSize"), "Other grid sizes the widget may take."),
+                "target": _ref("ManifestWidgetTarget"),
+                "roles": _arr(_ROLE),
+            },
+            ["id", "title", "path", "target"],
+            "A home-screen widget. Install refuses one without a click-through target.",
+        ),
+        "ManifestHelpPage": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
+                "title": {"type": "string", "minLength": 1},
+                "body": {"type": "string", "description": "Markdown body. The core sanitizes it when it renders the page."},
+                "keywords": _arr({"type": "string"}, "Search keywords."),
+                "covers": _arr({"type": "string"}, "Ids of the widgets and tabs this page covers."),
+            },
+            ["id", "title"],
+            "One guide page.",
+        ),
+        "ManifestHelp": _obj(
+            {
+                "heading": {"type": "string", "description": "Guide heading. Defaults to the module name."},
+                "pages": _arr(_ref("ManifestHelpPage")),
+            },
+            [],
+            "Module guide. The core adds these pages to the help center when the module comes up.",
+        ),
+        "ManifestTab": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
+                "title": {"type": "string", "minLength": 1},
+                "placement": _enum(["home", "matter", "client"]),
+                "path": {"type": "string", "pattern": "^/", "description": "Module path such as /tab."},
+                "params": _arr({"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"}, "Query parameters the core passes through."),
+                "nav": {"type": "boolean", "default": True, "description": "False keeps a client tab out of portal navigation."},
+            },
+            ["id", "title", "placement", "path"],
+            "A home, matter, or client tab.",
+        ),
+        "ManifestPhoneItem": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
+                "title": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "pattern": "^/"},
+            },
+            ["id", "title", "path"],
+            "An action beside contact phone rows. Needs contacts:read.",
+        ),
+        "ManifestMatterItem": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
+                "kind": _enum(["panel", "action"]),
+                "title": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "pattern": "^/"},
+            },
+            ["id", "kind", "title", "path"],
+            "A matter-screen panel or action.",
+        ),
+        "ManifestLink": _obj(
+            {
+                "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
+                "title": {"type": "string", "minLength": 1},
+                "path": {"type": "string", "pattern": "^/"},
+                "section": _enum(["top", "communications", "documents", "litigation", "money", "intake", "activity", "system"], "Sidebar only."),
+                "subgroup": {"type": "string", "description": "Sidebar only."},
+                "icon": {"type": "string", "description": "Sidebar only. A name in the core icon set."},
+                "order": {"type": "integer", "description": "Sidebar only."},
+                "badge": _obj({"path": {"type": "string", "pattern": "^/"}, "tone": _enum(["normal", "warning"])}, ["path", "tone"], "Sidebar only."),
+            },
+            ["id", "title", "path"],
+            "A sidebar entry, quick-create item, or search scope. A sidebar path must match a home tab.",
+        ),
+        "ManifestNotification": _obj(
+            {
+                "kind": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,47}$"},
+                "label": {"type": "string", "minLength": 1},
+                "default_channels": {"type": "array", "minItems": 1, "items": _enum(["in_app", "email"])},
+            },
+            ["kind", "label", "default_channels"],
+            "A notification kind. The core names it {module_id}.{kind}.",
+        ),
+        "ManifestInboundWebhook": _obj(
+            {
+                "id": {"type": "string"},
+                "path": {"type": "string"},
+                "forward_authorization": {"type": "boolean", "default": False, "description": "Needs webhooks:authorization."},
+            },
+            ["id", "path"],
+            "A provider webhook at POST /hooks/{module_id}/{id}.",
+        ),
+        "ManifestColumn": _obj(
+            {
+                "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+                "attorney_only": {"type": "boolean", "description": "Redacted for roles other than attorney."},
+            },
+            ["name"],
+        ),
+        "ManifestExtension": _obj(
+            {
+                "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+                "record": _enum(MODULE_DATA_RECORDS),
+                "table": {"type": "string", "minLength": 1},
+                "key": {"type": "string", "minLength": 1},
+                "columns": {"type": "array", "minItems": 1, "items": _ref("ManifestColumn")},
+            },
+            ["name", "record", "table", "key", "columns"],
+            "Extension table keyed by a core record's id, readable through include=.",
+        ),
+        "ManifestView": _obj(
+            {
+                "name": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+                "record": _enum(MODULE_DATA_RECORDS),
+                "key": {"type": "string", "minLength": 1},
+                "columns": {"type": "array", "minItems": 1, "items": _ref("ManifestColumn")},
+            },
+            ["name", "record", "key", "columns"],
+            "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read.",
+        ),
+        "ManifestCustomField": _obj(
+            {
+                "record": _enum(MODULE_DATA_RECORDS),
+                "key": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+                "label": {"type": "string", "minLength": 1},
+                "type": {"type": "string"},
+            },
+            ["record", "key", "label"],
+            "A field the module adds to a core record's Custom Fields card.",
+        ),
         "ManifestData": _obj(
             {
-                "migrations": _arr(_ref("ManifestMigration")),
-                "extensions": _arr(_ref("ManifestExtension")),
+                "extends": _arr(_ref("ManifestExtension")),
                 "views": _arr(_ref("ManifestView")),
                 "custom_fields": _arr(_ref("ManifestCustomField")),
             },
             [],
-            "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. "
-            "A module adds fields to a core record with custom fields or extension tables. "
-            "The running core reads data.extends, data.views, and data.custom_fields and refuses unknown keys at every level. It has no extensions or migrations key, and this schema's view and custom-field entries use field names it doesn't read, so any entry shaped by this schema gets the manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields.",
+            "Optional data contribution. The core runs the package's migrations/NNNN_name.sql files in order.",
         ),
-        "ManifestPermission": {
-            "description": (
-                "The full form is scope plus required, and required defaults to true. "
-                "The running core installs only this form and refuses a package whose manifest lists a bare string; this document accepts a bare string as shorthand for a required scope."
-            ),
-            "oneOf": [
-                {"type": "string", "minLength": 1},
-                _obj(
-                    {"scope": {"type": "string", "minLength": 1}, "required": {"type": "boolean"}},
-                    ["scope"],
-                    "required defaults to true when omitted.",
-                ),
-            ],
-        },
+        "ManifestSetting": _obj(
+            {
+                "key": {"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"},
+                "label": {"type": "string"},
+                "type": _enum(["string", "int", "bool", "enum"]),
+                "default": {"type": "string"},
+                "required": {"type": "boolean"},
+                "secret": {"type": "boolean"},
+                "options": _arr({"type": "string"}, "Required for an enum."),
+            },
+            ["key", "type"],
+            "One field of the module's settings form.",
+        ),
+        "ManifestAiTask": _obj(
+            {"id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"}, "description": {"type": "string"}},
+            ["id"],
+            "A task the module runs through the core's AI settings. Needs ai:use.",
+        ),
+        "ManifestContractProvide": _obj(
+            {
+                "contract": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"},
+                "many": {"type": "boolean"},
+                "operations": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": _obj({"name": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"}, "path": {"type": "string", "pattern": "^/"}}, ["name", "path"]),
+                },
+            },
+            ["contract", "operations"],
+            "A contract this module provides. Needs contracts:provide.",
+        ),
         "ModuleManifest": _obj(
             {
                 "id": _module_id("Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
-                "name": {"type": "string"},
-                "version": {"type": "string"},
-                "author": {"type": "string"},
+                "name": {"type": "string", "minLength": 1},
+                "version": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"},
+                "author": {"type": "string", "minLength": 1},
                 "homepage": {"type": "string"},
                 "license": {"type": "string"},
-                "price_note": {"type": "string"},
-                "image": _obj({"reference": {"type": "string"}, "digest": {"type": "string"}}, ["reference", "digest"]),
+                "price": _ref("ManifestPrice"),
+                "container": _ref("ManifestContainer"),
                 "network": {"type":"array","items":_ref("ManifestNetworkEntry"),"maxItems":32,"description":"Absent means the older unrestricted access; [] means no internet. A marketplace upload must include it."},
-                "permissions": _arr(_ref("ManifestPermission"), "Requested scopes, each an object with scope and an optional required flag that defaults to true. The running core refuses a bare string here; this document accepts one as a required scope."),
-                "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows. Needs contacts:read. The core frames the module path with a viewer context.")),
-                "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Forwarding the Authorization header for a hook needs approved webhooks:authorization. A provider's credentials never authenticate to the core.")),
+                "permissions": _arr(_ref("ManifestPermission")),
                 "widgets": _arr(_ref("ManifestWidget")),
-                "sidebar": _arr(_ref("ManifestSidebarEntry")),
-                "sidebar_panel": _ref("ManifestSidebarPanel"),
-                "quick_create": _arr(_ref("ManifestQuickCreate")),
-                "search_scopes": _arr(_ref("ManifestSearchScope")),
-                "matter_screen": _ref("ManifestMatterScreen"),
                 "help": _ref("ManifestHelp"),
                 "tabs": _arr(_ref("ManifestTab")),
-                "event_subscriptions": _arr({"type": "string"}),
-                "replaces": _null(_enum(["time", "trust", "calendar"])),
-                "settings_schema": {"type": "object", "additionalProperties": True},
+                "contact_phone_items": _arr(_ref("ManifestPhoneItem")),
+                "matter_items": _arr(_ref("ManifestMatterItem")),
+                "sidebar": _arr(_ref("ManifestLink")),
+                "quick_create": _arr(_ref("ManifestLink")),
+                "search_scopes": _arr(_ref("ManifestLink")),
+                "notifications": _arr(_ref("ManifestNotification")),
+                "inbound_webhooks": _arr(_ref("ManifestInboundWebhook")),
+                "client_home": {"type": "string", "description": "A client tab id. It's the portal landing tab."},
+                "device_connect": {"type": "string", "description": "Module path the device-connect page sends to with #grant=."},
+                "payment_processor": _obj(
+                    {"destinations": {"type": "array", "minItems": 1, "items": _enum(["operating", "trust"])}},
+                    ["destinations"],
+                    "Registers the module as a payment processor. Needs payments:write, and trust:write for a trust destination.",
+                ),
+                "events": _arr({"type": "string", "pattern": "^[a-z_]+\\.([a-z_]+|\\*)$"}, "Event subscriptions such as matter.created or matter.*. Needs events:read."),
+                "emits": _arr({"type": "string"}),
                 "data": _ref("ManifestData"),
+                "replaces": _enum(["", "time", "trust", "calendar"]),
+                "settings": _arr(_ref("ManifestSetting")),
+                "ai_tasks": _arr(_ref("ManifestAiTask")),
+                "provides": _arr(_ref("ManifestContractProvide")),
+                "consumes": _arr(_obj({"contract": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"}}, ["contract"]), "Needs contracts:call."),
+                "public_pages": _arr(_obj({"path": {"type": "string", "pattern": "^/"}}, ["path"]), "Paths served at /p/{module_id}/ with no sign-in. Needs public_pages:serve."),
+                "public_operations": _arr({"type": "string"}, "operationIds a public-page step token may call."),
+                "staff_banner": _obj(
+                    {"path": {"type": "string", "pattern": "^/"}, "height": {"type": "integer", "minimum": 1, "maximum": 400}},
+                    ["path", "height"],
+                    "A slot above every staff page. Needs banner:show.",
+                ),
             },
-            ["id", "name", "version", "image", "permissions"],
-            "Signed togavsu-module.yaml as JSON. A widget without a click-through target fails install. "
-            "help and tabs are optional, but a help object or tab that's present must be complete. "
+            ["id", "name", "version", "author", "container"],
+            "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. "
+            "A widget without a click-through target fails install. "
             "The core adds the help pages to the help center when the module comes up.",
-        ),
-        "ManifestWidgetTarget": {
-            "description": "A module-local page, or an allowlisted core page with typed filters. A raw URL is refused.",
-            "oneOf": [
-                _obj(
-                    {
-                        "kind": {"const": "module"},
-                        "path": _module_local_path("Module-local path. The core opens /m/{module_id}/{path}."),
-                        "filters": {
-                            "type": "object",
-                            "additionalProperties": {"type": "string"},
-                            "description": "Filter parameters passed to the module page.",
-                        },
-                        "scopes": _arr({"type": "string"}),
-                        "roles": _arr(_ROLE),
-                    },
-                    ["kind", "path", "scopes", "roles"],
-                    "The module's own page.",
-                ),
-                _obj(
-                    {
-                        "kind": {"const": "core"},
-                        "route": _enum(
-                            sorted(CORE_PAGE_TARGETS),
-                            "Allowlisted core page. The core checks that page's role, scope, and matter wall on open.",
-                        ),
-                        "filters": _obj(
-                            {
-                                "matter_id": _null(_uuid("Matter filter. A walled matter the caller can't see is not_found.")),
-                                "from_date": _date(),
-                                "to_date": _date(),
-                                "view": _enum(["day", "week", "month"]),
-                            },
-                            [],
-                            "Typed filters for the core page. Unknown keys are rejected.",
-                        ),
-                        "scopes": _arr({"type": "string"}),
-                        "roles": _arr(_ROLE),
-                    },
-                    ["kind", "route", "scopes", "roles"],
-                    "A core page. route is an identifier, not a URL.",
-                ),
-            ],
-        },
-        "ManifestWidget": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "title": {"type": "string", "minLength": 1},
-                "default_size": _obj({"w": {"type": "integer"}, "h": {"type": "integer"}}, ["w", "h"]),
-                "allowed_sizes": _arr(_obj({"w": {"type": "integer"}, "h": {"type": "integer"}}, ["w", "h"])),
-                "target": _ref("ManifestWidgetTarget"),
-            },
-            ["id", "title", "default_size", "allowed_sizes", "target"],
-            "target is required. Install refuses a widget that omits it. allowed_sizes lists the grid sizes the widget may take.",
-        ),
-        "ManifestHelpCover": {
-            "description": "The widget, tab, or matter-screen item this guide page covers.",
-            "oneOf": [
-                _obj({"kind": {"const": "widget"}, "id": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}}, ["kind", "id"]),
-                _obj({"kind": {"const": "tab"}, "id": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}}, ["kind", "id"]),
-                _obj({"kind": {"const": "screen"}, "id": {"type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"}}, ["kind", "id"]),
-            ],
-        },
-        "ManifestHelpPage": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "title": {"type": "string", "minLength": 1},
-                "markdown": {"type": "string", "minLength": 1, "description": "Markdown body. The core sanitizes it when it renders the page."},
-                "keywords": _arr({"type": "string", "minLength": 1}, "Search keywords."),
-                "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ManifestHelpCover"}},
-            },
-            ["id", "title", "markdown", "keywords", "covers"],
-            "One guide page. covers names widgets, tabs, or matter-screen items in this manifest.",
-        ),
-        "ManifestHelp": _obj(
-            {
-                "heading": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Guide heading. Defaults to the module name. The owner namespace is always the module id.",
-                },
-                "pages": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ManifestHelpPage"}},
-            },
-            ["pages"],
-            "Module guide. Omit help when the module has no pages; an empty object is refused. "
-            "The core adds these pages to the help center when the module comes up.",
-        ),
-        "ManifestTab": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "title": {"type": "string", "minLength": 1},
-                "placement": _enum(["home-screen", "matter-screen"], "Home screen or matter screen."),
-                "target": _module_local_path("Module-local path. The core opens /m/{module_id}/{target}."),
-                "guide": {
-                    "type": "string",
-                    "minLength": 1,
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-                    "description": "Help page id in this manifest. The ? icon opens that page.",
-                },
-                "scopes": _arr({"type": "string"}),
-                "roles": _arr(_ROLE),
-            },
-            ["id", "title", "placement", "target", "scopes", "roles"],
-            "A home-screen or matter-screen tab. It can't be placed on an admin or profile page. target is module-local.",
-        ),
-        "ManifestSidebarEntry": _obj(
-            {
-                "id": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 64,
-                    "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-                    "description": "Stable id unique within the module manifest.",
-                },
-                "section": {"type": "string"},
-                "subgroup": {"type": "string"},
-                "label": {"type": "string"},
-                "icon": {"type": "string"},
-                "order": {"type": "integer"},
-                "badge": _enum(["normal", "warning"]),
-                "target": _module_local_path("Module-local path. The core opens /m/{module_id}/{target}. Schemes, absolute URLs, and .. are refused."),
-                "scopes": _arr({"type": "string"}, "Approved scopes required to render the entry and to open the target."),
-                "roles": _arr(_ROLE, "Roles that may render the entry and open the target."),
-            },
-            ["id", "section", "label", "icon", "order", "target", "scopes", "roles"],
-            "A sidebar entry. id is unique in the manifest. target is a module-local path; a core route or another module's path is refused. Two ids with different targets open two pages.",
-        ),
-        "ManifestSidebarPanel": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "title": {"type": "string", "minLength": 1},
-                "slot": {"const": "top-band", "description": "The one slot under the sidebar top band."},
-                "target": _module_local_path("Module-local path. The core opens /m/{module_id}/{target}."),
-                "scopes": _arr({"type": "string"}),
-                "roles": _arr(_ROLE),
-            },
-            ["id", "title", "slot", "target", "scopes", "roles"],
-            "At most one panel under the top band. target is module-local, and the caller's role and scopes are checked before it is shown.",
-        ),
-        "ManifestQuickCreate": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "label": {"type": "string"},
-                "target": _module_local_path("Module-local path opened by quick create."),
-                "scopes": _arr({"type": "string"}),
-                "roles": _arr(_ROLE),
-            },
-            ["id", "label", "target", "scopes", "roles"],
-            "A quick-create item. target is a module-local path. It gets the same normalization and role and scope checks as a sidebar entry.",
-        ),
-        "ManifestSearchScope": _obj(
-            {"id": {"type": "string"}, "label": {"type": "string"}},
-            ["id", "label"],
-            "A search scope the core merges into header search.",
-        ),
-        "ManifestMatterPanel": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "title": {"type": "string"},
-                "target": _module_local_path("Module-local path this panel opens."),
-                "scopes": _arr({"type": "string"}),
-                "roles": _arr(_ROLE),
-            },
-            ["id", "title", "target", "scopes", "roles"],
-            "A matter-screen panel. target is required; the core never builds it from the id.",
-        ),
-        "ManifestMatterAction": _obj(
-            {
-                "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
-                "label": {"type": "string"},
-                "target": _module_local_path("Module-local path this action opens."),
-                "scopes": _arr({"type": "string"}),
-                "roles": _arr(_ROLE),
-            },
-            ["id", "label", "target", "scopes", "roles"],
-            "A matter-screen action. target is required; the core never builds it from the id.",
-        ),
-        "ManifestMatterScreen": _obj(
-            {
-                "panels": _arr(_ref("ManifestMatterPanel")),
-                "actions": _arr(_ref("ManifestMatterAction")),
-            },
-            ["panels", "actions"],
-            "Matter-screen panels and actions. Each has its own module-local target.",
         ),
         "ModulePackageUpload": _obj(
             {
@@ -3869,7 +3837,7 @@ SCHEMAS = _register(
             {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Warnings or sequence errors. A failure after a refund went out includes the refund's confirmation id and amount. The refund, its reversal, and any email already sent stand."}},"required":["success","errors"],"additionalProperties":False},
                 "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
-            "Hits that score at or above practice.conflict_score_minimum, 60 by default; this document names the setting practice.conflict_score_floor. The core scores hits in its own code, outside the database.",
+            "Hits that score at or above practice.conflict_score_minimum, 60 by default. The core scores hits in its own code, outside the database.",
         ),
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
@@ -4409,7 +4377,7 @@ COMPONENTS["responses"] = {
     "Conflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _PROBLEM_CONTENT},
     "Unprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _PROBLEM_CONTENT},
     "TooManyRequests": {
-        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names that setting security.api_rate_limit_per_minute. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
         "content": _PROBLEM_CONTENT,
     },

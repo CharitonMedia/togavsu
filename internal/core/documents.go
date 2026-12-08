@@ -17,6 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/editor"
@@ -243,7 +244,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	fsvc, mail, walls := d.Files, d.mail, svc.Policy.Walls
 	cal, err := calendar.New(calendar.Deps{
 		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
-		Settings: reg, Audit: aud, Mailer: mail, BaseURL: "https://" + domainName, Now: now,
+		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now,
 	})
 	if err != nil {
 		return err

@@ -44,7 +44,7 @@
   {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
-    <input type="hidden" name="keys" value="{{.Key}}"><input type="hidden" name="{{.Key}}:kind" value="{{.Kind}}"><input type="hidden" name="{{.Key}}:plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">{{if or .Secret (and (eq .Plain "case_examples") .CustomPatterns (not $adv))}}<input type="hidden" name="{{.Key}}:keep_blank" value="1">{{else}}<input type="hidden" name="{{.Key}}:shown" value="{{.Shown}}">{{end}}
+    <input type="hidden" name="keys" value="{{.Key}}"><input type="hidden" name="{{.Key}}:kind" value="{{.Kind}}"><input type="hidden" name="{{.Key}}:plain" value="{{if and $adv (eq .Plain "task_overrides")}}raw{{else}}{{.Plain}}{{end}}">{{if or .Secret (and (eq .Plain "case_examples") .CustomPatterns (not $adv))}}<input type="hidden" name="{{.Key}}:keep_blank" value="1">{{else}}<input type="hidden" name="{{.Key}}:shown" value="{{.Shown}}">{{end}}
     <div class="setting-control"{{if .Error}} data-error="err-{{$id}}"{{end}}>
     {{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides") (eq .Plain "advanced_only"))}}
       <textarea id="v-{{$id}}" name="{{.Key}}:value" rows="3"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{.Value}}</textarea>

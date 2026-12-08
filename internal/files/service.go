@@ -18,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/repository"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 	"github.com/CharitonMedia/togavsu/internal/storage"
 )
 
@@ -493,8 +494,8 @@ func (s *Service) at(ctx context.Context, loc location) (storage.Backend, error)
 	return storage.NewSealed(raw, s.blobKey)
 }
 
-// defaultBackend is the row marked default. files.default_backend names the kind a
-// fresh install starts on; EnsureLocalDisk creates that row.
+// defaultBackend is the row marked default. EnsureLocalDisk creates the first one on a
+// fresh install; newFileBackend decides where new files go.
 func (s *Service) defaultBackend(ctx context.Context) (domain.StorageBackend, error) {
 	rows, err := s.st.backends(ctx)
 	if err != nil {
@@ -525,9 +526,103 @@ func (s *Service) putOn(ctx context.Context, backend domain.ID, key string, r io
 	return loc, nil
 }
 
-// putObject stores r under key on the default backend.
+// newFileBackend is where new files go: a storage of the kind files.default_backend
+// names. Among several of that kind, the one marked default wins, then the oldest.
+// With none of that kind, the storage marked default takes new files.
+func (s *Service) newFileBackend(ctx context.Context) (domain.StorageBackend, error) {
+	kind, err := s.settings.Get(ctx, "files.default_backend")
+	if err != nil {
+		return domain.StorageBackend{}, err
+	}
+	rows, err := s.st.backends(ctx)
+	if err != nil {
+		return domain.StorageBackend{}, err
+	}
+	var marked, first *domain.StorageBackend
+	for i := range rows {
+		b := &rows[i]
+		if b.Kind == kind && b.IsDefault {
+			return *b, nil
+		}
+		if b.Kind == kind && first == nil {
+			first = b
+		}
+		if b.IsDefault {
+			marked = b
+		}
+	}
+	// An install whose admin never saved this setting keeps sending new files to the
+	// storage marked default, so an older install on S3 doesn't move to local disk.
+	if marked != nil && marked.Kind != kind {
+		saved, err := s.defaultBackendSaved(ctx)
+		if err != nil {
+			return domain.StorageBackend{}, err
+		}
+		if !saved {
+			return *marked, nil
+		}
+	}
+	switch {
+	case first != nil:
+		return *first, nil
+	case marked != nil:
+		return *marked, nil
+	}
+	return domain.StorageBackend{}, domain.Conflict("no default storage backend is set")
+}
+
+// settingLister is the settings registry's list side, which says whether a key was saved.
+type settingLister interface {
+	List(ctx context.Context) ([]settings.Entry, error)
+}
+
+// defaultBackendSaved reports whether an admin saved files.default_backend. A reader
+// that can't say is taken as saved, which keeps the setting in charge.
+func (s *Service) defaultBackendSaved(ctx context.Context) (bool, error) {
+	l, ok := s.settings.(settingLister)
+	if !ok {
+		return true, nil
+	}
+	entries, err := l.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range entries {
+		if e.Key == "files.default_backend" {
+			return e.Overridden, nil
+		}
+	}
+	return true, nil
+}
+
+// settingWriter is the settings registry's write side, when Config.Settings has one.
+type settingWriter interface {
+	Set(ctx context.Context, key, value string, who domain.Principal) (settings.Change, error)
+}
+
+// keepDefaultKind saves a storage newly marked default as files.default_backend, so
+// the setting and the marked storage agree on where new files go.
+func (s *Service) keepDefaultKind(ctx context.Context, p domain.Principal, b domain.StorageBackend) error {
+	w, ok := s.settings.(settingWriter)
+	if !ok || !b.IsDefault {
+		return nil
+	}
+	cur, err := s.settings.Get(ctx, "files.default_backend")
+	if err != nil || cur == b.Kind {
+		return err
+	}
+	if p.UserID.IsZero() {
+		p.UserID = domain.SystemUserID
+	}
+	if _, err := w.Set(ctx, "files.default_backend", b.Kind, p); err != nil {
+		return fmt.Errorf("files: save the default storage kind: %w", err)
+	}
+	return nil
+}
+
+// putObject stores r under key where new files go.
 func (s *Service) putObject(ctx context.Context, key string, r io.Reader, size int64) (location, error) {
-	row, err := s.defaultBackend(ctx)
+	row, err := s.newFileBackend(ctx)
 	if err != nil {
 		return location{}, err
 	}

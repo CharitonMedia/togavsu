@@ -502,7 +502,11 @@ func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q stri
 				}
 				target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
 			}
-			hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
+			ex, err := c.Files.SearchExcerpt(ctx, p, f.ID, q)
+			if err != nil {
+				return nil, err
+			}
+			hits = append(hits, practice.SearchHit{Title: f.Name, Subtitle: ex, RecordType: "file", RecordID: f.ID, TargetPath: target})
 		}
 		if len(hits) == limit || next == "" {
 			return hits, nil
