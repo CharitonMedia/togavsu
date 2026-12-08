@@ -473,6 +473,16 @@ def write_stage1_documents() -> None:
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "Expense markup is the firm's option (decision 2026-12-08). The settings catalog renames billing.default_expense_markup_percent to the runtime key billing.expense_markup_percent (maximum 1000) and adds billing.expense_markup_enabled and billing.expense_markup_show_on_invoice, both default false. ExpenseType and ExpenseTypeWrite gain a nullable markup_percent; ExpenseWrite.markup_percent describes the refusal while markup is off.",
             },
+            {
+                "id": "doc-tender-summaries",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies.",
+            },
+            {
+                "id": "doc-tender-rerun",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies.",
+            },
         ],
         "intentional_corrections": [
             {

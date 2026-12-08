@@ -4,7 +4,7 @@
 {{if not .Billable}} · <span class="tag">non-billable</span>{{end}}
 · {{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">billed</a>{{else}}unbilled{{end}}</p>
 <p>{{.Description}}</p>
-<p class="muted">Type: {{index $.TypeNames .ExpenseType}} · Source: {{.Source}}{{if .FileID}} · Receipt on file{{end}}</p>
+<p class="muted">Type: {{index $.TypeNames .ExpenseType}} · Source: {{.Source}}{{if .FileID}} · <a href="/files/{{.FileID}}" data-file-id="{{.FileID}}">Receipt on file</a>{{end}}</p>
 {{end}}
 {{$e := .Cost}}
 {{if and .CanWrite (not $e.InvoiceID)}}

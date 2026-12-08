@@ -17,11 +17,15 @@ const (
 	backupMagic       = "TOGAVBK1"
 	backupVersion     = byte(1)
 	backupChunkSize   = 1 << 20
-	kdfIterations     = 200_000
 	minKDFIterations  = 10_000
 	maxKDFIterations  = 5_000_000
 	backupHeaderBytes = 8 + 1 + 4 + 16 + 4
 )
+
+// kdfIterations is the PBKDF2 work new archives and field keys record. It is a
+// variable only so tests that time other work can lower it to minKDFIterations;
+// Decrypt reads the count from each archive and refuses one below the minimum.
+var kdfIterations = 200_000
 
 // Encrypt writes an AES-256-GCM archive. The passphrase is stretched with
 // PBKDF2-HMAC-SHA256. Chunks stay under backupChunkSize so a database dump
@@ -46,7 +50,7 @@ func Encrypt(dst io.Writer, src io.Reader, passphrase string) error {
 	header = append(header, backupMagic...)
 	header = append(header, backupVersion)
 	var iter [4]byte
-	binary.BigEndian.PutUint32(iter[:], kdfIterations)
+	binary.BigEndian.PutUint32(iter[:], uint32(kdfIterations))
 	header = append(header, iter[:]...)
 	header = append(header, salt...)
 	header = append(header, prefix...)

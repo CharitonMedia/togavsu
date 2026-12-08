@@ -130,7 +130,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 	ds, err := dashboard.New(dashboard.Deps{
 		Store: dashboard.PG{DB: app.Pool}, Settings: app.Settings, Users: app.Users, Staff: staff,
 		Catalog: u.Catalog, Notifier: cs.Notifier(), Search: cs.Searcher(), Timers: cs,
-		Mailer: app.sysMail.AsSender(), Badges: cs.Badges(), Now: now,
+		Mailer: app.sysMail.AsSender(), Badges: cs.Badges(), HomeAlerts: cs.HomeAlerts(), Now: now,
 	})
 	if err != nil {
 		return nil, err

@@ -38,9 +38,13 @@ Drag files onto the upload box, or click it to pick them. Files go up in pieces,
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
 
-Each file also shows its Doc Tender status. Doc Tender names new files and moves each one into a folder. Anything it can't settle goes to its review queue; the file itself stays in this list. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how it builds names.
+Each file also shows its Doc Tender status. Doc Tender names new files and records a category on each. Anything it can't settle goes to its review queue; the file itself stays in this list. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how it builds names.
 
 This screen can't move a file to another folder or set its status (draft, final, executed, filed, or received). It can't make a zip download or restore an older version either. Those take an agent or a script with an API token, working through `/api/v1/files` and `/api/v1/file-archives`. An admin issues tokens on [Agents and API](/help/topics/admin-agents_api).
+
+## A file {#files-file}
+<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
+One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
 
 ## Storage {#files-storage}
 <!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption -->

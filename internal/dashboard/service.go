@@ -49,6 +49,8 @@ type SearchHit struct {
 	Subtitle   string `json:"subtitle"`
 	RecordType string `json:"record_type"`
 	TargetPath string `json:"target_path"`
+	// RecordID is the hit's record; a file hit's link carries it for the summary popup.
+	RecordID string `json:"-"`
 }
 
 // SearchGroup is the hits of one scope.
@@ -106,6 +108,9 @@ type Deps struct {
 	Mailer   Mailer
 	// Badges are the sidebar counts by entry id, each counting only records p can read.
 	Badges map[string]func(ctx context.Context, p domain.Principal) (int, error)
+	// HomeAlerts are banners at the top of the home screen for p, such as an admin's
+	// warning that the daily Doc Tender notice has not gone out. Nil shows none.
+	HomeAlerts func(ctx context.Context, p domain.Principal) ([]string, error)
 	// ModuleNotifyKinds lists enabled modules' notification kinds for the prefs grid (CORE-03).
 	ModuleNotifyKinds func(ctx context.Context) ([]ModuleNotifyGroup, error)
 	Now               func() time.Time
