@@ -4,7 +4,7 @@
 <!-- template: doctender/review.html, doctender/guide.html, doctender/admin.html | path: /doc-tender/review, /doc-tender/guide, /admin/doc-tender | where: Sidebar > Documents > Doc Tender (admins and attorneys) | keywords: review queue, file processing, naming, categories, category model, markdown copy, exceptions, ocr, transcript -->
 Doc Tender reads every file as soon as it lands in a matter. That covers staff and client uploads, saves from the editor, importers, the drop folder, and files from modules. With the email module or a phone or Zoom module installed, filed mail and recordings come in the same way.
 
-It reads nothing while an admin has **Doc Tender On** switched off under Administrative > Doc Tender. A file on a closed matter shows **Not processed (matter closed)** and costs nothing until the matter reopens. Until the AI tab has a provider key, files are stored and listed while their jobs wait. A key for any provider except the local model starts it. Labeling and categorizing never run on a local model.
+It reads nothing while an admin has **Doc Tender On** switched off under Administrative > Doc Tender. Files already in Togavsu when Doc Tender is installed are listed and left alone; each one runs when someone presses **Process with Doc Tender** on it. A file on a closed matter shows **Not processed (matter closed)** and costs nothing until the matter reopens. Until the AI tab has a provider key, files are stored and listed while their jobs wait. A key for any provider except the local model starts it. Labeling and categorizing never run on a local model.
 
 ### How each file type is read
 - Text files, Markdown and HTML included, are read as they are.
@@ -36,7 +36,7 @@ A file goes to the queue when:
 - The file holds text written to give orders to an AI model. Doc Tender leaves the file's name and folder alone and emails the admins right away.
 - The AI provider has been down for an hour (the default).
 
-A label or category Doc Tender settles goes straight onto the file without a stop in the queue. Admins and attorneys see the queue. The Doc Tender entry in the sidebar shows a live count of the open items you can see. A file with an open item shows **Needs attention** in file lists and on its own page, and you can still open it and download it. Admins and attorneys can press **Process with Doc Tender** or **Re-run** on the file's page.
+A label or category Doc Tender settles goes straight onto the file. Admins and attorneys see the queue. The Doc Tender entry in the sidebar shows a live count of the open items you can see. A file with an open item shows **Needs attention** in file lists and on its own page, and you can still open it and download it. Admins and attorneys can press **Process with Doc Tender** or **Re-run** on the file's page.
 
 One email at 7:00 a.m. firm time lists every file that needs attention, every day until each one clears. No email goes out on a day with nothing open. If the 7:00 a.m. run hasn't finished, or its email has failed to send, for 26 hours, admins see a banner on the home page.
 
