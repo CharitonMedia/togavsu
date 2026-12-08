@@ -2,7 +2,7 @@
 {{if .CanDeposit}}
 <section class="card">
 <h2>Reconcile a statement</h2>
-<p class="hint">Enter the bank statement balance. Togavsu shows the ledger total, the sum of client balances and the difference, and keeps the result.</p>
+<p class="hint">Type the date and ending balance from the bank statement. Togavsu totals the ledger and the client balances as of that date and saves them with the difference between the statement and the ledger.</p>
 <form method="post" action="/trust/reconciliation" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Account <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>

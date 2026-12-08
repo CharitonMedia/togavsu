@@ -264,14 +264,14 @@ func (s *Service) UpdateType(ctx context.Context, p domain.Principal, expense bo
 // activeType checks that a time entry or expense names an active type.
 func (s *Service) activeType(ctx context.Context, expense bool, id domain.ID, field string) error {
 	if id.IsZero() {
-		return domain.Invalid(field, "is required")
+		return domain.Invalid(field, "Pick a type.")
 	}
 	row, err := s.namedType(ctx, expense, id)
 	if err != nil {
-		return domain.Invalid(field, "unknown type")
+		return domain.Invalid(field, "That type doesn't exist.")
 	}
 	if !row.Active {
-		return domain.Invalid(field, "type is not active")
+		return domain.Invalid(field, "That type isn't active. Pick another one.")
 	}
 	return nil
 }

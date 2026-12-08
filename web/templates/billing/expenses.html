@@ -14,14 +14,14 @@
   <label><input type="checkbox" name="billable" value="1" checked> Billable</label>
   <button type="submit">Record expense</button>
 </form>
-<p class="muted">To attach a receipt, open the expense after recording it and upload the receipt there.</p>
+<p class="muted">To attach a receipt, record the expense first, then open it and upload the receipt there.</p>
 </div>
 </details>
 <details class="card">
 <summary>Bulk entry</summary>
 <form method="post" action="/billing/expenses/bulk">
   {{template "csrf" .CSRF}}
-  <p class="muted">Fill as many rows as you need; blank rows are skipped. Every row saves, or none do.</p>
+  <p class="muted">Fill in the rows you need and leave the rest blank. If any row has an error, no rows save.</p>
   <div class="scroll"><table>
   <thead><tr><th>Matter</th><th>Date</th><th>Amount</th><th>Type</th><th>Markup %</th><th>Description</th><th>Billable</th></tr></thead>
   <tbody>{{range $i := rows 5}}{{$p := printf "items.%d." $i}}<tr>

@@ -5,7 +5,7 @@
 </nav>{{end}}
 {{define "entries"}}
 <table class="ledger">
-<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Type</th><th class="num">Amount</th><th>Method</th><th>Description</th>{{if $.CanWithdraw}}<th>Correct</th>{{end}}</tr></thead>
+<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Type</th><th class="num">Amount</th><th>Method</th><th>Description</th>{{if $.CanWithdraw}}<th>Correction</th>{{end}}</tr></thead>
 <tbody>
 {{range .Entries}}
 <tr{{if .ReversesEntryID}} class="reversal"{{end}}>

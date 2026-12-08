@@ -55,10 +55,10 @@ func (s *Service) ReconcileBulk(ctx context.Context, who domain.Principal, items
 	}
 	for i, in := range items {
 		if !validDate(in.StatementOn) {
-			return nil, itemErr(i, domain.Invalid("statement_on", "the statement date is required as YYYY-MM-DD"))
+			return nil, itemErr(i, domain.Invalid("statement_on", "Enter the statement date as YYYY-MM-DD."))
 		}
 		if in.StatementBalanceCents == nil {
-			return nil, itemErr(i, domain.Invalid("statement_balance_cents", "the statement balance is required"))
+			return nil, itemErr(i, domain.Invalid("statement_balance_cents", "Enter the statement balance."))
 		}
 	}
 	var out []Reconciliation

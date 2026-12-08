@@ -75,7 +75,7 @@ func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, con
 		}
 		u, err := s.d.Practice.User(ctx, p.UserID)
 		if err != nil || u.ContactID != contact {
-			return domain.Forbidden("Session/identity mismatch.")
+			return domain.Forbidden("This payment is for a different client. Sign in as that client and try again.")
 		}
 		return nil
 	}
@@ -113,7 +113,7 @@ func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bo
 		return &PaymentError{Message: fmt.Sprintf("Minimum deposit is $%.2f.", float64(s.settingInt(ctx, "lawpay.min_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if n > domain.Cents(s.settingInt(ctx, "lawpay.max_deposit_cents")) {
-		return &PaymentError{Message: fmt.Sprintf("Maximum deposit is $%.2f. Please contact the firm for larger deposits.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: fmt.Sprintf("The most you can deposit online is $%.2f. Contact the firm to deposit more.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	return nil
 }
@@ -185,7 +185,7 @@ func (s *Service) signPaySession(v PaySession) (string, error) {
 }
 func (s *Service) verifyPaySession(ctx context.Context, token string) (PaySession, error) {
 	var v PaySession
-	denied := &domain.APIError{Code: "unauthenticated", Message: "Invalid or expired pay session. Please return and try again."}
+	denied := &domain.APIError{Code: "unauthenticated", Message: "This payment page expired. Go back and start the payment again."}
 	body, sig, ok := strings.Cut(token, ".")
 	if !ok || len(s.lawpay.SigningKey) == 0 {
 		return v, denied
@@ -247,7 +247,7 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, err
 	}
 	if v.ContactID != user.ContactID {
-		return PayResult{}, domain.Forbidden("Session/identity mismatch.")
+		return PayResult{}, domain.Forbidden("This payment is for a different client. Sign in as that client and try again.")
 	}
 	if err = s.payAccess(ctx, p, v.MatterID, v.ContactID); err != nil {
 		return PayResult{}, err
@@ -315,7 +315,7 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
 		}
 		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error(), ua, "")
-		return &PaymentError{Message: "Payment processing failed", HTTPStatus: http.StatusInternalServerError}
+		return &PaymentError{Message: "The payment couldn't be processed. Contact the firm before you try again.", HTTPStatus: http.StatusInternalServerError}
 	}
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")

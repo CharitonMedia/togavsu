@@ -134,7 +134,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 		return Payment{}, err
 	}
 	if !methods[in.Method] {
-		return Payment{}, domain.Invalid("method", "must be cash, check, card, ach, internal_transfer or other")
+		return Payment{}, domain.Invalid("method", "must be cash, check, card, ach, internal_transfer, or other")
 	}
 	if in.Method == MethodInternal {
 		return Payment{}, domain.Invalid("method", "internal_transfer is reserved for applying trust")
@@ -145,7 +145,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	switch in.Status {
 	case PayPending, PayCompleted, PayFailed:
 	default:
-		return Payment{}, domain.Invalid("status", "a new payment is pending, completed or failed")
+		return Payment{}, domain.Invalid("status", "a new payment is pending, completed, or failed")
 	}
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionWrite, in.MatterID); err != nil {
 		return Payment{}, err
@@ -154,7 +154,7 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 		return Payment{}, err
 	}
 	if in.ContactID.IsZero() || !s.isParty(in.MatterID, in.ContactID) {
-		return Payment{}, domain.Invalid("contact_id", "must be a party on the matter")
+		return Payment{}, domain.Invalid("contact_id", "The payer must be a party on the matter.")
 	}
 	switch in.Destination {
 	case DestOperating:
@@ -241,10 +241,10 @@ func (s *Service) insertPayment(t *txn, row *Payment) error {
 	if !row.InvoiceID.IsZero() {
 		inv, err := s.invoice(t.ctx, row.InvoiceID)
 		if err != nil || inv.MatterID != row.MatterID {
-			return domain.Invalid("invoice_id", "must be an invoice on this matter")
+			return domain.Invalid("invoice_id", "The invoice must be on this matter.")
 		}
 		if !inv.Open() {
-			return domain.Conflict("payments apply only to a sent invoice with a balance")
+			return domain.Conflict("A payment can go only on a sent invoice with a balance due.")
 		}
 	}
 	if row.Status == PayCompleted {
@@ -342,11 +342,11 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 		return err
 	}
 	if positive(int64(amount)) && amount > inv.BalanceDueCents {
-		return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+		return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 	}
 	before := inv
 	if inv.AmountPaidCents, err = sum(inv.AmountPaidCents, amount); err != nil {
-		return domain.Invalid("amount_cents", "does not fit")
+		return domain.Invalid("amount_cents", "The amount is too large.")
 	}
 	if err := recompute(&inv); err != nil {
 		return err
@@ -368,7 +368,7 @@ func (s *Service) applyToInvoice(t *txn, id domain.ID, amount domain.Cents) erro
 // nothing. Completed, failed and reversed payments do not move here.
 func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, id domain.ID, status string) (Payment, error) {
 	if status != PayPending && status != PayCompleted && status != PayFailed {
-		return Payment{}, domain.Invalid("status", "must be pending, completed or failed")
+		return Payment{}, domain.Invalid("status", "must be pending, completed, or failed")
 	}
 	if err := viewerless(p); err != nil {
 		return Payment{}, err
@@ -410,7 +410,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 					return err
 				}
 				if !inv.Open() {
-					return domain.Conflict("the invoice no longer has a balance")
+					return domain.Conflict("This invoice no longer has a balance due.")
 				}
 			}
 			if err := s.complete(t, &row); err != nil {
@@ -439,7 +439,7 @@ func (s *Service) UpdatePaymentStatus(ctx context.Context, p domain.Principal, i
 func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id domain.ID, reason string) (Payment, error) {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return Payment{}, domain.Invalid("reason", "is required")
+		return Payment{}, domain.Invalid("reason", "Type a reason.")
 	}
 	var out Payment
 	err := s.write(ctx, p, func(t *txn) error {
@@ -505,7 +505,7 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 		return Payment{}, TrustPosted{}, err
 	}
 	if account.IsZero() {
-		return Payment{}, TrustPosted{}, domain.Invalid("trust_account_id", "is required")
+		return Payment{}, TrustPosted{}, domain.Invalid("trust_account_id", "Pick a trust account.")
 	}
 	var out Payment
 	var posted TrustPosted
@@ -521,22 +521,22 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 			return ErrTrustUnavailable
 		}
 		if !inv.Open() {
-			return domain.Conflict("trust applies only to a sent invoice with a balance")
+			return domain.Conflict("Trust can be applied only to a sent invoice with a balance due.")
 		}
 		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 		}
 		if !s.isClient(inv.MatterID, client) {
-			return domain.Invalid("client_id", "must be a client on the matter")
+			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		if inv, err = s.syncInvoiceFee(t, inv); err != nil {
 			return err
 		}
 		if !inv.Open() {
-			return domain.Conflict("invoice " + inv.Number + " has no balance: its flat fee was applied on the trust page")
+			return domain.Conflict("Invoice " + inv.Number + " has no balance due. Its flat fee was applied on the matter's trust page.")
 		}
 		if amount > inv.BalanceDueCents {
-			return domain.Invalid("amount_cents", "is more than the balance due "+money(inv.BalanceDueCents))
+			return domain.Invalid("amount_cents", "The amount is more than the balance due, "+money(inv.BalanceDueCents)+".")
 		}
 		rest := amount
 		if ok, err := s.trustSettled(t.ctx, inv); err != nil {
@@ -622,10 +622,10 @@ func (s *Service) RequestReplenishment(ctx context.Context, p domain.Principal, 
 			return ErrTrustUnavailable
 		}
 		if inv.Status == StatusVoid || inv.Status == StatusDraft {
-			return domain.Conflict("replenishment links only to a sent invoice")
+			return domain.Conflict("A replenishment request can link only to a sent invoice.")
 		}
 		if !s.isClient(inv.MatterID, client) {
-			return domain.Invalid("client_id", "must be a client on the matter")
+			return domain.Invalid("client_id", "Pick a client on this matter.")
 		}
 		posted, err := s.d.Trust.RequestReplenishment(t.ctx, p, ReplenishmentInput{
 			MatterID: inv.MatterID, ClientID: client, AmountCents: amount, InvoiceID: inv.ID, Message: message,

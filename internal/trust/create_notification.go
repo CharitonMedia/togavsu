@@ -82,7 +82,7 @@ func (s *Service) CreateNotification(ctx context.Context, who domain.Principal, 
 		n++
 	}
 	if n != 1 {
-		return CreateNotificationResult{}, domain.Invalid("recipient", "exactly one of user_id, audience or recipient_roles is required")
+		return CreateNotificationResult{}, domain.Invalid("recipient", "exactly one of user_id, audience, or recipient_roles is required")
 	}
 	serviceCall := who.Source == domain.SourceService && who.UserID.IsZero() && who.ModuleID != ""
 	if hasRoles && !serviceCall {
@@ -200,7 +200,7 @@ func (s *Service) resolveNotificationRecipients(ctx context.Context, in Notifica
 			return nil, domain.Invalid("matter_id", "matter_id is required for this audience")
 		}
 	default:
-		return nil, domain.Invalid("audience", "audience is responsible_attorney, matter_team, admins or admins_and_responsible_attorney")
+		return nil, domain.Invalid("audience", "audience is responsible_attorney, matter_team, admins, or admins_and_responsible_attorney")
 	}
 	matter, err := s.practice.Matter(ctx, in.MatterID)
 	if err != nil {

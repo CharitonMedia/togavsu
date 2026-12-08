@@ -197,7 +197,7 @@ func (h *Handler) timeForm(r *http.Request, prefix string) (TimeInput, error) {
 	date, desc := r.FormValue(prefix+"worked_on"), r.FormValue(prefix+"description")
 	minutes, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "minutes")))
 	if err != nil || !positive(int64(minutes)) {
-		return TimeInput{}, domain.Invalid(prefix+"minutes", "enter the minutes worked")
+		return TimeInput{}, domain.Invalid(prefix+"minutes", "Enter the minutes worked as a whole number above zero.")
 	}
 	inc := incrementsFor(int64(minutes)*60, h.Svc.incrementMinutes(r.Context()))
 	billable := r.FormValue(prefix+"billable") != ""
@@ -223,7 +223,7 @@ func expenseForm(r *http.Request, prefix string) (ExpenseInput, error) {
 	if m := strings.TrimSpace(r.FormValue(prefix + "markup_percent")); m != "" {
 		n, err := strconv.Atoi(m)
 		if err != nil {
-			return ExpenseInput{}, domain.Invalid(prefix+"markup_percent", "enter a whole percent")
+			return ExpenseInput{}, domain.Invalid(prefix+"markup_percent", "Enter the markup as a whole percent, such as 10.")
 		}
 		in.MarkupPercent = &n
 	}
@@ -321,7 +321,7 @@ func (h *Handler) recordRoutes(post func(string, func(*http.Request, domain.Prin
 		back := "/billing/expenses/" + string(id)
 		file, hdr, err := r.FormFile("receipt")
 		if err != nil {
-			return back, "", domain.Invalid("receipt", "choose the receipt file to upload")
+			return back, "", domain.Invalid("receipt", "Choose a receipt file to upload.")
 		}
 		defer file.Close()
 		_, err = h.Svc.AttachReceipt(r.Context(), p, id, path.Base(strings.ReplaceAll(hdr.Filename, `\`, "/")), file, hdr.Size)

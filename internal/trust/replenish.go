@@ -44,7 +44,7 @@ func (s *Service) EvergreenMinimum(ctx context.Context, who domain.Principal, ma
 // matter. Staff, attorneys and admins may set it; the change is audited.
 func (s *Service) SetEvergreenMinimum(ctx context.Context, who domain.Principal, matter domain.ID, cents int64) error {
 	if negative(cents) {
-		return domain.Invalid("minimum_cents", "the minimum cannot be negative")
+		return domain.Invalid("minimum_cents", "The minimum can't be negative. Use 0 for none.")
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustDeposit, matter); err != nil {
 		return err
@@ -258,7 +258,7 @@ func (s *Service) closeRepl(ctx context.Context, who domain.Principal, id domain
 			return err
 		}
 		if cur.Status != ReplenishActive {
-			return domain.Conflict("the request is already " + cur.Status)
+			return domain.Conflict("This request is already " + cur.Status + ".")
 		}
 		if err := s.setReplStatus(ctx, who, cur, status); err != nil {
 			return err
