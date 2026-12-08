@@ -25,6 +25,8 @@ The integration lead derived these from the approved plan and the review of pull
 - The candidate channel, `candidate-index.json`, and the forward-only public channel (REL-07), so the supervisor can update from one candidate to the next as the plan's install test requires.
 - The Release checks workflow details (REL-12) and the tag formats (REL-14).
 
+Amended Dec 8, 2026: Patrick's Doc Tender ruling (docs/decisions/2026-12-08-doc-tender-rebuild.md) adds the category model image, togavsu-laya, as a 15th image built, signed and verified like the other 14 (REL-01, REL-02, REL-08, REL-11).
+
 This decision replaces the per-module-repository GitHub Actions secret signing described in initial modules PRD section 11.1 and docs/modules/CORE-CHANGES-2.md section 17.5. Core PRD sections 8.7, 9.3 and 11.1 record the admin control, accepted signers and release requirements; REL-01 through REL-14 are indexed in docs/build/acceptance-release.json.
 
 ## Record

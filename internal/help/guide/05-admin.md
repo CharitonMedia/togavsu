@@ -1,130 +1,239 @@
 # Administrative
 
-The admin page lives at /admin (System > Administrative, admins only). It is organized in tabs. Every setting shows its current value, its default and a **Reset to default** button. A change applies on the next request with no restart and is written to the audit log with the old and new values.
+Admins open this page from System > Administrative, or at /admin. Each setting shows its current value next to its default, and every setting you can change has a **Reset to default** button. A change takes effect on the next request, with no restart. The audit log records it with the old and new value; secrets such as API keys and passwords are left out.
 
 ## Firm profile {#admin-firm_profile}
 <!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | keywords: firm name, short name, logo, time zone, matter number format -->
-Firm name, short name, address, phone, email, website, logo, time zone and the matter number format and prefix (default YYYY-NNNN).
+Enter the firm name as it should print on documents and invoices, and a shorter one for the sidebar. Address, phone, email, website, and the logo's file id go here too. Every time in Togavsu shows in the time zone you pick. Matter numbers follow YYYY-NNNN by default, as in 2026-0042.
 
 ## Users and roles {#admin-users_roles}
 <!-- tab: users_roles | path: /admin?tab=users_roles | where: Administrative > Users and roles | keywords: add user, deactivate, roles, walls, hourly rate -->
-The firm's users with their phone, roles and active flag, and the seat count. Add a user with a name, email, roles and a starting password; they set up two-factor at first sign-in only when Security requires it for one of their roles. Open Edit on a user to change them.
+The table lists every user with phone and roles. The Seats box counts active admin, attorney, staff, and accountant users. Client-portal users aren't seats.
+
+To add someone, fill in **Add a user** with a name, an email, their roles, and a starting password of at least 12 characters, then click **Add user**. The other fields can wait. A new user sets up two-factor at first sign-in only when the Security tab requires it for one of their roles. Click **Edit** on a row to change a user.
 
 ## Edit a user {#admin-user}
 <!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, matter wall, deactivate -->
-Change a user's name, email, phone and roles, their default hourly rate, the bar number and state (attorneys only) and the linked contact (client users only). Every changed field is audited with its old and new value. Matter walls lists the walled matters you can see: add the user to a wall or take them off it (put a wall on a matter from the matter itself; the last person can't be removed here). Deactivate ends the user's sessions and stops their API tokens; you can't deactivate yourself or the firm's last admin. The three parts are panels you can arrange and keep as named setups, as on the admin page.
+Change the user's name, email, phone, roles, and default hourly rate here, plus the bar number and state for an attorney or the linked contact for a client user. Click **Save**. Every changed field goes in the audit log with its old and new value.
+
+**Matter walls** lists the walled matters you can see. Click **Add to wall** or **Remove from wall** for this user. To put a wall on a matter in the first place, do it from the matter. You can't take the last person off a wall here, because an empty wall opens the matter.
+
+**Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
+
+The Account, Matter walls, and Deactivate panels can be arranged and kept as named setups, the same as on the [Administrative page](/help/topics/admin).
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
-Two-factor by role (off for every role by default; turn it on for any role, admin included), the longest idle time before sign-out (default 12 hours), failed sign-ins before lockout (default 5), lockout length (default 15 minutes) and the API rate limit (default 600 a minute per token).
+By default, two-factor sign-in is optional. Require it for any role, admin included, and everyone holding that role has to use it. The other defaults:
+- Idle sign-out: 12 hours.
+- Failed sign-ins before lockout: 5.
+- Lockout length: 15 minutes.
+- API rate limit: 600 requests a minute per token.
+
+**Sign In Without a Password** lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
 
 ## Practice {#admin-practice}
 <!-- tab: practice | path: /admin?tab=practice | where: Administrative > Practice | keywords: practice areas, stages, case number patterns, conflict score -->
-Case number patterns (default Missouri docket numbers), the lowest conflict score shown (default 60) and the practice lists.
+Under **Case Number Formats**, type one real case number per line for each format your courts use. Togavsu learns the format from the example. The default example is a Missouri docket number, 23AR-CV00825. If you need a custom pattern, it's under Advanced.
+
+Conflict checks show matches that score 60 out of 100 or higher. A check takes up to 20 extra names of up to 200 characters each. All three numbers are defaults you can change here. This tab also holds the party roles and matter markers offered on a matter. Practice areas are set through the API (`/api/v1/practice-areas`).
 
 ## Time and billing {#admin-time_billing}
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
-Time increment (default 6 minutes; 1, 6, 10 or 15), default rates, expense markup (default 0), invoice numbering, payment terms (default 30 days), grace period (default 15 days), late interest (default off) and the default client message.
+The values below are the defaults.
+- Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
+- Default hourly rate for new users.
+- Expense markup: 0 percent.
+- Invoice number format and the starting invoice number.
+- Payment terms: 30 days.
+- Grace period before late interest: 15 days.
+- Late interest: off. Turn it on and set the yearly percent.
+- The default message on invoices, and the activity and expense types offered on entries.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
-Extra recipients for trust flag emails (the admins and the responsible attorney always get them), the default evergreen minimum and the reconciliation reminder day (default the 5th).
+Trust flag emails always go to the admins and the matter's responsible attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
-Default reminder offsets (deadlines 7 and 1 days before; events 1 day before), iCal feeds on or off, and the available dates defaults.
+By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
 
 ## Files and storage {#admin-files_storage}
 <!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | keywords: storage backend, encryption, largest upload, default folders, drop folder -->
-The default backend (default local disk), encryption, largest upload (default 2 GB), default folders per practice area and the drop folder. Storage backends and Move files open from here.
+A new install starts with these:
+- Default storage: local disk.
+- Encryption: on for local disk and network paths. S3-compatible storage and Dropbox are always encrypted.
+- Backups copy every backend unless you narrow it.
+- Largest upload: 2 GB, sent in 8 MB pieces.
+- New matters get these folders: Correspondence, Pleadings, Discovery, Evidence, Client documents, Billing, and Notes.
+- A file in the drop folder has to sit unchanged for 30 seconds before it's taken in.
+
+Click **Storage backends** to see each backend, test it, or move files between backends.
 
 ## Document editor {#admin-document_editor}
 <!-- tab: document_editor | path: /admin?tab=document_editor | where: Administrative > Document editor | keywords: lawcraft commit, edit lock timeout, runs, pdf previews -->
-The LawCraft commit (read only), edit lock timeout (default 5 minutes), editor runs at once (default 2), each run's time and memory limits (60 seconds and 1 GB) and PDF previews (default on).
+The LawCraft version in this build shows here, read only. A file left open in a closed tab stays locked for up to 5 minutes by default. Two editor runs can go at once by default, each capped at 60 seconds and 1 GB of memory. Unless you turn previews off, every saved version gets a PDF preview.
 
 ## Doc Tender {#admin-doc_tender}
 <!-- tab: doc_tender | path: /admin?tab=doc_tender | where: Administrative > Doc Tender | keywords: naming pattern, categories, confidence, quiet time, daily summary -->
-On or off (default on), the naming pattern, the review confidence (default 0.90), quiet time before photos group (default 10 minutes), retries, review recipients and the daily summary (default 7:00 a.m.). The naming pattern and categories are edited on the [Doc Tender settings page](/admin/doc-tender); a pattern with a status token is refused. Its models are on the AI tab. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type, how names are made and how to clear the review queue.
+Doc Tender is on by default. The defaults on this tab:
+- Review confidence: 0.90. Anything below it goes to review.
+- Photos wait 10 quiet minutes before they're grouped.
+- Retries: six tries over about 38 hours.
+- Review emails go to the admins, no more than one every 15 minutes.
+- The daily summary goes out at 7:00 a.m.
+- Once an AI provider has been down for 1 hour, its waiting files go to review.
+
+Click **Doc Tender rules and folders** at the top of this tab to open the [Doc Tender settings page](/admin/doc-tender), where you edit the naming pattern and the categories. A pattern with a status token is refused. Doc Tender's models are on the AI tab. See [Doc Tender](/help/topics/doc-tender) for how it reads and names files and how to clear the review queue.
 
 ## Home screen {#admin-home_screen}
 <!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | keywords: role default layout, saved layouts per user -->
-Each role's default layout and widgets, and how many layouts each user may save (default 10). Pick a role, arrange its widgets and save; users start from it and can always reset to it.
+Each role has a default layout. Users start from it and can always reset to it. Under a role, pick a widget and click **Add**, or click **Remove** beside one; widgets sit in the order listed. Each user can save up to 10 layouts of their own by default.
 
 ## Lists and search {#admin-lists_search}
 <!-- tab: lists_search | path: /admin?tab=lists_search | where: Administrative > Lists and search | keywords: search start, delay, hits per scope, feed window, page size -->
-Search start (default 2 characters) and delay (default 180 ms), hits per scope (5 in All, 8 in one scope), Activities Feed window (30 days) and page size (100), notes page size (25).
+Every number here is a default.
+- Search starts at 2 characters, 180 ms after typing stops.
+- In All, search shows 5 hits per scope, and 8 in a single scope.
+- File-search excerpts run 120 characters.
+- The Activities Feed covers 30 days and shows 100 entries to a page, and notes list 25 to a page.
 
 ## Notifications and mail {#admin-notifications_mail}
 <!-- tab: notifications_mail | path: /admin?tab=notifications_mail | where: Administrative > Notifications and mail | keywords: smtp, system mail, problem report recipients, default channels -->
-SMTP settings for system mail, routing through the email module, the firm default channels for each notification kind and the problem report recipients (default the admins).
+Enter the SMTP server for system mail: host, port, username, password, and From address. STARTTLS is required by default. With it on, mail that can't use STARTTLS waits in the queue with an error instead of going out. A send still running after 60 seconds, the default, is cut off and tried again later. Once the email module is installed, you can send system mail through it.
+
+This tab also sets the firm's default channels for each kind of notification. Trust-flag email always stays on. Problem reports go to the admins unless you name other recipients.
 
 ## Appearance {#admin-appearance}
 <!-- tab: appearance | path: /admin?tab=appearance | where: Administrative > Appearance | keywords: colors, presets, fonts, text size, dark mode, staff portal label -->
-Staff portal colors for the sidebar, header, page and accents, with the presets Navy and gold, Charcoal and copper, Forest and cream and Maximum contrast; client portal header color; heading and body fonts; text size; the staff and client portal labels; and the firm's default mode (default follow the device). Changes show on the next page load.
+Pick a preset (Navy and gold, Charcoal and copper, Forest and cream, or Maximum contrast) or set your own staff portal colors for the sidebar, header, page, and accents. This tab also sets the fonts, the text size, the client portal header color, and the labels for both portals. The staff portal label sits under the firm's short name and reads Staff portal by default. The firm's default mode follows each user's device unless you pick light or dark. Click **Save appearance**. Changes show on the next page load.
 
 ## AI and inference {#admin-ai}
 <!-- tab: ai | path: /admin?tab=ai | where: Administrative > AI and inference | keywords: api keys, provider, model, fallback, timeout -->
-The one place every AI call gets its provider, model and key: keys per provider, primary and secondary providers with fast and strong models, the timeout (default 30 seconds), per-task overrides and the Doc Tender task models. Modules never see the keys.
+Every AI call in Togavsu gets its model and key from this tab.
+- Keys for OpenAI, Anthropic, an OpenAI-compatible endpoint, and a local model, plus the web addresses for the last two. Keys are stored encrypted and left out of the audit log. Modules never see them.
+- A primary and a secondary provider, each with a fast model and a strong model. If a model hasn't answered in 30 seconds (the default), the call falls back.
+- Per-task overrides and Doc Tender's models.
+- Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
+
+By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Neither ever runs on a local model. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->
-The firm's help sections and items shown under the guides on Help & Training. Add a section, then add text, video or image items with a title and sort order. An image is an uploaded file, given by its file id; a video is an uploaded file or an https link, which opens in a new tab.
+Your firm's own help shows under the guides on Help & Training. Add a section first, with a title and a sort order. Then add items to it; each item gets its own title and sort order. An item can be plain text, or an uploaded image entered by its file id. A video can be an uploaded file too, entered the same way, and it plays right on the help page. Paste an https link instead and the video opens in a new tab.
 
 ## Modules and marketplace {#admin-modules}
 <!-- tab: modules | path: /admin?tab=modules | where: Administrative > Modules and marketplace | keywords: install, enable, disable, signing keys, marketplace -->
-Installed modules with install, configure, permissions, enable, disable and remove, which module replaces time, trust or calendar, trusted signing keys, the marketplace address and alert frequency.
+Search the marketplace and click **Install**, or upload a signed package under **Install from a file**. Approve or decline each permission the module asks for, then click **Save decisions**. Declining a required permission cancels the install. Each installed module lists its settings. **Disable** switches a module off and leaves it installed until you click **Enable**. To update, pick a marketplace version or a signed file and click **Update**.
+
+To remove a module, pick **Keep data** or **Delete data** under **Remove**, type the module id, and click **Remove**. Kept data stays locked in place in case you reinstall. Before **Delete data** erases anything, Togavsu takes a fresh backup. A module that has taken over time and billing, trust, or calendar can't be removed until you switch that domain back to Core.
+
+Installed modules are checked for marketplace alerts daily by default; hourly and weekly are the other choices. An alert never switches a module off. You decide what to do about it.
+
+Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
+
+**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or points at this same computer, keys the marketplace publishes are trusted without being listed. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-The update window (default 2:00 to 4:00 a.m.), pause updates, update now and the update history.
+A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Set the window here, in firm time. Turn on **Pause Automatic Updates** to hold updates.
+
+Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
+
+Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window or while updates are paused.
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-Nightly backup time (default 1:00 a.m.), local retention (default 30 days), destinations, the monthly test-restore day, backup now, download, restore and log retention (default 400 days).
+A backup runs every night at 1:00 a.m. firm time, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, the test-restore day, and both keep periods are defaults you can change on this tab.
+
+The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
+
+An admin, or a token with the `backups:admin` scope, uses the API for the backup tasks this tab has no buttons for. `/api/v1/backups` makes a backup now or downloads one, and `/api/v1/backup-destinations` adds a place that gets a copy of every automatic backup. A restore goes through `/api/v1/restores`.
+
+Keep at least one destination off this computer.
 
 ## Agents and API {#admin-agents_api}
 <!-- tab: agents_api | path: /admin?tab=agents_api | where: Administrative > Agents and API | keywords: api tokens, scopes, webhooks, llms.txt -->
-API tokens and scopes: the list shows every token with the user it acts as, its scopes and whether it is revoked. Issue a token by naming it, choosing the user it acts as and ticking its scopes; the token is shown once, on the page right after you issue it, and never again. Scopes can't go beyond your role or the user's. Revoke stops a token on its next request. Also here: webhook retries (default 8 over 24 hours) and llms.txt (show or hide the firm name; the firm paragraph).
+Each token in the list shows the user it acts as and its scopes. Revoked tokens are marked. To issue one:
+1. Give it a name.
+2. Pick the user it acts as.
+3. Tick its scopes.
+4. Click **Issue token**.
+
+The token shows once, on the page right after you issue it. A token works inside that user's role and walls, with only its scopes, and its scopes can't reach past your role or the user's. **Revoke** stops a token on its next request. Module tokens are issued when a module is installed.
+
+Webhook deliveries get 8 tries over 24 hours by default. For llms.txt, choose whether to show the firm name and add a firm paragraph if you want one. Keep client and matter details out of it.
 
 ## Migration import {#admin-migration}
 <!-- tab: migration | path: /admin?tab=migration | where: Administrative > Migration import | keywords: opening invoices, balance forward, CSV import, external_ref -->
-Opening invoice import for firms moving onto Togavsu: enter one client's open balance as a sent invoice with a Balance forward line, or upload a CSV for preview and one-transaction write. Historical numbers stay out of the normal invoice sequence. Set billing.invoice_number_start on Time and billing so imports at or above that floor are refused. When that setting is still 0, the floor is the lowest normal invoice number already in the practice; with no normal invoices yet, set the value before importing.
+Use this to bring open balances over from your old system. Enter one client's open balance as a sent invoice with a Balance forward line, or upload a CSV. The first upload shows every row in a preview and writes nothing. To write it, tick **Commit after preview** and upload the same file again. The whole file goes in at once or not at all.
+
+Imported invoices keep their old numbers, outside the normal invoice sequence. Set **Starting Invoice Number** on the Time and billing tab before you import; an imported number at or above it is refused. While that setting is 0, the cutoff is the lowest normal invoice number already in Togavsu. With no normal invoices yet, every import is refused until you set it.
 
 ## System {#admin-system}
 <!-- tab: system | path: /admin?tab=system | where: Administrative > System | keywords: seat count, audit log, problem reports -->
-The active seat count, the audit log viewer and the problem reports users sent with Report a problem.
+The audit log is here, with the active seat count. Problem reports users send with **Report a problem** land here too. The full audit log is at `/api/v1/audit-log`.
 
 # Help and Training
 
 ## Help & Training {#help-center}
 <!-- template: dashboard/help.html | path: /help | where: System > Help & Training, or Header > Help | keywords: guide, pdf, getting started, firm help -->
-The user guide in HTML (opens in a new tab) and as a PDF, the getting-started tutorial for each role, the guide's search, and the firm's own help sections and items.
+Open the user guide as a web page in a new tab, or as a PDF. Each role has its own getting-started tutorial here, and you can search the guide. Your firm's own help sections and items show below the guides.
 
 ## Guide topic {#help-topic}
 <!-- template: dashboard/help_topic.html | path: /help/topics/{topic_id} | where: Any screen > ? icon | keywords: topic, help page -->
-One topic of this guide, opened from a screen's ? icon. It says what the screen does, how to use it and where it lives, with a link that opens the screen and a link to the same topic in the full guide.
+One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**.
 
 ## Administrative page {#admin}
 <!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
-The admin page itself: pick a tab across the top. Each tab's topic above says what it holds.
+Pick a tab across the top. Each tab's topic above says what it holds.
 
-**Panels and setups.** Tabs with more than settings (Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import and System) show their parts as panels, as the matter screen does. Choose **Customize** to hide a panel, move it up or down, or move it to the side column; each change is kept as you make it. **Save as** keeps the arrangement as a named setup; the setup picker, **Reset** and **Manage setups** (open, rename, delete, make default) sit above the panels. Setups are yours alone, one set for the whole admin page and one for the Edit a user page. The settings on a tab stay where they are.
+Tabs that hold more than settings show their parts as panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** to hide a panel, move it up or down, or move it to the side column. Each change is kept as you make it. **Save as** keeps the arrangement as a named setup, and **Reset**, **Manage setups**, and the **Page setup** picker sit above the panels, the same as on the [Matter screen](/help/topics/practice-matter). Your setups are yours alone: one set for the whole Administrative page and one for the Edit a user page. The settings on a tab stay where they are.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->
-Sign in with your email and password, then the six-digit two-factor code if two-factor is on for you. A new install opens first-run setup at /setup. Enter the setup code from `docker compose logs core` first. Run `docker compose exec core /usr/local/bin/core setup-code` for a fresh code. The code changes at each core start while setup is open and after five wrong guesses. Two-factor enrollment is optional by default.
+Enter your email and password. If two-factor is on for you, enter the six-digit code next. Two-factor is optional unless an admin requires it for one of your roles.
+
+A new install opens first-run setup at /setup, which asks for a setup code. Run `docker compose exec core /usr/local/bin/core setup-link` to print the setup link with the code already filled in. The code also shows in `docker compose logs core`. For a fresh code, run `docker compose exec core /usr/local/bin/core setup-code`. The code changes each time the core starts while setup is open, and after five wrong guesses.
 
 ## Payments {#admin-payments}
 <!-- tab: payments | path: /admin?tab=payments | where: Administrative > Payments | keywords: LawPay, processor, card, refund, consultation, trust deposit -->
 
-Open **Administrative > Payments** to choose **LawPay (built in)** or an installed, enabled payment processor module with approved payment permissions. The choice applies to new payments.
+Open **Administrative > Payments** and pick the processor: **LawPay (built in)**, or a payment processor module you've installed and enabled with its payment permissions approved. The choice applies to new payments. With a module picked, built-in LawPay stops charging. Each payment starts in Togavsu, which authorizes that module for that one payment.
 
-Enter the secret key, Hosted Fields public key, operating account and trust account at runtime. They are stored sealed and shown as redacted. Choose the active Togavsu trust account for deposits. Enter your webhook token; Togavsu never generates it. Copy the full webhook URL shown on this tab into LawPay. The token stays sealed and redacted in settings, audit and API reads. Without a token, every webhook is refused. Missing or wrong tokens get 401 and store or change nothing. With the right token, only JSON requests of at most 1 MiB are accepted and logged. Only known pending LawPay payments change; completed, failed and reversed rows stay untouched. Webhooks never write the trust ledger or read a transaction from LawPay.
+### Connect LawPay
+1. Enter the LawPay secret key, the Hosted Fields public key, and the LawPay operating and trust accounts. They're stored sealed and always show redacted.
+2. Pick the Togavsu trust account that receives deposits.
+3. Enter your webhook token. Togavsu never makes one for you. Until a token is set, every webhook is refused.
+4. Copy the full webhook URL shown on this tab and paste it into LawPay. The URL carries the token, and this tab is the only place it's shown.
 
-Set the minimum deposit (default $1), maximum deposit (default $50,000) and pay session length (default 30 minutes). The client portal collects trust deposits within those limits through Hosted Fields in a dialog. Enter card details manually; billing address, ZIP and expiry are plain fields. A successful charge records the trust deposit, payment and any named replenishment satisfaction together. A recording failure shows the transaction number, asks the client to contact the firm and sends one email through system mail to every admin, the responsible attorney and your extra missed-charge recipients from this tab. The email includes client, matter, amount, trust or operating account, transaction id and time. Separate extra addresses with commas, semicolons or whitespace. There is no retry or recovery queue.
+The token stays sealed; settings, the audit log, and API reads all show it redacted. Togavsu refuses a webhook with a missing or wrong token, and one larger than 1 MB. It logs every delivery it accepts and uses it only to update a LawPay payment that's still pending. A webhook never writes to the trust ledger.
 
-[Take consultation payment](/billing/take-payment) provides staff Hosted Fields for operating-account consultation fees. Both fees come from this tab: standard defaults to $175 and emergency to $500. A failure to record an approved operating fee sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
+### Client trust deposits run $1 to $50,000 by default
+Clients make trust deposits in the portal through a LawPay Hosted Fields dialog. A pay session lasts 30 minutes by default. The card number and security code go in LawPay's secure fields; name, email, billing address, ZIP, and expiry go in plain fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
 
-Staff handle refunds in the LawPay console. Only an attorney records a conflicts No-Go; every other role receives redacted conflict reasons. Before it starts, core requires a client email and configured system mail. A conflicts No-Go checks the matter’s most recent completed payment overall. It refunds that payment in full only if it is a standard or emergency consultation paid by card through LawPay to operating. Core commits a refund-started mark before calling LawPay. The refund runs first, outside the core transaction, and immediately records the payment as reversed with reason “Conflict No-Go refund” and the LawPay refund id. It then sends the client notice. One core transaction clears the core matter intake fields (`intake_dob`, `opposing_party` and `situation_brief` to null, `intake_flags` to an empty list), deactivates the core Client account, sets the fixed Conflict No-Go lifecycle status and intake conflicts result `no_go`, and writes and seals the dedicated conflict audit record. The admin stage list does not control this status. Contacts, matter parties and admin custom fields stay unchanged. With no core Client user, the audit records “not locked” without a lock timestamp. Other payments and refund failures are advisory problems recorded in the audit and shown to staff. An email failure stops the destructive work; a transaction or seal failure rolls all those core changes back. The refund and reversed payment with its reason and id stand, as does any sent email. Staff see the error and refund outcome on the decision. A repeated decision reuses an existing reversed No-Go refund’s id, amount and time without another refund. If LawPay refunds but the reversal write fails, staff see the refund id, a log entry and missed-charge email identify it as a No-Go refund, and the mark remains. A later No-Go with a mark but no reversal records “refund outcome unknown: check the LawPay console” and starts no refund. There is no retry or queue. The conflict audit seal is separate from trust ledger sealing; it validates the required timestamps, field lists and refund outcome before setting `sealed_at`. Database triggers allow only appended login attempts after sealing and forbid deleting any conflict audit record.
+If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the responsible attorney, plus any extra missed-charge addresses on this tab. It names the client and matter, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
 
-The full webhook URL, including its token, is displayed only on this admin Payments tab. The Hosted Fields public key is returned only from the payment configuration API with `payments:read`; it is not embedded in pay pages. Client sessions and client-context modules may use the core pay routes; payment and trust write scopes do not permit them to write generic payments or trust entries. With a processor module selected, pay initialization and operating pay name that processor and the existing processor initialization endpoint handles its authorization; built-in LawPay stops charging.
+### Staff take a $175 or $500 consultation fee by card
+Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Both amounts are defaults you can change on this tab. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
+
+### A conflict No-Go refunds a card-paid consultation
+Staff handle refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go.
+
+Only an attorney can record a No-Go. Every other role sees conflict reasons redacted. Before it starts, the client needs an email address on the matter and system mail has to be set up. Then Togavsu:
+1. Looks at the matter's most recent completed payment. If it's a standard or emergency consultation paid by card through LawPay into operating, Togavsu marks that a refund has started and refunds it in full. The payment is recorded as reversed right away, with the reason "Conflict No-Go refund" and the LawPay refund id. Any other payment isn't refunded, and the audit record says why.
+2. Emails the client the conflict notice.
+3. In one step, clears the matter's intake answers (date of birth, opposing party, situation summary, and intake flags) and locks the client's portal account. The same step sets the matter to the Conflict No-Go status and writes a sealed conflict audit record.
+
+The No-Go leaves contacts, matter parties, and custom fields alone, and the admin stage list can't change the Conflict No-Go status. If the client has no portal account, the audit record says "not locked."
+
+Togavsu doesn't retry a No-Go on its own. When something goes wrong:
+- If the email fails, Togavsu stops before step 3.
+- If step 3 fails, every step-3 change rolls back. The refund and the reversed payment stand, as does any email already sent. Staff see the error and the refund result on the decision.
+- If LawPay refunds but the reversal can't be recorded, staff see the refund id. A log entry and the missed-charge email name it as a No-Go refund.
+- Recording the No-Go again reuses the earlier refund and its record. It never refunds twice. If an earlier try left the refund-started mark with no reversal, it records "refund outcome unknown: check the LawPay console" and starts no refund.
+
+The conflict audit seal is separate from the trust ledger seal. Once sealed, a conflict audit record can only gain new login attempts, and no conflict audit record can be deleted.
+
+### Modules and agents read the LawPay public key from the API
+The Hosted Fields public key comes only from `GET /api/v1/payments/hosted-fields`, with a `payments:read` token; pay pages don't carry it. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
