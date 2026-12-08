@@ -95,7 +95,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{define "panel-new-entry"}}
 <details class="new"{{if .Error}} open{{end}}>
 <summary class="button primary">New entry</summary>
-<p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney. Entries can't be edited or deleted. An attorney or admin fixes one by reversing it.</p>
+<p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney. Entries can't be edited or deleted. An attorney or admin fixes one by reversing it.</p>
 <form method="post" action="/trust/ledger" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Account

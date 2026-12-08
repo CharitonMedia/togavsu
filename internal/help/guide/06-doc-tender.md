@@ -52,7 +52,7 @@ Doc Tender never moves a file to another matter on its own.
 ### Admins set it up on two pages and the AI tab
 The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
 
-[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
+[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. A matter's files page, under Documents > Open files, shows each file's Doc Tender status.
 
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->

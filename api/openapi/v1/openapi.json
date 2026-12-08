@@ -3298,7 +3298,7 @@
       "get": {
         "operationId": "getNotificationPreferences",
         "summary": "Notification preferences",
-        "description": "The caller's grid. Trust-flag email to an admin or the responsible attorney is email_required.",
+        "description": "The caller's grid. Trust-flag email to an admin or the lead attorney is email_required.",
         "tags": [
           "Identity"
         ],
@@ -11243,7 +11243,7 @@
             "schema": {
               "$ref": "#/components/schemas/Uuid"
             },
-            "description": "Responsible attorney filter."
+            "description": "Lead attorney filter."
           },
           {
             "name": "billing_type",
@@ -35643,7 +35643,7 @@
       "post": {
         "operationId": "postTrustEntry",
         "summary": "Post a trust ledger entry",
-        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the responsible attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Trust"
         ],
@@ -39705,7 +39705,7 @@
             "schema": {
               "$ref": "#/components/schemas/Uuid"
             },
-            "description": "Responsible attorney filter."
+            "description": "Lead attorney filter."
           },
           {
             "name": "status",
@@ -70783,7 +70783,7 @@
       "post": {
         "operationId": "initPortalPay",
         "summary": "Sign a portal trust-deposit session",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -70940,7 +70940,7 @@
       "post": {
         "operationId": "chargePortalPay",
         "summary": "Charge a portal trust deposit and record it",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71092,7 +71092,7 @@
       "post": {
         "operationId": "logPaymentClientError",
         "summary": "Log a client or staff payment error",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71235,7 +71235,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the consultation fee set on the server",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71407,7 +71407,7 @@
       "get": {
         "operationId": "getPaymentHostedFields",
         "summary": "Read Hosted Fields configuration and consultation fees",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71510,7 +71510,7 @@
       "get": {
         "operationId": "getInvoicePayability",
         "summary": "Read core invoice payability",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71623,7 +71623,7 @@
       "get": {
         "operationId": "getMatterPayability",
         "summary": "Read core matter payability",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -78240,7 +78240,7 @@
         ]
       },
       "TrustFlag": {
-        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active lead attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
         "oneOf": [
           {
             "type": "object",
@@ -83064,8 +83064,6 @@
           "billing.default_client_message",
           "payments.processor_pending_grant_days",
           "billing.processor_authorization_lifetime",
-          "billing.activity_types",
-          "billing.expense_types",
           "trust.flag_email_extra",
           "trust.evergreen_minimum_cents",
           "trust.reconciliation_reminder_day",
@@ -94973,31 +94971,13 @@
       "help": "How long a payment module can use one staff go-ahead. Default 30 minutes. Each go-ahead covers one payment. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "billing.activity_types",
-      "type": "json",
-      "tab": "time_and_billing",
-      "default": [],
-      "secret": false,
-      "locked": false,
-      "help": "Togavsu doesn't read this list today. The activity types offered on time entries come from the firm's activity type list."
-    },
-    {
-      "key": "billing.expense_types",
-      "type": "json",
-      "tab": "time_and_billing",
-      "default": [],
-      "secret": false,
-      "locked": false,
-      "help": "Togavsu doesn't read this list today. The expense types offered on expenses come from the firm's expense type list."
-    },
-    {
       "key": "trust.flag_email_extra",
       "type": "string",
       "tab": "trust",
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "More email addresses for trust-flag mail, separated by commas, semicolons, or spaces. They see amounts only for matters with no ethical wall. Admins and the responsible attorney always get it."
+      "help": "More email addresses for trust-flag mail, separated by commas, semicolons, or spaces. They see amounts only for matters with no ethical wall. Admins and the lead attorney always get it."
     },
     {
       "key": "trust.evergreen_minimum_cents",
@@ -95007,7 +94987,7 @@
       "secret": false,
       "locked": false,
       "minimum": 0,
-      "help": "Lowest trust balance for any matter that doesn't set its own. Empty means none. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney."
+      "help": "Lowest trust balance for any matter that doesn't set its own. Empty means none. A payment out of trust that drops a matter below it opens a replenishment request and tells the lead attorney."
     },
     {
       "key": "trust.reconciliation_reminder_day",
@@ -96713,7 +96693,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the responsible attorney always get it."
+      "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
     },
     {
       "key": "payments.processor",

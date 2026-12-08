@@ -888,8 +888,12 @@ func TestReportAndOperatorNewFormsRequireCSRF(t *testing.T) {
 	if reportCSRF == nil {
 		t.Fatal("report CSRF cookie missing")
 	}
-	if w := form("/listings/forms/report", url.Values{"csrf": {"forged"}, "reason": {"test"}}, reportCSRF); w.Code != 403 {
-		t.Fatal(w.Code)
+	if w := form("/listings/forms/report", url.Values{"csrf": {"forged"}, "reason": {"test"}}, reportCSRF); w.Code != 403 ||
+		!strings.Contains(w.Body.String(), "security token doesn't match") || strings.Contains(w.Body.String(), "another author") {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := form("/fee/some-checkout", url.Values{"csrf": {"forged"}}); w.Code != 403 || !strings.Contains(w.Body.String(), "security token doesn't match") {
+		t.Fatal(w.Code, w.Body.String())
 	}
 	if w := form("/listings/forms/report", url.Values{"csrf": {reportCSRF.Value}, "reason": {"test"}}, reportCSRF); w.Code != 303 {
 		t.Fatal(w.Code, w.Body.String())

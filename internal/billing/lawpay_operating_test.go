@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -53,5 +54,30 @@ func TestIntakeOperatingReceiptOwnership(t *testing.T) {
 	}
 	if countKind(t, f, "payment_error_log") != before+1 {
 		t.Fatal("module failure not logged")
+	}
+}
+
+// A charge taken before a matter exists leaves the matter line out of the email.
+func TestPreMatterMissedChargeEmailHasNoMatterLine(t *testing.T) {
+	f, _, _, _, contact, _ := pmsFixture(t)
+	adminRoles, _ := domain.MarshalRoles([]domain.Role{domain.RoleAdmin})
+	f.svc.lawpay.Users = func(context.Context) ([]domain.User, error) {
+		return []domain.User{{Meta: domain.Meta{ID: f.admin.UserID}, Email: "admin@example.test", Roles: adminRoles}}, nil
+	}
+	for _, c := range []struct {
+		contact   domain.ID
+		reference string
+	}{{contact, "intake-7"}, {"", "intake-8"}, {contact, ""}} {
+		f.mail.sent = nil
+		if err := f.svc.missedChargeEmailReference(f.ctx, c.contact, "", c.reference, 17500, DestOperating, "tx-1"); err != nil {
+			t.Fatal(err)
+		}
+		text := f.mail.sent[0].Text
+		if strings.Contains(text, "Matter:") || strings.Contains(text, "()") || !strings.Contains(text, "$175.00") {
+			t.Fatalf("pre-matter email: %s", text)
+		}
+		if c.reference != "" && !strings.Contains(text, "Intake reference: "+c.reference) {
+			t.Fatalf("missing reference: %s", text)
+		}
 	}
 }

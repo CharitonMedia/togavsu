@@ -553,7 +553,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func writeErr(w http.ResponseWriter, err error) {
 	var api *domain.APIError
 	if !errors.As(err, &api) {
-		api = &domain.APIError{Code: "internal", Message: "internal error"}
+		api = &domain.APIError{Code: "internal", Message: "Doc Tender couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."}
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": api})
 		return
 	}

@@ -257,8 +257,13 @@ func TestLayoutCapCountsEachPage(t *testing.T) {
 	if _, err := svc.SaveLayout(ctx, attyP, "c", home); code(err) != CodeLayoutLimit {
 		t.Fatalf("home past the cap: %v", err)
 	}
-	if _, err := svc.SaveLayoutOn(ctx, attyP, "matter", "c", matter); code(err) != CodeLayoutLimit {
+	_, err = svc.SaveLayoutOn(ctx, attyP, "matter", "c", matter)
+	if code(err) != CodeLayoutLimit {
 		t.Fatalf("matter past the cap: %v", err)
+	}
+	// The message names the per-page cap.
+	if !strings.Contains(err.Error(), "up to 2 layouts on each page") {
+		t.Fatalf("limit message: %v", err)
 	}
 }
 

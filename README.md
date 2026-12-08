@@ -18,7 +18,7 @@ Only exceptions reach the review queue, which attorneys and admins see. A file D
 
 The trust ledger is locked in the database before the app first starts, and the core refuses to start without that lock. A correction posts as a reversal entry.
 
-A client's trust balance can go negative. Togavsu posts the entry anyway and raises a flag, which goes by email to every admin and the responsible attorney and stays open until an attorney or admin resolves it with a note.
+A client's trust balance can go negative. Togavsu posts the entry anyway and raises a flag, which goes by email to every admin and the lead attorney and stays open until an attorney or admin resolves it with a note.
 
 ## An agent works inside one user's role and matter walls
 

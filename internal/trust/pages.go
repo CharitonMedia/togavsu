@@ -334,7 +334,7 @@ func (h *Handler) ledgerPost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Post(r.Context(), p, in, r.FormValue("idempotency_key"))
 	notice := "Posted."
 	if len(res.Flags) > 0 {
-		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the responsible attorney."
+		notice = "Posted. The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
 	}
 	back(w, r, ret, err, notice)
 }
@@ -348,7 +348,7 @@ func (h *Handler) reversePost(w http.ResponseWriter, r *http.Request) {
 	res, err := h.Svc.Reverse(r.Context(), p, pathID(r, "trust_entry_id"), ReverseInput{Reason: r.FormValue("reason")}, "")
 	notice := "Reversal posted. The original entry is unchanged."
 	if len(res.Flags) > 0 {
-		notice += " The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the responsible attorney."
+		notice += " The balance is now below zero. Togavsu raised a trust flag and emailed the admins and the lead attorney."
 	}
 	back(w, r, "/trust/ledger", err, notice)
 }

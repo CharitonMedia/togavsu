@@ -764,7 +764,7 @@ func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
 			return nil
 		}
 	}
-	return domain.Invalid("responsible_attorney_id", "responsible attorney must be an attorney or admin")
+	return domain.Invalid("responsible_attorney_id", "The lead attorney must be an attorney or admin.")
 }
 
 func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {

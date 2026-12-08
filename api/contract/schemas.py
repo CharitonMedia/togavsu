@@ -1416,7 +1416,7 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlag": {
-            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active lead attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
             "oneOf": [
                 _trust_flag_schema("matter", ["client_id", "matter_id"]),
                 _trust_flag_schema("client", ["client_id"]),
@@ -4225,7 +4225,7 @@ QUERY = {
     "pinned": _query("pinned", {"type": "boolean"}, "Pinned note filter."),
     "read": _query("read", {"type": "boolean"}, "Read notification filter."),
     "billing_type": _query("billing_type", _BILLING, "Matter billing type."),
-    "responsible_user_id": _query("responsible_user_id", _ref("Uuid"), "Responsible attorney filter."),
+    "responsible_user_id": _query("responsible_user_id", _ref("Uuid"), "Lead attorney filter."),
     "record_type": _query("record_type", {"type": "string"}, "Custom field record type."),
     "screen": _query("screen", {"type": "string"}, "Guide topic screen id."),
     "section_id": _query("section_id", _ref("Uuid"), "Help section filter."),

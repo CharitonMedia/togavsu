@@ -827,7 +827,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/me/notification-preferences",
         operation_id="getNotificationPreferences",
         summary="Notification preferences",
-        description="The caller's grid. Trust-flag email to an admin or the responsible attorney is email_required.",
+        description="The caller's grid. Trust-flag email to an admin or the lead attorney is email_required.",
         tag="Identity",
         features=["notification-preferences"],
         roles=FIRM,
@@ -2639,7 +2639,7 @@ def _trust(api: Contract) -> None:
             "attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the "
             "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
             "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
-            "trust.flag_raised once the row commits and emails the admins and the responsible attorney. The flag "
+            "trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag "
             "is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing."
         ),
         tag="Trust",
@@ -6008,7 +6008,7 @@ def _payments(api: Contract) -> None:
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
                 tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,

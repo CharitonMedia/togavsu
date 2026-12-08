@@ -6,7 +6,7 @@ Every matter you can see gets a row on Sidebar > Matters with its number, name, 
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
-Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the responsible attorney there.
+Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the lead attorney there.
 
 ## Matter screen {#practice-matter}
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, details, inline edit, tabs, panels, customize, page setups, timeline, conflict check, notes, edit history -->
@@ -36,7 +36,7 @@ Details groups the matter's fields under Matter, Court, Billing, and Team. To ch
 A setup is a saved arrangement of the whole matter screen, every tab included, and it applies to every matter you open. To make one, click **Save as**, type a name, and click **Save setup**. Each person can keep 10 setups per page by default. Tick Make this my default to put a setup first in the Reset list. To switch, pick a setup in the **Page setup** picker and click **Open**. **Manage setups** lists each setup with **Open**, **Make default**, **Overwrite**, **Rename**, and **Delete**. **Reset** lists your setups and the page's Standard layout; pick one and the page goes back to it exactly. Between visits, the page keeps the arrangement you last left it in.
 
 ## Close a matter {#practice-close}
-<!-- template: practice/close.html | path: /practice/matters/{matter_id}/close | where: Matter screen > Close | keywords: close reason, warnings, unpaid, trust balance -->
+<!-- template: practice/close.html | path: /practice/matters/{matter_id}/close | where: Matter screen > Close matter | keywords: close reason, warnings, unpaid, trust balance -->
 If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. An attorney or admin can reopen it later from the matter screen with a reason.
 
 ## Matters missing a case number {#practice-needs-case-number}
@@ -73,7 +73,7 @@ The Contact info panel lists emails, phones, and addresses. Click **Add email**,
 
 The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 
-The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees Attorney only.
+The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees Attorneys and admins only in its place.
 
 Edit history lists every change, with when, who, and the old and new values.
 

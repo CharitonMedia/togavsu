@@ -151,6 +151,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		problem(w, http.StatusGone, "yanked", "this module was pulled from the marketplace and can't be installed from it; a firm can still install it from a local file")
 	case errors.Is(err, ErrUnauthorized):
 		problem(w, http.StatusUnauthorized, "unauthenticated", "sign in")
+	case errors.Is(err, ErrTokenMismatch):
+		problem(w, http.StatusForbidden, "forbidden", "This form's security token doesn't match. Reload the page and try again.")
 	case errors.Is(err, ErrForbidden):
 		problem(w, http.StatusForbidden, "forbidden", "another author publishes this module id")
 	case errors.Is(err, ErrConflict):
