@@ -38,8 +38,22 @@ func TestPublicDemoServiceBoundaries(t *testing.T) {
 	if _, err := svc.Enable(ctx, domain.SystemPrincipal(), "x"); err == nil {
 		t.Fatal("module enable allowed")
 	}
-	if err := svc.Start(ctx); err != nil {
-		t.Fatal("demo startup should not launch stored modules", err)
+	// The demo's preloaded module runs (TestPublicDemoClientPortalModule); nothing a
+	// visitor can reach turns it off, removes it or changes it.
+	if _, err := svc.Disable(ctx, domain.SystemPrincipal(), demo.ClientPortal); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+		t.Fatal("module disable allowed", err)
+	}
+	if _, err := svc.Uninstall(ctx, domain.SystemPrincipal(), demo.ClientPortal, modules.UninstallInput{Data: "delete"}); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+		t.Fatal("module uninstall allowed", err)
+	}
+	if _, err := svc.DecidePermissions(ctx, domain.SystemPrincipal(), demo.ClientPortal, nil); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+		t.Fatal("permission decision allowed", err)
+	}
+	if _, err := svc.SetModuleSettings(ctx, domain.SystemPrincipal(), demo.ClientPortal, map[string]string{"welcome_text": "x"}); err == nil || !strings.Contains(err.Error(), demo.Locked) {
+		t.Fatal("module settings change allowed", err)
+	}
+	if _, err := svc.PreloadDemo(ctx, domain.SystemPrincipal(), []byte("{}")); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+		t.Fatal("preload outside the host's setup command", err)
 	}
 	if _, err := svc.Deliver(ctx); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
 		t.Fatal(err)
