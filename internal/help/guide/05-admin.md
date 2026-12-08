@@ -47,7 +47,7 @@ Conflict checks show matches that score 60 out of 100 or higher. A check takes u
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
-- Timers per Person: 3 running or paused at once. You can set 1 to 20.
+- Timers per person: 3 running or paused at once. You can set 1 to 20.
 - Default hourly rate for new users.
 - Expense markup: 0 percent.
 - Invoice number format and the starting invoice number.

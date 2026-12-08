@@ -46,7 +46,7 @@ For several entries at once, open **Bulk entry**. It has five rows, with the tim
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
-Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per Person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
+Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
 
 To start one, pick the matter or leave it at No matter yet, and type what you're working on. Click **Add timer**. You can pick the matter later, before you save.
 
