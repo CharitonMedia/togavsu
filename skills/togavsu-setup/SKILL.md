@@ -24,7 +24,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 
 Ask these in one message before you start, and note the answers:
 
-1. Which computer is this, and does it stay on overnight? By default, backups run at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., firm time.
+1. Which computer is this, and does it stay on overnight? By default, backups run at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., UTC. The firm's time zone doesn't move them.
 2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and ports 80 and 443 reachable from the internet; it then gets a public certificate on its own.
 3. The firm's name and time zone (an IANA name such as `America/Chicago`).
 4. The first admin's name and email.
@@ -196,7 +196,7 @@ If the person has only a local model, stop the AI step. The `local` route refuse
 
 ## 9. Backups
 
-1. Read `backups.nightly_time`, `backups.local_retention_days` (30 days by default), and `backups.test_restore_day` (the 1st by default). Tell the person, and change them only if they ask.
+1. Tell the person the backup schedule: 1:00 a.m. UTC each night, local copies kept 30 days, and a test restore on the 1st of each month. The supervisor reads these from its environment (`BACKUP_TIME`, `BACKUP_RETENTION_DAYS`, `TEST_RESTORE_DAY`), and `compose.yaml` sets none of them. The `backups.*` schedule settings aren't read, so don't change them. If the person wants other values, say in the report that there's no tested way to change them yet.
 2. Make one backup now: `POST /api/v1/backups`. It answers `202` with `status: completed`; note its `id`.
 3. Test-restore it with the helper in this skill. It runs inside the supervisor and restores the backup into a temporary database to compare record counts; nothing live changes.
 
@@ -214,7 +214,7 @@ Never use `POST /api/v1/restores`. It replaces the live firm.
 - `GET /api/v1/health` answers `status: ok`.
 - `security.password_optional` is `false`. If it's `true`, tell the person that this install was made as a test install and must not hold client data.
 - `payments.processor` is `lawpay`, the default.
-- `updates.paused` is `false`. Note the update window (`updates.window_start` and `updates.window_end`).
+- Note the update window: 2:00 to 4:00 a.m. UTC. The supervisor reads it and the pause switch from `UPDATE_WINDOW_START`, `UPDATE_WINDOW_END`, and `UPDATES_PAUSED` in its environment, which `compose.yaml` doesn't set. The `updates.*` settings aren't read.
 - Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
 - Make every other check first. Then list the tokens (`GET /api/v1/api-tokens`) and revoke any other `togavsu-setup` token you made. The one you're using goes last: `DELETE /api/v1/api-tokens/<id>` with that token answers `204`, and the token stops working. In route A that token is the one the person made; if the call fails, tell them to remove it at Administrative > Agents and API.
 - Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; staff need it to trust the local certificate.
