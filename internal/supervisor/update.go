@@ -226,7 +226,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		u.notify(ctx, "Update refused: database migration failed", "A database migration in the new version failed. The current version is still running. If the migration had already changed the database, another email names the pre-update backup and how to restore it.")
+		u.notify(ctx, "Update refused: database migration failed", "A database migration in the new version failed. The current version is still running. If the migration had already changed the database and a pre-update backup was taken, a second email says whether Togavsu restored it.")
 		return mergeRollback(UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
 	}
 	nextName, err := nextCoreName(u.now())

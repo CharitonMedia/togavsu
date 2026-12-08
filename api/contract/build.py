@@ -402,6 +402,7 @@ def _webhooks() -> dict:
                 "description": (
                     "Before it serializes a WebhookEvent body, the core checks that the module is installed, "
                     "subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. "
+                    "An attorney-only conflict record is not serialized. "
                     "A module that fails any check gets no POST, no record id, and no summary. "
                     "The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. "
                     "An event with no read scope, such as conflict.checked, goes to no module. "
@@ -432,9 +433,8 @@ def _webhooks() -> dict:
                     "The running core issues no file.version_created grant, though the OpenAPI document describes one "
                     "for a malware scanner. The OpenAPI document names webhooks.retry_attempts and "
                     "webhooks.retry_window_hours as the retry settings; the core reads api.webhook_attempts and "
-                    "api.webhook_window_hours. The OpenAPI document also says an attorney-only conflict record is never "
-                    "serialized. The core makes no separate attorney-only check on delivery, and conflict.checked has no "
-                    "read scope, so no module gets it."
+                    "api.webhook_window_hours. The core makes no separate attorney-only check on delivery; "
+                    "conflict.checked has no read scope, so no module gets it."
                 ),
                 "x-togavsu-task-delivery": MALWARE_DELIVERY,
                 "x-togavsu-processor-delivery": PAYMENT_PROCESSOR,
