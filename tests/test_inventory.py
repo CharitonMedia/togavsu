@@ -39,7 +39,6 @@ class InventoryTests(unittest.TestCase):
                     "below_zero_always_flags",
                     "service_layer_permissions",
                     "s3_and_dropbox_encryption_always_on",
-                    "labeling_categorizing_no_local_endpoint",
                 })
 
     def test_time_increment_choices_are_not_a_separate_setting(self):

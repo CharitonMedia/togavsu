@@ -50,6 +50,7 @@ DEFAULTS = (
     {"key": "naming_pattern", "value": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>", "tab": "Doc Tender", "setting": True, "anchor": "default `<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>`"},
     {"key": "review_confidence", "value": "0.955", "tab": "Doc Tender", "setting": True, "anchor": "the category model's confidence (default 0.955)"},
     {"key": "category_model_address", "value": "http://laya:8000", "tab": "Doc Tender", "setting": True, "anchor": "address (default http://laya:8000)"},
+    {"key": "court_email_domains", "value": "none", "tab": "Doc Tender", "setting": True, "anchor": "court email domains whose mail is filed as a court notice (default none)"},
     {"key": "photo_group_quiet_time", "value": "10 minutes", "tab": "Doc Tender", "setting": True, "anchor": "default 10 minutes"},
     {"key": "retry_schedule", "value": "4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model", "tab": "Doc Tender", "setting": True, "anchor": "at once and then after 1 minute, 10 minutes and 1 hour, the last one on the fallback model"},
     {"key": "review_queue_recipients", "value": "the admins", "tab": "Doc Tender", "setting": True, "anchor": "review queue recipients (default the admins)"},
@@ -95,13 +96,12 @@ DEFAULTS = (
     {"key": "below_zero_always_flags", "value": "fixed", "tab": "", "setting": False, "anchor": "a below-zero trust entry always flags"},
     {"key": "service_layer_permissions", "value": "fixed", "tab": "", "setting": False, "anchor": "permissions are checked in the service layer"},
     {"key": "s3_and_dropbox_encryption_always_on", "value": "fixed on", "tab": "Files and storage", "setting": False, "anchor": "always on for S3-compatible and Dropbox"},
-    {"key": "labeling_categorizing_no_local_endpoint", "value": "fixed off", "tab": "AI and inference", "setting": False, "anchor": "they never run on a local endpoint"},
 )
 
 # name, covers, folder, tier. Covers text is the PRD table cell.
 DOC_CATEGORIES = (
     ("court_filing", "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing", "Pleadings", "high"),
-    ("court_notice", "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link", "Pleadings", "high"),
+    ("court_notice", "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link", "Pleadings", "high"),
     ("discovery", "Interrogatories, requests for production or admission, responses, depositions", "Discovery", "high"),
     ("correspondence", "Letter or email to or from the client, counsel or a third party, including plea offers", "Correspondence", "standard"),
     ("agency_notice", "Letter from a government agency, such as child support, IRS, DOR, Children's Division or MSPD", "Correspondence", "high"),
