@@ -40,6 +40,8 @@ type adminCell struct {
 	Top     bool
 	End     bool
 	Editing bool
+	// Prev and Next are the shown panels above and below in the same column.
+	Prev, Next string
 }
 
 // Anchor is the panel's element id, or "".
@@ -47,16 +49,27 @@ func (c adminCell) Anchor() string { return adminAnchors[c.P.ID] }
 
 // adminPanelOp is one Customize button on a panel (the matter page's panel-op form).
 type adminPanelOp struct {
-	Base, CSRF, Back, ID, Title, Op, Label string
+	Base, CSRF, Back, ID, Title, Op, Label, Past string
 }
 
 func (c adminCell) op(op, label string) adminPanelOp {
 	return adminPanelOp{Base: c.Layout.Base, CSRF: c.CSRF, Back: c.Layout.Back, ID: c.P.ID, Title: c.P.Title, Op: op, Label: label}
 }
 
-// Up, Down, Move, Hide and Show are the panel's Customize buttons.
-func (c adminCell) Up() adminPanelOp   { return c.op(PanelUp, "Move up") }
-func (c adminCell) Down() adminPanelOp { return c.op(PanelDown, "Move down") }
+// Up, Down, Move, Hide and Show are the panel's Customize buttons. Up and Down name the
+// shown panel they pass, as on the matter page.
+func (c adminCell) Up() adminPanelOp {
+	o := c.op(PanelUp, "Move up")
+	o.Past = c.Prev
+	return o
+}
+
+func (c adminCell) Down() adminPanelOp {
+	o := c.op(PanelDown, "Move down")
+	o.Past = c.Next
+	return o
+}
+
 func (c adminCell) Hide() adminPanelOp { return c.op(PanelHide, "Hide") }
 func (c adminCell) Show() adminPanelOp { return c.op(PanelShow, "Show") }
 func (c adminCell) Move() adminPanelOp {
@@ -80,8 +93,14 @@ func arrangeGrid(l pagelayout.Arrangement, tab, csrf string, v any) adminGrid {
 	g := adminGrid{Editing: l.Editing}
 	cells := func(ps []pagelayout.Placed) []adminCell {
 		out := make([]adminCell, len(ps))
+		prev := ""
 		for i, p := range ps {
-			out[i] = adminCell{P: p, V: v, CSRF: csrf, Layout: l, Top: p.Order == ps[0].Order, End: p.Order == ps[len(ps)-1].Order, Editing: l.Editing}
+			c := adminCell{P: p, V: v, CSRF: csrf, Layout: l, Prev: prev, Top: prev == "", End: i == len(ps)-1, Editing: l.Editing}
+			if !c.End {
+				c.Next = ps[i+1].ID
+			}
+			out[i] = c
+			prev = p.ID
 		}
 		return out
 	}

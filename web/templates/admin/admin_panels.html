@@ -28,7 +28,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 </section>{{end}}
 {{end}}{{end}}
 
-{{define "admin-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+{{define "admin-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{define "admin-panel"}}{{$id := .P.ID}}
 <section class="card panel" data-panel="{{$id}}"{{with .Anchor}} id="{{.}}"{{end}}>
@@ -194,6 +194,7 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 <form method="post" action="/admin/modules/install" enctype="multipart/form-data" class="form-grid" id="install-module"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <label for="pkg">Signed package file</label><input id="pkg" type="file" name="package" required>
 <div><button type="submit">Install</button> <span class="muted">The signature is checked against the keys your firm trusts before anything runs.</span></div>
+</form>
 {{end}}
 {{else if eq $id "replaced-domains"}}
 {{with .Modules}}

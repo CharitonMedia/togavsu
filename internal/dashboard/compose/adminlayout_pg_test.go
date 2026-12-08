@@ -3,9 +3,56 @@ package compose
 import (
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 )
+
+// formTag finds form open and close tags in a page.
+var formTag = regexp.MustCompile(`<form[\s>]|</form>`)
+
+// flatForms fails when a page opens a form inside another or leaves one open: a
+// browser would fold the next panel's controls into the open form.
+func flatForms(t *testing.T, name, body string) {
+	t.Helper()
+	depth := 0
+	for _, tag := range formTag.FindAllString(body, -1) {
+		if tag == "</form>" {
+			depth--
+		} else {
+			depth++
+		}
+		if depth < 0 || depth > 1 {
+			t.Fatalf("%s: forms nest or close twice (depth %d)", name, depth)
+		}
+	}
+	if depth != 0 {
+		t.Fatalf("%s: %d form(s) left open", name, depth)
+	}
+}
+
+// Every admin panel tab and the user page close each form they open, in the default
+// layout and in Customize, so each button posts where it says.
+func TestAdminPanelFormsClose(t *testing.T) {
+	e := newEnv(t)
+	for _, tab := range []string{"users_roles", "system", "agents_api", "modules", "migration", "help", "home_screen", "appearance", "ai"} {
+		for _, q := range []string{"", "&edit=1"} {
+			path := "/admin?tab=" + tab + q
+			flatForms(t, path, e.admin.must(http.StatusOK, "GET", path, nil).body)
+		}
+	}
+	for _, q := range []string{"", "?edit=1"} {
+		path := "/admin/users/" + e.atty.id + q
+		flatForms(t, path, e.admin.must(http.StatusOK, "GET", path, nil).body)
+	}
+	// The Replaced domains Switch button sits in its own form, after the install form.
+	mods := e.admin.must(http.StatusOK, "GET", "/admin?tab=modules", nil).body
+	install := strings.Index(mods, `action="/admin/modules/install"`)
+	domain := strings.Index(mods, `action="/admin/modules/domain"`)
+	if install < 0 || domain < 0 || !strings.Contains(mods[install:domain], "</form>") {
+		t.Fatalf("install form not closed before the domain form (install %d, domain %d)", install, domain)
+	}
+}
 
 // The Administrative page draws each panel tab with the matter page's setup bar and
 // panels: the default is today's one column; an admin hides, moves and saves setups;
@@ -36,7 +83,7 @@ func TestAdminPagePanelsAndSetups(t *testing.T) {
 	}
 	edit := e.admin.must(http.StatusOK, "GET", path+"&edit=1", nil).body
 	has(t, edit, `id="customize-hint"`, `id="edit-done"`, `id="hidden-panels"`,
-		`action="/pages/admin/panels/users/up"`, `action="/pages/admin/panels/add-user/hide"`, `action="/pages/admin/panels/user-seats/side"`)
+		`action="/pages/admin/panels/users/up"`, `name="past" value="user-seats"`, `action="/pages/admin/panels/add-user/hide"`, `action="/pages/admin/panels/user-seats/side"`)
 
 	// Customize: hide Add a user, move Seats to the side column. A reload keeps both.
 	r := formBack("/pages/admin/panels/add-user/hide", nil)
