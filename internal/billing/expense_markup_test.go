@@ -199,3 +199,51 @@ func TestExpenseKeepsStoredMarkupAfterMarkupTurnsOff(t *testing.T) {
 		t.Fatalf("stored markup must still bill: %+v", got)
 	}
 }
+
+// The expenses screen's markup form saves every changed type in one write: when one type
+// cannot be saved, no type changes.
+func TestExpenseTypeMarkupsSaveTogether(t *testing.T) {
+	f := newFx(t)
+	defer overrideSettings(f.svc, settingOverride{"billing.expense_markup_enabled": "true"})()
+	a := newAPI(t, f)
+	name := "Postage"
+	postage, err := f.svc.CreateType(f.ctx, f.admin, true, TypeInput{Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missing, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.svc.UpdateTypes(f.ctx, f.admin, true, []TypeEdit{
+		{ID: postage.ID, In: TypeInput{SetMarkup: true, MarkupPercent: percent(12)}},
+		{ID: missing, In: TypeInput{SetMarkup: true, MarkupPercent: percent(8)}},
+	})
+	wantCode(t, err, domain.CodeNotFound)
+	if got, _ := f.svc.namedType(f.ctx, true, postage.ID); got.MarkupPercent != nil {
+		t.Fatalf("a failed batch must change no type: %+v", got)
+	}
+
+	code, loc := a.form(f.admin, "/billing/expense-types/markup", url.Values{
+		"markup." + string(postage.ID): {"12"}, "markup." + string(f.expType): {"7"},
+	}, true)
+	if code != http.StatusSeeOther || errOf(loc) != "" {
+		t.Fatalf("type markup form: %d %s", code, loc)
+	}
+	for id, want := range map[domain.ID]int{postage.ID: 12, f.expType: 7} {
+		if got, _ := f.svc.namedType(f.ctx, true, id); got.MarkupPercent == nil || *got.MarkupPercent != want {
+			t.Fatalf("type %s markup = %+v, want %d", id, got.MarkupPercent, want)
+		}
+	}
+
+	// One bad box refuses the whole form before any type changes.
+	if _, loc = a.form(f.admin, "/billing/expense-types/markup", url.Values{
+		"markup." + string(postage.ID): {"20"}, "markup." + string(f.expType): {"lots"},
+	}, true); errOf(loc) == "" {
+		t.Fatal("a box that is not a whole percent must be refused")
+	}
+	if got, _ := f.svc.namedType(f.ctx, true, postage.ID); got.MarkupPercent == nil || *got.MarkupPercent != 12 {
+		t.Fatalf("a refused form must change no type: %+v", got.MarkupPercent)
+	}
+}

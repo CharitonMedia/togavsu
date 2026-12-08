@@ -440,8 +440,8 @@ func draftEdit(r *http.Request) (DraftEdit, error) {
 }
 
 // typeMarkupPost saves each expense type's own markup percent from the expenses screen. A
-// blank box clears it, so the type uses the firm default. Every box is checked before any
-// type changes.
+// blank box clears it, so the type uses the firm default. Every box is checked first, then
+// the changed types save in one write: all of them change, or none does.
 func (h *Handler) typeMarkupPost(r *http.Request, p domain.Principal) (string, string, error) {
 	const back = "/billing/expenses"
 	ctx := r.Context()
@@ -449,11 +449,7 @@ func (h *Handler) typeMarkupPost(r *http.Request, p domain.Principal) (string, s
 	if err != nil {
 		return back, "", err
 	}
-	type edit struct {
-		id domain.ID
-		in TypeInput
-	}
-	var edits []edit
+	var edits []TypeEdit
 	for _, t := range types {
 		v, ok := r.PostForm["markup."+string(t.ID)]
 		if !ok || len(v) == 0 {
@@ -473,10 +469,10 @@ func (h *Handler) typeMarkupPost(r *http.Request, p domain.Principal) (string, s
 		if samePercent(t.MarkupPercent, in.MarkupPercent) {
 			continue
 		}
-		edits = append(edits, edit{t.ID, in})
+		edits = append(edits, TypeEdit{ID: t.ID, In: in})
 	}
-	for _, e := range edits {
-		if _, err := h.Svc.UpdateType(ctx, p, true, e.id, e.in); err != nil {
+	if len(edits) > 0 {
+		if _, err := h.Svc.UpdateTypes(ctx, p, true, edits); err != nil {
 			return back, "", err
 		}
 	}

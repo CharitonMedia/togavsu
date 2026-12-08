@@ -4503,6 +4503,46 @@
       {
         "phase": 5,
         "kind": "e2e",
+        "title": "Change expense_markup_enabled applies on the next request",
+        "arrange": "Record the process start time. Setting expense_markup_enabled on the Time and billing tab starts at its inventoried default.",
+        "action": "Change expense_markup_enabled on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of expense_markup_enabled is in effect.",
+          "The audit row for expense_markup_enabled has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-expense_markup_enabled",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset expense_markup_enabled to its default",
+        "arrange": "expense_markup_enabled on the Time and billing tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on expense_markup_enabled and issue the next request.",
+        "expect": [
+          "expense_markup_enabled is back to its inventoried default: off."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-expense_markup_enabled",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
         "title": "Change expense_markup applies on the next request",
         "arrange": "Record the process start time. Setting expense_markup on the Time and billing tab starts at its inventoried default.",
         "action": "Change expense_markup on its admin tab and issue the next request.",
@@ -4536,6 +4576,46 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-P3-expense_markup",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change expense_markup_show_on_invoice applies on the next request",
+        "arrange": "Record the process start time. Setting expense_markup_show_on_invoice on the Time and billing tab starts at its inventoried default.",
+        "action": "Change expense_markup_show_on_invoice on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of expense_markup_show_on_invoice is in effect.",
+          "The audit row for expense_markup_show_on_invoice has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-expense_markup_show_on_invoice",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset expense_markup_show_on_invoice to its default",
+        "arrange": "expense_markup_show_on_invoice on the Time and billing tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on expense_markup_show_on_invoice and issue the next request.",
+        "expect": [
+          "expense_markup_show_on_invoice is back to its inventoried default: off."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-expense_markup_show_on_invoice",
         "criterion": "AC-029",
         "polarity": "positive",
         "expected_exit_code": 0
@@ -8146,6 +8226,44 @@
       {
         "phase": 5,
         "kind": "e2e",
+        "title": "Change to expense_markup_enabled requires a restart",
+        "arrange": "expense_markup_enabled on the Time and billing tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "expense_markup_enabled still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-expense_markup_enabled",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves expense_markup_enabled changed",
+        "arrange": "expense_markup_enabled was changed away from its inventoried default.",
+        "action": "Reset expense_markup_enabled and read it.",
+        "expect": [
+          "A value of expense_markup_enabled other than off fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-expense_markup_enabled",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
         "title": "Change to expense_markup requires a restart",
         "arrange": "expense_markup on the Time and billing tab was changed.",
         "action": "Issue the next request without a restart.",
@@ -8177,6 +8295,44 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F3-expense_markup",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change to expense_markup_show_on_invoice requires a restart",
+        "arrange": "expense_markup_show_on_invoice on the Time and billing tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "expense_markup_show_on_invoice still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-expense_markup_show_on_invoice",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves expense_markup_show_on_invoice changed",
+        "arrange": "expense_markup_show_on_invoice was changed away from its inventoried default.",
+        "action": "Reset expense_markup_show_on_invoice and read it.",
+        "expect": [
+          "A value of expense_markup_show_on_invoice other than off fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-expense_markup_show_on_invoice",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0

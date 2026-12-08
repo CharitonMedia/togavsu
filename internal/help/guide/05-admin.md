@@ -24,7 +24,7 @@ Case number patterns (default Missouri docket numbers), the lowest conflict scor
 
 ## Time and billing {#admin-time_billing}
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
-Time increment (default 6 minutes; 1, 6, 10 or 15), default rates, expense markup (default 0), invoice numbering, payment terms (default 30 days), grace period (default 15 days), late interest (default off) and the default client message.
+Time increment (default 6 minutes; 1, 6, 10 or 15), default rates, Mark Up Expenses (default off), Expense Markup, the firm's markup percent (default 0), Show Expense Markup on Invoices (default off), invoice numbering, payment terms (default 30 days), grace period (default 15 days), late interest (default off) and the default client message.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
