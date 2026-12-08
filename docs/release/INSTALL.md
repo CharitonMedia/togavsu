@@ -95,7 +95,7 @@ The nightly update replaces only the core. To update the supervisor, Caddy, and 
 
 ### Check a release's signatures
 
-Run these in the install folder. Start nothing until both checks pass.
+Run these in the install folder. Start nothing until all three checks pass.
 
 1. Download the images and list the ones the install will run:
 
@@ -104,12 +104,13 @@ Run these in the install folder. Start nothing until both checks pass.
    docker compose config --images
    ```
 
-2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core` and `ghcr.io/charitonmedia/togavsu-supervisor`. Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`; the two are the same. If either line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
+2. Find the lines that start with `ghcr.io/charitonmedia/togavsu-core`, `ghcr.io/charitonmedia/togavsu-supervisor` and `ghcr.io/charitonmedia/togavsu-laya` (Doc Tender's category model). Each one reads `<name>:<tag>@sha256:<digest>`, with a 64-character digest. The core line shows twice, once for `migrate`, and the Laya line twice, once for `laya-train`; each pair is the same. If any line has no `@sha256:`, stop. That `compose.yaml` doesn't pin the signed images.
 3. Check each image by its digest. Put the digest from that image's line in place of `<digest>`:
 
    ```sh
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-core@sha256:<digest>
    cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-supervisor@sha256:<digest>
+   cosign verify --key deploy/release/cosign.pub --insecure-ignore-tlog=true ghcr.io/charitonmedia/togavsu-laya@sha256:<digest>
    ```
 
 Don't check by tag (`togavsu-core:<tag>`). A tag can move on the registry; Compose starts the digest written in `compose.yaml`.

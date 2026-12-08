@@ -1981,6 +1981,11 @@ func TestStalledPostgresCleanupStillRestartsWriters(t *testing.T) {
 	old := cleanupIOTimeout
 	cleanupIOTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { cleanupIOTimeout = old })
+	// The 2s restore budget is for the stalled cleanup, not key stretching: at the
+	// production count, deriving the archive key alone takes over 2s under -race.
+	oldKDF := kdfIterations
+	kdfIterations = minKDFIterations
+	t.Cleanup(func() { kdfIterations = oldKDF })
 	dir := t.TempDir()
 	dropped := filepath.Join(dir, "dropped")
 	script := filepath.Join(dir, "psql")

@@ -171,6 +171,10 @@ services:
     depends_on:
       supervisor:
         condition: service_healthy
+  # The category model is not part of an update; Doc Tender asks the language model
+  # while it is down. Kept off here so the stack starts without building its image.
+  laya:
+    profiles: ["update-test-off"]
   releaseindex:
     image: caddy:2-alpine
     network_mode: "service:supervisor"

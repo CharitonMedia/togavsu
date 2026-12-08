@@ -52,13 +52,34 @@ type pdfDoc struct {
 	objs    map[int]any
 	trailer pdfDict
 	pages   []pdfDict
+	repair  bool // reading leniently, to rescue a damaged file
 }
 
 var objHeader = regexp.MustCompile(`(\d+)\s+(\d+)\s+obj\b`)
 
 // parsePDF opens a PDF. An encrypted file returns ErrEncrypted; one that does not
 // parse returns ErrDamaged with the reason.
-func parsePDF(data []byte) (doc *pdfDoc, err error) {
+func parsePDF(data []byte) (*pdfDoc, error) { return readPDF(data, false) }
+
+// repairHeaderWindow is how far into a file a repair looks for the %PDF- header;
+// some writers put junk (a mail header, a BOM) in front of it.
+const repairHeaderWindow = zero + 1024
+
+// repairPDF is the second try at a PDF that parsePDF calls damaged. It reads every
+// object by scanning for object headers (the cross-reference table is never trusted),
+// finds a header that is not at the start, ends a stream that lost its endstream at
+// the next object, and when the page tree is broken rebuilds the page list from the
+// page objects themselves, in object order. It changes nothing in the file. An
+// encrypted file still returns ErrEncrypted, and a file it cannot rescue ErrDamaged.
+func repairPDF(data []byte) (*pdfDoc, error) {
+	at := bytes.Index(data[:min(len(data), repairHeaderWindow)], []byte("%PDF-"))
+	if at < zero {
+		return nil, fmt.Errorf("%w: no PDF header", ErrDamaged)
+	}
+	return readPDF(data[at:], true)
+}
+
+func readPDF(data []byte, repair bool) (doc *pdfDoc, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			doc, err = nil, fmt.Errorf("%w: %v", ErrDamaged, r)
@@ -67,7 +88,7 @@ func parsePDF(data []byte) (doc *pdfDoc, err error) {
 	if !bytes.HasPrefix(bytes.TrimLeft(data, "\x00\t\r\n "), []byte("%PDF-")) {
 		return nil, fmt.Errorf("%w: no PDF header", ErrDamaged)
 	}
-	d := &pdfDoc{objs: map[int]any{}, trailer: pdfDict{}}
+	d := &pdfDoc{objs: map[int]any{}, trailer: pdfDict{}, repair: repair}
 	for _, m := range objHeader.FindAllSubmatchIndex(data, -1) {
 		num, _ := strconv.Atoi(string(data[m[two]:m[three]]))
 		p := &pdfParser{b: data, i: m[one]}
@@ -124,21 +145,60 @@ func parsePDF(data []byte) (doc *pdfDoc, err error) {
 			}
 		}
 	}
-	if root == nil {
+	if root == nil && !repair {
 		return nil, fmt.Errorf("%w: no document catalog", ErrDamaged)
 	}
 	tree, ok := d.resolve(root["Pages"]).(pdfDict)
-	if !ok {
+	if !ok && !repair {
 		return nil, fmt.Errorf("%w: no page tree", ErrDamaged)
 	}
 	visits := zero
-	if err := d.walkPages(tree, pdfDict{}, &visits); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrDamaged, err)
+	var walkErr error
+	if ok {
+		walkErr = d.walkPages(tree, pdfDict{}, &visits)
+	}
+	if repair && (walkErr != nil || len(d.pages) == zero) {
+		walkErr = d.loosePages()
+	}
+	if walkErr != nil {
+		return nil, fmt.Errorf("%w: %v", ErrDamaged, walkErr)
 	}
 	if len(d.pages) == 0 {
 		return nil, fmt.Errorf("%w: no pages", ErrDamaged)
 	}
 	return d, nil
+}
+
+// loosePages rebuilds the page list from every /Type /Page object, in object number
+// order, each with the resources and size its parent node would have given it.
+func (d *pdfDoc) loosePages() error {
+	nums := make([]int, zero, len(d.objs))
+	for n, v := range d.objs {
+		if dict, ok := v.(pdfDict); ok && dict["Type"] == pdfName("Page") {
+			nums = append(nums, n)
+		}
+	}
+	if len(nums) == zero {
+		return errors.New("no page objects")
+	}
+	sort.Ints(nums)
+	d.pages = d.pages[:zero]
+	for _, n := range nums {
+		page := d.objs[n].(pdfDict)
+		merged := pdfDict{}
+		if parent, ok := d.resolve(page["Parent"]).(pdfDict); ok {
+			for _, k := range inheritable {
+				if v, ok := parent[k]; ok {
+					merged[k] = v
+				}
+			}
+		}
+		for k, v := range page {
+			merged[k] = v
+		}
+		d.pages = append(d.pages, merged)
+	}
+	return nil
 }
 
 func (d *pdfDoc) expandObjectStreams() error {
@@ -1077,6 +1137,19 @@ func (p *pdfParser) streamBody(d *pdfDoc, dict pdfDict) ([]byte, error) {
 		}
 	}
 	end := bytes.Index(p.b[start:], []byte("endstream"))
+	if d != nil && d.repair {
+		// A stream that lost its endstream ends where the next object begins.
+		cut := len(p.b) - start
+		if k := bytes.Index(p.b[start:], []byte("endobj")); k >= zero && k < cut {
+			cut = k
+		}
+		if m := objHeader.FindIndex(p.b[start:]); m != nil && m[zero] < cut {
+			cut = m[zero]
+		}
+		if end < zero || cut < end {
+			end = cut
+		}
+	}
 	if end < zero {
 		return nil, errors.New("stream has no end")
 	}

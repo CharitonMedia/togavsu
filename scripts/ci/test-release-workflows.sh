@@ -33,7 +33,16 @@ notes = next(line for line in core_workflow.splitlines() if 'alpha-notice.md' in
 assert 'unsigned' not in notes and 'togavsu-install-$TAG.zip' in notes, notes
 assert 'module packages are signed with the Togavsu release key' not in notes and 'every module package is signed with the Chariton Media module key (deploy/release/module-key.pub)' in notes and 'images are signed with the Togavsu release key (deploy/release/cosign.pub)' in notes, notes
 assert '/blob/$TAG/docs/release/INSTALL.md' in notes, notes
+assert 'core, supervisor and Laya category model (togavsu-laya) images are signed' in notes, notes
 print("core publish: skill and install zip packaged from the tag and uploaded with digests/compose; notes name the zip")
+# REL-01: the Laya model files are fetched and checked before ghcr.io login and before any build or push.
+fetch_command = 'run: bash scripts/release/fetch-laya-model.sh deploy/laya'
+publish_job = core_workflow[core_workflow.index("  publish:\n"):core_workflow.index("  attach-signature:\n")]
+assert publish_job.count(fetch_command) == 1, "publish must fetch the Laya model once"
+assert (publish_job.index("      - name: Refuse to replace recorded digests\n") < publish_job.index(fetch_command)
+        < publish_job.index("      - name: Log in to ghcr.io\n") < publish_job.index("      - name: Build and push\n"))
+assert "LAYA_MODEL_SHA256" not in core_workflow, "the release uses the committed deploy/release/laya-model.sha256"
+print("core publish: Laya model fetched and checked against the committed hashes before login, build or push")
 index_job = core_workflow[core_workflow.index("  publish-index:\n"):]
 guard = 'if [ "$REF" != "refs/tags/$TAG" ]; then'
 assert guard in index_job and "REF: ${{ github.ref }}" in index_job
@@ -238,6 +247,56 @@ result = subprocess.run(["bash", "-euo", "pipefail", "-c", build], cwd=module_ro
 assert result.returncode != 0
 print("module build step: C2 digests.json shape, manifest version, image/platform and invalid digest refusal passed")
 
+# Run the core publish build step with docker/git shims: core, supervisor and togavsu-laya
+# (deploy/laya, the processor build with no TORCH_INDEX) are built, pushed and recorded.
+core_build = textwrap.dedent(core_workflow.split("      - name: Build and push\n", 1)[1]
+                            .split("        run: |\n", 1)[1].split("      - name: Render release compose\n", 1)[0])
+core_bin = work / "core-bin"
+core_bin.mkdir()
+(core_bin / "docker").write_text('''#!/usr/bin/env python3
+import hashlib, json, os, pathlib, sys
+args = sys.argv[1:]
+if args[:2] == ["buildx", "create"]:
+    sys.exit(0)
+assert args[:2] == ["buildx", "build"], args
+with open(os.environ["BUILD_LOG"], "a") as log:
+    log.write(json.dumps(args) + "\\n")
+tag = args[args.index("-t") + 1]
+digest = os.environ.get("BUILD_DIGEST") or "sha256:" + hashlib.sha256(tag.encode()).hexdigest()
+pathlib.Path(args[args.index("--metadata-file") + 1]).write_text(json.dumps({"containerimage.digest": digest}))
+''')
+(core_bin / "git").write_text(git.read_text())
+for shim in core_bin.iterdir():
+    shim.chmod(0o755)
+build_log = work / "core-build.log"
+core_env = dict(os.environ, PATH=str(core_bin) + os.pathsep + os.environ["PATH"], TAG="v1.0.0-alpha.1.rc.1",
+                REGISTRY="ghcr.io/charitonmedia", GITHUB_REPOSITORY="CharitonMedia/togavsu",
+                RUNNER_TEMP=str(work), BUILD_LOG=str(build_log))
+record_path.unlink()
+result = subprocess.run(["bash", "-euo", "pipefail", "-c", core_build], cwd=root,
+                        env=core_env, text=True, capture_output=True)
+assert result.returncode == 0, result.stderr
+builds = [json.loads(line) for line in build_log.read_text().splitlines()]
+expected_builds = [("togavsu-core", "deploy/core.Dockerfile", "."), ("togavsu-supervisor", "Dockerfile", "."),
+                   ("togavsu-laya", "deploy/laya/Dockerfile", "deploy/laya")]
+assert [(a[a.index("-t") + 1].split("/")[-1].split(":")[0], a[a.index("-f") + 1], a[-1]) for a in builds] == expected_builds, builds
+for args in builds:
+    assert args[args.index("--platform") + 1] == "linux/amd64" and "--push" in args and "--provenance=false" in args, args
+    assert args[args.index("-t") + 1].endswith(":v1.0.0-alpha.1.rc.1"), args
+    assert not any(arg.startswith("TORCH_INDEX") for arg in args), args
+core_record = json.loads(record_path.read_text())
+assert core_record["tag"] == "v1.0.0-alpha.1.rc.1" and core_record["signed"] is False and core_record["transparency_log"] is False
+assert [image["name"] for image in core_record["images"]] == ["togavsu-core", "togavsu-supervisor", "togavsu-laya"], core_record
+for image in core_record["images"]:
+    assert image["ref"] == "ghcr.io/charitonmedia/" + image["name"] + "@" + image["digest"], image
+    assert re.fullmatch(r"sha256:[0-9a-f]{64}", image["digest"]), image
+assert len({image["digest"] for image in core_record["images"]}) == 3
+build_log.unlink()
+result = subprocess.run(["bash", "-euo", "pipefail", "-c", core_build], cwd=root,
+                        env=dict(core_env, BUILD_DIGEST="not-a-digest"), text=True, capture_output=True)
+assert result.returncode != 0 and "no digest for togavsu-core" in result.stderr, result.stderr
+print("core build step: core, supervisor and togavsu-laya (deploy/laya, processor) built, pushed and recorded in digests.json")
+
 # The Docker test covers real cryptography and registry attachment. These local shim
 # cases separately exercise the new allowlist on machines without a Docker engine.
 attach_script = root / "scripts/release/attach-signature.sh"
@@ -268,6 +327,8 @@ def attach(name, allowed=None, success=False, command="bash"):
 
 attach("togavsu-core", success=True)
 attach("togavsu-supervisor", success=True, command="sh")  # Existing explicit sh callers.
+attach("togavsu-laya", success=True)  # The category model is a core release image (REL-02).
+attach("togavsu-laya", "togavsu-documents")
 attach("togavsu-documents")
 attach("togavsu-documents", "togavsu-documents", success=True)
 attach("togavsu-phone", "togavsu-documents togavsu-phone", success=True)
