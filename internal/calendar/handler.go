@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
@@ -24,7 +25,10 @@ type Handler struct {
 	Templates *template.Template
 	FS        fs.FS
 	Principal func(*http.Request) (domain.Principal, error)
-	idemMu    sync.Mutex
+	// Layouts keeps each user's arrangement and named setups of the calendar pages;
+	// nil draws each page's default arrangement with no setup bar.
+	Layouts pagelayout.Layouts
+	idemMu  sync.Mutex
 }
 
 // NewHandler parses templates from fsys (web/templates/calendar). A nil fsys

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contract.model import Contract, _batch
+from contract.schemas import QUERY
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
 ADMIN = ["admin"]
@@ -4223,7 +4224,8 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layout",
         operation_id="getCurrentLayout",
         summary="Get the working layout",
-        description="The layout on the home screen. A widget the user can no longer see is dropped when it loads.",
+        description="The layout of a page: the home screen by default, or the page that page= names. A widget or panel the user can no longer see is dropped when it loads. Away from home, a user with no working layout gets their default setup for that page, or else its standard layout.",
+        query=["page"],
         tag="Shell",
         features=["layouts"],
         roles=FIRM,
@@ -4237,6 +4239,7 @@ def _shell(api: Contract) -> None:
         operation_id="putCurrentLayout",
         summary="Save the working layout",
         description="Saves show, hide, move, and resize. The working layout isn't a named layout and doesn't count toward the cap.",
+        query=["page"],
         tag="Shell",
         features=["layouts"],
         roles=FIRM,
@@ -4260,9 +4263,12 @@ def _shell(api: Contract) -> None:
         events={"created": "layout.created", "updated": "layout.updated", "deleted": "layout.deleted"},
         extra_access=OWN,
     )
+    for method in ("get", "post"):
+        api.spec["paths"]["/api/v1/me/layouts"][method].setdefault("parameters", []).append(dict(QUERY["page"]))
+    api.spec["paths"]["/api/v1/me/layouts"]["get"]["description"] += " page= picks the page; home is the default."
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["x-togavsu-error-codes"] = ["layout_limit"]
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["description"] += (
-        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. "
+        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count. "
         "The OpenAPI settings list names that key home.saved_layouts_per_user."
     )
     api.add(
@@ -4270,7 +4276,8 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layouts/{layout_id}/default",
         operation_id="setDefaultLayout",
         summary="Mark a saved layout as the default",
-        description="One saved layout is the user's default.",
+        description="One saved layout is the user's default. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
+        query=["page"],
         tag="Shell",
         features=["layouts"],
         roles=FIRM,
@@ -4283,7 +4290,8 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layouts/{layout_id}/apply",
         operation_id="applyLayout",
         summary="Apply a saved layout",
-        description="Copies the saved layout onto the working layout. Widgets the user can't see are dropped; the rest stay.",
+        description="Copies the saved layout onto the working layout. Widgets the user can't see are dropped; the rest stay. With page=, a saved layout from another page returns not_found. Without it, the layout's own page is used.",
+        query=["page"],
         tag="Shell",
         features=["layouts"],
         roles=FIRM,
@@ -4293,10 +4301,25 @@ def _shell(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/layout-pages",
+        operation_id="listLayoutPages",
+        summary="Pages with per-user layouts",
+        description="The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Admin pages, such as admin and admin-user, are listed to admins only, and only admins keep layouts of them. Use a page's id as page= on the layout endpoints.",
+        tag="Shell",
+        features=["layouts"],
+        roles=FIRM,
+        scopes=["layouts:read"],
+        response_schema=_page("LayoutPage"),
+        paginate=True,
+        writes=False,
+    )
+    api.add(
+        "get",
         "/api/v1/me/layout-reset-options",
         operation_id="listLayoutResetOptions",
         summary="Layouts offered on reset",
         description="The user's default saved layout first, then their other saved layouts, then the role default. A user with no saved layouts gets the role default only.",
+        query=["page"],
         tag="Shell",
         features=["layouts", "role-layouts"],
         roles=FIRM,

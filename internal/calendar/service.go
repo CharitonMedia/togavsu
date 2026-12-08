@@ -144,6 +144,12 @@ func (s *Service) Zone(ctx context.Context) *time.Location {
 // Today is the firm-local calendar date.
 func (s *Service) Today(ctx context.Context) time.Time { return localDate(s.now(), s.Zone(ctx)) }
 
+// TodayStart is the instant today began in the firm's time zone.
+func (s *Service) TodayStart(ctx context.Context) time.Time {
+	loc := s.Zone(ctx)
+	return dayStart(localDate(s.now(), loc), loc)
+}
+
 func (s *Service) setting(ctx context.Context, key string) (string, error) {
 	return s.d.Settings.Get(ctx, key)
 }

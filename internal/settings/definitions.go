@@ -131,7 +131,7 @@ var definitions = []Definition{
 	{Key: "doctender.video_frame_interval", Label: "Video Frame Interval", Kind: KindDuration, Default: "1s", Min: int64(time.Second), Max: int64(time.Minute), HasMin: true, HasMax: true, Tab: TabDocTender, Help: "How often Doc Tender describes a frame of a video.", PRD: true},
 	{Key: "doctender.provider_down_threshold", Label: "Provider Outage Threshold", Kind: KindDuration, Default: "1h0m0s", Min: int64(time.Minute), Max: int64(48 * time.Hour), HasMin: true, HasMax: true, Tab: TabDocTender, Help: "How long an AI provider can be down before Doc Tender opens an exception for the job.", PRD: true},
 
-	{Key: "home.max_saved_layouts", Label: "Saved Layouts per User", Kind: KindInt, Default: "10", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabHome, Help: "How many home page layouts each user can save.", PRD: true},
+	{Key: "home.max_saved_layouts", Label: "Saved Layouts per User", Kind: KindInt, Default: "10", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabHome, Help: "How many named layouts each user can save on each page.", PRD: true},
 
 	{Key: "search.min_chars", Label: "Search Start", Kind: KindInt, Default: strconv.Itoa(domain.SearchMinChars), Min: 1, Max: 10, HasMin: true, HasMax: true, Tab: TabSearch, Help: "How many characters someone has to type before search starts.", PRD: true},
 	{Key: "search.delay", Label: "Search Delay", Kind: KindDuration, Default: "180ms", Min: 0, Max: int64(5 * time.Second), HasMin: true, HasMax: true, Tab: TabSearch, Help: "How long search waits after typing stops.", PRD: true},

@@ -1,8 +1,10 @@
 # Calendar, files, and the editor
 
 ## Calendar {#calendar}
-<!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event -->
+<!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
 Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, type a matter id or pick a kind (court date, client meeting, deadline, block, or other) and click **Filter**. A matter's id is the last part of its page address, after /practice/matters/. Click **New event** to add one. The Today's calendar widget on Home opens this page on today, in day view.
+
+The calendar, an event, deadlines, a deadline, available dates, and calendar feeds each show their parts as panels, such as Overdue deadlines, Reminders, New event, Filters, and the calendar itself. Click **Customize** to hide a panel, move it up or down, or move it to the side column and back. **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker keep named setups for each page, the same as on the [Matter screen](/help/topics/practice-matter). Overdue deadlines and Reminders show only when they have something in them, except while you customize.
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
@@ -33,7 +35,7 @@ Click **New link for my calendar** to get a read-only iCal link for Google or Ou
 Anyone holding the link can read the feed. Click **Revoke** on any link you've stopped using. Two-way sync takes a module. If an admin turned iCal feeds off, this page says so and won't make links.
 
 ## Matter files {#files-matter}
-<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status -->
+<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status, customize, page setups -->
 Drag files onto the upload box, or click it to pick them. Files go up in pieces, 8 MB each by default, and a dropped connection picks up where it stopped. The largest file you can upload is 2 GB by default.
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
@@ -42,15 +44,19 @@ Each file also shows its Doc Tender status. Doc Tender names new files and recor
 
 This screen can't move a file to another folder or set its status (draft, final, executed, filed, or received). It can't make a zip download or restore an older version either. Those take an agent or a script with an API token, working through `/api/v1/files` and `/api/v1/file-archives`. An admin issues tokens on [Agents and API](/help/topics/admin-agents_api).
 
+The Upload, Folders, and Files panels can be arranged. Click **Customize** to hide one, move it up or down, or move it to the side column. **Save as** keeps the arrangement as a named setup, the same as on the [Matter screen](/help/topics/practice-matter).
+
 ## A file {#files-file}
 <!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
 One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
 
 ## Storage {#files-storage}
-<!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption -->
+<!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption, customize, page setups -->
 The table lists every storage backend with its kind, encryption, health, and the **Default**, **Backed up**, and **Drop folder** columns. A backend that backups skip says so under **Backed up**. Click **Test** to check one.
 
 To move everything to another backend, pick **From** and **To** under Move files and click **Move all files**. When the copy is done, click **Confirm and delete old copies**. Storage alerts lists any file that failed its integrity check.
+
+The Storage backends, Move files, and Storage alerts panels can be arranged with **Customize** and kept as named setups, the same as on the [Matter screen](/help/topics/practice-matter).
 
 ## Document editor {#editor-edit}
 <!-- template: editor/edit.html | path: /files/{file_id}/edit | where: Matter screen > Files > Edit | keywords: lawcraft, edit lock, save version -->

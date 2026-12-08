@@ -1,8 +1,13 @@
 {{template "subnav" .}}
-<details class="new"{{if .Error}} open{{end}}>
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+
+{{define "deadlines-panel"}}{{$id := .P.ID}}
+{{if eq $id "new-deadline"}}
+<details class="new"{{if .V.Error}} open{{end}}>
   <summary class="button primary">New deadline</summary>
   <form method="post" action="/calendar/deadlines">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="csrf" value="{{.V.CSRF}}">
     <label>Matter id <input name="matter_id" size="38" required></label>
     <label>Title <input name="title" required></label>
     <label>Due <input type="date" name="due_on" required></label>
@@ -11,7 +16,7 @@
     <button type="submit">Save deadline</button>
   </form>
 </details>
-{{with .Data}}
+{{else if eq $id "filters"}}{{with .V.Data}}
 <form class="filters" method="get" action="/calendar/deadlines">
   <label>From <input type="date" name="from_date" value="{{.From}}"></label>
   <label>To <input type="date" name="to_date" value="{{.To}}"></label>
@@ -28,7 +33,9 @@
   {{if .ResponsibleUserID}}<input type="hidden" name="responsible_user_id" value="{{.ResponsibleUserID}}">{{end}}
   <button type="submit">Filter</button>
 </form>
+{{end}}{{else if eq $id "list"}}{{with .V.Data}}
 {{if .Rows}}
+<div class="table-wrap">
 <table class="list">
   <thead><tr><th scope="col">Due</th><th scope="col">Deadline</th><th scope="col">Responsible</th><th scope="col">Status</th></tr></thead>
   <tbody>
@@ -42,5 +49,7 @@
   {{end}}
   </tbody>
 </table>
+</div>
 {{else}}<p class="muted">No deadlines match.</p>{{end}}
+{{end}}{{end}}
 {{end}}

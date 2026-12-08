@@ -15,6 +15,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // csrfCookie is the practice double-submit cookie; the core checks the form field.
@@ -91,6 +92,8 @@ type view struct {
 	Labels                     map[string]string
 	ReportAccount              domain.ID
 	ReportCSV                  string
+	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
+	Layout pagelayout.Arrangement
 }
 
 func reportCSV(name string, account domain.ID) string {
@@ -266,6 +269,9 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 	v.Accounts = h.activeAccounts(ctx)
 	v.Matters = h.matterOptions(ctx, p)
 	v.MatterOptions = optionsHTML(v.Matters)
+	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
+		return
+	}
 	h.render(w, r, "ledger.html", v)
 }
 
@@ -376,6 +382,9 @@ func (h *Handler) balancesPage(w http.ResponseWriter, r *http.Request) {
 			v.Balances, v.MoreBalances = v.Balances[:n], "/trust/balances?"+more.Encode()
 		}
 	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustBalances()) {
+		return
+	}
 	h.render(w, r, "balances.html", v)
 }
 
@@ -395,6 +404,9 @@ func (h *Handler) flagsPage(w http.ResponseWriter, r *http.Request) {
 		h.labels(r.Context(), v, f.entryMatter, f.entryClient)
 		v.Labels["flag:"+string(f.ID)] = v.Labels[string(f.entryMatter)]
 	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustFlags()) {
+		return
+	}
 	h.render(w, r, "flags.html", v)
 }
 
@@ -413,6 +425,9 @@ func (h *Handler) flagPage(w http.ResponseWriter, r *http.Request) {
 	v.Labels["flag:"+string(f.ID)] = v.Labels[string(f.entryMatter)]
 	if e, err := h.Svc.Entry(r.Context(), p, f.TrustEntryID); err == nil {
 		v.Entries = []Entry{e}
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustFlag()) {
+		return
 	}
 	h.render(w, r, "flag.html", v)
 }
@@ -442,6 +457,9 @@ func (h *Handler) replPage(w http.ResponseWriter, r *http.Request) {
 	v.Repls = repls
 	for _, x := range v.Repls {
 		h.labels(r.Context(), v, x.MatterID, x.ClientID)
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustReplenishment()) {
+		return
 	}
 	h.render(w, r, "replenishment.html", v)
 }
@@ -483,6 +501,9 @@ func (h *Handler) reconPage(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, a := range v.Accounts {
 		v.Labels[string(a.ID)] = a.Name + " ****" + a.LastFour
+	}
+	if !h.arrange(w, r, p, v, pagelayout.TrustReconciliation(), dropUnless(v.CanDeposit, pagelayout.PanelTrustReconcile)...) {
+		return
 	}
 	h.render(w, r, "reconciliation.html", v)
 }
@@ -542,6 +563,11 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	v.Entries = newestFirst(entries)
 	v.Accounts = h.activeAccounts(ctx)
 	h.labels(ctx, v, v.Matter.Client)
+	drop := dropUnless(v.Fee.Status == FeeReadyToApply && v.CanWithdraw, pagelayout.PanelTrustApplyFee)
+	drop = append(drop, dropUnless(v.CanDeposit, pagelayout.PanelTrustEvergreen, pagelayout.PanelTrustPost)...)
+	if !h.arrange(w, r, p, v, pagelayout.TrustMatter(), drop...) {
+		return
+	}
 	h.render(w, r, "matter.html", v)
 }
 

@@ -384,6 +384,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | layouts | `DELETE` | `/api/v1/me/layouts/{layout_id}` | `deleteHomeLayout` | required:deleteHomeLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/default` | `setDefaultLayout` | required:setDefaultLayout | admin, attorney, staff, accountant | layouts:write |
 | layouts | `POST` | `/api/v1/me/layouts/{layout_id}/apply` | `applyLayout` | required:applyLayout | admin, attorney, staff, accountant | layouts:write |
+| layouts | `GET` | `/api/v1/layout-pages` | `listLayoutPages` | required:listLayoutPages | admin, attorney, staff, accountant | layouts:read |
 | layouts, role-layouts | `GET` | `/api/v1/me/layout-reset-options` | `listLayoutResetOptions` | required:listLayoutResetOptions | admin, attorney, staff, accountant | layouts:read |
 | role-layouts | `GET` | `/api/v1/role-layouts/{role}` | `getRoleLayout` | required:getRoleLayout | admin | layouts:read |
 | role-layouts | `PUT` | `/api/v1/role-layouts/{role}` | `putRoleLayout` | required:putRoleLayout | admin | layouts:write |
@@ -501,4 +502,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 495.
+Operations: 496.

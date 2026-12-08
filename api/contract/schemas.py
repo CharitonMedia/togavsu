@@ -2658,12 +2658,13 @@ SCHEMAS = _register(
         "NotificationPreferences": _obj({"items": _arr(_ref("NotificationPreference"))}, ["items"]),
         "HomeLayout": _meta(
             {
+                "page": {"type": "string", "description": "The page the layout is for: home, or a page such as matter."},
                 "name": {"type": "string"},
                 "default": {"type": "boolean"},
                 "widgets": _arr(_ref("LayoutWidget")),
             },
-            ["name", "default", "widgets"],
-            "A named layout. The running core caps how many a user saves with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count.",
+            ["page", "name", "default", "widgets"],
+            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. Each page has its own count. The working layout is a separate resource and doesn't count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -2677,8 +2678,33 @@ SCHEMAS = _register(
                 "w": {"type": "integer", "minimum": 1, "maximum": 12},
                 "h": {"type": "integer", "minimum": 1},
                 "filters": {"type": "object", "additionalProperties": True},
+                "hidden": {
+                    "type": "boolean",
+                    "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead.",
+                },
             },
             ["widget_id", "x", "y", "w", "h"],
+        ),
+        "LayoutPage": _obj(
+            {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "tabs": _arr(_obj({"id": {"type": "string"}, "title": {"type": "string"}}, ["id", "title"])),
+                "panels": _arr(
+                    _obj(
+                        {
+                            "id": {"type": "string"},
+                            "title": {"type": "string"},
+                            "tab": {"type": "string"},
+                            "side": {"type": "boolean"},
+                            "hidden": {"type": "boolean"},
+                        },
+                        ["id", "title", "tab", "side", "hidden"],
+                    )
+                ),
+            },
+            ["id", "title", "tabs", "panels"],
+            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
         ),
         "RoleLayout": _obj({"role": _ROLE, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set default layout for a role."),
         "WidgetCatalogItem": _obj(
@@ -4152,6 +4178,11 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 QUERY = {
  "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
+    "page": _query(
+        "page",
+        {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
+        "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter.",
+    ),
     "cursor": {
         "name": "cursor",
         "in": "query",

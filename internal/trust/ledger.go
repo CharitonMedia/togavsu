@@ -75,6 +75,18 @@ func (s *Service) visibleEntries(ctx context.Context, who domain.Principal, f En
 	return out, nil
 }
 
+// NewestEntries is the newest n ledger entries the caller may read for the filter,
+// newest first. It reads newest-first batches, never the whole ledger, so a screen that
+// shows the latest rows (the matter page) stays cheap on a long ledger.
+func (s *Service) NewestEntries(ctx context.Context, who domain.Principal, f EntryFilter, n int) ([]Entry, error) {
+	if clientOnly(who) {
+		return nil, domain.NotFound("trust")
+	}
+	var from int
+	rows, _, err := s.ledgerPage(ctx, who, EntryFilter{MatterID: f.MatterID, ClientID: f.ClientID, TrustAccountID: f.TrustAccountID}, from, n)
+	return rows, err
+}
+
 // ledgerPage is the ledger screen's page: the entries p may read, newest first, after
 // skipping from of them, at most n, and whether more follow. It reads newest-first
 // batches until it has them rather than the whole ledger.

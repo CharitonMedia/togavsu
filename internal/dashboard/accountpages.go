@@ -13,6 +13,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -159,6 +160,9 @@ type userPageView struct {
 	Walls    []WallRow
 	Self     bool
 	RateText string
+	// Layout is the viewer's arrangement of the page's panels (admin_layout.go).
+	Layout pagelayout.Arrangement
+	csrf   string
 }
 
 func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -176,6 +180,12 @@ func (h *Handler) userPage(w http.ResponseWriter, r *http.Request, p domain.Prin
 		return "", "", nil, err
 	}
 	v := userPageView{Row: row, Roles: AllRoles, Walls: walls, Self: id == p.UserID, RateText: dollars(int64(row.User.DefaultHourlyRateCents))}
+	if v.Layout, err = h.arrangeAdmin(r, p, pagelayout.AdminUserLayout(), "", "/admin/users/"+string(id), nil); err != nil {
+		return "", "", nil, err
+	}
+	if h.CSRF != nil {
+		v.csrf = h.CSRF(r)
+	}
 	return "admin_user.html", "Administrative · " + row.User.Name, v, nil
 }
 
