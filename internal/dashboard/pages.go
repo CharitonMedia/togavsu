@@ -1267,8 +1267,10 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
 	if demo.Enabled {
 		switch tab {
-		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
+		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
 			v.DemoUnavailable = demo.Unavailable
+		case settings.TabModules:
+			v.DemoUnavailable = demo.ModulesBrowseOnly
 		}
 	}
 	if tab == settings.TabPayments {
@@ -1361,7 +1363,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			}
 		}
 	case settings.TabModules:
-		if h.Modules != nil && !demo.Enabled {
+		if h.Modules != nil {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
 			}
