@@ -37,9 +37,10 @@ A few criteria have a part no runner can check, such as AC-041's "opens in Word 
 - `record`: a note under docs/release/evidence/ with the command, its integer exit code and its output, for the passing run and the failure paths;
 - `artifact`: the file the manual check ran on, committed beside the note, and its `sha256`;
 - `tested_revision`: the full commit SHA the artifact came from;
-- `watch`: the paths whose change makes the evidence stale.
+- `watch`: the paths whose change makes the evidence stale;
+- optionally `reproduced_by`: one of the criterion's own checks that makes the artifact again at HEAD and fails unless it is the same file the manual check ran on.
 
-The runner refuses an entry missing any of these. It passes the criterion only while the evidence holds at HEAD: the record and artifact are tracked at HEAD under docs/release/evidence/, the artifact as committed has that SHA-256, `tested_revision` is an ancestor of HEAD, and `git diff` shows no change under `watch` since then. Otherwise the criterion is pending with the reason, and the manual check must be repeated. AC-041's record is [evidence/AC-041-word.md](evidence/AC-041-word.md), run with `scripts/release/word-check.ps1`.
+The runner refuses an entry missing any of the first five, or one whose `reproduced_by` is not among the criterion's checks. It passes the criterion only while the evidence holds at HEAD: the record and artifact are tracked at HEAD under docs/release/evidence/, the artifact as committed has that SHA-256, `tested_revision` is an ancestor of HEAD, and `git diff` shows no change under `watch` since then, or, when something under `watch` did change, the `reproduced_by` check passed in the same run. Then HEAD makes the file the manual check ran on, so its verdict still holds, and the results note which watched files changed. Otherwise the criterion is pending with the reason, and the manual check must be repeated. AC-041's record is [evidence/AC-041-word.md](evidence/AC-041-word.md), run with `scripts/release/word-check.ps1`; its reproduction check is `word-evidence` (`scripts/ci/test-word-evidence.sh`).
 
 ## Release gates
 

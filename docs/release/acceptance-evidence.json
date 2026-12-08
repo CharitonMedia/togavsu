@@ -78,6 +78,14 @@
       ],
       "about": "The editor, browser and Doc Tender cases inside the core image with its wordcraft-cli, browser editor and Tesseract."
     },
+    "word-evidence": {
+      "command": "sh scripts/ci/test-word-evidence.sh",
+      "needs": [
+        "db",
+        "docker"
+      ],
+      "about": "AC-041's reproduction check: inside the core image, the browser editor saves a DOCX the same way the Word-tested file was saved, and it must be the same package (same parts, order, storage and bytes; only the two docProps/core.xml dates differ)."
+    },
     "module-container": {
       "command": "sh scripts/ci/test-module-container.sh",
       "needs": [
@@ -495,7 +503,8 @@
     "AC-041": {
       "checks": [
         "go-lawcraft",
-        "core-image-cases"
+        "core-image-cases",
+        "word-evidence"
       ],
       "gaps": [],
       "operator_evidence": {
@@ -508,7 +517,8 @@
           "web/editor/",
           "internal/domain/defaults.go",
           "deploy/core.Dockerfile"
-        ]
+        ],
+        "reproduced_by": "word-evidence"
       }
     },
     "AC-042": {
