@@ -113,9 +113,12 @@ type panelCell struct {
 	End bool
 }
 
+// firstPlace is a panel's place at the top of its column.
+const firstPlace = int(0)
+
 // Cell pairs a placed panel with the page's data.
 func (v view) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, V: v, Top: i == 0, End: i == n-1}
+	return panelCell{P: p, V: v, Top: i == firstPlace, End: i == n-1}
 }
 
 // Editing reports Customize mode.
