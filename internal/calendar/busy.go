@@ -79,7 +79,7 @@ func (s *Service) ListOccupancy(ctx context.Context, p domain.Principal, f Event
 		return nil, err
 	}
 	if !f.UserID.IsZero() || !f.MatterID.IsZero() || f.Kind != "" {
-		return nil, domain.Invalid("view", "occupancy cannot filter by user, matter, or kind")
+		return nil, domain.Invalid("view", "occupancy can't filter by user, matter, or kind")
 	}
 	if f.From.IsZero() || f.To.IsZero() || !f.To.After(f.From) || f.To.After(f.From.UTC().AddDate(zero, maxRangeMonths(), zero)) {
 		return nil, domain.Invalid("to_time", "occupancy needs an ordered from_time/to_time interval within the available dates range")
