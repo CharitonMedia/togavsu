@@ -1595,8 +1595,18 @@ func testDocTenderCorpus(t *testing.T) {
 		"low_confidence":     str(t, d.upload(d.staff, matter, "scribble.txt", "text/plain", []byte("UNCERTAIN SCRIBBLE\nsomething about the case\n"), nil), "id"),
 	}
 	d.drain()
-	clk.advance(16 * time.Minute) // past the 15-minute bundle window
-	d.drain()
+	// One needs-attention notice a day, at doctender.daily_notice_time, in place of the
+	// old 15-minute bundles. Clearing today's mark stands in for the next day (moving the
+	// clock a day would end every session); with the time at midnight the worker's next
+	// pass (FlushExceptionMail, as after each job) sends it.
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/doctender.daily_notice_time", map[string]any{"value": "00:00"})
+	if _, err := d.app.Pool.Exec(`DELETE FROM doc_tender_mail WHERE kind LIKE 'notice%'`); err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(time.Minute)
+	if err := d.app.DocTender.FlushExceptionMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	queue := d.atty.must(http.StatusOK, "GET", "/api/v1/doc-tender/exceptions?status=open", nil)
 	for kind, id := range bad {
 		found := false
@@ -1617,7 +1627,7 @@ func testDocTenderCorpus(t *testing.T) {
 		label := map[string]string{"password_protected": "Password-protected", "damaged": "Damaged file", "low_confidence": "Low confidence"}[kind]
 		for _, c := range []*client{d.atty, d.staff} {
 			row := d.filesTabRow(c, matter, id)
-			for _, want := range []string{"Needs review", `flag-` + kind + `">` + label + `<`, "disposition=inline", "/download"} {
+			for _, want := range []string{"Needs attention", `flag-` + kind + `"`, ">Needs attention: " + label + "<", "disposition=inline", "/download"} {
 				if !strings.Contains(row, want) {
 					t.Fatalf("%s file's Files tab row lacks %q:\n%s", kind, want, row)
 				}
@@ -1631,8 +1641,14 @@ func testDocTenderCorpus(t *testing.T) {
 			t.Fatalf("%s file is not listed", kind)
 		}
 	}
-	if len(d.smtp.to(adminEmail)) <= mailBefore {
-		t.Fatal("the admin was not mailed about the new exceptions")
+	notices := 0
+	for _, m := range d.smtp.to(adminEmail)[mailBefore:] {
+		if strings.Contains(m.Data, "files need attention") && strings.Contains(m.Data, "cut-off.pdf") {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("the admin got %d needs-attention notices, want 1", notices)
 	}
 	if r := d.staff.do("GET", "/api/v1/doc-tender/exceptions", nil); r.code != http.StatusForbidden {
 		t.Fatalf("staff read the review queue: %d", r.code)

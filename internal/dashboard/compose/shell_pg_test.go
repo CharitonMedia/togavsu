@@ -178,6 +178,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/calendar/feeds":                     "/calendar/feeds",
 		"/files/admin/storage":                "/files/admin/storage",
 		"/files/{file_id}/edit":               "/files/" + missing + "/edit",
+		"/files/{file_id}":                    "/files/" + missing,
 		"/matters/{matter_id}/pleadings/new":  "/matters/" + matter + "/pleadings/new",
 		"/doc-tender/review":                  "/doc-tender/review",
 		"/doc-tender/review/{exception_id}":   "/doc-tender/review/" + missing,

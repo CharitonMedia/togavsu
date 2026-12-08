@@ -212,9 +212,10 @@ func TestSweepAndDailySummary(t *testing.T) {
 	if err := e.svc.dailyWork(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	mail := e.mail.all()
-	if len(mail) != before+1 || !strings.Contains(mail[len(mail)-1], "Doc Tender daily summary") {
-		t.Fatalf("summary mail %d -> %d", before, len(mail))
+	// The next morning brings the daily summary and the needs-attention notice, once each.
+	mail := strings.Join(e.mail.all()[before:], "\n")
+	if n := len(e.mail.all()); n != before+2 || strings.Count(mail, "Doc Tender daily summary") != 1 || strings.Count(mail, "Doc Tender: 1 file needs attention") != 1 {
+		t.Fatalf("morning mail %d -> %d:\n%s", before, n, mail)
 	}
 }
 

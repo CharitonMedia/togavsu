@@ -162,8 +162,8 @@ func TestSettlingTheLastItemMarksTheFileProcessed(t *testing.T) {
 		t.Fatalf("items %+v, want one low-confidence item", items)
 	}
 	st, err := e.svc.Status(e.ctx, e.attorney, f.ID)
-	if err != nil || st.Label != "Needs review" {
-		t.Fatalf("status before review %+v %v, want Needs review", st, err)
+	if err != nil || st.Label != "Needs attention" {
+		t.Fatalf("status before review %+v %v, want Needs attention", st, err)
 	}
 	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
 		t.Fatal(err)

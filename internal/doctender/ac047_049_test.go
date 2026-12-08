@@ -82,10 +82,11 @@ func download(t *testing.T, e *env, p domain.Principal, f files.FileView) []byte
 }
 
 // AC-048 P1 and F1: a password-protected PDF, a damaged file and a low-confidence label
-// each land in the review queue, email the admin, and stay listed, viewable and
+// each land in the review queue, go on the admins' daily notice, and stay listed, viewable and
 // downloadable with a flag naming the failure.
 func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	e := newEnv(t)
+	e.set("doctender.daily_notice_time", "23:00")
 	e.ai.set(func(f *fakeAI) {
 		f.label["UNCLEAR SCRAWL"] = Label{WhatItIs: "handwritten note", WhatItIsConfidence: 0.89, Summary: "A note."}
 	})
@@ -142,26 +143,25 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	if got := e.get(e.attorney, fs[2].ID); got.Name != "note.txt" {
 		t.Fatalf("low-confidence name published: %q", got.Name)
 	}
-	// The first exception emails the admins at once; the rest are bundled into at most
-	// one email every 15 minutes.
+	// No item is mailed on its own: each raised an in-app notification, and the day's
+	// notice at doctender.daily_notice_time (23:00 here) lists every file at once.
+	if mail := e.mail.all(); len(mail) != 0 {
+		t.Fatalf("mail before the daily notice time: %q", mail)
+	}
+	e.clock.advance(8*hourUnit + minuteUnit) // 23:01 firm time
+	for range 2 {
+		if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	mail := e.mail.all()
-	if len(mail) != 1 || !strings.HasPrefix(mail[0], "admins|Doc Tender: 1 item(s) to review") || !strings.Contains(mail[0], "Password-protected") {
-		t.Fatalf("first mail %q", mail)
+	if len(mail) != 1 || !strings.HasPrefix(mail[0], "admins|Doc Tender: 3 files need attention") {
+		t.Fatalf("daily notice %q", mail)
 	}
-	e.clock.advance(14 * minuteUnit)
-	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if n := len(e.mail.all()); n != 1 {
-		t.Fatalf("%d emails inside the bundling window", n)
-	}
-	e.clock.advance(minuteUnit)
-	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
-		t.Fatal(err)
-	}
-	mail = e.mail.all()
-	if len(mail) != 2 || !strings.Contains(mail[1], "2 item(s)") || !strings.Contains(mail[1], "Damaged file") || !strings.Contains(mail[1], "Low confidence") {
-		t.Fatalf("bundled mail %q", mail)
+	for _, want := range []string{"Password-protected", "Damaged file", "Low confidence", "Matter 2026-0001: password.pdf", "since 2026-11-10 15:00"} {
+		if !strings.Contains(mail[0], want) {
+			t.Fatalf("daily notice lacks %q:\n%s", want, mail[0])
+		}
 	}
 	if e.notes.count != 3 {
 		t.Fatalf("%d notifications", e.notes.count)

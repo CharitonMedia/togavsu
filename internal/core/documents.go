@@ -307,7 +307,19 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		}
 		out := files.DocStatus{Label: st.Label}
 		for _, f := range st.Flags {
-			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail})
+			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: f.Open})
+		}
+		return out, nil
+	}
+	fh.Summaries = dt.SummaryMap
+	fh.DocViewer = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocViewer, error) {
+		t, err := dt.Tender(ctx, p, id)
+		if err != nil {
+			return files.DocViewer{}, err
+		}
+		out := files.DocViewer{Label: t.Status.Label, Action: t.Action, ActionLabel: t.ActionLabel}
+		for _, f := range t.Attention {
+			out.Attention = append(out.Attention, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: true})
 		}
 		return out, nil
 	}
