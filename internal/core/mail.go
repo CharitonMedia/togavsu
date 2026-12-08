@@ -249,7 +249,7 @@ func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) bool {
 	}
 	text := "Togavsu is holding one system mail.\n\n" +
 		"The email module may have sent it but never answered, so Togavsu won't send a second copy by SMTP. " +
-		"Togavsu keeps asking the module about this mail. If the module says it sent it, nothing more goes out. If the module says it didn't, Togavsu sends it the normal way. " +
+		"Togavsu keeps asking the module about this mail and sends it the normal way only if the module says it didn't go out. " +
 		"Turning routing off or disabling the module doesn't release it.\n\n" +
 		"If the email module stays down, look in it to see whether this mail went out, and send it again if it didn't.\n\n" +
 		"Mail id: " + msg.ID

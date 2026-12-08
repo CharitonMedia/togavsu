@@ -30,7 +30,7 @@ const AlertsLink = "/admin?tab=modules"
 const alertEntity = "module_alerts"
 
 // decision is the firm-control sentence every alert carries (PRD 10.5).
-const decision = "Nothing has been switched off. You decide what to do about it. Besides the choices below, you can patch the module yourself and install your own signed build."
+const decision = "Nothing has been switched off. You decide whether the firm keeps running the module. You can also patch it yourself and install your own signed build."
 
 // ModuleAlert is one delivered alert.
 type ModuleAlert struct {
