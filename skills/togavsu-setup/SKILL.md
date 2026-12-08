@@ -17,7 +17,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 - Never put a password, passphrase, API key, setup code, or token in your output or in any file; that includes `.env` and your report. Hold each one in a shell variable for the one call that needs it, then clear the variable. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup code in route A: show it to the person and nowhere else.
 - Steps 6 to 10 need the token to last from call to call. If your tool starts a fresh shell for every command, run those steps as one bash script that reads the secrets from environment variables. Never write a secret into the script file.
 - Use the API with an admin token for every setting it covers. Open the browser only for the steps marked below.
-- Get the person's yes before you install anything or change a file outside the install folder.
+- Get the person's yes before you install anything, open a firewall port or change any other network setting, or change a file outside the install folder.
 - Don't edit an existing `.env` file. Create one only when none exists.
 
 ## 1. Ask first, then work
