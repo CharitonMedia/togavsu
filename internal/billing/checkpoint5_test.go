@@ -44,6 +44,7 @@ func errOf(loc string) string {
 
 func TestExpenseScreens(t *testing.T) {
 	f := newFx(t)
+	defer markupOn(f.svc)() // this firm marks up expenses
 	a := newAPI(t, f)
 	m, _ := f.matter("Expense page", "hourly", 0, 0)
 	walled, _ := f.matter("Hidden expense", "hourly", 0, 0)
