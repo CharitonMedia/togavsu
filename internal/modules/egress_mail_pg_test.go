@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 type egressMailSender func(context.Context, string, string, string) error
@@ -157,5 +159,45 @@ func TestPGEgressMailAcceptedBeforeCancellationStaysSent(t *testing.T) {
 	}))
 	if n != 1 || err != nil {
 		t.Fatalf("remaining sent=%d err=%v", n, err)
+	}
+}
+
+// TestPGEgressMailHeldBatchKeepsItsBody: once a digest is held (the email module may
+// already have it, CORE-05), a new host starts a new batch and the held body stays as
+// it was, so a resend under the same Idempotency-Key is the same request.
+func TestPGEgressMailHeldBatchKeepsItsBody(t *testing.T) {
+	e := newEnv(t)
+	notify := func(host string) {
+		t.Helper()
+		if err := e.app.Market.NotifyEgressDenied(e.ctx, "heldmail", "Held Module", host); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notify("first.example")
+	held := egressMailSender(func(context.Context, string, string, string) error {
+		return errors.New(domain.HeldMailPrefix + ": dropped connection")
+	})
+	if n, err := e.app.Trust.DeliverMail(e.ctx, held); err != nil || n != 0 {
+		t.Fatalf("held send=%d err=%v", n, err)
+	}
+	var heldID, before string
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT id, body FROM mail_outbox WHERE kind='module_egress_denied'`).Scan(&heldID, &before); err != nil {
+		t.Fatal(err)
+	}
+	notify("second.example")
+	notify("first.example")
+	var after string
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE id=$1`, heldID).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before || strings.Contains(after, "second.example") {
+		t.Fatalf("held body changed:\nbefore %q\nafter  %q", before, after)
+	}
+	var next string
+	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE kind='module_egress_denied' AND id<>$1 AND sent_at=0`, heldID).Scan(&next); err != nil {
+		t.Fatal("no new batch for the new host:", err)
+	}
+	if !strings.Contains(next, "second.example") || strings.Contains(next, "first.example") {
+		t.Fatalf("new batch = %q, want only the new host", next)
 	}
 }

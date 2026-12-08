@@ -139,12 +139,15 @@ func egressNoticeText(name string, hosts []string, refusals int64) string {
 // The caller holds the module/day advisory lock. Lock the outbox row too: the
 // sender holds that lock through delivery, preventing a host from being appended
 // after the sender has read the body but before it marks the email sent.
+// A held row (the email module may already have it, CORE-05) keeps its body: a new
+// host starts a new batch, so a resend under the same Idempotency-Key is the same
+// request and the module never sees a changed body.
 func queueEgressMail(ctx context.Context, q audit.Querier, module, day string, u domain.User, name, host string, allHosts []string, refusals int64, now time.Time) error {
 	var id, raw string
 	err := q.QueryRowContext(ctx, `SELECT o.id,b.hosts FROM core.module_egress_mail_batches b
 JOIN core.mail_outbox o ON o.id=b.mail_id
-WHERE b.module_id=$1 AND b.day=$2 AND b.user_id=$3 AND o.sent_at=0
-FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
+WHERE b.module_id=$1 AND b.day=$2 AND b.user_id=$3 AND o.sent_at=0 AND NOT starts_with(o.last_error,$4)
+FOR UPDATE OF o`, module, day, string(u.ID), domain.HeldMailPrefix).Scan(&id, &raw)
 	hosts := []string{host}
 	if err == nil {
 		if err := json.Unmarshal([]byte(raw), &hosts); err != nil {
@@ -152,12 +155,13 @@ FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
 		}
 		hosts = append(hosts, host)
 	} else if errors.Is(err, sql.ErrNoRows) {
-		// Adopt an unsent pre-batch daily email on upgrade. Sent legacy emails stay
+		// Adopt an unsent pre-batch daily email on upgrade. Sent or held emails stay
 		// untouched; only the newly claimed host belongs in a follow-up batch.
 		id = egressNoticeID(module, day, string(u.ID), "mail")
 		var sent int64
-		err = q.QueryRowContext(ctx, `SELECT sent_at FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&sent)
-		if err == nil && sent == int64(0) {
+		var lastError string
+		err = q.QueryRowContext(ctx, `SELECT sent_at,last_error FROM core.mail_outbox WHERE id=$1 FOR UPDATE`, id).Scan(&sent, &lastError)
+		if err == nil && sent == int64(0) && !strings.HasPrefix(lastError, domain.HeldMailPrefix) {
 			hosts = allHosts
 		} else if err == nil {
 			fresh, err := domain.NewID()

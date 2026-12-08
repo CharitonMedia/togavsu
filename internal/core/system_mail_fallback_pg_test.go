@@ -6,12 +6,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/supervisor"
 )
 
 // installMailRouter installs a module that declares container.system_mail, approves
@@ -325,33 +327,96 @@ func TestCORE05HeldMailStaysHeldWhileKeyInProgress(t *testing.T) {
 	}
 }
 
-// TestCORE05KeyConflictIsAFailureAnswer: a 409 that is not in_progress (the key came
-// back with a different body, as when an egress digest grows between tries) is a failure
-// answer, so the held mail is released and goes by SMTP once its attempts are used up,
-// and a bare 409 is not taken as "still in progress" either.
-func TestCORE05KeyConflictIsAFailureAnswer(t *testing.T) {
-	for _, tc := range []struct{ name, body, id string }{
-		{"idempotency_conflict", `{"code":"idempotency_conflict","message":"key reused with a different body"}`, "018f1a00-7b3c-7d4e-8a11-mailconf4091"},
-		{"bare 409", "", "018f1a00-7b3c-7d4e-8a11-mailconf4092"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			x := newExt(t)
-			dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, tc.body)
-			x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
-			to := "conflict409@firm.example"
-			queueOutboxMail(t, x, tc.id, to)
-			if _, err := x.app.DeliverMail(context.Background()); err != nil {
-				t.Fatal(err)
+// TestCORE05KeyConflictKeepsHeldMailHeld: an idempotency_conflict means the module
+// already has a request under this key, so it may have sent the mail. The mail stays
+// held through later drains and never goes by SMTP.
+func TestCORE05KeyConflictKeepsHeldMailHeld(t *testing.T) {
+	x := newExt(t)
+	dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, `{"code":"idempotency_conflict","message":"key reused with a different body"}`)
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailconf4091", "conflict409@firm.example"
+	queueOutboxMail(t, x, id, to)
+	for _, when := range []string{"after the dropped connection", "after a conflict answer", "after a second conflict answer"} {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireHeld(t, x, id, to, when)
+	}
+}
+
+// TestCORE05BareConflictIsAFailureAnswer: a 409 with no in_progress or
+// idempotency_conflict code is a failure answer, so the held mail is released and goes
+// by SMTP once its attempts are used up.
+func TestCORE05BareConflictIsAFailureAnswer(t *testing.T) {
+	x := newExt(t)
+	dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, "")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailconf4092", "bare409@firm.example"
+	queueOutboxMail(t, x, id, to)
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requireHeld(t, x, id, to, "after the dropped connection")
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	sent, _, lastError := outboxRow(t, x, id)
+	if !sent || len(x.smtp.to(to)) != 1 {
+		t.Fatalf("after a bare 409: sent=%v smtp=%d last_error=%q, want sent once by SMTP", sent, len(x.smtp.to(to)), lastError)
+	}
+}
+
+// TestCORE05HeldSupervisorNoticeKeepsRecipients: a held supervisor notice goes back to
+// the module with the recipients of the try that left it held, even after the admin
+// list changes, so the request under its Idempotency-Key stays the same.
+func TestCORE05HeldSupervisorNoticeKeepsRecipients(t *testing.T) {
+	x := newExt(t)
+	var mu sync.Mutex
+	var bodies []string
+	seen := map[string]int{}
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		key := r.Header.Get("Idempotency-Key")
+		mu.Lock()
+		seen[key]++
+		first := seen[key] == 1
+		bodies = append(bodies, string(raw))
+		mu.Unlock()
+		if first {
+			if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+				_ = conn.Close()
 			}
-			requireHeld(t, x, tc.id, to, "after the dropped connection")
-			if _, err := x.app.DeliverMail(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			sent, _, lastError := outboxRow(t, x, tc.id)
-			if !sent || len(x.smtp.to(to)) != 1 {
-				t.Fatalf("after a %s answer: sent=%v smtp=%d last_error=%q, want sent once by SMTP", tc.name, sent, len(x.smtp.to(to)), lastError)
-			}
-		})
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
+	x.app.supervisorMailOutbox = filepath.Join(t.TempDir(), "supervisor-mail.jsonl")
+	outbox := supervisor.OpenOutbox(x.app.supervisorMailOutbox)
+	if err := outbox.Notify(context.Background(), "Module alert", "Synthetic supervisor notice"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.app.drainSupervisorMail(context.Background()); err != nil || n != 0 {
+		t.Fatalf("first drain sent=%d err=%v, want held", n, err)
+	}
+	rows, err := outbox.List()
+	if err != nil || len(rows) != 1 || !strings.HasPrefix(rows[0].LastError, moduleUncertainPrefix) || len(rows[0].To) == 0 {
+		t.Fatalf("after the dropped connection: %+v %v, want a held notice with its recipients", rows, err)
+	}
+	if _, err := x.app.Pool.ExecContext(context.Background(), `UPDATE users SET email = 'changed-admin@firm.example' WHERE email = $1`, rows[0].To[0]); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.app.drainSupervisorMail(context.Background()); err != nil || n != 1 {
+		t.Fatalf("second drain sent=%d err=%v", n, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("held notice changed between tries:\n%v", bodies)
+	}
+	for _, msg := range x.smtp.messages() {
+		if strings.Contains(msg.Data, "Synthetic supervisor notice") {
+			t.Fatal("held notice also went by SMTP")
+		}
 	}
 }
 

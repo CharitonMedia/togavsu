@@ -55,12 +55,21 @@ func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
 			id = string(newID)
 			n.ID = id
 		}
-		if err := a.sysMail.deliver(ctx, systemMail{
+		msg := systemMail{
 			ID: id, Kind: kind, To: to, Subject: n.Subject, Text: n.Body,
 			Retried: true, Attempts: n.Attempts, LastError: n.LastError,
-		}); err != nil {
+		}
+		if held(msg) && len(n.To) > 0 {
+			// A held notice keeps the recipients of the try that left it held.
+			msg.To = n.To
+		}
+		if err := a.sysMail.deliver(ctx, msg); err != nil {
 			n.Attempts++
 			n.LastError = err.Error()
+			n.To = nil
+			if strings.HasPrefix(n.LastError, moduleUncertainPrefix) {
+				n.To = msg.To
+			}
 			failed = append(failed, n)
 			continue
 		}

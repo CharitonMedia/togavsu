@@ -288,7 +288,7 @@ func (e moduleFailed) Error() string { return e.msg }
 // moduleUncertainPrefix starts the error of a mail the module may already have taken.
 // The outbox keeps the error as the row's last_error (a supervisor notice keeps it as
 // its own), so the next try knows not to send that mail by SMTP.
-const moduleUncertainPrefix = "held: the email module may already have this mail"
+const moduleUncertainPrefix = domain.HeldMailPrefix
 
 // heldToldNote ends the error of a held mail once the admins have been told about it.
 const heldToldNote = " (the admins have been told)"
@@ -393,9 +393,13 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 		return nil
 	case resp.StatusCode == http.StatusConflict && problemCode(body) == "in_progress":
 		// The module is still working on the first request with this key: no answer yet.
-		// Any other 409 (idempotency_conflict: the key came back with a different body)
-		// is a failure answer like any other.
 		return moduleUncertain{err: fmt.Errorf("module answered %s: the first request with this key is still in progress", resp.Status)}
+	case resp.StatusCode == http.StatusConflict && problemCode(body) == "idempotency_conflict":
+		// The module already has a request with this key, so it may have sent the mail.
+		// Core keeps a held mail's body and recipients fixed, so this should not happen;
+		// if it does, the mail stays held and the admins are told rather than risk a
+		// second copy by SMTP. A bare 409 is a failure answer like any other.
+		return moduleUncertain{err: fmt.Errorf("module answered %s: it already has a different request with this key", resp.Status)}
 	case resp.StatusCode == http.StatusUnprocessableEntity:
 		return trust.PermanentMailError{Msg: permanentMessage(body, "module rejected the message")}
 	case resp.StatusCode == http.StatusServiceUnavailable && problemCode(body) == "not_configured":
