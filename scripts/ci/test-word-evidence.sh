@@ -24,6 +24,14 @@ work=$(mktemp -d)
 chmod 777 "$work"
 trap 'rm -rf "$work"' EXIT
 log=$work/word-evidence.log
+# Keep the saved DOCX when asked, on failure too: a failed comparison is exactly when the
+# Word check needs a new file.
+keep() {
+  if [ -n "${TOGAVSU_WORD_EVIDENCE_OUT:-}" ] && [ -f "$work/saved.docx" ]; then
+    cp "$work/saved.docx" "$TOGAVSU_WORD_EVIDENCE_OUT"
+    echo "saved DOCX kept at $TOGAVSU_WORD_EVIDENCE_OUT"
+  fi
+}
 if ! "$docker" run --rm --network host --user "$(id -u):$(id -g)" \
     -v "$root:/src" -v "$work:/out" -w /src \
     -e TOGAVSU_TEST_DATABASE_URL -e CI=1 \
@@ -33,10 +41,12 @@ if ! "$docker" run --rm --network host --user "$(id -u):$(id -g)" \
     -e TOGAVSU_WORD_EVIDENCE_STRICT=1 -e TOGAVSU_WORD_EVIDENCE_OUT=/out/saved.docx \
     togavsu-core-test:local go test -count=1 -timeout 0 -v -run '^(TestBrowserEditPageE2E|TestWordEvidenceComparison)$' ./internal/editor/ >"$log" 2>&1; then
   cat "$log"
+  keep
   echo "word evidence check failed" >&2
   exit 1
 fi
 cat "$log"
+keep
 if grep -E -- '--- SKIP' "$log"; then
   echo "a word evidence case was skipped" >&2
   exit 1
@@ -45,7 +55,4 @@ for name in TestBrowserEditPageE2E TestWordEvidenceComparison; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 grep -q "AC-041 word evidence: reproduced" "$log" || { echo "the saved DOCX was not compared with the Word-tested file" >&2; exit 1; }
-if [ -n "${TOGAVSU_WORD_EVIDENCE_OUT:-}" ]; then
-  cp "$work/saved.docx" "$TOGAVSU_WORD_EVIDENCE_OUT"
-fi
 echo "word evidence reproduced: $(sha256sum "$work/saved.docx" | cut -d' ' -f1) saved, same package as docs/release/evidence/AC-041-word.docx"
