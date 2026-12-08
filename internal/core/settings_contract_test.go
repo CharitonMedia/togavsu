@@ -124,3 +124,37 @@ func TestModelPricesMatchTheContract(t *testing.T) {
 		t.Fatalf("contract default %v, want {}", c["default"])
 	}
 }
+
+// TestExpenseMarkupSettingsMatchTheContract: the expense markup settings (decision
+// 2026-12-08) carry one key, type and default in the runtime registry and the published
+// contract. The contract once named the percent billing.default_expense_markup_percent.
+func TestExpenseMarkupSettingsMatchTheContract(t *testing.T) {
+	contract := contractSettings(t)
+	defs := map[string]settings.Definition{}
+	for _, d := range settings.Definitions() {
+		defs[d.Key] = d
+	}
+	if _, ok := contract["billing.default_expense_markup_percent"]; ok {
+		t.Fatal("the contract still publishes billing.default_expense_markup_percent, which the runtime does not read")
+	}
+	for key, want := range map[string]struct {
+		kind, typ string
+		def       any
+	}{
+		"billing.expense_markup_enabled":         {settings.KindBool, "boolean", false},
+		"billing.expense_markup_percent":         {settings.KindInt, "integer", float64(0)},
+		"billing.expense_markup_show_on_invoice": {settings.KindBool, "boolean", false},
+	} {
+		d, ok := defs[key]
+		c, inContract := contract[key]
+		if !ok || !inContract {
+			t.Fatalf("%s: in the registry %v, in the contract %v", key, ok, inContract)
+		}
+		if d.Kind != want.kind || c["type"] != want.typ || c["default"] != want.def || c["tab"] != "time_and_billing" || d.Tab != settings.TabBilling {
+			t.Fatalf("%s: registry %s %q %s, contract %v %v %v", key, d.Kind, d.Default, d.Tab, c["type"], c["default"], c["tab"])
+		}
+		if d.Kind == settings.KindInt && (c["minimum"] != float64(d.Min) || c["maximum"] != float64(d.Max)) {
+			t.Fatalf("%s: registry range %d to %d, contract %v to %v", key, d.Min, d.Max, c["minimum"], c["maximum"])
+		}
+	}
+}

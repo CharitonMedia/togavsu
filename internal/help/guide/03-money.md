@@ -64,15 +64,23 @@ Once an entry is on an invoice, it's marked billed and the form goes away. It ca
 
 ## Expenses {#billing-expenses}
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
-Open the Expenses tab on Money > Time Entries and click **New expense**. Pick the matter, date, and type. Type the amount, a markup percent if any, and a description. Billable starts ticked. Click **Record expense**.
+Open the Expenses tab on Money > Time Entries and click **New expense**. Pick the matter, date, and type. Type the amount and a description. Billable starts ticked. Click **Record expense**.
 
 To attach a receipt, open the expense after you record it and upload the receipt there.
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**.
+
+An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
+
+An install that marked up expenses before these settings existed starts with both of them off. To keep marking up new expenses, an admin turns on **Mark up expenses**. To keep showing the cost and markup on invoice lines, an admin also turns on **Show expense markup on invoices**.
+
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->
-Open an expense from Recent expenses. The **Edit expense** form holds the matter, date, amount, type, markup, description, and billable box, plus a receipt you can pick from the matter's files. Click **Save expense**. To add a new receipt, choose the file under Upload a receipt and click **Upload and attach**.
+Open an expense from Recent expenses. The **Edit expense** form holds the matter, date, amount, type, description, and billable box, plus a receipt you can pick from the matter's files. While expense markup is on, it also holds **Markup %**. Click **Save expense**. To add a new receipt, choose the file under Upload a receipt and click **Upload and attach**.
+
+An expense recorded with a markup keeps it and bills with it, even after the firm turns markup off. The form then can't change that markup.
 
 A billed expense can change only after its invoice is voided.
 

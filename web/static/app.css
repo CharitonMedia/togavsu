@@ -251,6 +251,67 @@ td.nowrap{white-space:nowrap}
 .glance div{background:var(--surface);border:1px solid var(--line);padding:.6rem;border-radius:6px}
 .client{background:#fff4d6}
 .area-practice form.card,.area-practice .card{max-width:64rem}
+/* Contacts: the new contact form and the contact page panels. */
+.contact-kind{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0 0 14px;background:var(--surface)}
+.contact-kind a{padding:6px 16px;text-decoration:none}
+.contact-kind a[aria-current]{background:var(--sidebar);color:var(--sidebar-text);font-weight:600}
+.contact-form-layout{display:grid;grid-template-columns:minmax(0,1fr) 16rem;gap:16px;align-items:start;max-width:72rem}
+.area-practice .contact-form{max-width:none;margin:0}
+.contact-form fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 6px;min-width:0}
+.contact-form fieldset:first-of-type{border-top:0;padding-top:0}
+.contact-form legend{font-family:var(--font-head);font-weight:700;font-size:1.05rem;padding:0;margin-bottom:8px}
+.contact-form .step{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--sidebar);color:var(--sidebar-text);font-family:var(--font-body);font-size:.8rem;margin-right:6px}
+.field-grid,.address-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:10px 12px;margin:0 0 10px}
+.name-grid{grid-template-columns:5rem repeat(3,minmax(0,1fr)) 5rem}
+.field-grid label,.address-form label,.phone-row label,.channel-form label,.name-edit label{display:flex;flex-direction:column;gap:3px;font-size:.88rem;color:var(--muted)}
+.field-grid input,.field-grid select,.address-form input,.address-form select,.phone-row input,.phone-row select,.channel-form input,.channel-form select,.name-edit input{color:var(--text);width:100%}
+.field-grid .span-2,.address-form .span-2{grid-column:span 2}
+.contact-hub label.check,.contact-form label.check{flex-direction:row;align-items:center;gap:6px;color:var(--text)}
+.phone-row{display:grid;grid-template-columns:minmax(0,1fr) 8rem auto;gap:10px 12px;align-items:end;margin:0 0 8px}
+.contact-form details.add-row,.contact-form details.attach{margin:4px 0 8px}
+.contact-hub details.add-row>summary,.contact-form details>summary{cursor:pointer;color:var(--sidebar);font-weight:600;margin:4px 0}
+.contact-form .form-actions{border-top:1px solid var(--line);padding-top:12px;margin:8px 0 0}
+.contact-form-rail .card h2{font-size:1rem}
+.contact-form-rail p{font-size:.9rem;color:var(--muted)}
+.contact-head{display:flex;gap:14px;align-items:center;margin:0 0 16px;max-width:72rem}
+.contact-avatar{display:inline-flex;align-items:center;justify-content:center;width:3.25rem;height:3.25rem;border-radius:50%;background:var(--sidebar);color:var(--sidebar-text);font-weight:700;font-size:1.15rem;flex:none}
+.contact-head-text{flex:1;min-width:0}
+.contact-head-text p{margin:0}
+.contact-kind-line{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.contact-sub{color:var(--muted)}
+.contact-head-actions form{margin:0}
+.contact-hub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;max-width:72rem}
+.contact-col{min-width:0}
+.area-practice .contact-panel{max-width:none}
+.contact-panel h3{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-family:var(--font-body);margin:14px 0 6px}
+.id-rows{margin:0}
+.id-row{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:4px 10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.id-row:last-child{border-bottom:0}
+.id-row dt{color:var(--muted);font-size:.9rem}
+.id-row dd{margin:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between}
+.contact-hub .muted,.contact-form-rail .muted{color:var(--muted)}
+.contact-hub .small{font-size:.85rem}
+.inline-edit>summary{cursor:pointer;font-size:.85rem;color:var(--sidebar);list-style:none}
+.inline-edit>summary::-webkit-details-marker{display:none}
+.inline-edit[open]{flex-basis:100%}
+.inline-edit form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:6px 0 4px}
+.inline-edit form>label{flex:1 1 12rem}
+.inline-edit form.address-form{display:grid}
+.name-edit label{flex:1 1 7rem}
+.channels,.matter-links{list-style:none;margin:0;padding:0}
+.channel{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.channel:last-child{border-bottom:0}
+.channel-main{flex:1 1 14rem;min-width:0;overflow-wrap:anywhere}
+.channel-remove{margin:0}
+.chip-label{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:0 8px;font-size:.78rem;color:var(--muted)}
+.chip-label.primary-tag{border-color:var(--accent);color:var(--text);background:#fff4d6}
+.chip-label.role-tag{color:var(--text)}
+.channel-form{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:end;margin:6px 0}
+.channel-form>label{flex:1 1 10rem}
+.channel-form>label.check{flex:0 0 auto}
+.matter-links li{padding:4px 0}
+.contact-hub button.link.danger{color:var(--danger);font-size:.85rem}
+@media (max-width:900px){.contact-form-layout,.contact-hub{grid-template-columns:1fr}.name-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.phone-row{grid-template-columns:1fr 1fr}.id-row{grid-template-columns:1fr}}
 .area-billing .tag-ready_to_apply{background:#fff4d6;border-color:var(--accent)}
 .area-billing .tag-collected,.area-billing .tag-paid{background:#e9f3e6;border-color:#9cc192}
 .area-billing .tag-awaiting_trust_funds,.area-billing .tag-needs_fee_amount{background:#f2f2f2}
