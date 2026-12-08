@@ -76,12 +76,15 @@ Use these labels exactly, in Title Case as written.
 | doctender.photo_quiet | Photo Grouping Wait |
 | doctender.retry_schedule | Retry Schedule |
 | doctender.review_recipients | Review Queue Recipients |
-| doctender.exception_email_interval | Exception Email Spacing |
+| doctender.daily_notice_time | Daily Notice Time |
+| doctender.daily_notice_retry | Daily Notice Retry Wait |
+| doctender.daily_notice_overdue | Daily Notice Overdue After |
 | doctender.lease_timeout | Worker Lease Length |
 | doctender.max_attempts | Tries Before the Fallback Model |
 | doctender.edit_settle | Edit Settle Time |
 | doctender.audio_max_gap | Largest Transcript Gap |
 | doctender.audio_check_window | Transcript Check Window |
+| doctender.video_segment | Video Segment Length |
 | doctender.video_frame_interval | Video Frame Interval |
 | doctender.provider_down_threshold | Provider Outage Threshold |
 | home.max_saved_layouts | Saved Layouts per User |

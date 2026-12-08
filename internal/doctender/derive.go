@@ -329,7 +329,7 @@ func (s *Service) saveDerived(ctx context.Context, w *work, parent files.FileVie
 			return err
 		}
 		nf := files.NewFile{Name: name, MatterID: matter, ContactID: idOf(parent.ContactID), FolderID: idOf(parent.FolderID),
-			AttorneyOnly: parent.AttorneyOnly, SharedWithClient: parent.SharedWithClient, MediaType: "application/pdf",
+			AttorneyOnly: parent.AttorneyOnly, MediaType: "application/pdf",
 			Source: sourceDocTender, How: derivedHow, Origin: "firm", Note: derivedNote(d.role)}
 		if f, err = s.d.Files.Create(ctx, s.d.System, nf, bytes.NewReader(d.pdf), int64(len(d.pdf))); err != nil {
 			return err

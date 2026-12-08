@@ -89,12 +89,17 @@ func (e *env) versionCount(f files.FileView) int {
 }
 
 // A video gets a report PDF and a transcript PDF: new files in its matter and folder,
-// linked to it, named after it, with their own results. Doing it again changes
-// nothing; a changed write-up saves a new version of the report only.
+// linked to it, named after it, with their own results. They keep the recording's
+// attorney-only setting but are never shared with the client until a person shares
+// them, even when the recording is. Doing it again changes nothing; a changed write-up
+// saves a new version of the report only.
 func TestDeriveVideoMakesReportAndTranscript(t *testing.T) {
 	e := newEnv(t)
 	f := e.upload(e.staff, e.open, "frames.avi", "video/x-msvideo", framesAVI([]color.RGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}}))
 	e.drain()
+	if _, err := e.pool.ExecContext(e.ctx, `UPDATE files SET shared_with_client = 1 WHERE id = $1`, string(f.ID)); err != nil {
+		t.Fatal(err)
+	}
 	w := e.workFor(f, typeVideo)
 	if err := e.svc.deriveMedia(e.ctx, w); err != nil {
 		t.Fatal(err)
@@ -111,8 +116,8 @@ func TestDeriveVideoMakesReportAndTranscript(t *testing.T) {
 		if *d.MatterID != *parent.MatterID || (d.FolderID == nil) != (parent.FolderID == nil) || (d.FolderID != nil && *d.FolderID != *parent.FolderID) {
 			t.Fatalf("%s: not in the recording's matter and folder", role)
 		}
-		if d.AttorneyOnly != parent.AttorneyOnly || d.SharedWithClient != parent.SharedWithClient {
-			t.Fatalf("%s: access differs from the recording", role)
+		if !parent.SharedWithClient || d.AttorneyOnly != parent.AttorneyOnly || d.SharedWithClient {
+			t.Fatalf("%s: attorney only %v shared %v; recording attorney only %v shared %v", role, d.AttorneyOnly, d.SharedWithClient, parent.AttorneyOnly, parent.SharedWithClient)
 		}
 		if (parent.CategoryID == nil) != (d.CategoryID == nil) || parent.CategoryID != nil && *d.CategoryID != *parent.CategoryID {
 			t.Fatalf("%s: category %v, want the recording's %v", role, d.CategoryID, parent.CategoryID)
