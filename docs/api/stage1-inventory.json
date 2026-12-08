@@ -79,9 +79,9 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "ec5cbefe5137ea767aed747cf0701d0f1e9e56f533ccf546bd466621a4af1117",
-    "api/openapi/marketplace/openapi.json": "ac6ca64aa208364558b4fab6bc23fccd4309edd4c2c932f98b52f1ecbe6c9444",
-    "api/openapi/v1/mcp-tools.json": "b22f9405f9fa994b4420c54973532a8ac4741918fd968c97926d431e5c41ea2b",
+    "api/openapi/v1/openapi.json": "3da970ab5e52070260d0d09e7e6770b750cbc0fffb4f8c680b4dd36ef374d3e2",
+    "api/openapi/marketplace/openapi.json": "1325f0ecce71f9160636f2518b32e030b87ad5b90d57bdb405128afa76a9d587",
+    "api/openapi/v1/mcp-tools.json": "ba6452302fa7b9941062db92d57a82a6e3911aac304c9cb5ffc01c0898794586",
     "docs/api/coverage.md": "16467e4389f60b2dca7e87dbd0d4030f76e598e28d542c5877687dfd7f6023c5"
   },
   "intentional_generated_deltas": [

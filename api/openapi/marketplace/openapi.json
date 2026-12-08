@@ -5,7 +5,7 @@
     "title": "Togavsu Marketplace API",
     "version": "1.0.0",
     "summary": "The read and operator contract for the separate marketplace service.",
-    "description": "The core browses and polls this service. The operator doesn't review modules; the signature identifies the publisher. The server below is a placeholder; the core reads the real host from the modules.marketplace_address setting, which the core settings list in the OpenAPI document calls modules.marketplace_url."
+    "description": "The core browses and polls this service. The operator doesn't review modules; the signature identifies the publisher. The server below is a placeholder; the core reads the real host from its modules.marketplace_address setting. The core API's OpenAPI settings list names that key modules.marketplace_url."
   },
   "servers": [
     {

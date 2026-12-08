@@ -5,7 +5,7 @@
     "title": "Togavsu Core API",
     "version": "1.0.0",
     "summary": "The versioned HTTP contract for every core feature of Togavsu, a law-practice management system.",
-    "description": "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. The running core sends error bodies with code, message, and, when one field is at fault, field, and they don't match the Problem schema here. Where an operation lists validation_failed, the running core sends validation; only the backup, backup destination, upload, and restore routes send validation_failed. docs/api/conventions.md describes what the running core does."
+    "description": "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. The running core sends error bodies with code, message, and, when one field is at fault, field, and they don't match the Problem schema here. Where an operation lists validation_failed, the running core sends validation; only the routes under /api/v1/backups, /api/v1/backup-destinations, /api/v1/backup-uploads, and /api/v1/restores send validation_failed. docs/api/conventions.md describes what the running core does."
   },
   "servers": [
     {
@@ -14992,7 +14992,7 @@
       "delete": {
         "operationId": "deleteMatterMarker",
         "summary": "Delete a matter marker",
-        "description": "Deletes the matter marker. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the matter marker.",
         "tags": [
           "Matters"
         ],
@@ -29646,7 +29646,7 @@
       "post": {
         "operationId": "writeOffInvoice",
         "summary": "Write off an invoice balance",
-        "description": "Records a write-off and its reason. Zero-fee matters are already left out of collections.",
+        "description": "Writes off amount_cents of a sent invoice's open balance and records the reason, which is required. An amount above the balance due returns validation on amount_cents. A draft, a void invoice, or one with no balance due returns conflict.",
         "tags": [
           "Billing"
         ],
@@ -32264,7 +32264,7 @@
     "/api/v1/reports/unbilled-time": {
       "get": {
         "operationId": "reportUnbilledTime",
-        "summary": "Report unbilled-time",
+        "summary": "Unbilled time report",
         "description": "Report rows. format=csv returns text/csv with every matching row. Unbilled time and expenses.",
         "tags": [
           "Reports"
@@ -32473,7 +32473,7 @@
     "/api/v1/reports/time-by-user": {
       "get": {
         "operationId": "reportTimeByUser",
-        "summary": "Report time-by-user",
+        "summary": "Time by user report",
         "description": "Report rows. format=csv returns text/csv with every matching row.",
         "tags": [
           "Reports"
@@ -32673,7 +32673,7 @@
     "/api/v1/reports/ar-aging": {
       "get": {
         "operationId": "reportArAging",
-        "summary": "Report ar-aging",
+        "summary": "AR aging report",
         "description": "Report rows. format=csv returns text/csv with every matching row. AR aging omits zero-fee matters.",
         "tags": [
           "Reports"
@@ -32853,7 +32853,7 @@
     "/api/v1/reports/payments-received": {
       "get": {
         "operationId": "reportPaymentsReceived",
-        "summary": "Report payments-received",
+        "summary": "Payments received report",
         "description": "Report rows. format=csv returns text/csv with every matching row.",
         "tags": [
           "Reports"
@@ -33044,7 +33044,7 @@
     "/api/v1/reports/write-offs": {
       "get": {
         "operationId": "reportWriteOffs",
-        "summary": "Report write-offs",
+        "summary": "Write-offs report",
         "description": "Report rows. format=csv returns text/csv with every matching row.",
         "tags": [
           "Reports"
@@ -33235,7 +33235,7 @@
     "/api/v1/reports/trust-balances": {
       "get": {
         "operationId": "reportTrustBalances",
-        "summary": "Report trust-balances",
+        "summary": "Trust balances report",
         "description": "Report rows. format=csv returns text/csv with every matching row. Trust balances by client.",
         "tags": [
           "Reports"
@@ -33413,7 +33413,7 @@
     "/api/v1/reports/trust-client-ledger": {
       "get": {
         "operationId": "reportTrustClientLedger",
-        "summary": "Report trust-client-ledger",
+        "summary": "Trust client ledger report",
         "description": "Report rows. format=csv returns text/csv with every matching row. One client's ledger.",
         "tags": [
           "Reports"
@@ -33600,7 +33600,7 @@
     "/api/v1/reports/trust-account-ledger": {
       "get": {
         "operationId": "reportTrustAccountLedger",
-        "summary": "Report trust-account-ledger",
+        "summary": "Trust account ledger report",
         "description": "Report rows. format=csv returns text/csv with every matching row. One trust account's ledger.",
         "tags": [
           "Reports"
@@ -33800,7 +33800,7 @@
     "/api/v1/reports/reconciliations": {
       "get": {
         "operationId": "reportReconciliations",
-        "summary": "Report reconciliations",
+        "summary": "Trust reconciliations report",
         "description": "Report rows. format=csv returns text/csv with every matching row. Reconciliation history.",
         "tags": [
           "Reports"
@@ -33978,7 +33978,7 @@
     "/api/v1/reports/doc-tender-spend": {
       "get": {
         "operationId": "reportDocTenderSpend",
-        "summary": "Report doc-tender-spend",
+        "summary": "Doc Tender spend report",
         "description": "Report rows. format=csv returns text/csv with every matching row. Doc Tender spend by day, matter, and file type.",
         "tags": [
           "Reports"
@@ -38690,7 +38690,7 @@
       "delete": {
         "operationId": "deleteCalendarEvent",
         "summary": "Delete a calendar event",
-        "description": "Deletes the calendar event. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the calendar event.",
         "tags": [
           "Calendar"
         ],
@@ -40123,7 +40123,7 @@
       "post": {
         "operationId": "createIcalFeed",
         "summary": "Create an iCal feed",
-        "description": "Returns the secret URL once. Staff can create only their own feed; a firm feed (owner_user_id null) is admin only. Naming another user's owner_user_id returns not_found. The feed is empty while calendar.ical_enabled is false.",
+        "description": "Returns the secret URL once. Staff can create only their own feed; naming another user's owner_user_id returns forbidden. An admin can create a feed for any active user, and the firm feed (owner_user_id null) is admin only. While calendar.ical_enabled is false, the call returns validation on calendar.ical_enabled and creates no feed.",
         "tags": [
           "Calendar"
         ],
@@ -42415,7 +42415,7 @@
       "post": {
         "operationId": "markFileStatus",
         "summary": "Mark a file status",
-        "description": "Sets draft, final, executed, or filed. Received marks files that arrive from a client or an outside party. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed.",
+        "description": "Sets draft, final, executed, filed, or received. A file the core takes in from a client or an outside party starts as received. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed.",
         "tags": [
           "Files"
         ],
@@ -46357,7 +46357,7 @@
       "delete": {
         "operationId": "deleteFolder",
         "summary": "Delete a folder",
-        "description": "Deletes the folder. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes a folder that holds no files. A folder with any file that hasn't been purged returns conflict; move the files out first. The deletion is audited. The OpenAPI document lists a folder.deleted event, which the running core doesn't emit.",
         "tags": [
           "Files"
         ],
@@ -52411,7 +52411,7 @@
       "delete": {
         "operationId": "deleteNotification",
         "summary": "Delete a notification",
-        "description": "Deletes the notification. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the notification.",
         "tags": [
           "Shell"
         ],
@@ -52945,8 +52945,8 @@
     "/api/v1/widgets/my-time": {
       "get": {
         "operationId": "widgetMyTime",
-        "summary": "Widget my-time",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "My time today and this week widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -53122,8 +53122,8 @@
     "/api/v1/widgets/running-timer": {
       "get": {
         "operationId": "widgetRunningTimer",
-        "summary": "Widget running-timer",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Running timer widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -53299,8 +53299,8 @@
     "/api/v1/widgets/unbilled": {
       "get": {
         "operationId": "widgetUnbilled",
-        "summary": "Widget unbilled",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Unbilled time widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -53477,8 +53477,8 @@
     "/api/v1/widgets/my-open-matters": {
       "get": {
         "operationId": "widgetMyOpenMatters",
-        "summary": "Widget my-open-matters",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "My open matters widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -53654,8 +53654,8 @@
     "/api/v1/widgets/upcoming-deadlines": {
       "get": {
         "operationId": "widgetUpcomingDeadlines",
-        "summary": "Widget upcoming-deadlines",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Upcoming deadlines widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out. The date range matches the deadlines page.",
         "tags": [
           "Shell"
         ],
@@ -53831,8 +53831,8 @@
     "/api/v1/widgets/todays-calendar": {
       "get": {
         "operationId": "widgetTodaysCalendar",
-        "summary": "Widget todays-calendar",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Today's calendar widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54008,8 +54008,8 @@
     "/api/v1/widgets/trust-alerts": {
       "get": {
         "operationId": "widgetTrustAlerts",
-        "summary": "Widget trust-alerts",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Trust alerts widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54186,8 +54186,8 @@
     "/api/v1/widgets/replenishment-requests": {
       "get": {
         "operationId": "widgetReplenishmentRequests",
-        "summary": "Widget replenishment-requests",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Replenishment requests widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54364,8 +54364,8 @@
     "/api/v1/widgets/ar-aging": {
       "get": {
         "operationId": "widgetArAging",
-        "summary": "Widget ar-aging",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "AR aging widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54542,8 +54542,8 @@
     "/api/v1/widgets/recent-activity": {
       "get": {
         "operationId": "widgetRecentActivity",
-        "summary": "Widget recent-activity",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Recent activity widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54719,8 +54719,8 @@
     "/api/v1/widgets/pending-conflict-checks": {
       "get": {
         "operationId": "widgetPendingConflictChecks",
-        "summary": "Widget pending-conflict-checks",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Pending conflict checks widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -54896,8 +54896,8 @@
     "/api/v1/widgets/module-alerts": {
       "get": {
         "operationId": "widgetModuleAlerts",
-        "summary": "Widget module-alerts",
-        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left out.",
+        "summary": "Module alerts widget",
+        "description": "Returns the widget rows and the title's link target. The target's query matches the filters behind the rows. A walled matter is left out.",
         "tags": [
           "Shell"
         ],
@@ -55734,7 +55734,7 @@
       "delete": {
         "operationId": "deleteHomeLayout",
         "summary": "Delete a saved layout",
-        "description": "Deletes the saved layout. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the saved layout.",
         "tags": [
           "Shell"
         ],
@@ -56917,7 +56917,7 @@
       "delete": {
         "operationId": "deleteHelpSection",
         "summary": "Delete a help section",
-        "description": "Deletes the help section. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the help section.",
         "tags": [
           "Help"
         ],
@@ -57516,7 +57516,7 @@
       "delete": {
         "operationId": "deleteHelpItem",
         "summary": "Delete a help item",
-        "description": "Deletes the help item. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the help item.",
         "tags": [
           "Help"
         ],
@@ -60101,7 +60101,7 @@
       "post": {
         "operationId": "resetSetting",
         "summary": "Reset a setting to its default",
-        "description": "Admin only. Restores the default and audits the change. A locked setting resets too, because its default is the one value it accepts.",
+        "description": "Admin only. Restores the default and audits the change. A locked setting always holds its default, so its reset succeeds without changing anything or writing an audit row.",
         "tags": [
           "Settings"
         ],
@@ -62375,7 +62375,7 @@
       "post": {
         "operationId": "createBackup",
         "summary": "Create a backup",
-        "description": "Makes a backup now, encrypted with the passphrase from first-run setup.",
+        "description": "Makes a backup now, encrypted with the backups.passphrase setting that first-run setup stores.",
         "tags": [
           "Backups"
         ],
@@ -62570,7 +62570,7 @@
       "delete": {
         "operationId": "deleteBackup",
         "summary": "Delete a backup",
-        "description": "Deletes the backup. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the backup.",
         "tags": [
           "Backups"
         ],
@@ -63225,7 +63225,7 @@
       "delete": {
         "operationId": "deleteBackupDestination",
         "summary": "Delete a backup destination",
-        "description": "Deletes the backup destination. Core client files and append-only ledgers don't use this method.",
+        "description": "Deletes the backup destination.",
         "tags": [
           "Backups"
         ],
@@ -64998,7 +64998,7 @@
       "post": {
         "operationId": "uninstallModule",
         "summary": "Uninstall a module",
-        "description": "keep leaves the schema locked for a later reinstall. delete drops it, but only after a completed backup and with the admin typing the module id.",
+        "description": "The admin types the module id in confirmation for either choice. data=keep leaves the schema locked for a later reinstall. data=delete drops the schema only after a completed backup that holds it: the one backup_id names, or a new one the core takes when backup_id is empty.",
         "tags": [
           "Modules"
         ],
@@ -68532,7 +68532,7 @@
       "get": {
         "operationId": "listTrustedKey",
         "summary": "List trusted signing keys",
-        "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68641,7 +68641,7 @@
               "query"
             ]
           },
-          "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Cursor-paginated trusted signing keys the caller is allowed to see. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68655,7 +68655,7 @@
       "post": {
         "operationId": "createTrustedKey",
         "summary": "Create a trusted signing key",
-        "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68747,7 +68747,7 @@
               "body"
             ]
           },
-          "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Creates one trusted signing key. A repeated Idempotency-Key with the same body returns the original result. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68773,7 +68773,7 @@
       "get": {
         "operationId": "getTrustedKey",
         "summary": "Get a trusted signing key",
-        "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68852,7 +68852,7 @@
               "query"
             ]
           },
-          "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Returns the trusted signing key. A matter wall or a missing record is a not_found problem, with the same response either way. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68866,7 +68866,7 @@
       "patch": {
         "operationId": "updateTrustedKey",
         "summary": "Update a trusted signing key",
-        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -68967,7 +68967,7 @@
               "body"
             ]
           },
-          "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Patches fields the caller may write. Omitted fields stay as they are. Server-computed fields on the write schema are ignored. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -68991,7 +68991,7 @@
       "delete": {
         "operationId": "deleteTrustedKey",
         "summary": "Delete a trusted signing key",
-        "description": "Deletes the trusted signing key. Core client files and append-only ledgers don't use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Deletes the trusted signing key. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -69079,7 +69079,7 @@
               "idempotency_key"
             ]
           },
-          "description": "Deletes the trusted signing key. Core client files and append-only ledgers don't use this method. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Deletes the trusted signing key. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -69095,7 +69095,7 @@
       "post": {
         "operationId": "restoreTrustedKey",
         "summary": "Restore the built-in signing key",
-        "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored.",
+        "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored.",
         "tags": [
           "Modules"
         ],
@@ -69191,7 +69191,7 @@
               "idempotency_key"
             ]
           },
-          "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+          "description": "Restores trust in the Chariton Media (built in) key after an admin removed it. Any other key id is not_found. The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
         },
         "security": [
           {
@@ -69468,7 +69468,7 @@
       "post": {
         "operationId": "postInboundWebhook",
         "summary": "Forward an inbound provider webhook",
-        "description": "Public, POST only. The core forwards the raw body, query string, and headers to the module's declared inbound_webhooks path, minus Cookie, Authorization, X-Togavsu-Context-Token, and X-CSRF-Token, and adds X-Togavsu-Module and X-Togavsu-Inbound-Hook. A module that isn't installed or is disabled, or a hook it doesn't declare, is not_found and nothing is forwarded. A body over modules.inbound_webhook_max_bytes (1048576 by default) returns 413 payload_too_large. More than modules.inbound_webhook_rate_per_minute (120 by default) per hook per minute returns 429 rate_limited with Retry-After. The response is the module's status and body. The audit log records delivery counts, not bodies.",
+        "description": "Public, POST only. The core forwards the raw body, query string, and headers to the module's declared inbound_webhooks path and adds X-Togavsu-Module and X-Togavsu-Inbound-Hook. It drops Cookie, X-CSRF-Token, and the X-Togavsu context, task, event, and public-step headers. Authorization goes through only when the hook sets forward_authorization and the module holds webhooks:authorization. A module that isn't installed or is disabled, or a hook it doesn't declare, is not_found and nothing is forwarded. A body over modules.inbound_webhook_max_bytes (1048576 by default) returns 413 payload_too_large. More than modules.inbound_webhook_rate_per_minute (120 by default) per hook per minute returns 429 rate_limited with Retry-After. The response is the module's status and body. The audit log records delivery counts, not bodies.",
         "tags": [
           "Modules"
         ],
@@ -71078,7 +71078,7 @@
       "post": {
         "operationId": "deliverModuleEvent",
         "summary": "Deliver a signed event to a subscribed module.",
-        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never fills the task_authorization field that the WebhookEvent schema lists. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The OpenAPI document also describes a grant on file.version_created for a malware scanner, names webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an attorney-only conflict record is never serialized; the running core issues no file.version_created grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery.",
+        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The OpenAPI document also describes a grant on file.version_created for a malware scanner, names webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an attorney-only conflict record is never serialized; the running core issues no file.version_created grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery.",
         "x-togavsu-task-delivery": {
           "event_type": "file.version_created",
           "delivered_on": "moduleEvent",
@@ -71656,7 +71656,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names the setting security.api_rate_limit_per_minute.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names that setting security.api_rate_limit_per_minute. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {
           "Retry-After": {
             "$ref": "#/components/headers/RetryAfter"
@@ -76962,7 +76962,7 @@
         ]
       },
       "TrustFlag": {
-        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets them only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
         "oneOf": [
           {
             "type": "object",
@@ -77564,7 +77564,7 @@
           "statement_difference_cents",
           "client_sum_difference_cents"
         ],
-        "description": "A monthly reconciliation. Both differences are stored, even when they're zero."
+        "description": "A monthly reconciliation. The statement difference is stored, even when it's zero; client_sum_difference_cents is worked out from the stored totals each time it's read."
       },
       "TrustReconciliationWrite": {
         "type": "object",
@@ -78789,7 +78789,7 @@
         "required": [
           "status"
         ],
-        "description": "Mark draft, final, executed, or filed. An AI model never sets status."
+        "description": "Mark draft, final, executed, filed, or received. Doc Tender never sets status."
       },
       "FileTrash": {
         "type": "object",
@@ -84385,7 +84385,7 @@
           "record_id",
           "summary"
         ],
-        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
+        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nX-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
       },
       "Backup": {
         "type": "object",
@@ -84441,7 +84441,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Destinations the archive couldn't be copied to. The admin also gets an email."
+            "description": "Destinations the archive couldn't be copied to. Every active admin also gets an email."
           }
         },
         "required": [
@@ -85121,7 +85121,7 @@
           "data",
           "confirmation"
         ],
-        "description": "delete drops the schema only when backup_id names a completed backup and confirmation equals the module id."
+        "description": "confirmation must equal the module id for keep and delete alike. delete drops the module's schema only after a backup. backup_id can name a completed backup from this installation, taken after the module was disabled and its data last changed; leave it empty and the core takes a new backup first."
       },
       "TrustedKey": {
         "type": "object",
@@ -85174,7 +85174,7 @@
           "built_in",
           "removed"
         ],
-        "description": "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. Events: signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits signing_key.restored."
+        "description": "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, restores it and returns the built-in row with removed=false. Its name and public key can't be edited: PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local row with the same public key stays visible, editable, and removable on its own. Removing a key leaves installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source, and a repeated removal or restoration adds no audit row. The key events are signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits signing_key.restored."
       },
       "TrustedKeyWrite": {
         "type": "object",
@@ -85755,7 +85755,7 @@
         "description": "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read."
       },
       "ManifestCustomField": {
-        "description": "A module-owned custom field. The signed manifest id namespaces the key, whatever module id the request names. The running core reads record, key, label, and type, requires record, key, and label, and takes any core record in record; it refuses unknown keys, so an entry that uses this schema's record_type or field_type is refused. Adding a field doesn't change the database schema.",
+        "description": "A module-owned custom field. The running core reads record, key, label, and type and refuses any other field. It needs a core record name in record, a label that isn't blank, and a key of up to 63 lowercase letters, digits, or underscores that doesn't start with a digit. An entry shaped by this schema is refused: the core doesn't read record_type, field_type, sort_order, required, options, or practice_area_ids, and this schema's dotted, module-namespaced key fails the core's key rule. Adding a field doesn't change the database schema.",
         "oneOf": [
           {
             "type": "object",
@@ -85903,10 +85903,10 @@
             }
           }
         },
-        "description": "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. A module adds fields to a core record with custom fields or extension tables. The running core reads data.extends, data.views, and data.custom_fields and refuses any other key; this schema's extensions and migrations keys get a manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields."
+        "description": "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. A module adds fields to a core record with custom fields or extension tables. The running core reads data.extends, data.views, and data.custom_fields and refuses unknown keys at every level. It has no extensions or migrations key, and this schema's view and custom-field entries use field names it doesn't read, so any entry shaped by this schema gets the manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields."
       },
       "ManifestPermission": {
-        "description": "The full form is scope plus required, and required defaults to true. A bare string is shorthand for a required scope. The core expands the shorthand only after the package signature checks out.",
+        "description": "The full form is scope plus required, and required defaults to true. The running core installs only this form and refuses a package whose manifest lists a bare string; this document accepts a bare string as shorthand for a required scope.",
         "oneOf": [
           {
             "type": "string",
@@ -85988,7 +85988,7 @@
             "items": {
               "$ref": "#/components/schemas/ManifestPermission"
             },
-            "description": "Requested scopes. A string is required; an object can set required false."
+            "description": "Requested scopes, each an object with scope and an optional required flag that defaults to true. The running core refuses a bare string here; this document accepts one as a required scope."
           },
           "contact_phone_items": {
             "type": "array",
@@ -90835,7 +90835,7 @@
             ]
           }
         },
-        "description": "Mark draft, final, executed, or filed. An AI model never sets status. Patch: every field is optional."
+        "description": "Mark draft, final, executed, filed, or received. Doc Tender never sets status. Patch: every field is optional."
       },
       "FileUploadWritePatch": {
         "type": "object",
@@ -93415,7 +93415,7 @@
       "default": "YYYY-NNNN",
       "secret": false,
       "locked": false,
-      "help": "How new matter numbers look. YYYY becomes the year, and NNNN becomes the next number in order."
+      "help": "How new matter numbers look. Include both YYYY and NNNN, or new matters can't be opened. YYYY becomes the year, and NNNN becomes the next number that year, starting at 0001."
     },
     {
       "key": "firm.matter_number_prefix",
@@ -93625,7 +93625,7 @@
       "secret": false,
       "locked": false,
       "minimum": 0,
-      "help": "The firm's hourly rate, used when neither the matter nor the user has a rate. This document gives it in whole cents; the running core stores it in dollars, such as 350.00."
+      "help": "The firm's hourly rate. A new time entry starts with the matter's rate, or else the user's own rate; this one is used only when neither is set. This document gives it in whole cents; the running core stores it in dollars, such as 350.00."
     },
     {
       "key": "billing.default_expense_markup_percent",
@@ -93731,7 +93731,7 @@
       "default": null,
       "secret": false,
       "locked": false,
-      "help": "The lowest trust balance for any matter that doesn't set its own. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney. Leave it empty for no minimum. This document gives it in whole cents; the running core stores it in dollars, such as 500.00."
+      "help": "The lowest trust balance for any matter that doesn't set its own. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney. Leave it empty for no minimum. This document gives it in whole cents; the running core uses trust.evergreen_minimum_cents, which stores dollars, such as 500.00."
     },
     {
       "key": "trust.reconciliation_reminder_day",
@@ -93907,7 +93907,7 @@
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Turn on to make a PDF preview each time a version of a file is saved."
+      "help": "Turn on to make a PDF preview of each new version of a file the editor can open, such as a .docx file."
     },
     {
       "key": "doc_tender.enabled",
@@ -94595,7 +94595,7 @@
       "default": "02:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window is set on the server and starts at 2:00 a.m. UTC unless it was changed there."
+      "help": "The updater doesn't read this setting. The update window is set on the server and starts at 2:00 a.m. UTC unless it was changed there. In Central time that's 8 p.m. in winter and 9 p.m. in summer."
     },
     {
       "key": "updates.window_end_local",
@@ -94604,7 +94604,7 @@
       "default": "04:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window is set on the server and ends at 4:00 a.m. UTC unless it was changed there."
+      "help": "The updater doesn't read this setting. The update window is set on the server and ends at 4:00 a.m. UTC unless it was changed there. In Central time that's 10 p.m. in winter and 11 p.m. in summer."
     },
     {
       "key": "updates.paused",
@@ -94622,7 +94622,7 @@
       "default": "01:00",
       "secret": false,
       "locked": false,
-      "help": "Backups don't read this setting. The nightly backup time is set on the server, at 1:00 a.m. UTC unless it was changed there."
+      "help": "Backups don't read this setting. The nightly backup time is set on the server, at 1:00 a.m. UTC unless it was changed there. In Central time that's 7 p.m. in winter and 8 p.m. in summer."
     },
     {
       "key": "backups.local_retention_days",
@@ -94819,7 +94819,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getDeadline on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getDeadline calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listDeadline",
@@ -94829,7 +94829,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listDeadline on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listDeadline calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCalendarEvent",
@@ -94839,7 +94839,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getCalendarEvent on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getCalendarEvent calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatterParty",
@@ -94849,7 +94849,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listMatterParty on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listMatterParty calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getMatterParty",
@@ -94859,7 +94859,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getMatterParty on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getMatterParty calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getFirmProfile",
@@ -94869,7 +94869,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getFirmProfile on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getFirmProfile calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listUserDirectory",
@@ -94879,7 +94879,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listUserDirectory on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listUserDirectory calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactAddress",
@@ -94889,7 +94889,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listContactAddress on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listContactAddress calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactAddress",
@@ -94899,7 +94899,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getContactAddress on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getContactAddress calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listPartyRole",
@@ -94909,7 +94909,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listPartyRole on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listPartyRole calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getPartyRole",
@@ -94919,7 +94919,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getPartyRole on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getPartyRole calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listCustomFieldDefinition",
@@ -94929,7 +94929,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listCustomFieldDefinition on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listCustomFieldDefinition calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCustomFieldDefinition",
@@ -94939,7 +94939,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getCustomFieldDefinition on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getCustomFieldDefinition calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listSettings",
@@ -94949,7 +94949,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listSettings on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listSettings calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getSetting",
@@ -94959,7 +94959,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getSetting on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getSetting calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContact",
@@ -94969,7 +94969,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createContact on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createContact calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContact",
@@ -94979,7 +94979,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getContact on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getContact calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContact",
@@ -94989,7 +94989,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listContact on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listContact calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContactEmail",
@@ -94999,7 +94999,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createContactEmail on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createContactEmail calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateContactEmail",
@@ -95009,7 +95009,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to updateContactEmail on its own, without a signed-in user; extra calls are refused."
+      "help": "Most updateContactEmail calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactEmail",
@@ -95019,7 +95019,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getContactEmail on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getContactEmail calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactEmail",
@@ -95029,7 +95029,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listContactEmail on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listContactEmail calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContactPhone",
@@ -95039,7 +95039,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createContactPhone on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createContactPhone calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateContactPhone",
@@ -95049,7 +95049,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to updateContactPhone on its own, without a signed-in user; extra calls are refused."
+      "help": "Most updateContactPhone calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactPhone",
@@ -95059,7 +95059,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getContactPhone on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getContactPhone calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactPhone",
@@ -95069,7 +95069,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listContactPhone on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listContactPhone calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createMatter",
@@ -95079,7 +95079,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createMatter on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createMatter calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createMatterParty",
@@ -95089,7 +95089,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createMatterParty on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createMatterParty calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getMatter",
@@ -95099,7 +95099,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getMatter on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getMatter calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatter",
@@ -95109,7 +95109,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listMatter on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listMatter calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.runConflictCheck",
@@ -95119,7 +95119,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to runConflictCheck on its own, without a signed-in user; extra calls are refused."
+      "help": "Most runConflictCheck calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createConflictRecord",
@@ -95129,7 +95129,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createConflictRecord on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createConflictRecord calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCounty",
@@ -95139,7 +95139,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getCounty on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getCounty calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.markFileStatus",
@@ -95149,7 +95149,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to markFileStatus on its own, without a signed-in user; extra calls are refused."
+      "help": "Most markFileStatus calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getConflictCheck",
@@ -95159,7 +95159,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to getConflictCheck on its own, without a signed-in user; extra calls are refused."
+      "help": "Most getConflictCheck calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createCalendarEvent",
@@ -95169,7 +95169,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createCalendarEvent on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createCalendarEvent calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateCalendarEvent",
@@ -95179,7 +95179,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to updateCalendarEvent on its own, without a signed-in user; extra calls are refused."
+      "help": "Most updateCalendarEvent calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.deleteCalendarEvent",
@@ -95189,7 +95189,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to deleteCalendarEvent on its own, without a signed-in user; extra calls are refused."
+      "help": "Most deleteCalendarEvent calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listCalendarEvent",
@@ -95199,7 +95199,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listCalendarEvent on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listCalendarEvent calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.previewAvailableDates",
@@ -95209,7 +95209,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to previewAvailableDates on its own, without a signed-in user; extra calls are refused."
+      "help": "Most previewAvailableDates calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createDeadline",
@@ -95219,7 +95219,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createDeadline on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createDeadline calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateDeadline",
@@ -95229,7 +95229,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to updateDeadline on its own, without a signed-in user; extra calls are refused."
+      "help": "Most updateDeadline calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createNote",
@@ -95239,7 +95239,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to createNote on its own, without a signed-in user; extra calls are refused."
+      "help": "Most createNote calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatterTimeline",
@@ -95249,7 +95249,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listMatterTimeline on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listMatterTimeline calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listFileRenditions",
@@ -95259,7 +95259,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to listFileRenditions on its own, without a signed-in user; extra calls are refused."
+      "help": "Most listFileRenditions calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.downloadFileRendition",
@@ -95269,7 +95269,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Most calls a minute each module can make to downloadFileRendition on its own, without a signed-in user; extra calls are refused."
+      "help": "Most downloadFileRendition calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
       "key": "modules.public_page_rate_per_minute",
@@ -95371,7 +95371,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted and never shown."
+      "help": "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted, and it shows only inside that webhook address."
     },
     {
       "key": "lawpay.missed_charge_email_extra",
@@ -95407,7 +95407,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "The public key LawPay gives you for its payment fields. LawPay payments can't start until this and the secret key are both set. It's stored encrypted and never shown."
+      "help": "The public key LawPay gives you for its payment fields. LawPay payments can't start until this and the secret key are both set. It's stored encrypted and hidden in settings. The pay page sends it to the client's browser, since LawPay's payment fields need it."
     },
     {
       "key": "lawpay.operating_account",
@@ -95434,7 +95434,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "The Togavsu trust account that records LawPay trust deposits. Enter the id of an active trust account. Trust deposits are refused until one is set."
+      "help": "The Togavsu trust account that records LawPay trust deposits. Enter the id of an active trust account; GET /api/v1/trust-accounts?active=true lists them. Trust deposits are refused until one is set."
     },
     {
       "key": "lawpay.api_url",
