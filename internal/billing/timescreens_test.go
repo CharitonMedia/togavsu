@@ -110,6 +110,43 @@ func TestTimerPopoutStartStopSave(t *testing.T) {
 	}
 }
 
+// Codex checkpoint on PR 134: a save review opened by a plain link leaves the timer
+// running, so the entry bills the time counted when the timer stops on save, not the
+// increments the review was drawn with.
+func TestTimerReviewByLinkSavesStoppedTime(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, _ := f.matter("Linked Review", "hourly", 0, 0)
+	tm, _, err := f.svc.StartTimer(f.ctx, f.staff, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(5 * time.Minute)
+	code, body := a.page(f.staff, "/billing/timers?review="+string(tm.ID))
+	inc := regexp.MustCompile(`name="increments" value="(\d+)"`).FindStringSubmatch(body)
+	shown := regexp.MustCompile(`name="hours_shown" value="([^"]*)"`).FindStringSubmatch(body)
+	if code != 200 || inc == nil || shown == nil {
+		t.Fatalf("review by link %d:\n%s", code, body)
+	}
+	// Eight minutes pass while the review is filled in.
+	f.now = f.now.Add(8 * time.Minute)
+	code, body, _ = a.hx(f.staff, "/billing/timers/"+string(tm.ID)+"/save", url.Values{"matter_id": {string(m.ID)},
+		"worked_on": {"2026-06-15"}, "hours": {shown[1]}, "hours_shown": {shown[1]}, "increments": {inc[1]},
+		"activity_type_id": {string(f.activity)}, "description": {"Draft the deed"}, "billable": {"1"}})
+	if code != 200 {
+		t.Fatalf("save %d:\n%s", code, body)
+	}
+	stopped, err := f.svc.timer(f.ctx, tm.ID)
+	if err != nil || stopped.StoppedAt == nil || stopped.AccumulatedSeconds != 13*60 {
+		t.Fatalf("timer must stop at 13 minutes: %+v %v", stopped, err)
+	}
+	rows, _ := f.svc.TimeEntries(f.ctx, f.staff, TimeFilter{MatterID: m.ID})
+	want := incrementsFor(stopped.AccumulatedSeconds, f.svc.incrementMinutes(f.ctx))
+	if len(rows) != 1 || rows[0].Increments != want {
+		t.Fatalf("entry must bill the stopped timer's %d increments: %+v", want, rows)
+	}
+}
+
 func TestTimerLimitResetDiscard(t *testing.T) {
 	f := newFx(t)
 	a := newAPI(t, f)

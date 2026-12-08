@@ -38,7 +38,7 @@ You see only your own notifications. They cover trust flags, deadline reminders,
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
 **Timers** in the header opens the Timers panel at the side of any screen; the [Timers panel](/help/topics/billing-timers) topic covers it. **Open timers** on this page opens the same panel.
 
-This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** opens the save review for that timer. A timer becomes a time entry only when you save it.
+This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses the timer and opens its save review. A timer becomes a time entry only when you save it.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->

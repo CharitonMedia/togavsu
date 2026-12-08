@@ -587,6 +587,11 @@ func timerForm(r *http.Request) TimerInput {
 }
 
 // saveForm reads the timer save review into a time entry input.
+// unchangedHours reports that a save review's duration is the one it was drawn with.
+func unchangedHours(r *http.Request) bool {
+	return strings.TrimSpace(r.PostForm.Get("hours")) == strings.TrimSpace(r.PostForm.Get("hours_shown"))
+}
+
 func (h *Handler) saveForm(r *http.Request) (TimeInput, error) {
 	var in TimeInput
 	if v := r.PostForm.Get("matter_id"); v != "" {
@@ -601,7 +606,7 @@ func (h *Handler) saveForm(r *http.Request) (TimeInput, error) {
 		in.WorkedOn = &v
 	}
 	hours := strings.TrimSpace(r.PostForm.Get("hours"))
-	if n, err := strconv.Atoi(r.PostForm.Get("increments")); err == nil && positive(int64(n)) && hours == strings.TrimSpace(r.PostForm.Get("hours_shown")) {
+	if n, err := strconv.Atoi(r.PostForm.Get("increments")); err == nil && positive(int64(n)) && unchangedHours(r) {
 		// The duration was not changed: save the timed increments exactly. Shown hours are
 		// rounded (10 minutes shows as 0.17), and reading them back would round up again.
 		in.Increments = &n
@@ -909,6 +914,12 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		case "save":
 			var in TimeInput
 			if in, err = h.saveForm(r); err == nil {
+				// A review opened by a plain link leaves the timer running. If it still runs and
+				// the duration was not changed, save the time counted when the timer stops, not
+				// the increments counted when the review was drawn.
+				if tm, terr := h.Svc.Timer(ctx, p, id); terr == nil && tm.RunningSince != nil && unchangedHours(r) {
+					in.Increments = nil
+				}
 				_, _, err = h.Svc.SaveTimer(ctx, p, id, in)
 			}
 			if err != nil {
