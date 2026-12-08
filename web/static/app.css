@@ -344,7 +344,11 @@ body.popout-open{overflow:hidden}
 .timer-list li{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
 .timers-page,.log-page{max-width:40rem}
 /* Time entries: summary, filters, the log form and the table, each its own panel. */
-.time-panel{margin:0 0 16px}
+.time-panel{margin:0 0 16px;min-width:0;max-width:100%}
+/* On a phone the entries table scrolls sideways inside its panel; the page never does. */
+.time-panel .scroll{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.time-table th,.time-table td{white-space:nowrap}
+.time-table td.desc{white-space:normal;min-width:12rem}
 .time-summary{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
 .time-summary .lede{margin:0;flex:1 1 16rem}
 .stat{display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:10px;padding:8px 14px}
