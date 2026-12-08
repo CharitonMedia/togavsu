@@ -169,7 +169,7 @@ Point the Stripe webhook at `{public_url}/v1/stripe/webhook` and subscribe it on
 
 ```sh
 docker run --rm --network togavsu_default \
-  -v /path/to/togavsu:/src -v "$PWD":/work golang:1.22-bookworm \
+  -v /path/to/togavsu:/src -v "$PWD":/work golang:1.27-bookworm \
   go -C /src run ./cmd/togavsu-module publish \
   -market http://togavsu-marketplace:8090 \
   -key /work/signing.key -name "Your Name" -email you@example.com \
