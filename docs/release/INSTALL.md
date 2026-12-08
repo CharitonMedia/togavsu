@@ -1,6 +1,6 @@
 # Install Togavsu: Docker on Windows or Linux, ports 80 and 443 free
 
-Pick a computer that stays on overnight. By default, backups start at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., UTC.
+Pick a computer that stays on every evening and overnight. By default, backups start at 1:00 a.m. UTC and updates install between 2:00 and 4:00 a.m. UTC. In Central time that's 7 p.m. for the backup and 8 to 10 p.m. for updates in winter, an hour later in summer.
 
 Help for every screen and admin tab is inside the app under Help & Training (`/help`).
 
@@ -89,7 +89,7 @@ If the signature check, a migration, or the health check fails, the update stops
 
 **A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Automatic rollback of a failed migration is pending.
 
-The supervisor reads the window and the pause switch from its environment variables `UPDATE_WINDOW_START`, `UPDATE_WINDOW_END`, and `UPDATES_PAUSED` when it starts. `compose.yaml` sets none of them, and the settings on Administrative > Updates aren't read. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
+The fields on Administrative > Updates, **Pause Automatic Updates** included, change nothing, and there's no tested way to move the window or pause updates. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window. Nothing else updates outside the window.
 
 The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the four steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
 
@@ -135,7 +135,7 @@ A backup holds the database, every module's tables included, and the file bytes 
 
 Logs stay 400 days by default. On the 1st of each month, by default, the supervisor restores the newest backup into a temporary database and compares record counts. Each backup gets a checksum when it's written and again when it's copied. A failed backup or test restore is emailed to every admin, the same as a failed update.
 
-The supervisor reads the backup time, the test-restore day, and both keep periods from its environment variables when it starts: `BACKUP_TIME`, `TEST_RESTORE_DAY`, `BACKUP_RETENTION_DAYS`, and `LOG_RETENTION_DAYS`. Times are in the `FIRM_TIMEZONE` zone, which `compose.yaml` sets to UTC. The matching settings on Administrative > Backups and logs aren't read.
+Changing the backup time, test-restore day, or keep periods on Administrative > Backups and logs does nothing. There's no tested way to change those values.
 
 The backup API calls are in [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). A destination gets a copy of every automatic backup and keeps its own retention. It can be a local or network path, S3-compatible storage, or SFTP.
 
