@@ -27,7 +27,9 @@ func (h *Handler) arrange(w http.ResponseWriter, r *http.Request, p domain.Princ
 		}
 	}
 	back := pageBack(r)
-	if h.Layouts == nil {
+	// Setups are a staff feature: a client who reaches a trust screen sees its standard
+	// arrangement with no setup controls.
+	if h.Layouts == nil || clientOnly(p) {
 		v.Layout = pagelayout.Default(pg, back)
 		return true
 	}
@@ -56,6 +58,9 @@ func pageBack(r *http.Request) string {
 	return r.URL.Path + "?" + q.Encode()
 }
 
+// firstPanel is the place of the top panel in a column.
+const firstPanel = int(0)
+
 // panelCell is one panel and the screen it sits on, for the trust-panel template.
 type panelCell struct {
 	P   pagelayout.Placed
@@ -66,7 +71,7 @@ type panelCell struct {
 
 // Cell pairs a panel with the screen's data for the trust-panel template.
 func (v *view) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, V: v, Top: i == 0, End: i == n-1}
+	return panelCell{P: p, V: v, Top: i == firstPanel, End: i == n-1}
 }
 
 // panelOp is one Customize button on a panel.
