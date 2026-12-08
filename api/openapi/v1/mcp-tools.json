@@ -7534,6 +7534,48 @@
       }
     },
     {
+      "name": "deleteTimeEntry",
+      "method": "DELETE",
+      "path": "/api/v1/time-entries/{time_entry_id}",
+      "features": [
+        "time-entries"
+      ],
+      "scopes": [
+        "time:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
       "name": "historyTimeEntry",
       "method": "GET",
       "path": "/api/v1/time-entries/{time_entry_id}/history",
@@ -7767,6 +7809,187 @@
           "path",
           "query",
           "context_token"
+        ]
+      }
+    },
+    {
+      "name": "updateTimer",
+      "method": "PATCH",
+      "path": "/api/v1/timers/{timer_id}",
+      "features": [
+        "timers"
+      ],
+      "scopes": [
+        "time:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      }
+    },
+    {
+      "name": "deleteTimer",
+      "method": "DELETE",
+      "path": "/api/v1/timers/{timer_id}",
+      "features": [
+        "timers"
+      ],
+      "scopes": [
+        "time:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "resetTimer",
+      "method": "POST",
+      "path": "/api/v1/timers/{timer_id}/reset",
+      "features": [
+        "timers"
+      ],
+      "scopes": [
+        "time:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "saveTimer",
+      "method": "POST",
+      "path": "/api/v1/timers/{timer_id}/save",
+      "features": [
+        "timers"
+      ],
+      "scopes": [
+        "time:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
         ]
       }
     },

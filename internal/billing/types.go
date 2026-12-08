@@ -97,6 +97,19 @@ type Timer struct {
 	AccumulatedSeconds int64      `json:"accumulated_seconds"`
 	StoppedAt          *time.Time `json:"stopped_at,omitempty"`
 	TimeEntryID        domain.ID  `json:"time_entry_id,omitempty"`
+	// Description and ActivityType are what the person typed while the timer ran. Saving the
+	// timer carries them onto its time entry.
+	Description  string `json:"description,omitempty"`
+	ActivityType string `json:"activity_type,omitempty"`
+}
+
+// Seconds is the time counted at now: the stored seconds plus the current run.
+func (t Timer) Seconds(now time.Time) int64 {
+	s := t.AccumulatedSeconds
+	if t.RunningSince != nil {
+		s += int64(now.Sub(*t.RunningSince).Seconds())
+	}
+	return max(s, int64(0))
 }
 
 // Status is running, paused or stopped.

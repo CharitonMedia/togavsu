@@ -948,6 +948,14 @@ func TestUIProblemReportAndSettings(t *testing.T) {
 	if r := e.acct.must(http.StatusOK, "GET", "/ui/timers", nil); !strings.Contains(r.body, "No timers running.") {
 		t.Fatalf("accountant timers: %s", r.body)
 	}
+	// What the visual QC drives: the header's Timers button opens the timers popout.
+	if r := e.staff.must(http.StatusOK, "GET", "/", nil); !strings.Contains(r.body, `<a class="icon-btn timers" href="/billing/timers" data-popout="/billing/ui/timers"`) ||
+		!strings.Contains(r.body, `id="popout"`) || !strings.Contains(r.body, `id="popout-body"`) {
+		t.Fatalf("header Timers button or popout missing")
+	}
+	if r := e.staff.must(http.StatusOK, "GET", "/billing/ui/timers", nil); !strings.Contains(r.body, `id="timers-panel"`) || !strings.Contains(r.body, "Estate of Timer") {
+		t.Fatalf("timers popout: %s", r.body)
+	}
 }
 
 // TestUIBearerTokensFollowTheContract checks the ui routes take bearer tokens with the

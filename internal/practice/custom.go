@@ -165,6 +165,43 @@ func (s *Service) SetRecordCustom(ctx context.Context, p domain.Principal, t Cus
 	return s.SetRecordsCustom(ctx, p, []CustomWrite{{Target: t, Values: values}})
 }
 
+// ClearRecordCustom deletes every custom field value on t's record in one practice unit,
+// with an audit row per value, when billing deletes a time entry. It joins the caller's
+// database transaction where there is one. Like SetRecordCustom it does not authorize.
+func (s *Service) ClearRecordCustom(ctx context.Context, p domain.Principal, t CustomTarget) (err error) {
+	rows := s.db.Values(t.RecordID)
+	if len(rows) == 0 {
+		return nil
+	}
+	ctx, done := s.unit(ctx)
+	defer func() { err = done(err) }()
+	if err := s.db.DeleteValues(ctx, t.RecordID); err != nil {
+		return err
+	}
+	action := t.Action
+	if action == "" {
+		action = "custom_field.updated"
+	}
+	for _, v := range rows {
+		if err := s.record(ctx, p, []change{{
+			MatterID: t.MatterID, ContactID: t.ContactID, Entity: t.RecordType, EntityID: t.RecordID, Field: "custom:" + v.Key,
+			Old: v.Value, Kind: "delete", Action: action, Summary: "Removed " + v.Key, SkipEvent: true,
+		}}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RestoreCustom reloads practice's Memory from Postgres. Billing calls it when its own
+// transaction fails after ClearRecordCustom joined it: the cleared values' Postgres rows
+// roll back with billing's, and this puts them back in Memory too.
+func (s *Service) RestoreCustom(ctx context.Context) {
+	if r, ok := s.db.(interface{ Reload(context.Context) }); ok {
+		r.Reload(ctx)
+	}
+}
+
 // CustomWrite is one record's values in SetRecordsCustom.
 type CustomWrite struct {
 	Target CustomTarget

@@ -186,11 +186,16 @@ It does not claim the handlers or the MCP server are implemented.
 | time-entries | `POST` | `/api/v1/time-entries` | `createTimeEntry` | required:createTimeEntry | admin, attorney, staff | time:write |
 | time-entries | `GET` | `/api/v1/time-entries/{time_entry_id}` | `getTimeEntry` | required:getTimeEntry | admin, attorney, staff, accountant | time:read |
 | time-entries | `PATCH` | `/api/v1/time-entries/{time_entry_id}` | `updateTimeEntry` | required:updateTimeEntry | admin, attorney, staff | time:write |
+| time-entries | `DELETE` | `/api/v1/time-entries/{time_entry_id}` | `deleteTimeEntry` | required:deleteTimeEntry | admin, attorney, staff | time:write |
 | time-entries, edit-history | `GET` | `/api/v1/time-entries/{time_entry_id}/history` | `historyTimeEntry` | required:historyTimeEntry | admin, attorney, staff, accountant | time:read |
 | time-entries, bulk | `POST` | `/api/v1/time-entries:bulk` | `bulkTimeEntry` | required:bulkTimeEntry | admin, attorney, staff | time:write |
 | timers | `GET` | `/api/v1/timers` | `listTimer` | required:listTimer | admin, attorney, staff | time:read |
 | timers | `POST` | `/api/v1/timers` | `createTimer` | required:createTimer | admin, attorney, staff | time:write |
 | timers | `GET` | `/api/v1/timers/{timer_id}` | `getTimer` | required:getTimer | admin, attorney, staff | time:read |
+| timers | `PATCH` | `/api/v1/timers/{timer_id}` | `updateTimer` | required:updateTimer | admin, attorney, staff | time:write |
+| timers | `DELETE` | `/api/v1/timers/{timer_id}` | `deleteTimer` | required:deleteTimer | admin, attorney, staff | time:write |
+| timers | `POST` | `/api/v1/timers/{timer_id}/reset` | `resetTimer` | required:resetTimer | admin, attorney, staff | time:write |
+| timers | `POST` | `/api/v1/timers/{timer_id}/save` | `saveTimer` | required:saveTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/pause` | `pauseTimer` | required:pauseTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/stop` | `stopTimer` | required:stopTimer | admin, attorney, staff | time:write |
 | timers | `POST` | `/api/v1/timers/{timer_id}/resume` | `resumeTimer` | required:resumeTimer | admin, attorney, staff | time:write |
@@ -497,4 +502,4 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 491.
+Operations: 496.

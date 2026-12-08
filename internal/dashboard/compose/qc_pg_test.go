@@ -150,6 +150,7 @@ func TestUIVisualQC(t *testing.T) {
 	add(qcPage{Name: "11-profile", Role: "staff", Path: "/me/profile", Full: true})
 	add(qcPage{Name: "12-user-edit-refused", Role: "staff", Path: "/admin/users/" + e.atty.id, Expect: http.StatusForbidden})
 	add(qcPage{Name: "08-phone-home", Role: "staff", Path: "/", Width: 390, Height: 844, Full: true})
+	add(qcPage{Name: "13-phone-time", Role: "staff", Path: "/billing/time", Width: 390, Height: 844, Full: true})
 	// Desk-fix plain settings: Firm, Practice, Files and AI at phone width with
 	// Advanced closed and open. ui-qc.mjs fails on horizontal overflow or an
 	// unreachable control at width ≤ 430.

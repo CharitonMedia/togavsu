@@ -38,9 +38,9 @@ You see only your own notifications. They cover trust flags, deadline reminders,
 
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
-Header > Timers lists your running and paused timers with the matter and the minutes so far. Click **Pause**, **Resume**, or **Stop** next to a timer.
+**Timers** in the header opens the Timers panel at the side of any screen; the [Timers panel](/help/topics/billing-timers) topic covers it. **Open timers** on this page opens the same panel.
 
-You start a timer on Money > Time Entries, not here. A stopped timer waits under Review timer entry on Money > Time Entries. It stays off invoices until you add a description there and click **Save time entry**.
+This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses the timer and opens its save review. A timer becomes a time entry only when you save it.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
@@ -66,4 +66,4 @@ My API tokens lists the tokens you own. Click **Revoke** to stop one. Admins can
 
 ## Quick create {#quick-create}
 <!-- template: dashboard/quick_create.html | path: /quick-create | where: Header > Quick create | keywords: new matter, new person, log time -->
-Click **New** in the header on any screen. Pick New matter or New person to open a blank form. If you can log time, you'll also see Log time, which opens the new time entry form on Money > Time Entries.
+Click **New** in the header on any screen. Pick New matter or New person to open a blank form. If you can log time, you'll also see Log time, which opens the Log time panel at the side of the screen.
