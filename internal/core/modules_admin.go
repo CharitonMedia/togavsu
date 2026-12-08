@@ -182,7 +182,7 @@ func browsePlain(err error) string {
 	if errors.As(err, &me) && me.Message != "" {
 		return me.Message
 	}
-	return "The marketplace could not be searched."
+	return "Togavsu couldn't search the marketplace. Try again later."
 }
 
 func isForbidden(err error) bool {
@@ -205,7 +205,7 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", err
 		}
-		return v.Name + " is installed and waits for your permission decisions.", nil
+		return v.Name + " is installed. Approve or decline its permissions below.", nil
 	case "install-listing":
 		listingID, version := r.FormValue("listing_id"), r.FormValue("version")
 		name := listingID
@@ -216,7 +216,7 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 		if err != nil {
 			return "", installPlain(name, err, false)
 		}
-		return v.Name + " is installed and waits for your permission decisions.", nil
+		return v.Name + " is installed. Approve or decline its permissions below.", nil
 	case "permissions":
 		v, err := svc.Get(ctx, p, id)
 		if err != nil {
@@ -233,7 +233,7 @@ func (m modulesAdmin) Act(r *http.Request, p domain.Principal, action string) (s
 			return "", err
 		}
 		if v.Status == modules.StatusCancelled {
-			return v.Name + " was not installed: a required permission was declined.", nil
+			return v.Name + " wasn't installed because a required permission was declined.", nil
 		}
 		return v.Name + " permissions saved.", nil
 	case "report":
@@ -372,7 +372,7 @@ func installPlain(name string, err error, update bool) error {
 				msg = name + " was pulled from the marketplace and can't be installed from there."
 			}
 		case "unsigned_module", "tampered_module":
-			msg = name + " failed verification and was not " + done + "."
+			msg = name + " failed its signature check and wasn't " + done + "."
 		case "marketplace_unconfigured", "unavailable":
 			msg = name + " could not be " + done + " because the marketplace isn't reachable."
 		}
@@ -382,7 +382,7 @@ func installPlain(name string, err error, update bool) error {
 	if errors.As(err, &api) {
 		switch api.Code {
 		case modules.CodeUnsigned, modules.CodeTampered:
-			msg = name + " failed verification and was not " + done + "."
+			msg = name + " failed its signature check and wasn't " + done + "."
 		case domain.CodeConflict:
 			if !update {
 				msg = name + " is already installed; update it instead."

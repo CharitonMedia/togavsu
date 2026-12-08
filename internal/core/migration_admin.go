@@ -90,7 +90,7 @@ func (m *migrationAdmin) oneForm(r *http.Request, p domain.Principal) (string, e
 		return "Already imported (external_ref " + results[0].ExternalRef + ").", nil
 	}
 	if len(rows) == 0 {
-		return "Nothing written.", nil
+		return "Nothing was written.", nil
 	}
 	return "Imported opening invoice " + rows[0].Number + ".", nil
 }
@@ -103,7 +103,7 @@ func (m *migrationAdmin) csv(r *http.Request, p domain.Principal) (string, error
 	defer f.Close()
 	raw, err := io.ReadAll(f)
 	if err != nil {
-		return "", domain.Invalid("csv", "could not read file")
+		return "", domain.Invalid("csv", "the CSV file couldn't be read")
 	}
 	sum := sha256.Sum256(raw)
 	hash := hex.EncodeToString(sum[:])
@@ -126,7 +126,7 @@ func (m *migrationAdmin) csv(r *http.Request, p domain.Principal) (string, error
 		if len(bad) > 0 {
 			return "Preview: " + strconv.Itoa(ok) + " ok, " + strconv.Itoa(len(bad)) + " refused. " + strings.Join(bad, "; "), nil
 		}
-		return "Preview: all " + strconv.Itoa(len(preview)) + " rows look good. Check Commit and upload again to write.", nil
+		return "Preview: all " + strconv.Itoa(len(preview)) + " rows look good. Tick Commit after preview and upload the same file again to write them.", nil
 	}
 	// §6.3: the upload shows every row's result before anything is written. Refuse a
 	// first-pass Commit so an admin cannot write without a matching preview.
@@ -135,12 +135,12 @@ func (m *migrationAdmin) csv(r *http.Request, p domain.Principal) (string, error
 	seen := m.previewHash[p.UserID] == hash
 	m.mu.Unlock()
 	if !seen {
-		return "", domain.Invalid("commit", "preview this CSV first (upload without Commit checked)")
+		return "", domain.Invalid("commit", "preview this CSV first: upload it once without Commit after preview ticked")
 	}
 	// Parse-error rows never reach BulkInvoicesDetailed: refuse the commit so nothing
 	// is written when the preview named a bad amount (IMP-03).
 	if parsed.hasParseErrors() {
-		return "", domain.Invalid("csv", "fix refused rows before committing")
+		return "", domain.Invalid("csv", "fix the refused rows, then upload the file again")
 	}
 	rows, results, err := m.app.Billing.BulkInvoicesDetailed(r.Context(), p, parsed.items())
 	if err != nil {
@@ -303,7 +303,7 @@ func parseOpeningCSV(r io.Reader) (openingCSV, error) {
 		out.rows = append(out.rows, openingCSVRow{Item: item})
 	}
 	if len(out.rows) == 0 {
-		return openingCSV{}, domain.Invalid("csv", "no data rows")
+		return openingCSV{}, domain.Invalid("csv", "the CSV has no data rows")
 	}
 	return out, nil
 }

@@ -176,7 +176,7 @@ func (s *Service) createBeside(ctx context.Context, p domain.Principal, src file
 func (s *Service) Convert(ctx context.Context, p domain.Principal, fileID domain.ID, format string) (ConversionResult, error) {
 	target, ok := conversionTargets[format]
 	if !ok {
-		return ConversionResult{}, domain.Invalid("format", "format is pdf, docx, odt, rtf, html, markdown or text")
+		return ConversionResult{}, domain.Invalid("format", "format is pdf, docx, odt, rtf, html, markdown, or text")
 	}
 	cur, err := s.loadCurrent(ctx, p, fileID)
 	if err != nil {

@@ -33,7 +33,7 @@ func (p ManifestPrice) Display() string {
 	if p.paidStructured() {
 		base := fmt.Sprintf("%s %s per %s", p.Currency, formatPriceMajorMinor(p.AmountCents), p.Interval)
 		if n := strings.TrimSpace(p.Note); n != "" {
-			return base + " — " + n
+			return base + "; " + n
 		}
 		return base
 	}

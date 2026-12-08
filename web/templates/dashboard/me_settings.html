@@ -7,11 +7,11 @@
   <label for="text_size">Text size</label>
   <select id="text_size" name="text_size">{{$t := .Settings.TextSize}}<option value="firm"{{if eq $t "firm"}} selected{{end}}>Firm default</option><option value="sm"{{if eq $t "sm"}} selected{{end}}>Small</option><option value="md"{{if eq $t "md"}} selected{{end}}>Medium</option><option value="lg"{{if eq $t "lg"}} selected{{end}}>Large</option></select>
   <label for="time_zone">Display time zone</label>
-  <input id="time_zone" name="time_zone" value="{{.Settings.TimeZone}}" placeholder="Firm time zone">
+  <input id="time_zone" name="time_zone" value="{{.Settings.TimeZone}}" placeholder="Such as America/Chicago; blank uses the firm's">
   <h2>Reminders</h2>
-  <label for="event_reminders">Event reminders (days before)</label>
+  <label for="event_reminders">Event reminders, in days before (such as 5, 1)</label>
   <input id="event_reminders" name="event_reminders" value="{{range $i, $d := .Settings.EventReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
-  <label for="deadline_reminders">Deadline reminders (days before)</label>
+  <label for="deadline_reminders">Deadline reminders, in days before (such as 5, 1)</label>
   <input id="deadline_reminders" name="deadline_reminders" value="{{range $i, $d := .Settings.DeadlineReminderDays}}{{if $i}}, {{end}}{{$d}}{{end}}">
   <h2>Sign-out</h2>
   <label for="idle_minutes">Sign me out after this many idle minutes (the firm allows at most {{.FirmIdle}})</label>

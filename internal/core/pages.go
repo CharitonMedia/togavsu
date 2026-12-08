@@ -180,7 +180,7 @@ func message(err error) string {
 	if api, ok := err.(*domain.APIError); ok {
 		return api.Message
 	}
-	return "Something went wrong. Try again."
+	return "Togavsu hit an unexpected error. Try again in a minute. If it keeps happening, an admin can find the cause in docker compose logs core."
 }
 
 func csrfOf(r *http.Request) string {

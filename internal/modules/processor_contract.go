@@ -89,7 +89,7 @@ func (s *Service) callProcessorPayment(ctx context.Context, p domain.Principal, 
 			return 0, nil, nil, err
 		}
 		if in.AmountCents <= domain.Cents(zero) || in.Destination != "operating" || strings.TrimSpace(in.PaymentToken) == "" {
-			return 0, nil, nil, domain.Invalid("body", "authorize needs a positive amount_cents, operating destination and hosted payment_token")
+			return 0, nil, nil, domain.Invalid("body", "authorize needs a positive amount_cents, an operating destination, and a hosted payment_token")
 		}
 	case "recover":
 		var recover struct {
@@ -103,7 +103,7 @@ func (s *Service) callProcessorPayment(ctx context.Context, p domain.Principal, 
 		return 0, nil, nil, domain.NotFound("operation")
 	}
 	if !processorIntentPattern.MatchString(in.IntentID) {
-		return 0, nil, nil, domain.Invalid("intent_id", "use 1 to 200 letters, digits, dots, underscores, colons or hyphens, starting with a letter or digit")
+		return 0, nil, nil, domain.Invalid("intent_id", "use 1 to 200 letters, digits, dots, underscores, colons, or hyphens, starting with a letter or digit")
 	}
 	maxBytes, err := s.intSetting(ctx, contractCallMaxBytesKey)
 	if err != nil {

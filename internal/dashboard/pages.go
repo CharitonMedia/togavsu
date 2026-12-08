@@ -351,7 +351,7 @@ func (h *Handler) form(fn func(r *http.Request, p domain.Principal) (string, str
 		back, notice, err := fn(r, p)
 		if err != nil {
 			var api *domain.APIError
-			msg := "Something went wrong. Try again."
+			msg := "Togavsu hit an unexpected error. Try again. If it happens again, send it with Report a problem."
 			if errors.As(err, &api) {
 				msg = api.Message
 			}
@@ -899,7 +899,7 @@ func (h *Handler) problemPost(r *http.Request, p domain.Principal) (string, stri
 		return page, "", err
 	}
 	if mailErr != nil {
-		return page, "Thanks. Your report was saved; the email to the admins could not be sent yet.", nil
+		return page, "Your report is saved on Administrative > System, but the email to the admins didn't go out. Tell an admin to look there.", nil
 	}
 	return page, "Thanks. Your report was saved and sent to the firm's admins.", nil
 }

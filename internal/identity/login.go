@@ -387,7 +387,7 @@ func (s *Service) beginEnrollment(ctx context.Context, user domain.User) (Enroll
 	}
 	existing, err := s.totp.GetByUser(ctx, user.ID)
 	if err == nil && existing.Confirmed {
-		return Enrollment{}, domain.Conflict("two-factor is already enrolled")
+		return Enrollment{}, domain.Conflict("two-factor is already on for this account")
 	}
 	var enroll Enrollment
 	err = s.audit.Atomic(ctx, func(ctx context.Context) error {
@@ -490,7 +490,7 @@ func (s *Service) spendRecovery(ctx context.Context, user domain.User, roles []d
 		}
 	}
 	if found == nil {
-		return domain.Unauthenticated("wrong recovery code")
+		return domain.Unauthenticated("that recovery code didn't work; each code works only once")
 	}
 	now := s.now().UTC()
 	found.UsedAt = &now
@@ -504,7 +504,7 @@ func (s *Service) spendRecovery(ctx context.Context, user domain.User, roles []d
 		})
 	})
 	if errors.Is(err, repository.ErrConflict) {
-		return domain.Unauthenticated("wrong recovery code")
+		return domain.Unauthenticated("that recovery code didn't work; each code works only once")
 	}
 	return err
 }

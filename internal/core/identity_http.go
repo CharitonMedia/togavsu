@@ -357,7 +357,7 @@ type factorBody struct {
 }
 
 func (b factorBody) factor() (identity.Factor, error) {
-	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code or reauthentication_token")
+	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code, or reauthentication_token")
 	var proof string
 	for _, v := range []string{b.Password, b.TOTP, b.Recovery, b.Reauth} {
 		if v == "" {

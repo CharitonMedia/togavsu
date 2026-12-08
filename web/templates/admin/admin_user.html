@@ -10,7 +10,7 @@
   <label for="eu-bar">Bar number (attorneys)</label><input id="eu-bar" name="bar_number" value="{{$u.BarNumber}}" maxlength="200">
   <label for="eu-state">Bar state (attorneys)</label><input id="eu-state" name="bar_state" value="{{$u.BarState}}" maxlength="2" placeholder="MO">
   <label for="eu-contact">Linked contact id (client users)</label><input id="eu-contact" name="linked_contact_id" value="{{str $u.ContactID}}">
-  <div><button type="submit">Save</button> <span class="muted">Each changed field is audited with its old and new value.</span></div>
+  <div><button type="submit">Save</button> <span class="muted">The audit log keeps each changed field with its old and new value.</span></div>
 </form>
 
 <section class="card" id="walls"><h2>Matter walls</h2>
@@ -19,13 +19,13 @@
 <td>{{if .OnWall}}<form method="post" action="/admin/users/{{$id}}/walls/{{.MatterID}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove from wall</button></form>
 {{else}}<form method="post" action="/admin/users/{{$id}}/walls" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="matter_id" value="{{.MatterID}}"><button type="submit">Add to wall</button></form>{{end}}</td></tr>{{end}}</tbody></table>
 {{else}}<p class="hint">No walled matters you can see.</p>{{end}}
-<p class="muted">A wall limits a matter to the people on it. Put a wall on a matter from the matter itself; here you add or remove this user on existing walls. The last person can't be removed here, because an empty wall opens the matter.</p>
+<p class="muted">A wall limits a matter to the people on it. Start a wall from the matter itself. This page only adds this user to a wall or takes them off one. You can't take the last person off, because an empty wall opens the matter.</p>
 </section>
 
 <section class="card" id="deactivate"><h2>Deactivate</h2>
 {{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>
 {{else if .Self}}<p class="hint">You can't deactivate yourself.</p>
-{{else}}<p>A deactivated user can't sign in, their sessions end and their API tokens stop working. Their records and audit history stay.</p>
+{{else}}<p>Deactivating ends this user's sessions and stops their API tokens. They can't sign in after that. Their records and audit history stay.</p>
 <form method="post" action="/admin/users/{{$u.ID}}/deactivate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Deactivate {{$u.Name}}</button></form>{{end}}
 </section>
 {{end}}{{template "shell-bottom" .}}{{end}}

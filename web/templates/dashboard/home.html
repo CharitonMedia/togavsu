@@ -35,7 +35,7 @@
       {{if .Missing}}<p class="hint">{{.Missing}}</p>{{else if .Rows}}<ul class="rows">{{range .Rows}}<li><a href="{{.TargetPath}}"><span class="row-title">{{.Title}}</span>{{if .Subtitle}}<span class="row-sub">{{.Subtitle}}</span>{{end}}</a></li>{{end}}</ul>{{else}}<p class="hint">Nothing here right now.</p>{{end}}
     </section>
   </div>
-{{else}}<p class="hint">No widgets on this layout. Choose Edit layout to add some.</p>
+{{else}}<p class="hint">No widgets on this layout. Click Edit layout to add some.</p>
 {{end}}
 </div>
 <section class="card saved-layouts" aria-labelledby="saved-h">
@@ -47,6 +47,6 @@
     <form method="post" action="/home/layouts/{{.ID}}/overwrite" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Overwrite</button></form>
     <form method="post" action="/home/layouts/{{.ID}}/rename" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><label class="visually-hidden" for="rn-{{.ID}}">New name</label><input id="rn-{{.ID}}" name="name" value="{{.Name}}" maxlength="80" size="12"><button type="submit">Rename</button></form>
     <form method="post" action="/home/layouts/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Delete</button></form>
-  </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved layouts. Save as keeps the current layout by name.</p>{{end}}
+  </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved layouts yet. Click Save as to keep the current layout under a name.</p>{{end}}
 </section>
 {{end}}{{template "shell-bottom" .}}{{end}}

@@ -190,7 +190,7 @@ func (c *CLI) job(ctx context.Context, doc []byte, ext, out string, profiles map
 	}
 	for id, body := range profiles {
 		if !safeProfileID(id) {
-			return nil, domain.Invalid("profile", "court profile id must be letters, digits, hyphens or underscores")
+			return nil, domain.Invalid("profile", "court profile id must be letters, digits, hyphens, or underscores")
 		}
 		pdir := filepath.Join(dir, "profile", "law", "profiles")
 		if err := os.MkdirAll(pdir, fs.ModePerm&0o700); err != nil {

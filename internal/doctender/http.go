@@ -510,7 +510,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
 	code := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "Togavsu hit an unexpected error. Try again. If it happens again, send it with Report a problem."
 	if errors.As(err, &api) {
 		code, msg = api.HTTPStatus(), api.Message
 	}
@@ -582,7 +582,7 @@ func (h *Handler) resolveForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	in := Resolve{Action: r.PostForm.Get("action"), Name: strings.TrimSpace(r.PostForm.Get("name")), Grouping: r.PostForm.Get("grouping"), Note: r.PostForm.Get("note")}
@@ -644,7 +644,7 @@ func (h *Handler) namingForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if _, err := h.Svc.PutNaming(r.Context(), p, h.Settings, strings.TrimSpace(r.PostForm.Get("pattern"))); err != nil {
@@ -665,7 +665,7 @@ func (h *Handler) categoryForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageErr(w, r, domain.Invalid("form", "the form did not parse"))
+		h.pageErr(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	f := r.PostForm

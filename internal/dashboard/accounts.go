@@ -227,7 +227,7 @@ func (a *Accounts) CreateUser(ctx context.Context, p domain.Principal, in UserIn
 		return domain.User{}, err
 	}
 	if in.Name == nil || in.Email == nil || in.Roles == nil {
-		return domain.User{}, domain.Invalid("name", "name, email and roles are required")
+		return domain.User{}, domain.Invalid("name", "name, email, and roles are required")
 	}
 	if err := checkUserFields(*in.Roles, in); err != nil {
 		return domain.User{}, err
@@ -297,7 +297,7 @@ func checkUserFields(roles []domain.Role, in UserInput) error {
 	}
 	for _, f := range []*string{in.Name, in.Email, in.BarNumber, in.Phone} {
 		if f != nil && utf8.RuneCountInString(*f) > fixed.FieldMax {
-			return domain.Invalid("name", "a field is too long")
+			return domain.Invalid("name", "a name, email, bar number, or phone is too long")
 		}
 	}
 	return nil
@@ -627,7 +627,7 @@ func checkPhone(ph string) error {
 	}
 	for _, r := range ph {
 		if !strings.ContainsRune("0123456789+-(). x", r) {
-			return domain.Invalid("phone", "a phone number has digits, spaces and + - ( ) . x only")
+			return domain.Invalid("phone", "a phone number has digits, spaces, and + - ( ) . x only")
 		}
 	}
 	return nil

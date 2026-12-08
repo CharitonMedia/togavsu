@@ -92,7 +92,7 @@ func clientAccessStaff(p domain.Principal) error {
 	if p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff) {
 		return nil
 	}
-	return domain.Forbidden("admin, attorney or staff role is required")
+	return domain.Forbidden("admin, attorney, or staff role is required")
 }
 
 func clientOnlyUser(u domain.User) error {
