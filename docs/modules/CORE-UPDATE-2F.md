@@ -38,7 +38,7 @@ Targeted file authorization grants retain their existing policy.
 `files:read` stops receiving `file.updated` and `file.downloaded`. A subscriber
 also stops receiving those events for walled, attorney-only or non-matter files
 that its service principal cannot read, even if a delegated viewer can read them.
-See the [batch 1 subscription inventory](MODULE-KIT.md#batch-1-file-event-subscriptions)
+See the [batch 1 subscription inventory](MODULE-KIT.md#which-first-party-modules-subscribe-to-file-events)
 for the specified subscriptions and permissions; real-package compatibility
 acceptance remains pending.
 

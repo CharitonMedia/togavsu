@@ -1,77 +1,137 @@
-# Time, billing and trust
+# Time, billing, and trust
 
 ## Billing / Generate {#billing-worklist}
 <!-- template: billing/worklist.html | path: /billing | where: Money > Billing / Generate | keywords: flat fee, apply flat fee, generate draft invoice -->
-Two tables: flat-fee matters with their status (Needs fee amount, Awaiting trust funds, Ready to apply, Collected) and hourly or mixed matters with unbilled time. Apply flat fee moves the fee from trust to operating (attorneys and admins). Generate draft invoice drafts from the unbilled time on a row or on every selected row.
+The Flat-fee matters table shows each matter's status: Needs fee amount, Awaiting trust funds, Ready to apply, or Collected. When a row reads Ready to apply, its Amount box starts at the fee. Click **Apply flat fee** to move that amount from trust to operating. Staff see "An attorney or admin applies it" in place of the box.
+
+The second table, Hourly and mixed matters with unbilled work, shows each matter's client and unbilled amount. Click **Generate draft invoice** on a row to draft one invoice. To draft several at once, tick the rows and click **Generate drafts for selected rows**. Each draft lands on Money > Invoices.
 
 ## Invoices {#billing-invoices}
 <!-- template: billing/invoices.html | path: /billing/invoices | where: Money > Invoices | keywords: drafts, sent, paid, void, overdue -->
-Lists invoices by status with the draft count in the sidebar. Open one to approve, send, record payments or void it.
+Each invoice on Money > Invoices shows its number, matter, date, status, total, and balance. Use the links at the top to show All, Drafts, Sent, Paid, or Void. Invoices past due sit in an Overdue box above the list with their due date and balance. The number next to Invoices in the sidebar counts drafts. Click an invoice to open it.
 
 ## Invoice {#billing-invoice}
 <!-- template: billing/invoice.html | path: /billing/invoices/{invoice_id} | where: Money > Invoices > an invoice | keywords: approve, send, pdf, collections, apply trust, write off -->
-Shows the lines, totals, payments and balance. Attorneys approve and send; the PDF goes by system mail or downloads. The Collections panel applies trust, records an outside payment or requests replenishment for the balance.
+The invoice page shows the lines, totals, payments, and balance due. **Download PDF** gets a copy at any time.
+
+A draft goes out in two steps, and both take an attorney or admin. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
+
+While it's a draft, **Edit draft** lets you add unbilled work on the matter, add a fee item or a line, remove lines, or set an adjustment. Click **Save draft**. Saving clears the approval; approve it again before you send it.
+
+The Collections panel handles the balance. Apply trust, Apply late interest, and Write off show only for an attorney or admin.
+
+- Apply trust moves money from a client's trust funds to the invoice.
+- Record outside payment logs a check, cash, card, ACH, or other payment you got outside Togavsu.
+- Request replenishment asks a client to add money to trust.
+- Apply late interest charges the firm's late interest for days past the grace period. It shows only when the firm turns late interest on.
+- Write off takes an amount off the balance. It needs a reason.
+
+Only an attorney or admin can void an invoice. Reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
 
 ## Time Entries {#billing-time}
 <!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
-Filter entries by staff, matter, dates, billable and billed status; the totals row and Unbilled WIP add up the entries in view. + Log time adds an entry in hours, rounded up to the firm's increment (6 minutes by default). Edit or delete an unbilled entry in its row; a billed entry is locked until its invoice is voided. Drafts from older timer stops wait here for review.
+Money > Time Entries lists time entries, newest first. Pick the staff, matter, From and To dates, billable, or status (unbilled or billed) and click **Apply**. **Clear** drops the filters. The Total in view row adds up the hours and value of the entries shown. Unbilled WIP at the top adds up the billable time in view that isn't on an invoice yet. The table shows the newest 500 entries; narrow the filters to see older ones.
+
+Click **+ Log time** to add an entry. Pick the matter, who it's for, the date, and the activity. Type the hours, as in 1.5, and a description; clients read it on the invoice. Billable comes ticked. Click **Save entry**. Togavsu rounds up to the firm's billing increment, 6 minutes by default. At that setting, 0.15 hours bills as 0.2.
+
+Click **Edit** on an unbilled row to change it right in the table, then click **Save**. **Delete** removes an unbilled entry once you confirm, and the deletion is logged. A billed row shows Locked; it can change only after its invoice is voided.
+
+**Timers** at the top opens the Timers panel. A timer stopped without the save review, through the API for example, shows up under Review timer entry. Fill in its activity and description and click **Save time entry**. Until you do, it stays marked "timer draft: needs review" and won't go on an invoice.
+
+For several entries at once, open **Bulk entry**. It has five rows, with the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
 
 ## Log time {#billing-time-log}
-<!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time, or a matter's Log time button | keywords: log time, hours, logged for, description -->
-Logs one entry: the matter, who it is for, the date, the hours, the activity, a description clients read on the invoice, and whether it is billable. It opens as a side panel; a matter's Log time button opens it with that matter chosen.
+<!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time | keywords: log time, hours, logged for, description -->
+**New** > Log time in the header opens the Log time panel at the side of any screen. Pick the matter, who it's for, the date, and the activity. Type the hours and a description; clients read it on the invoice. Billable comes ticked. Click **Save time entry**. The hours round up to the firm's billing increment, the same as on Money > Time Entries.
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
-You can run as many timers at once as the firm's Timers per Person setting allows (3 unless your admin changes it), each with a description. You can start one before you know the matter and pick it at Stop and save. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
+Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per Person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
+
+To start one, pick the matter or leave it at No matter yet, and type what you're working on. Click **Add timer**. You can pick the matter later, before you save.
+
+Each timer shows its clock, matter, and description. Change the matter or description and it saves as you go. **Pause** stops the clock and keeps the time; **Resume** starts it again. **Reset** sets the clock back to 0:00. **Discard** throws the timer away and logs no time.
+
+Click **Stop and save** to pause the timer and open its save review. Pick the matter if it has none, then check who it's for, the date, the activity, the hours, and the description. Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** returns to the timer, still paused. A timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
-Edit one entry's date, increments, description, activity type and billable flag until it is invoiced.
+Click an entry's date on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
+
+**Delete time entry** removes it once you confirm, and the deletion is logged.
+
+Once an entry is on an invoice, it's marked billed and the form goes away. It can change or be deleted only after that invoice is voided.
 
 ## Expenses {#billing-expenses}
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
-The New expense button records an expense with a type, amount, billable flag and markup; open it afterward to attach the receipt file.
+Open the Expenses tab on Money > Time Entries and click **New expense**. Pick the matter, date, and type. Type the amount, a markup percent if any, and a description. Billable starts ticked. Click **Record expense**.
+
+To attach a receipt, open the expense after you record it and upload the receipt there.
+
+**Bulk entry** works like the one for time. Click **Record all rows**.
 
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->
-Edit one expense's date, description, amount, type, billable flag, markup and receipt until it is invoiced; after that it is part of the invoice and changes through the invoice.
+Open an expense from Recent expenses. The **Edit expense** form holds the matter, date, amount, type, markup, description, and billable box, plus a receipt you can pick from the matter's files. Click **Save expense**. To add a new receipt, choose the file under Upload a receipt and click **Upload and attach**.
+
+A billed expense can change only after its invoice is voided.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
-Lists payments with their destination, method and status, and records new ones. A reversal undoes a payment without deleting it.
+Money > Payments lists payments you can see. Each row shows the date received, matter, destination (operating or trust), method, reference, status, amount, and invoice. You can't record a payment on this page. Record an outside payment from the invoice's Collections panel.
+
+A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
-Unbilled time, time by user, AR aging, payments received and write-offs, each with CSV export.
+The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.
+
+For AR aging, pick an As of date. For the others, pick From and To dates. Click **Run**. The screen shows the first 50 rows by default. **Export CSV** downloads every row.
 
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal -->
-The append-only trust ledger. The New entry button posts deposits (staff and up), withdrawals, transfers to operating and refunds (attorneys and admins). Corrections are reversal entries; no entry is ever edited or deleted.
+The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. An attorney or admin fixes one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
+
+To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
+
+An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney.
+
+The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->
-Balances per client per matter, per client and per account, computed from the ledger.
+Trust Balances lists each client's balance on each matter, worked out from the ledger. Pick one account or All accounts and click **Run**. **Download CSV** gets the same list. Click a matter to open its trust page.
 
 ## Trust flags {#trust-flags}
 <!-- template: trust/flags.html | path: /trust/flags | where: Home > Trust alerts | keywords: below zero, resolve -->
-Flags raised when an entry takes a balance below zero. The entry still posts; the flag emails the admins and the responsible attorney and stays here until an attorney or admin resolves it with a note.
+Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the responsible attorney and stays open until an attorney or admin resolves it with a note.
+
+The links at the top show Open, Resolved, or All flags. Each row shows when it was raised, the matter, the scope, the balance, and the status. Click a flag to open it.
 
 ## Trust flag {#trust-flag}
 <!-- template: trust/flag.html | path: /trust/flags/{trust_flag_id} | where: Trust alerts > a flag | keywords: resolve flag, note -->
-One flag with the entry that raised it. Resolve it with a note.
+This page shows one flag and the entry that raised it. To close an open flag, type a resolution note and click **Resolve flag**. The form shows for attorneys and admins.
 
 ## Matter trust {#trust-matter}
 <!-- template: trust/matter.html | path: /trust/matters/{matter_id} | where: Matter screen > Trust | keywords: evergreen, flat fee, matter ledger -->
-The matter's own trust ledger with its running balance per client, the evergreen minimum that triggers a replenishment request, and the flat-fee status the Billing / Generate worklist uses.
+A matter's trust page shows the client, the balance, the evergreen minimum, and, on a flat-fee matter, the fee and its status.
+
+When the flat fee reads Ready to apply, attorneys and admins get an Apply flat fee box filled in with the fee. Change the amount if you need to, then click **Apply flat fee** to move it from trust to operating.
+
+Under Evergreen minimum, type the lowest balance the matter should hold, or 0 for none, and click **Save minimum**. A drop under that amount opens a replenishment request.
+
+Post to this matter takes a deposit, withdrawal, transfer to operating, or refund for this matter alone. The same role rules apply as on the ledger. The Ledger section lists this matter's entries. **Download client ledger CSV** gets a copy.
 
 ## Trust Replenishment {#trust-replenishment}
 <!-- template: trust/replenishment.html | path: /trust/replenishment | where: Money > Trust > Trust Replenishment | keywords: evergreen, request, satisfy, cancel -->
-Requests raised when a matter drops below its evergreen minimum, or made from an invoice. Each request is active until satisfied or cancelled.
+A replenishment request asks a client to add money to trust. Togavsu opens one when a matter's balance drops below its evergreen minimum and the matter has no active request, and it tells the responsible attorney. You can also request one from an invoice.
+
+The list shows the date requested, matter, client, amount, minimum, message, and status. Use Active or All at the top. A request stays active until someone clicks **Satisfied** or **Cancel**. When the balance gets back to the minimum or above, Togavsu marks active evergreen requests satisfied on its own.
 
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
-Enter the month's statement balance and date. The core shows the ledger total, the sum of client balances and any difference, and keeps the result.
+Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu shows the ledger total, the sum of client balances, and the difference, and saves the result. The History list below keeps every past reconciliation.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->
-Your own notifications from trust, such as flags and replenishment requests, with their read state. Click one to open its item; Mark all read clears the count in the header bell.
+This page lists your own notifications with the date and kind. Click one to open its item and mark it read. **Mark all read** clears the count on the bell in the header.

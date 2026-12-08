@@ -1,31 +1,38 @@
-# Public demo build
+# Public demo: a separate `demo` build that the host wipes every hour
 
-A public demo is a separate build of the core, compiled with the Go build tag
-`demo`. It cannot be enabled by a setting, flag or environment variable on a
-normal installation. Published release images are **never demo builds**, and the
-demo's setup commands, host-only setup routes and fictional sample firm exist
-only in demo-tagged source files, so a release binary does not contain them.
-Release acceptance requires `/api/v1/health` to report `"demo": false` and the
-shipped image's `togavsu.demo` label to be `false`; the fresh-install acceptance
-script runs `scripts/release/check-non-demo.sh` to check both.
+The public demo runs its own build of the core, compiled with the Go build tag `demo`. No setting switches a normal install into a demo. Published release images are **never demo builds**. The demo's setup commands and its fictional sample firm are compiled only into the demo build.
+
+**Never put real client data or real credentials in a public demo.**
+
+To confirm a running install isn't a demo build:
+
+1. In the install folder, print the core's image id: `docker inspect --format '{{.Image}}' "$(docker compose ps -q core)"`
+2. On that same computer, from a clone of this repository with `curl` and `python3` installed, run `sh scripts/release/check-non-demo.sh https://<your address> <image id>`.
+
+The check passes only when the install's `/api/v1/health` reports `"demo": false` and the image's `togavsu.demo` label is `false`. The install has to be running, since the check reads its health page.
 
 ## Build
-
-The Dockerfile supports empty tags for release or `demo` for the public demo;
-unsupported variants fail the build:
 
 ```sh
 docker build -f deploy/core.Dockerfile --build-arg TOGAVSU_BUILD_TAGS=demo -t togavsu-core:demo .
 ```
 
-For local development, use `go build -tags demo ./cmd/core`. A source build makes
-local, unsigned images; it has no release signatures to verify.
+`TOGAVSU_BUILD_TAGS` takes `demo` for the demo or no value for a release. Any other value fails the build. For local development, `go build -tags demo ./cmd/core` builds the demo core binary. Images you build yourself are local and unsigned.
 
-## Set up a demo stack
+## What the demo host has to provide
 
-Use a separate, isolated demo stack with its own database and file volumes. Keep
-the core service running; these commands reach it over its loopback-only,
-supervisor-authenticated connection, so the site sees the new data immediately:
+The stock `compose.yaml` builds `togavsu-core:local` with no build tag. That's a release build. Run the setup commands below on it and they stop with `core: unknown command`. Nothing in this repository runs a stack on `togavsu-core:demo` yet. The host has to supply:
+
+- a Compose setup whose `core` and `migrate` services both run `togavsu-core:demo`, with a database and file volumes of the demo's own;
+- the supervisor version that matches the core. It reads the core image's `togavsu.demo=true` label and then runs no backups or update checks for that image;
+- a Caddy rule that blocks `/internal/v1/*` from outside, which the stock Caddyfile lacks. The core already refuses those paths to any caller without the supervisor's secret;
+- a mail catcher for `TOGAVSU_DEMO_SMTP` (see What the demo turns off);
+- the hourly wipe (see the last section);
+- network isolation for the demo.
+
+## Set up the demo stack
+
+With the demo core running, run:
 
 ```sh
 docker compose exec core /usr/local/bin/core setup-test-install \
@@ -34,62 +41,37 @@ docker compose exec core /usr/local/bin/core setup-test-install \
 docker compose exec core /usr/local/bin/core load-sample-firm
 ```
 
-`setup-test-install` refuses a finished installation and requires an
-`@example.test` admin. It runs the normal first-admin setup with a random password
-and backup passphrase that nobody sees, retires the setup code and syncs the
-passphrase to the supervisor's passphrase file; it never prints either secret.
+`setup-test-install` refuses an install that's already set up. The admin email has to end in `@example.test`. The command runs the normal first-admin setup with a random password and a random backup passphrase. Neither one is printed. It retires the setup code too. The supervisor gets its own copy of the passphrase.
 
-`load-sample-firm` adds fictional people and a business, attorney, staff,
-accountant and client accounts, matters, a historical No-Go conflict decision,
-time and expenses, draft and delivered invoices, trust activity, plain text
-documents and upcoming calendar items. Invoice delivery is by file; no sample
-email is sent. Dates are relative to the run date in the firm's time zone. Sample
-accounts get random passwords nobody sees. An audit-log entry marks the **start**
-of a load, so a second run is refused even after an interruption; reset the demo
-stack before trying again.
+`load-sample-firm` adds a fictional firm: people and a business; attorney, staff, accountant, and client accounts; matters; a past No-Go conflict decision; time and expenses; draft and delivered invoices; trust activity; plain text documents; and upcoming calendar items. Dates count from the day you run it, in the firm's time zone. Invoices are delivered as files. No sample email goes out. Sample accounts get random passwords nobody sees.
 
-Caddy for the demo stack must block `/internal/v1/*` from outside. The core also
-answers those paths only from loopback with the supervisor secret.
+The sample load runs once per stack. The audit log marks the **start** of each load. A second run is refused, even after an interrupted first one. To load again, reset the stack first.
 
 ## Signing in
 
-The demo sign-in screen prints one login above the normal sign-in form:
-username `Demo`, password `Demo` (any letter case). It signs the visitor in as the
-sample firm's admin. The login is a fixed value in the demo build's code, not an
-account in the database, so every hourly reset keeps it; a normal build refuses
-it and goes through the usual email and password check. Under the form, buttons
-offer Admin, Attorney, Staff, Accountant and Client. Demo/Demo and the buttons
-take the same path: they work from public client addresses, refuse posts from
-another site, use regular audited sessions, and refuse accounts outside
-`@example.test`. Demo/Demo skips the admin account's own password and the
-failed-sign-in lockout, the same way the Admin button does. Two-factor can't be set up on the accounts behind the buttons, so a
-visitor can't lock the next one out, and the buttons never stand in for a second
-factor: an account that has one is refused. The accounts behind the
-buttons can't be renamed, given another email or roles, deactivated, or forced to
-change their password until the next reset; accounts visitors create stay fully
-editable. These refusals come before anything is written. A No-Go on a matter
-whose client is the Client-button account records that account as not locked
-instead of failing. A permanent banner shows the next hourly reset in the firm's time zone.
+The demo sign-in screen prints one login above the normal form: username `Demo`, password `Demo`, in any letter case. It signs the visitor in as the sample firm's admin. The login is a fixed value in the demo build's code, not an account in the database, so every hourly reset keeps it. A normal build refuses it and runs the usual email and password check.
+
+Under the form are buttons for Admin, Attorney, Staff, Accountant, and Client. Demo/Demo and the buttons take the same path: visitors from the internet can use them, a post from another site is refused, each opens a normal audited session, and any account outside `@example.test` is refused. Demo/Demo skips the admin account's own password and the failed-sign-in lockout, as the Admin button does.
+
+Two-factor can't be set up on the accounts behind the buttons, which keeps one visitor from locking the next one out. The buttons never stand in for a second factor either: an account that has one is refused.
+
+Until the next reset, visitors can't change the button accounts' details or turn them off. Accounts that visitors create stay editable.
+
+A banner on every page shows the next hourly reset in the firm's time zone.
 
 ## What the demo turns off
 
-Set `TOGAVSU_DEMO_SMTP=host:port` **in the demo core container's hosting
-configuration** to route every outbound message to the hosting operator's mail
-catcher, without SMTP authentication or TLS. With that variable empty, mail is
-held and reported as not sent. Runtime mail settings cannot override it. Do not
-point it at an Internet mail relay.
+Set `TOGAVSU_DEMO_SMTP=host:port` under the `core` service's `environment:` in the demo's Compose file to send every outbound message to your mail catcher. The demo connects with no SMTP sign-in and no TLS. If the value is empty, mail is held and reported as not sent. Mail settings inside the app can't override it. Don't point it at an internet mail relay.
 
-Payments record fictional charges and refunds through the usual billing and
-trust records; no card is charged and no third-party payment script loads. AI,
-module execution and installation, the marketplace, updates, outbound webhooks,
-backups/restores and storage reconfiguration are unavailable. Use the matching
-supervisor version: it recognizes the core image's immutable `togavsu.demo=true`
-label and skips scheduled work, refuses backups and update checks, and never
-prunes backup destinations for that image. External-service and security
-settings are locked; ordinary firm settings remain editable. Uploads are limited
-to 10 MiB each, including resumable and editor uploads.
+Payments are fictional: charges and refunds post through the normal billing and trust records without touching a card. The payment form loads no third-party script.
 
-**Never put real client data or real credentials in a public demo.** The hosting
-operator supplies network isolation and destroys and rebuilds the database and
-file volumes at the top of every hour, including every session, token and secret.
-The core displays this reset promise; it does not schedule or perform the wipe.
+These are off: AI, running and installing modules, the marketplace, updates, outbound webhooks, backups and restores, and storage changes. Their settings are locked. So are the settings for mail, LawPay, the payment processor, security, and files, plus the editor's run limits. Eight of those stay editable:
+
+- LawPay's consult fee, emergency fee, minimum deposit, and maximum deposit;
+- the file settings for default folders, upload size, upload chunk size, and drop-folder wait.
+
+No upload can pass 10 MiB, whatever the upload size setting says. That includes resumable and editor uploads.
+
+## The hourly reset is yours to run
+
+The core shows the reset time but never runs the wipe. At the top of every hour, destroy and rebuild the demo's database and file volumes. Every session and stored secret goes with them.

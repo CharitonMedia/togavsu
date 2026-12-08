@@ -1,32 +1,26 @@
-# Module kit
+# Build and test a Togavsu module against the core your go.mod pins
 
-Marketplace modules build in their own repositories (`github.com/CharitonMedia/togavsu-<id>`)
-and cannot import the core's `internal/` packages. The kit gives them the core's own code
-through three public surfaces:
+A Togavsu module builds in its own repository (`github.com/CharitonMedia/togavsu-<id>`)
+and can't import the core's `internal/` packages. The kit gives it the code the core itself
+runs, in four public packages:
 
-- `pkg/modulekit`: manifest and migration checks, package build, signing and verification,
-  plus CORE-31/32 helpers (`IssueStepToken` / `VerifyStepToken`, signed public CSRF
-  `IssueSignedPublicCSRF` / `CheckSignedPublicCSRF`, `PublicCSRFPassHeader` /
-  `X-Togavsu-Public-CSRF` on proxied public pages, `SignWebhook` / `VerifyWebhook` —
-  contract calls use the same HMAC as events). Provided contract operation names
-  `events` and `providers` are reserved (they collide with the core's
-  `POST …/contracts/{contract}/events` and `GET …/providers` routes) and fail
-  `ParseManifest` / `Check`.
-- `cmd/togavsu-module`: the same checks, packaging and verification as a command.
-- `pkg/modulekit/forms`: CORE-33 form definitions, validation, HTMX rendering and autosave
-  (JSON or form-urlencoded with CSRF on autosave/offline), repeating add/remove
-  (`RepeatingJS`, index cap `MaxRepeatingIndex`), offline queue, and masked-field
-  encryption (`EnsureKey` only on `ErrSecretNotFound`); answers stay in the module's own
-  schema.
-- `pkg/modulekit/coretest`: an acceptance harness that runs the real composed core in the
-  test process.
+- `pkg/modulekit`: manifest and migration checks, package build, signing, verification,
+  marketplace publishing, and the public-page and webhook helpers (`IssueStepToken`,
+  `VerifyStepToken`, `IssueSignedPublicCSRF`, `CheckSignedPublicCSRF`,
+  `PublicCSRFPassHeader` for `X-Togavsu-Public-CSRF`, `SignWebhook`, `VerifyWebhook`).
+  Contract calls are signed with the same HMAC as events.
+- `cmd/togavsu-module`: the same work as a command-line tool.
+- `pkg/modulekit/forms`: form definitions, validation, HTMX rendering, autosave, and
+  masked-field encryption.
+- `pkg/modulekit/coretest`: a test harness that runs the real core inside your test
+  process.
 
-Nothing in the kit is a copy. Each function calls the code the core runs at install, so a
-package that passes here passes on a running core, and a module's tests run against the
-core version its `go.mod` pins.
+The kit's install checks (`Check`, `Build`, `VerifyFile`) run the core's own install code.
+A package that passes them installs on the core version your `go.mod` pins.
+`CONTRIBUTOR-GAPS.md` lists known gaps for outside authors.
 
-`CONTRIBUTOR-GAPS.md` lists every gap an outside author hits on this path and whether it is
-closed.
+You need Go 1.22 or later, the version the core's `go.mod` names. `coretest` also needs a
+Postgres superuser URL in `TOGAVSU_TEST_DATABASE_URL`, and a test marketplace needs Docker.
 
 ## Depending on the core
 
@@ -34,10 +28,10 @@ closed.
 go get github.com/CharitonMedia/togavsu@<core commit or tag>
 ```
 
-Pin the core release the module targets and move the pin when the module adopts a newer
-core API. Use only the dependencies the core's `go.mod` already pins (initial modules PRD,
-Code). Import `pkg/modulekit` wherever the module packages or checks itself (its library
-and its `package` subcommand, as Matter Clock does), and `pkg/modulekit/coretest` from its
+Pin the core release the module targets. Move the pin when the module starts using a newer
+core API. Use only dependencies the core's `go.mod` already pins. Import `pkg/modulekit`
+wherever the module packages or checks itself (its library and its `package`
+subcommand); `examples/matter-clock` shows both. Import `pkg/modulekit/coretest` from
 `_test.go` files only.
 
 ## pkg/modulekit
@@ -46,10 +40,10 @@ and its `package` subcommand, as Matter Clock does), and `pkg/modulekit/coretest
 | --- | --- |
 | Read a package directory's own files (`togavsu-module.yaml`, `pending.yaml`, `migrations/`; see [What a package holds](#what-a-package-holds)) | `ReadDir(dir)`, `Files(fsys)` |
 | Manifest checks | `ParseManifest(src)` |
-| Install checks: unpacking, manifest, scopes, migration files, migration rules | `Check(files)`, `CheckPackage(raw)`, `CheckMigrations(m, ms)` |
+| Install checks: unpacking, manifest, scopes, migration files, and migration rules | `Check(files)`, `CheckPackage(raw)`, `CheckMigrations(m, ms)` |
 | Every refusal at once, structured | `CheckAll(files)` (a `Refusals` list of `Refusal`) |
-| What this core accepts | `Accepts()`, `Scopes()`, `KnownScope(scope)` |
-| A package without the parts that wait on core changes | `Installable(files)` and `BuildInstallable(priv, files)` (an `InstallablePackage`: `Files`, `Held` in manifest order, `Pending`, `Unused`, and `UnusedRefusals()`), `ParsePending(src)`, `Unused(entries, held)`; `Pending.Core` is a `CoreItems` list with `Has(item)` |
+| What this core accepts | `Accepts()`, `Scopes()`, `KnownScope(scope)`, `RuntimeSupported(name)` |
+| A package without the parts that wait on a core change | `Installable(files)` and `BuildInstallable(priv, files)` (an `InstallablePackage`: `Files`, `Held` in manifest order, `Pending`, `Unused`, and `UnusedRefusals()`), `ParsePending(src)`, `Unused(entries, held)`; `Pending.Core` is a `CoreItems` list with `Has(item)` |
 | Write the pending list | `WritePending(entries)` (a whole list), `AddPending(src, entry)` (one entry appended in place, comments kept); both read the result back with `ParsePending` |
 | Update checksum rule (no migration that ran may change or go missing) | `CheckUpdate(shipped, next)` against the previous release's shipped package, `CheckUpgrade(prev, next)`, `CheckChecksums(applied, ms)`, `Applied(ms)` |
 | The package inside a signed package file | `ReadSignedFile(file)` |
@@ -58,80 +52,44 @@ and its `package` subcommand, as Matter Clock does), and `pkg/modulekit/coretest
 | Signed package file | `Build(priv, files)` (checks first), `SignFile(priv, pkg)` (signs bytes unchecked) |
 | Keys | `ParseSeed(text)`, `KeyID(pub)`, `PublicKeyPEM(pub)`, `ParsePublicKeyPEM(text)`, `Trust(pub)`; `ProveKey(priv, proofMessage)` signs the marketplace's key proof (see [Submitting to the marketplace](#submitting-to-the-marketplace)) |
 | Verification | `Digest(pkg)`, `Verify(pkg, digest, sig, keyID, trusted)`, `VerifyFile(file, trusted)` |
-| Settings source check, the core's own AC-030 check (`settings.CheckModule`): no environment read outside a directory named `internal/bootstrap`, no numeric or duration configuration literal outside settings. The core's fixed-site allowances name only core functions, so a module names its fixed numbers as constants, as Matter Clock does | `CheckSource(root)` |
+| Network declarations and an outbound client | `Network(manifest)`, `HTTPClient()`, `DialProxy(ctx, dialer, address)` (see [Network access](#network-access)) |
+| The core's settings source check: no environment read outside a directory named `internal/bootstrap`, and no numeric or duration configuration literal outside settings. Name your fixed numbers as constants, as Matter Clock does; the check's built-in allowances cover only core functions | `CheckSource(root)` |
 | The code the install API would answer with | `Code(err)`: `migration_refused`, `tampered_module`, `unsigned_module`, `validation` |
 
-`Check` also refuses a scope the core's scope list doesn't hold (`Scopes()`, the list the
-core checks a module's approved scopes against). The install API itself still reads scopes
-only when the admin approves, so the kit tells you at package time what the core would
-refuse at approval.
+`Check` refuses a scope the core's scope list doesn't hold (`Scopes()`, the list the core
+checks approved scopes against). The install API reads scopes only when the admin
+approves; the kit tells you at package time what the core would refuse then.
+`ParseManifest` and `Check` also refuse a provided contract operation named `events` or
+`providers`; those names collide with the core's `POST …/contracts/{contract}/events` and
+`GET …/providers` routes.
 
-`Build` runs `Check` and refuses to sign a package `Check` refuses, or one that still holds
-its `pending.yaml` (`pending_unbuilt`). `SignFile` signs whatever bytes it is given; use it
-only to make a refused package on purpose in a test.
-
-## Upgrading
-
-### From core `3d9453e` or earlier
-
-`Build` signed whatever files it was given there, unchecked. It now checks first and
-refuses a package the core would refuse, or one holding `pending.yaml`. A build that signed
-a refused package (to test the core's refusal, say) now fails: sign `Archive(files)` with
-`SignFile` for that, and build a package with pending parts with `BuildInstallable`.
-
-### From a pre-release pending kit to core `0e111ca`
-
-Modules that pinned a commit of the pending-list branch before it merged (PR 57; its
-branch commit `9b5f884`, say) see three signature changes:
-
-| Before | Now |
-| --- | --- |
-| `Installable(files) (map[string][]byte, []Held, error)` | `Installable(files) (InstallablePackage, error)`: the files are `ip.Files`, the held parts `ip.Held`, plus `ip.Pending` and `ip.Unused` |
-| `BuildInstallable(priv, files) ([]byte, []Held, error)` | `BuildInstallable(priv, files) ([]byte, InstallablePackage, error)`: the held parts are `ip.Held` |
-| `Pending.Core string` (also `Held.Pending.Core`) | `Pending.Core CoreItems`, a `[]string`: one item or several. `Core.String()` joins them with " and "; `Core.Has("CORE-22")` asks for one; compare a list with `strings.Join(p.Core, ",")`, never `p.Core == "CORE-22"` |
-
-```go
-// before
-files, held, err := modulekit.Installable(raw)
-signed, held, err := modulekit.BuildInstallable(priv, raw)
-if h.Pending.Core == "CORE-08" { ... }
-// now
-ip, err := modulekit.Installable(raw)        // ip.Files, ip.Held, ip.Unused
-signed, ip, err := modulekit.BuildInstallable(priv, raw)
-if h.Pending.Core.Has("CORE-08") { ... }
-```
-
-`Held` comes in manifest order (the order the parts are written, then held migrations by
-file name), not the order the checks found them, so a test that pinned the old order needs
-its expected list rewritten.
+`Build` runs `Check` and won't sign a package `Check` refuses, or one that still holds its
+`pending.yaml` (`pending_unbuilt`). `SignFile` signs whatever bytes it gets. Use it only
+when a test needs a refused package on purpose: sign `Archive(files)` with it.
 
 ## What a package holds
 
 A package holds exactly the files the core reads: `togavsu-module.yaml` at its root and
 numbered migrations, `migrations/NNNN_name.sql`. The core refuses any other file at install
-(`unknown_file`), and `Check`, `CheckAll` and `Build` refuse it the same way, so nothing
-ships that no check read. `pending.yaml` lives beside the manifest in the package directory
-(`package/pending.yaml`); it never ships, and a package holding it is refused like any other
-extra file, with a hint to build with `Installable`.
+(`unknown_file`). `Check`, `CheckAll`, and `Build` refuse it the same way.
+`pending.yaml` sits beside the manifest in the package directory (`package/pending.yaml`).
+It never ships; a package holding it is refused like any other extra file, with a hint to
+build with `Installable`.
 
-`ReadDir` and `Files` read only those files from a package directory, plus `pending.yaml`:
-they ignore everything else there (a `files.go` that embeds the directory, a README), and
-names starting with `.` or `_`, as `go:embed` does. So `togavsu-module package -dir package`
-ships the same files whatever else sits in the directory. A map you build yourself goes
-through `Check` like any other, so an extra file in it is refused, not dropped.
+`ReadDir` and `Files` read only those files from a package directory, plus `pending.yaml`.
+They skip everything else there (a `files.go` that embeds the directory, a README) and
+names starting with `.` or `_`, the way `go:embed` does. A map you build yourself goes
+through `Check` like any other, and an extra file in it is refused with `unknown_file`.
 
-`go:embed` of the package directory (`//go:embed togavsu-module.yaml pending.yaml
-migrations`, or of the whole directory) embeds `pending.yaml`, and with a directory pattern
-the `.go` file and anything else in it too. So read the embedded files with `Files(fsys)`,
-never by listing the embed FS yourself, and build what ships with `Installable` or
-`BuildInstallable`: anything that lists, archives or ships the embedded files on its own
-would carry the pending list and the parts it holds back.
+A `go:embed` of the package directory holds `pending.yaml` too. A directory pattern also
+picks up the `.go` file. Read the embedded files with
+`Files(fsys)`, never by listing the embed FS yourself, and build what ships with
+`Installable` or `BuildInstallable`. Code that ships the embedded files on its own ships
+the pending list and the parts it holds back.
 
 `VerifyFile` is the whole local-install check: the file's form and digest, signature and
 signer, the signed manifest, then the install checks. `Archive` and `BuildPackage` write
-the gzip tar format the core and marketplace accept; its contents must still pass the
-install checks. The marketplace takes the same signed bytes (see
-[Submitting to the marketplace](#submitting-to-the-marketplace)).
+the gzip tar format the core and the marketplace accept.
 
 ## cmd/togavsu-module
 
@@ -148,51 +106,68 @@ go run github.com/CharitonMedia/togavsu/cmd/togavsu-module package -installable 
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module verify -file <id>.signed.json -pub signing.pub
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module key -key signing.key > signing.pub
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module key -key signing.key -prove "<proof_message>"
-go run github.com/CharitonMedia/togavsu/cmd/togavsu-module publish -market http://127.0.0.1:8090 -key signing.key -name "Your Name" -email you@example.com -password-file password.txt <id>.signed.json
-go run github.com/CharitonMedia/togavsu/cmd/togavsu-module pending -dir package -field sidebar[*].section -core CORE-08 -reason "File the entry under Money."
+go run github.com/CharitonMedia/togavsu/cmd/togavsu-module publish -market http://togavsu-marketplace:8090 -key signing.key -name "Your Name" -email you@example.com -password-file password.txt <id>.signed.json
+go run github.com/CharitonMedia/togavsu/cmd/togavsu-module pending -dir package -field 'sidebar[*].section' -core CORE-08 -reason "File the entry under Money."
 go run github.com/CharitonMedia/togavsu/cmd/togavsu-module accepts
 ```
 
-The key file holds a base64 Ed25519 seed, any 32 random bytes: make a throwaway one with
-`openssl rand -base64 32 > signing.key` (keep the release key out of the repository).
-`package` prints the PEM public key the admin adds as a trusted signing key, and
-`key -key signing.key` prints only that PEM, so `> signing.pub` gives the file `verify -pub`
-and `-previous-pub` take. `key -prove` signs the marketplace's key proof and nothing else.
-`publish` submits signed package files to a marketplace (`modulekit.Publish`); see
-[Submitting to the marketplace](#submitting-to-the-marketplace).
-`pending` adds one entry to `package/pending.yaml` (`AddPending`), creating it if missing;
-`-core` takes one item or several separated by commas. `package` refuses to sign a package `check` refuses. Both
-print every refusal, one line each, as `<file> <path or statement>: <code>: <message>`;
-`check -json` prints `{ok, id, version, migrations, digest, refusals}` on stdout instead.
-With `-installable`, `check` and `package` work on `Installable`'s files and print one
-stderr line per held-back part with the core item it waits on, and one line per pending
-entry that held nothing back; `check -json` adds `held` and `unused` (the entries that held
-nothing back) to its result. Held-back parts print in manifest order. `-strict` (with `-installable`) makes an entry that holds
-nothing back a `pending_unused` refusal: exit 1, and the refusal in `-json`, so CI notices
-when a core item has landed and the entry can go. Under `-json` every failure, an
-`Installable` refusal or an unreadable directory included, is the same `{ok, refusals}`
-result. `package -unsigned -out <dir>` writes the checked files (with `-installable`,
-`Installable`'s) to a new or empty directory instead of signing, so you can read exactly
-what would ship; it takes no `-key`.
+The key file holds a base64 Ed25519 seed, any 32 random bytes. Make a throwaway one with
+`openssl rand -base64 32 > signing.key`. The command never makes or stores a key; keep your
+release key out of the repository and generate throwaway keys at test time.
 
-The update check compares against what the previous release shipped. Pass its signed
-package file with `-previous-file` and the key it was signed with as `-previous-pub`: the
-command verifies the signature and reads that package's module id and migrations
-(`CheckUpdate`), without judging it again by today's core. Running `Installable` on the
-previous release's source would apply today's core to it, so a migration it held back
-(and never shipped) would count as shipped. `-previous <dir>` therefore takes a source
-directory only when it has no `pending.yaml`, and refuses with `upgrade_baseline`
-otherwise. An update failure is `upgrade_refused`. `accepts` prints `Accepts()` as JSON. Exit codes: 0 passed,
-1 refused, 2 usage. The command never makes or stores a key; keep the release key out of
-the repository, and generate throwaway keys at test time.
+- A passing `check` prints `ok: <id> <version>, <n> migration(s), digest <digest>`.
+  `verify` prints the same line with `signed by <key id>` after the version.
+- `check` and `package` print every refusal on stderr, one line each:
+
+  ```text
+  togavsu-module check: togavsu-module.yaml sidebar[0].section: unknown_field: …
+  togavsu-module check: migrations/0003_x.sql statement 2: core_reference: …
+  ```
+
+  `package` won't sign a package `check` refuses. `check -json` prints
+  `{ok, id, version, migrations, digest, refusals}` on stdout instead; a directory it
+  can't read comes back in that shape with code `unreadable`. A usage error (an unknown
+  flag, no package directory, `-strict` without `-installable`) prints one plain stderr
+  line, no JSON, and exits 2.
+- With `-installable`, `check` and `package` work on `Installable`'s files. They print one
+  stderr line per held-back part, in manifest order, naming the core item it waits on, and
+  one line per pending entry that held nothing back. `check -json` adds `held` and `unused`
+  to its result.
+- `-strict` goes with `-installable`. It turns an entry that holds nothing back into a
+  `pending_unused` refusal (exit 1, and the refusal in `-json`). CI then fails when a core
+  item has landed and the entry can go.
+- `package` prints `wrote <file>, signed by key <key id>`, then the PEM public key the
+  admin adds as a trusted signing key.
+  `package -unsigned -out <dir>` writes the checked files (with `-installable`,
+  `Installable`'s files) to a new or empty directory instead of signing, so you can read
+  exactly what would ship. It takes no `-key`.
+- `key -key signing.key` prints only the PEM public key; `> signing.pub` gives you the file
+  `verify -pub` and `-previous-pub` take. `key -prove` signs the marketplace's key proof
+  and nothing else.
+- `publish` submits signed package files to a marketplace (`modulekit.Publish`); see
+  [Submitting to the marketplace](#submitting-to-the-marketplace).
+- `pending` adds one entry to `package/pending.yaml` (`AddPending`) and creates the file if
+  it's missing. Name the part with one of `-field`, `-scope`, `-migration`, or `-runtime`.
+  `-core` takes one item, or several separated by commas.
+- `accepts` prints `Accepts()` as JSON.
+
+Exit codes: 0 passed, 1 refused, 2 usage.
+
+The update check compares the new version with what the previous release shipped. Pass
+the previous signed package file as `-previous-file` and its signing key as
+`-previous-pub`; the command verifies the signature and reads that package's module id and
+migrations (`CheckUpdate`) without judging it again by today's core. `-previous <dir>`
+takes a source directory only if it has no `pending.yaml`, since `Installable` would apply
+today's core to it and count a held-back migration as shipped; such a directory is refused
+with `upgrade_baseline`. A failed update check is `upgrade_refused`.
 
 ## Structured refusals
 
-`Check` returns a `Refusals` error: every refusal it found, not only the first. Use
+`Check` returns a `Refusals` error that holds every refusal it found. Use
 `errors.As` to get the list (`var refs modulekit.Refusals`) or the first one
-(`var r modulekit.Refusal`); `Code(err)` is still the install API's code for the first, and
-each refusal's `Error()` is the core's own error text for it. `CheckAll(files)` returns the
-list directly, empty when `Check` passes.
+(`var r modulekit.Refusal`). `Code(err)` is the install API's code for the first, and each
+refusal's `Error()` is the core's own error text for it. `CheckAll(files)` returns the list
+directly, empty when `Check` passes.
 
 Each `Refusal` has:
 
@@ -200,7 +175,7 @@ Each `Refusal` has:
 | --- | --- |
 | `Kind` | `package`, `manifest`, `scope`, `migration`, or `pending` (the pending list) |
 | `Code` | the stable code below; match on it, never on message text |
-| `File` | `togavsu-module.yaml`, `migrations/NNNN_name.sql` or `pending.yaml` |
+| `File` | `togavsu-module.yaml`, `migrations/NNNN_name.sql`, or `pending.yaml` |
 | `Path` | the manifest field path, such as `sidebar[0].section` or `permissions[3]` |
 | `Statement` | the 1-based statement number in a migration |
 | `Value` | the unknown key, the unknown scope, or the refused core relation (`core.trust_accounts`) |
@@ -212,49 +187,47 @@ Each `Refusal` has:
 | `unknown_field` | a manifest key, at any depth, this core doesn't read | every one |
 | `unknown_scope` | a scope not in `Scopes()` | every one |
 | `core_reference` | a migration reference to a core relation a module can't link to | every one |
-| `core_relation_missing` | a migration reference to a core relation modules may link to that this core's schema doesn't have | every one |
+| `core_relation_missing` | a migration reference to a linkable core relation this core's schema doesn't have | every one |
 | `migration_statement` | any other refused migration statement | every one |
 | `migration_crosscheck` | `data.extends` or `data.views` that the migrations don't create | every one |
-| `manifest_invalid` | a manifest value the core refuses (the manifest checks) | every one, with two limits: the widget checks report their first, and a value of the wrong type (a list where a string goes, say) stops the manifest checks, since nothing past it decodes |
-| `manifest_yaml`, `package_unreadable`, `migration_file` | the manifest, the archive or a migration file name can't be read | the first; nothing past it can be checked |
-| `pending_invalid`, `pending_edit`, `pending_order`, `pending_unbuilt`, `pending_unused` | the pending list (next section); `pending_unused` only with `-strict` or `UnusedRefusals()` | each one |
-| `upgrade_refused`, `upgrade_baseline` | the update check, and a previous version given by a source directory that held parts back | the first |
+| `manifest_invalid` | a manifest value the core refuses | every one, with two limits: the widget checks report their first, and a value of the wrong type (a list where a string goes, say) stops the manifest checks, since nothing past it decodes |
+| `manifest_yaml`, `package_unreadable`, `migration_file` | the manifest, the archive, or a migration file name can't be read | the first; nothing past it can be checked |
+| `pending_invalid`, `pending_edit`, `pending_order`, `pending_unbuilt`, `pending_unused` | the pending list (next sections); `pending_unused` only with `-strict` or `UnusedRefusals()` | each one |
+| `upgrade_refused`, `upgrade_baseline` | the update check, and a previous version given as a source directory that held parts back | the first |
 | `unreadable` | a file or directory the command was given can't be read (command only) | the first |
 
-A package with no refusals passes the core's install check; `Check` confirms that by
-running `CheckPackage` on the same bytes. A refusal `Installable` returns because no
-pending entry covers it ends its message and error text with `(not covered by
-pending.yaml)`, and says why when an entry names the place but can't hold that kind of
-refusal.
+A package with no refusals passes the core's install check; `Check` confirms it by running
+`CheckPackage` on the same bytes. When `Installable` returns a refusal because no pending
+entry covers it, the message and error text end with `(not covered by pending.yaml)`. If
+an entry names the place but can't hold that kind of refusal, the text says why.
 
 ## What a core accepts
 
 `Accepts()` (and `togavsu-module accepts`) answers from the tables the install checks use:
 
 - `manifest_schema`: a digest of the accepted manifest fields. It changes exactly when the
-  core adds or drops a field, so compare it to know whether a core reads your manifest the
+  core adds or drops a field. Compare it to learn whether a core reads your manifest the
   way the one you built against does.
 - `manifest_fields`: every field path the manifest decoder reads (`[*]` is any index).
 - `scopes`, `scope_patterns`, `forbidden_scopes`: the scope list, the shape accepted for
   another module's published view (`views:<module>.<view>:read`), and the scopes a module
   may never request.
-- `core_records`, `core_relations`: the record names `data` declarations take and the core
+- `core_records`, `core_relations`: the record names `data` declarations take, and the core
   tables a migration may reference.
-- `core_items`: the `CORE-NN` items this core binary has built (CORE-36). Each entry is a
-  heading in `CORE-CHANGES.md` or `CORE-CHANGES-2.md`.
-
-`-strict` still tells you when a pending entry holds nothing back, which is when its
-part's core item has landed.
+- `core_items`: the core item ids this binary has built. `CORE-01` to `CORE-29` are
+  headings in `CORE-CHANGES.md`; `CORE-30` to `CORE-37` are rows in the table in
+  `CORE-CHANGES-2.md`.
+- `runtime_criteria`: named runtime behaviors this core has built, finer-grained than
+  `core_items`. `RuntimeSupported(name)` checks one name.
 
 ## Building and signing before your core items land
 
-A module often needs manifest fields, scopes or core tables that a numbered core change
-(the CORE items in `CORE-CHANGES.md`) has not delivered yet. Keep those parts in the
-package where they belong, list them in `pending.yaml` beside `togavsu-module.yaml` in the
-package directory (`package/pending.yaml`), and build with `BuildInstallable` (or
-`togavsu-module package -installable`). `Build`, and the core itself, refuse a package that
-still holds `pending.yaml`. The pinned core then gets a
-package it accepts, and each part comes back on its own once the core accepts it.
+When a module needs a manifest field, scope, or core table that a core item hasn't
+delivered yet (an id in `CORE-CHANGES.md` or `CORE-CHANGES-2.md`), keep the part in the
+package and list it in `package/pending.yaml`. Build with `BuildInstallable` or
+`togavsu-module package -installable`; `Build` and the core refuse a package that still
+holds `pending.yaml`. Each held part ships again, with no edit to it, once the core accepts
+it.
 
 ```yaml
 # pending.yaml: parts of this package that wait on a core change.
@@ -280,74 +253,123 @@ pending:
 ```
 
 Each entry names exactly one part, the core item it waits on (`core`: one item, or a list
-such as `[CORE-22, CORE-24]` when it waits on several) and one line on what the part does
-(`reason`). Each kind of entry holds back only the refusals it can cover; any other refusal
-is an error, even inside a held part:
+such as `[CORE-22, CORE-24]`), and one line on what the part does (`reason`). An entry
+holds back only the refusals its kind can cover. Any other refusal is an error, even
+inside a held part.
 
 - `field`: a manifest path. Keys join with dots, list indexes go in brackets, `[*]` (or
   `[]`) is any index, and `[key=value]` is every list item whose `key` holds `value`
   (`tabs[id=pay]`, `tabs[placement=client]`; quote a value with spaces:
   `tabs[title="Pay now"]`). Paths name the manifest as written, before anything is held
-  back, so `tabs[2]` and `tabs[3]` are the third and fourth tabs you wrote, however many
-  other parts go; prefer `[key=value]`, which survives reordering. The entry covers a
-  refusal at that path or inside it: `sidebar[*].icon` covers `sidebar[2].icon`, and
-  `tabs[id=pay]` covers that tab's `placement` and holds back the whole tab. It covers
-  unknown fields (`unknown_field`), refused values (`manifest_invalid`) and data
-  cross-checks (`migration_crosscheck`), never a scope: name a scope in a `scope` entry.
-- `scope`: a permission scope; it covers that scope's `unknown_scope`, and the whole
+  back: `tabs[2]` and `tabs[3]` are the third and fourth tabs you wrote, however many other
+  parts go. Prefer `[key=value]`, which survives reordering. The entry covers a refusal at
+  that path or inside it: `sidebar[*].icon` covers `sidebar[2].icon`, and `tabs[id=pay]`
+  covers that tab's `placement` and holds back the whole tab. It covers unknown fields
+  (`unknown_field`), refused values (`manifest_invalid`), and data cross-checks
+  (`migration_crosscheck`). It never covers a scope; use a `scope` entry for that.
+- `scope`: a permission scope. It covers that scope's `unknown_scope`, and the whole
   permission entry is held back.
-- `migration`: a whole migration file; it covers only the file's references to core
+- `migration`: a whole migration file. It covers only the file's references to core
   relations (`core_reference`, `core_relation_missing`). Any other refusal in the file is an
   error now.
+- `runtime`: a runtime behavior the core hasn't built, described under
+  [Runtime entries](#runtime-entries).
 
 `Installable(files)` checks the package, removes each part a pending entry covers, and
-checks again until nothing is refused, so one call holds back every covered part even where
-one refusal shows only once another part is gone. It returns an `InstallablePackage`: the
-files without `pending.yaml` and without the held-back parts (`Files`), the parts it held
-back (`Held`, each with the entry, the file, the concrete path in the manifest as written
-and the refusals), the parsed list (`Pending`) and the entries that held nothing back
-(`Unused`). A part the core accepts is never removed, so you edit nothing when a core item
-lands; delete the unused entries then (`-strict` makes them fail the check). `Installable` returns an error, a `Refusals` list, for every
-refusal no entry covers, and when removing a part breaks what is left (for instance a held
-migration creates a table a `data.extends` entry needs; hold that entry back too).
+checks again until nothing is refused. One call catches a refusal that only shows once
+another part is gone. Its `InstallablePackage` holds `Files` (without `pending.yaml` and the
+held parts), `Held` (each part with its entry, file, concrete manifest path, and
+refusals), `Pending` (the parsed list), and `Unused` (entries that held nothing back).
 
-Fields and scopes are removed from the manifest text in place, so its comments and layout
-stay as written. The edit is read back, and it must parse as exactly the manifest without
-those parts, or `Installable` refuses with `pending_edit`. A held part's own comment lines
-go with it: the comment lines directly above it at its indent, with no blank line between
-(a comment block that starts the file stays). Removing the first key of a `- key: value`
-list item moves the dash to the item's next key and keeps the item's comments; an item's
-only key can't be removed, so hold back the item. Nor can a value the core requires (a
-tab's `placement` or `path`, `version`, `container.port`): removing it leaves the same
-refusal, so `Installable` stops with `pending_edit` naming the part; hold back the item
-that holds it (`tabs[id=pay]`) instead.
+A part the core accepts is never removed. When a core item lands you edit nothing but the
+pending list: delete the unused entries, which `-strict` refuses. `Installable` returns a
+`Refusals` error for every refusal no entry covers, and when removing a part breaks what's
+left. If a held migration creates a table a `data.extends` entry needs, hold that entry
+back too.
+
+Fields and scopes come out of the manifest text in place. Comments and layout stay.
+The edit is read back. It must parse as exactly the manifest without those parts, or
+`Installable` refuses with `pending_edit`. A held part takes the comment lines directly
+above it at its indent (no blank line between); a comment block that starts the file
+stays. Removing the first key of a `- key: value` list item moves the dash to the next key.
+You can't hold back an item's only key, or a value the core requires (a tab's `placement`
+or `path`, `version`, `container.port`); `Installable` stops with `pending_edit`. Hold back
+the whole item (`tabs[id=pay]`) instead.
+
+### Holding back migrations
 
 Migrations are held back by whole file, never by statement. A migration a firm has run can
-never change (`CheckUpgrade`), so a statement removed now and restored later would change
-an applied migration and make the module impossible to update. A whole file that waits at
-the end of the list is added later as a new migration, which an update allows. So put each
-statement that waits on a core change in its own migration file, numbered after every
-migration that installs today (for a foreign key to a table you already create, an
-`ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY ... REFERENCES core.<table> (id) ON DELETE
-RESTRICT` in that file). `Installable` refuses with `pending_order` a held-back migration
-numbered before one that installs.
+never change (`CheckUpgrade`), so a statement removed now and restored later would make the
+module impossible to update. A whole file at the end of the list arrives later as a new
+migration, which an update allows.
 
-A held-back migration comes back only when the core both lets modules link to each core
-relation it references (`core_relations` in `Accepts()`) and has the relation in its schema
-(`core_relation_missing` until then); the kit knows the core's schema from the core's own
-migration list, with no database. It is also checked now as if those relations existed, so
-another problem in the file (an `ON DELETE CASCADE` on the same reference, say) is refused
-now with `(not covered by pending.yaml: held back for ...)`, not on the day the core item
-lands.
+Put each statement that waits on a core change in its own migration file, numbered after
+every migration that installs today. For a foreign key to a table you already create, that
+file holds an `ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY ... REFERENCES core.<table>
+(id) ON DELETE RESTRICT`. A held-back migration numbered before one that installs is
+refused with `pending_order`.
+
+A held-back migration comes back once the core lets modules link to each core relation it
+references (`core_relations` in `Accepts()`) and has the relation in its schema
+(`core_relation_missing` until then). The kit learns the schema from the core's own
+migration list, reading the Goose Up sections the core applies; it needs no database. The
+held file is also checked now as if those relations existed, so another problem in it (an
+`ON DELETE CASCADE` on the same reference, say) is refused today with
+`(not covered by pending.yaml: held back for ...)`.
 
 While a foreign key to a core table is held back, nothing in the database stops your module
 from storing an id that names no core row. Keep the data valid yourself until the
-constraint lands: check each id through the core API when you store it (and clear or fix
-rows whose record was deleted), or the later `ALTER TABLE ... ADD CONSTRAINT` fails on the
-rows that break it and the update fails when it runs that migration.
+constraint lands: check each id through the core API when you store it, and clear or fix
+rows whose record was deleted. Otherwise the later `ALTER TABLE ... ADD CONSTRAINT` fails
+on the rows that break it, and the update fails when it runs that migration.
 
-Your tests should build the installable package, verify it and run the acceptance suite on
-it, so they keep passing while core items land:
+### Runtime entries
+
+A manifest can install while a runtime behavior still waits on the core. Name that behavior
+in a `runtime` entry; don't hold back a field or scope the core already accepts.
+
+```yaml
+pending:
+  - runtime: processor.payment_principal
+    core: CORE-23
+    reason: The core doesn't accept this background payment workflow yet.
+```
+
+`Pending.Runtime`, `WritePending`, `AddPending`, and `togavsu-module pending -runtime` take
+this kind. It removes no code, permissions, or migrations. `Installable` reports it in
+`Held` with `runtime_pending`. Skip or mark pending the test that needs the behavior, and
+run everything else.
+Once the name appears in `Accepts().runtime_criteria` (`RuntimeSupported(name)`), the entry
+holds nothing back and `-strict` refuses it with `pending_unused`. Delete the entry and run
+the test. An unknown dotted name stays pending; the kit can't tell a misspelling from a
+behavior the core hasn't built. `processor.payment_principal`, an unrestricted background
+payment write, isn't built; keep it as a runtime entry.
+
+The names in `runtime_criteria`, and where this guide describes each behavior:
+
+| Names | Section |
+| --- | --- |
+| `module.service_reads`, `module.named_activity`, `module.contact_mail` | [Background calls](#background-calls-have-no-viewer-and-stay-outside-every-matter-wall) |
+| `module.own_settings` | [Module settings](#module-settings) |
+| `contract.forwarded_context`, `contract.targeted_events`, `contract.too_large` | [Contract calls](#contract-calls) |
+| `webhook.timestamp`, `webhook.forward_authorization` | [Timestamped core webhooks](#timestamped-core-webhooks-and-provider-callbacks) |
+| `contact.phone_row_item` | [Contact phone-row actions](#contact-phone-row-actions) |
+| `file.purge_restrict` | [File purge](#file-purge) |
+| `migration.up_only` | [Holding back migrations](#holding-back-migrations) (the kit reads only Goose Up sections) |
+| `coretest.converter` | [Testing with coretest](#testing-with-coretest) |
+| `module.permission_reasons`, `module.form_proxy` | [Intake forms](#intake-forms-conflict-names-file-authors-and-generated-documents) |
+| `calendar.busy_across_walls` | [Busy times across walls](#busy-times-across-walls) |
+| `conflict.named_people`, `module.county_read` | [Conflict checks and counties](#conflict-checks-and-counties) |
+| `file.publication_author`, `file.service_status`, `file.trashed_delivery` | [File publication and file events](#file-publication-and-file-events) |
+| `coretest.doc_tender` | [Running Doc Tender jobs](#running-doc-tender-jobs) |
+| `contract.document_generated`, `contract.processor_payment` | [Document and payment contracts](#document-and-payment-contracts) |
+| `contract.binding_events` | [Binding contract events](#binding-contract-events) |
+| `module.frame_session_csrf` | [Frame session CSRF](#frame-session-csrf) |
+| `calendar.firm_occupancy` | [Firm occupancy](#firm-occupancy) |
+| `processor.receipt_recording` | [Recorded receipts](#recorded-receipts) |
+
+Build your test package with `BuildInstallable` as well. Tests built that way keep passing
+while core items land:
 
 ```go
 signed, ip, err := modulekit.BuildInstallable(priv, files)
@@ -370,30 +392,24 @@ network:
     required: false
 ```
 
-Use lower-case DNS names with at least two labels. IP literals, schemes, paths and
-ports inside `host` are refused. One leading wildcard matches subdomains but does
-not match the apex. The port defaults to 443 and must be between 1 and 65535.
-A reason is required and may contain at most 500 characters. At most 32 entries
-are allowed, with no repeated host and port pair. `required` defaults to true.
-Declining a required entry cancels installation or drops a pending update.
+Use lower-case DNS names with at least two labels. IP literals, schemes, paths, and ports
+inside `host` are refused. One leading wildcard matches subdomains, never the apex. The
+port defaults to 443 and must be from 1 to 65535. Each entry needs a reason of at most 500
+characters. List at most 32 entries, with no host and port pair repeated. `required`
+defaults to true. If the admin declines a required entry, the install is cancelled or the
+pending update is dropped.
 
-Use `network: []` when the module makes no internet calls. An absent key keeps
-legacy modules working as `host: "*"`, with the reason "This module does not list
-the internet addresses it uses." Marketplace uploads must include the key.
-A declared `host: "*"` means any public internet address reached through the
-core's HTTP proxy and requires an explicit warning approval. Its port is ignored.
-Ordinary host entries refuse private and LAN addresses. Name the specific host
-whenever it is known.
+Use `network: []` when the module makes no internet calls. A manifest without the key is
+treated as `host: "*"` with the reason "This module does not list the internet addresses
+it uses." Marketplace uploads must include the key. `host: "*"` means any public internet
+address; its port is ignored, and the admin must approve an explicit warning. Ordinary
+host entries refuse private and LAN addresses. Name the specific host whenever you know it.
 
-For an admin-entered mail server, use `host_setting` instead of `host`. It must
-name a string setting in this manifest and include port 25, 465, 587, 143 or 993.
-A key named by any `host_setting` entry can be saved only by a direct firm admin
-through Admin > Modules or the admin settings API. A module's own-settings write
-to that key is refused and audited, even with an admin viewer or without network
-approval. A mixed request saves nothing; other setting keys keep their usual
-behavior. The approval and detail screens show the saved destination host, and
-manifest defaults do not grant network access.
-For example, an IMAP/SMTP module declares:
+### Admin-entered servers
+
+For a mail server the admin types in, use `host_setting` instead of `host`. It must name a
+string setting in the same manifest and give port 25, 465, 587, 143, or 993. An IMAP/SMTP
+module declares:
 
 ```yaml
 settings:
@@ -412,8 +428,8 @@ network:
     reason: Send the firm's mail.
 ```
 
-An HTTPS `host_setting` uses port 443 and accepts a bare host or `https` URL.
-The URL port must be absent or 443; the mail entries' LAN and refusal rules apply.
+An HTTPS `host_setting` uses port 443 and takes a bare host or an `https` URL whose port is
+absent or 443:
 
 ```yaml
 settings:
@@ -426,36 +442,38 @@ network:
     reason: Send agreements to the firm's self-hosted e-signature server.
 ```
 
-Each entry has exactly one of `host` or `host_setting`, with a reason and optional
-`required` flag. The approval screen names the setting and port. Its scope is
-`network-setting:<key>:<port>`, separate from fixed host approvals.
-For mail entries, save a DNS name or IP literal, optionally with the entry's port
-(`host:port` or `[IPv6]:port`); URLs and different ports are refused.
-Only that saved host, compared after trimming and ignoring case, is allowed
-on the approved port. Missing or empty values refuse connections. A saved change
-applies on the next connection without reinstalling.
+Rules for `host_setting` entries:
 
-These setting-based entries allow firm LAN addresses, IPv6 ULA and CGNAT through the same
-proxy. Loopback, link-local, metadata, unspecified, multicast and broadcast
-addresses stay refused, as do all subnets on core's own interfaces, including the
-module and database networks.
+- An entry has exactly one of `host` or `host_setting`. Its approval scope is
+  `network-setting:<key>:<port>`, separate from fixed host approvals, and the approval
+  screen names the setting and port.
+- Only a direct firm admin can save the named setting, through Administrative > Modules
+  and marketplace or the admin settings API. A module's own-settings write to it is
+  refused and audited, and a request mixing it with other keys saves nothing. Manifest
+  defaults grant no network access.
+- A mail entry's saved value is a DNS name or IP literal, optionally with the entry's port
+  (`host:port` or `[IPv6]:port`). URLs and other ports are refused.
+- Only the saved host (trimmed, case ignored) is allowed, on the approved port. An empty
+  value refuses connections. A changed value applies on the next connection; no reinstall.
+- These entries may reach firm LAN addresses, IPv6 ULA, and CGNAT. Loopback, link-local,
+  metadata, unspecified, multicast, and broadcast addresses stay refused, as does every
+  subnet on the core's own interfaces.
 
-Admins approve network entries beside API scopes. Updates that add entries wait
-in the same approval screen while the previous version keeps running. Approvals
-are stored per installation. Existing installations are backfilled from their
-stored manifest during upgrade, including legacy public internet access.
+### Approval and the proxy
 
-Modules run on the internal `modules` Docker network with the core and Postgres.
-All modules, including those approved for `*`, use `http://core:3128` as their
-HTTP and HTTPS proxy for public internet access. The supervisor sets `HTTP_PROXY`,
-`HTTPS_PROXY`, and their lower-case copies, plus `NO_PROXY=core,postgres,localhost,127.0.0.1` and its lower-case copy.
-Secrets remain files. The core proxy listens on port `3128` only at core's
-modules-network address; it is not an admin setting.
+Admins approve network entries beside API scopes, per installation. An update that adds
+entries waits for approval while the previous version keeps running.
 
-Use `modulekit.Network(manifest)` for the effective declarations and
-`modulekit.HTTPClient()` for a client that honors those proxy variables. Use this
-client for outbound requests in place of constructing a transport that bypasses
-the environment. Local calls to core and Postgres stay on the internal network.
+Modules run on the internal `modules` Docker network with the core and Postgres. Every
+module, one approved for `*` included, reaches the internet through the core's proxy at
+`http://core:3128`. The supervisor sets `HTTP_PROXY`, `HTTPS_PROXY`, and
+`NO_PROXY=core,postgres,localhost,127.0.0.1`, each in upper and lower case. The proxy
+listens only on the core's modules-network address; its port isn't an admin setting.
+
+`modulekit.Network(manifest)` returns the effective declarations. `modulekit.HTTPClient()`
+returns a client that honors the proxy variables; use it for outbound requests, never a
+transport that bypasses the environment. Calls to the core and Postgres stay on the
+internal network.
 
 For SMTP or IMAP, open a raw TCP tunnel with `modulekit.DialProxy`:
 
@@ -469,58 +487,74 @@ defer conn.Close()
 // for the appropriate SMTP/IMAP port.
 ```
 
-The helper uses `HTTPS_PROXY`, always goes through the proxy even for LAN hosts,
-and returns a `net.Conn`. It performs no TLS and adds no time limit. The caller's
-context and dialer control establishment; the caller owns the connection.
+`DialProxy` reads `HTTPS_PROXY` and always goes through the proxy, LAN hosts too. It
+returns a `net.Conn` with no TLS and no time limit; your context and dialer control the
+connection setup, and you own the connection.
 
-The proxy accepts HTTP forwarding and HTTPS CONNECT tunnels. It checks the
-module's source IP against Docker DNS and permits only enabled modules and
-approved host and port pairs. It resolves and pins the destination IP itself.
-Ordinary entries refuse private addresses even when DNS resolves to one; only a
-matching approved server setting gets the exception above. Every resolved address
-is checked before dialing that exact IP. A refusal returns 403, is
-audited once per module, host and UTC day, with repeat refusals counted separately.
-Admins receive one daily `module_egress_denied` digest per module; each new host
-can refresh it once that day. Notification preferences apply.
+The proxy takes HTTP forwarding and HTTPS CONNECT tunnels. It checks the module's source
+IP against Docker DNS and passes only enabled modules and approved host and port pairs. It
+resolves the destination itself and checks each address before it dials that exact IP, so
+a public name that resolves to a private address is still refused (outside an approved
+`host_setting`). A refused connection gets 403 and is audited once per module, host, and
+UTC day. Admins get one daily `module_egress_denied` digest per module, subject to their
+notification preferences.
 
 ## Submitting to the marketplace
 
 The marketplace (`marketplace/`, API in `marketplace/README.md`) lists signed packages
-after an automatic scan. No person reviews or authorizes a submission. Verify your
-author email using the emailed link and pay the $20 one-time author registration
-fee before publishing, when the marketplace has fees enabled. This fee registers
-the author; Togavsu never sells or bills a module.
+after an automatic scan. No person reviews or approves a submission. Before publishing,
+verify your author email through the emailed link and, when the marketplace has fees
+turned on, pay the $20 one-time author registration fee. Togavsu never sells or bills a
+module.
 
-The marketplace runs the core's package checks and requires an explicit `network`
-list. Submit only what `package` built. Upload answers 202 with a pending scan.
-Malware, rejected vulnerabilities, leaked secrets and invalid image configuration
-keep a version unlisted. A clean or flagged result becomes listed; a flagged
-result shows a warning. The listing is named by the manifest's `id`; the first author to list an
-id owns it, and a listed version never changes, so ship a fix as a new version. The first listing takes the manifest's string or structured `price` as provider information.
-The legacy `price_note` is only a fallback when the manifest has no price; later packages
-preserve the author's listed price. The author can change it using the price endpoint.
-Togavsu never sells or bills the module.
+The marketplace runs the core's package checks and requires an explicit `network` list.
+Submit only what `package` built. An upload answers 202 with a pending scan. Malware,
+rejected vulnerabilities, leaked secrets, and invalid image configuration keep a version
+unlisted. A clean or flagged result is listed; a flagged one shows a warning.
 
-Run a marketplace locally for a dry run, or beside the firm stack with
-`docker compose --profile marketplace up -d` (see `deploy/marketplace/README.md`). A core
-reaches a Compose marketplace at `http://togavsu-marketplace:8090` (plain http: only
-trusted local keys approve installs). For a one-off local process:
-`go run github.com/CharitonMedia/togavsu/marketplace/cmd/marketplace -config market.json`
-with `{"listen": "127.0.0.1:8090", "data_dir": "<dir>", "operator_token_file": "<file of
-32 or more random bytes>", "secure_cookies": false}`.
+The scanner pulls `container.image` at `container.digest` from its registry, whose host
+must be a public DNS name. Push the image and put its real digest in the manifest before
+you submit. The scan rejects an image it can't pull or whose digest doesn't match.
 
-`togavsu-module` below is `go run github.com/CharitonMedia/togavsu/cmd/togavsu-module`.
-`publish` is the one-command path: it creates the author account if needed (or signs in),
-registers and proves the key, and uploads each signed package file. A version already
-listed with the same digest prints `already listed`; different bytes for that version is
-an error. If publishing is refused with `email_unverified` or `fee_unpaid`, finish
-email verification or open the checkout URL from `POST /v1/authors/me/fee`, then
-publish again. `POST /v1/authors/me/verify-email` resends the verification link.
-Check `GET /v1/authors/me/listings/{id}/versions/{version}` for the scan status
-before expecting a download to be available.
+The manifest's `id` names the listing. The first author to list an id owns it. A listed
+version never changes, so ship a fix as a new version. The first listing takes the
+manifest's `price` (a string or structured) as provider information; the legacy
+`price_note` is used only when the manifest has no price. Later packages keep the author's
+listed price, which the author changes through the price endpoint.
+
+For a dry run, use the Compose `marketplace` profile beside the firm stack. It starts the
+marketplace and the scanner that clears uploads; `deploy/marketplace/README.md` covers it.
+First set `smtp_host` and `mail_from` in `deploy/marketplace/config.json` and check
+`operator_email`. The marketplace won't start without mail, because author email
+verification is always on. The emailed verification link starts with `public_url`. Set it
+to `http://togavsu-marketplace:8090` and fetch the link with `curl` from a container, as
+below; a browser on your computer can't reach it. Then:
 
 ```sh
-M=http://127.0.0.1:8090                       # or http://togavsu-marketplace:8090 on the Compose network
+docker compose --profile marketplace up -d --build
+```
+
+Don't run the marketplace binary alone for a test. With no scanner, every upload stays
+pending and never downloads.
+
+Neither container publishes a port on the host. Run the commands below in a container on
+the stack's `togavsu_default` network, where the marketplace answers at
+`http://togavsu-marketplace:8090`. From your module's repository, open a shell there:
+`docker run --rm -it --network togavsu_default -v "$PWD":/work -w /work golang:1.22-bookworm bash`.
+
+`publish` is the one-command path. It signs in, creating the author account if needed. Then
+it registers and proves the key before uploading each signed package file. A version already
+listed with the same digest prints `already listed`; different bytes for that version is
+an error. If publishing is refused with `email_unverified` or `fee_unpaid`, finish email
+verification or open the checkout URL from `POST /v1/authors/me/fee`, then publish again.
+`POST /v1/authors/me/verify-email` resends the verification link. A new upload prints
+`<id> <version> pending scan`; the package downloads only after its scan reads `passed` or
+`flagged`.
+
+Below, `togavsu-module` is `go run github.com/CharitonMedia/togavsu/cmd/togavsu-module`:
+
+```sh
+M=http://togavsu-marketplace:8090
 openssl rand -base64 32 > signing.key         # throwaway key; your release key in a real submission
 printf 'a long enough password\n' > password.txt
 togavsu-module package -installable -dir package -key signing.key -out documents.signed.json
@@ -529,56 +563,77 @@ togavsu-module key -key signing.key > signing.pub
 togavsu-module publish -market $M -key signing.key -name "Your Name" \
   -email you@example.com -password-file password.txt documents.signed.json
 
+# Sign in, then repeat the status call until scan_status reads passed or flagged.
+# A rejected version never downloads; an unpushed image (an all-zero digest) is rejected.
+TOKEN=$(curl -s -X POST $M/v1/sessions \
+  -d '{"email": "you@example.com", "password": "a long enough password"}' |
+  sed 's/.*"token":"\([^"]*\)".*/\1/')
+curl -s -H "Authorization: Bearer $TOKEN" $M/v1/authors/me/listings/documents/versions/1.0.0
+
 # The listing, and the package exactly as a firm's core will fetch it.
 curl -s $M/v1/listings/documents
 curl -s $M/v1/listings/documents/versions/1.0.0/package > served.json
 togavsu-module verify -file served.json -pub signing.pub
 ```
 
-A listing has a public report form. Firm admins can also use "Report this module"
-on Admin > Modules, with a required reason. Core sends the installed version and
-reason to `POST /v1/reports` with source `firm`. A report hides the listing and
-requests an automatic rescan, except during the 30-day protection after a clean
-report rescan of the same image. HTTP 202 returns `status` (`rescan_queued` or
-`received_protected`), boolean `hidden`, and an optional `message`. A rescan that
-clears the findings closes the reports and lifts the hold. Worse non-malware
-findings keep it hidden while automatic rescans continue; new uploads and operator
-Restore cannot clear a report hold.
-
-A malware hit pulls that listing and immediately alerts installed firms with a
-version-specific pending-verification `pull` warning. The same detection after a
-newer ClamAV database verifies it, bans the author, revokes their keys and sessions,
-and pulls their other listings. A complete clean verification clears a pending-only
-pull and sends a listing-wide `restore` alert; verified-ban pulls stay permanent,
-even after unban. Installed modules keep running until the firm decides what to do;
-verified malware alerts tell admins to disable the module.
-
 A firm's admin then installs it from the marketplace (`POST /api/v1/modules` with
-`{"source": "marketplace", "listing_id": "documents"}`). Over https or loopback the firm
-trusts the keys the marketplace publishes; over `http://togavsu-marketplace:8090` only
-trusted local keys approve an install (add `signing.pub` under Trusted local signing
-keys). Permissions are approved as for a file install. A `coretest` suite can do the same
-against the local marketplace: set `modules.marketplace_address` with
-`PATCH /api/v1/settings/modules.marketplace_address`
-`{"value": "http://127.0.0.1:8090"}` as `c.Admin`, then post the install.
+`{"source": "marketplace", "listing_id": "documents"}`). Over https or loopback, the firm
+trusts the keys the marketplace publishes. Over `http://togavsu-marketplace:8090`, it
+fetches none of them; add `signing.pub` under Trusted signing keys on
+Administrative > Modules and marketplace. Permissions are approved as for a file install.
+
+A `coretest` suite can install from any marketplace its test process reaches. As
+`c.Admin`, send `PATCH /api/v1/settings/modules.marketplace_address` with
+`{"value": "<marketplace address>"}`, then post the install. Plain http works only for a
+loopback address or `togavsu-marketplace`.
+
+### Reports and pulls
+
+Anyone can report a listing; firm admins use "Report this module" on Administrative >
+Modules and marketplace, which sends `POST /v1/reports` with source `firm`. A report hides
+the listing and queues a rescan, except during the 30 days after a clean report rescan of
+the same image. A rescan that clears the findings lifts the hold; a new upload doesn't.
+
+A malware hit pulls the listing and warns installed firms. If a newer ClamAV database
+confirms it, the author is banned; their keys are revoked and their other listings pulled
+for good. Installed copies keep running until the firm's admin disables them.
+`marketplace/README.md` has the full report, rescan, and pull rules.
 
 ## pkg/modulekit/forms
 
-CORE-33. Import `github.com/CharitonMedia/togavsu/pkg/modulekit/forms`. The package is
-types and helpers only: no core tables, no module schema. Intake and mo-estate-planning
-store answers in their own schemas and call the kit to define, validate, render and
-autosave forms.
+Import `github.com/CharitonMedia/togavsu/pkg/modulekit/forms`. The package is types and
+helpers only, with no core tables and no module schema. A module stores the answers in its
+own schema.
 
 | Need | Call |
 | --- | --- |
-| Definition model (tracks, screens, fields) | `Form`, `Track`, `Screen`, `Field`, `FieldType` (`AllFieldTypes`: the 16 types) |
+| Definition model (tracks, screens, fields) | `Form`, `Track`, `Screen`, `Field`, `FieldType` (`AllFieldTypes`: 16 types) |
 | Audiences | `AudienceStaff`, `AudienceClient`, `AudiencePublic`; `Field.VisibleTo`, `VisibleFields` |
-| Answers and "I don't know" | `Answers`, `Answer` (`Unknown`), `Address`, `Merge`, `MergeFormSubmit` (keeps masked on empty post; `ClearMaskedValue` clears; repeating rows match by `RowIDKey`/`__row`, never by index, including nested repeating groups), `ParseFormAnswers(form, values)` (schema-driven types for all 16 fields; projects `__present` into each repeating row so nested clears work; explicit `name.__unknown=0` clears Unknown), `UnknownToggleJS`, `RepeatingJS` (mints/keeps `__row` on add/reindex; reindexes only the group's `data-name` `[N]`, so nested groups leave outer/inner indexes alone) |
+| Answers and "I don't know" | `Answers`, `Answer` (`Unknown`), `Address`, `Merge`, `MergeFormSubmit`, `ParseFormAnswers(form, values)`, `UnknownToggleJS` |
+| Repeating groups | `RepeatingJS`, `RowIDKey` (`__row`), `MaxRepeatingIndex` |
 | Conditions (`eq`, `neq`, `in`, `exists`, `notExists`, `gt`/`lt`/`gte`/`lte`, count ops on repeating groups) | `Condition`, `Op*`, `Eval` |
 | Validation | `Validate`, `ValidateScreen`, `Issues` |
-| HTMX renderer | `RenderScreen(w, screen, answers, audience, RenderOptions)` — one `hx-post` on the `<form>` (`hx-include="this"`); booleans emit hidden `false` |
-| Autosave + offline queue | Whole-form shape (every control + CSRF; masked untouched stripped): `AutosaveHandler` / `AutosaveHandlerForm` (CORS for `Origin: null`, typed `ParseFormAnswers`, empty masked keep stored), `AutosavePatch.Apply`, `DecodeAutosave`, `OfflineQueueJS` (memory fallback when `localStorage` throws; strips empty masked; replays urlencoded) |
-| Masked fields | `SecretStore` (`PutSecret`/`GetSecret`), optional `CreateIfAbsentStore`, `HTTPSecretStore` (core PUT with `If-None-Match: *`), `EncryptMasked`, `DecryptMasked`, `SealAnswers` (skips already-sealed under the field key), `EnsureKey` / `LoadKey` (create-if-absent or put+re-read); ciphertext in answers (`CipherPrefix`), AES-256 key name in the module secret store |
+| HTMX renderer | `RenderScreen(w, screen, answers, audience, RenderOptions)` |
+| Autosave and offline queue | `AutosaveHandler`, `AutosaveHandlerForm`, `AutosavePatch.Apply`, `DecodeAutosave`, `OfflineQueueJS` |
+| Masked fields | `SecretStore` (`PutSecret`/`GetSecret`), optional `CreateIfAbsentStore`, `HTTPSecretStore`, `EncryptMasked`, `DecryptMasked`, `SealAnswers`, `EnsureKey`, `LoadKey` |
+
+How the pieces behave:
+
+- Repeating rows match by `RowIDKey` (`__row`), never by index, in nested groups too.
+  `RepeatingJS` mints or keeps `__row` and reindexes only its own group's `data-name`
+  `[N]`. `ParseFormAnswers` ignores row indexes above `MaxRepeatingIndex`.
+- `ParseFormAnswers` types every field from the schema. It projects `__present` into each
+  repeating row so nested clears work, and an explicit `name.__unknown=0` clears Unknown.
+- A post that leaves a masked field empty keeps the stored value (`MergeFormSubmit`,
+  `AutosaveHandlerForm`); post `ClearMaskedValue` to clear it.
+- `RenderScreen` puts one `hx-post` on the `<form>` (`hx-include="this"`); booleans emit a
+  hidden `false`. Autosave posts the whole form with its CSRF token, as JSON or
+  form-urlencoded. `AutosaveHandlerForm` answers CORS for `Origin: null`.
+  `OfflineQueueJS` falls back to memory when `localStorage` throws and replays urlencoded.
+- Masked values are stored in the answers as ciphertext (`CipherPrefix`) under an AES-256
+  key kept in the module's secret store. `EnsureKey` creates that key only on
+  `ErrSecretNotFound`; `HTTPSecretStore` creates it with `If-None-Match: *`, so a second
+  creator can't overwrite an existing key. `SealAnswers` skips values already sealed.
 
 ```go
 import "github.com/CharitonMedia/togavsu/pkg/modulekit/forms"
@@ -594,19 +649,17 @@ mux.Handle("/m/intake/api/autosave", forms.AutosaveHandlerForm(def, func(r *http
 }))
 ```
 
-## Acceptance suites with coretest
+## Testing with coretest
 
 `coretest.New(t)` opens the core the release image runs (`core.Open`, every domain, the
-admin page, the module runtime, the trust root) on a fresh database reached through a
-non-superuser core role, as Compose sets it up. Stand-ins: the supervisor (deploy starts
-the registered handler in process), SMTP mail (`c.Mail`, CORE-29), and Doc Tender markdown
-renditions (`c.SeedMarkdownRendition` / `c.OpenMarkdownRendition`, CORE-36; public
-`coretest.Rendition` / `coretest.Download` return types, no `internal/files` import) and an in-process document-converter stand-in (`c.Converter`, described below). The database comes from `TOGAVSU_TEST_DATABASE_URL`, a Postgres superuser URL;
-`New` skips without it and fails in CI. The database, the core role, the module logins
-and the servers are removed at cleanup.
+admin page, the module runtime, and the trust root) on a fresh database, reached through a
+non-superuser core role the way Compose sets it up. The database comes from
+`TOGAVSU_TEST_DATABASE_URL`, a Postgres superuser URL. `New` skips the test when it's unset
+and fails it in CI. Cleanup removes the database, the core role, the module logins, and
+the servers.
 
 ```go
-func TestAcceptance(t *testing.T) {
+func TestModule(t *testing.T) {
 	c := coretest.New(t)
 	c.Serve("my-module", func(m coretest.Module) http.Handler {
 		return mymodule.New(mymodule.Config{Core: m.CoreURL, Token: m.Token, WebhookSecret: m.WebhookSecret, DB: m.DB}).Handler()
@@ -622,22 +675,41 @@ func TestAcceptance(t *testing.T) {
 }
 ```
 
-People are real signed-in users (session cookie and CSRF), one of every role, with a
-matter everyone can see (`c.Open`, whose client party the client user is) and a matter
-walled to the attorney (`c.Walled`). `pkg/modulekit/coretest/coretest_pg_test.go` runs
-the sample module, Matter Clock, through the harness.
+People are real signed-in users (session cookie and CSRF), one of every role. `c.Open` is
+a matter everyone can see, whose client party the client user is; `c.Walled` is a matter
+walled to the attorney. `pkg/modulekit/coretest/coretest_pg_test.go` runs the sample
+module, Matter Clock, through the harness.
 
-### Names for specs written against internal/modules/harness_pg_test.go
+Some outside pieces are stand-ins:
+
+- The supervisor: deploy starts the registered handler in process.
+- SMTP mail: `c.Mail`.
+- Doc Tender Markdown renditions: `c.SeedMarkdownRendition` and `c.OpenMarkdownRendition`,
+  returning the public `coretest.Rendition` and `coretest.Download` types (no
+  `internal/files` import needed).
+- Document conversion: `c.Converter`, which never touches `/usr/local/bin`.
+  `SetResult(extension, syntheticBytes)` supplies an output, `Fail(error)` injects a
+  failure (`nil` restores it), and `Calls()` returns copies of the inputs and formats. Its
+  default PDF is a fixed three-line stub that ignores the input. File access, output
+  checks, immutable versions, audit, and typed `conversion_of` links are real.
+- Doc Tender jobs: `c.DocTender`. See [Running Doc Tender jobs](#running-doc-tender-jobs).
+- A payment processor: `coretest.NewProcessor()`. See
+  [Document and payment contracts](#document-and-payment-contracts).
+
+### coretest names for a test ported from the core
+
+If you're porting a test from the core's own `internal/modules/harness_pg_test.go`, the
+left column is the name there and the right column is the `coretest` name.
 
 | Harness name | coretest |
 | --- | --- |
 | `newEnv(t)` | `coretest.New(t)` |
-| `e.rt.handlers["<id>"] = h` | `c.Handle("<id>", h)`, or `c.Serve("<id>", build)` to build from the deployment's token, webhook secret and database login |
+| `e.rt.handlers["<id>"] = h` | `c.Handle("<id>", h)`, or `c.Serve("<id>", build)` to build from the deployment's token, webhook secret, and database login |
 | `e.rt.last("<id>")` | `c.Last("<id>")` (a `Deployment`: `Version`, `Secrets`) |
 | `e.rt.headers["<id>"]` | `c.Runtime.Headers("<id>")`; also `Paths`, `Requests`, `Deployments` |
 | `e.trustKey(name, pub)` | `c.TrustKey(name, pub)` |
 | install: `e.do("POST", "/api/v1/modules", pkg, e.as("admin")...)` | `c.Install(signed)`, or `c.TryInstall(signed)` for the response; `c.TryUpdate(id, signed)` |
-| `e.approveAll(id)` | `c.ApproveAll(id)` (the admin's Modules tab) |
+| `e.approveAll(id)` | `c.ApproveAll(id)` (the admin's Modules and marketplace tab) |
 | `e.contextFor(who, id, matter)` | `c.ContextFor(who, id, matter)` (matter `""` for none) |
 | `e.moduleDB(role, password)` | `c.ModuleDB(id)` from the latest deployment, or `c.OpenModuleDB(role, password)` |
 | `e.users`, `e.admin`, `e.staff`, `e.attorney` | `c.Users`, `c.Admin`, `c.Staff`, `c.Attorney`, plus `c.Client`, `c.Accountant` |
@@ -653,21 +725,21 @@ the sample module, Matter Clock, through the harness.
 | `e.backups` | `c.Backups` (`Made`, `Fail`, `During`) |
 | `e.principal` | none needed: the core resolves the caller from the session or bearer and the context header |
 
-`who` is a role name: `admin`, `attorney`, `staff`, `client` or `accountant`
+`who` is a role name: `admin`, `attorney`, `staff`, `client`, or `accountant`
 (`coretest.Admin` and the like).
 
-## Core update 2d: background reads and callback work
+<a id="core-update-2d-background-reads-and-callback-work"></a>
+## Background calls have no viewer and stay outside every matter wall
 
-No release or public version bump accompanies this change. Request permissions in the
-signed manifest; the admin must approve them at install. The bearer remains bounded by
-those approvals on REST and MCP. Background calls have no viewer, are audited under the
-module id with source `service`, and sit outside every matter wall.
+Request permissions in the signed manifest; the admin approves them at install. The
+module's bearer stays bound by those approvals on REST and MCP. A background call is
+audited under the module id with source `service`.
 
 | Background read | Approved scope |
 | --- | --- |
 | Calendar event get/list | `calendar:read` |
 | Note get/list | `notes:read` |
-| File list (ordinary file gets retain their existing scope) | `files:read` |
+| File list | `files:read` |
 | Deadline get/list | `deadlines:read` |
 | Matter-party get/list, including `?contact_id=` to find a contact's matters | `matters:read` |
 | Contact-address get/list | `contacts:read` |
@@ -675,82 +747,96 @@ module id with source `service`, and sit outside every matter wall.
 | Party-role and custom-field-definition get/list | `settings:read` |
 | User directory | `users:directory` |
 
-These reads use the existing `/api/v1` endpoints and their MCP tools. Each has a live
-`modules.service_call_limit.<operationId>` setting, initially 120 calls per minute per
-module. Directory rows include `work_email` for staff and modules. Client rows remain
-only `id` and `name`. `?matter_id=` first checks the caller's matter access, then returns
-only active users whose current roles and wall membership permit that matter.
+These reads use the ordinary `/api/v1` endpoints and their MCP tools. Each operation has a
+live setting, `modules.service_call_limit.<operationId>`, that limits calls per minute per
+module; the default is 120. Directory rows include `work_email` for staff and modules. A
+client caller gets only `id` and `name`. With `?matter_id=`, the directory first checks the
+caller's matter access, then returns only active users whose current roles and wall
+membership allow that matter. A service principal can use that filter only for matters
+without a wall.
 
 For a walled record, use a context token for a viewer inside the wall. A service
-principal sits outside every wall: gets answer `not_found`, and lists omit the records.
-Delivered events grant no extra record access. No record response discloses wall membership.
-The directory's `matter_id` filter applies the caller's access before selecting users;
-a service principal can use it only for non-walled matters. Every module call, delegated
-or background, is audited under the module id with its operation and requested record.
-Delegated actions keep the user as `actor_id`; `module_id` records the module separately,
-and timeline/feed rows show the person via the module. Background calls name the module
-as the actor.
+principal gets `not_found` on a walled get, and its lists leave walled records out.
+Delivered events grant no extra record access, and no record response discloses wall
+membership.
 
-Under `mail:send`, a service principal can send to `to_contact_ids` with `matter_id`.
-The core resolves only current primary addresses of parties on that accessible matter;
-nonparties and contacts without an address are skipped. A walled matter stays unavailable
-to a service send. Addresses never appear in responses. The audit/outbox records the
-matter, and successful sends add `mail.sent` to its timeline.
+How the core records module calls:
 
-Read own settings at `GET /api/v1/modules/{id}/settings`. With `settings:read` and an
+- Every module call, delegated or background, is audited under the module id with its
+  operation and the record it asked for.
+- On a delegated action the user stays the `actor_id` and `module_id` records the module.
+  Timeline and Activities Feed rows show the person via the module.
+- On a background call the module is the actor.
+
+Under `mail:send`, a service principal can send to `to_contact_ids` with `matter_id`. The
+core resolves only the current primary addresses of parties on that matter, if the module
+can reach it. Nonparties and contacts without an address are skipped. A walled matter stays
+out of reach for a service send. Addresses never appear in responses. The audit and outbox
+record the matter, and each successful send adds `mail.sent` to its timeline.
+
+### Module settings
+
+Read your own settings at `GET /api/v1/modules/{id}/settings`. With `settings:read` and an
 approved `contracts:call` or `contracts:provide`, `GET /api/v1/settings` and
-`GET /api/v1/settings/modules.contract_call_max_bytes` expose the applicable contract
-runtime limit, without exposing other firm settings or secrets. To save setup values,
-request `module_settings:write` and use `PUT /api/v1/modules/{id}/own-settings` with an
-admin viewer context. It validates the manifest schema, audits changes, and refuses
-another module's id or a staff/background caller. The administrative `/settings` write
-still requires `modules:write`, which modules may never request.
+`GET /api/v1/settings/modules.contract_call_max_bytes` show the contract runtime limit
+that applies to you, without other firm settings or secrets. To save setup values, request
+`module_settings:write` and call `PUT /api/v1/modules/{id}/own-settings` with an admin
+viewer context. The write is checked against the manifest schema and audited. Another
+module's id, a staff caller, and a background caller are refused. The administrative
+`/settings` write still needs `modules:write`, which a module may never request.
 
-Contract calls use a freshly signed forwarded context whose audience is the selected
-provider and whose consumer/contract link is rechecked on delegation. A provider verifies
-it through its own `context-tokens/verify` endpoint and presents it with its own bearer
-on core calls. The consumer's original token is not a provider credential. Unlinking
-invalidates forwarded delegation immediately. Provider events use the targeted envelope
-in [the module API](../api/modules.md#core-brokered-contract-events), retain its id and data, and deliver only to its
-named enabled, linked consumer; repeated ids do not enqueue duplicates. An oversized
-provider response returns HTTP 413 with code `too_large`.
+### Contract calls
+
+When a consumer calls a contract, the core checks again that the consumer is linked to it,
+then signs a fresh forwarded context addressed to the provider it picked. The provider
+checks that context with `POST /api/v1/modules/{module_id}/context-tokens/verify`, using
+its own module id, and sends it with its own bearer token on core calls. The consumer's
+original token won't work for the provider. Unlinking ends forwarded calls at once.
+
+Provider events use the targeted envelope in
+[the module API](../api/modules.md#core-brokered-contract-events). The core keeps its id
+and data and delivers it only to the named consumer, which must be enabled and linked. A
+repeated id isn't queued twice. A provider response over the limit returns HTTP 413 with
+code `too_large`.
 
 ### Timestamped core webhooks and provider callbacks
 
-The core signs every event, contract call and routed system mail in the v1.0.0 format:
-`X-Togavsu-Signature: t=<unix>,v1=<hex>`, where the lowercase hex digest is
-HMAC-SHA256 of the decimal timestamp, a dot, and the exact raw body bytes. It also sends
-`X-Togavsu-Timestamp` with the same Unix seconds. Receivers compare the HMAC in constant
-time and reject timestamps more than five minutes from their clock in either direction.
-The authenticated timestamp prevents refreshing an expired signature. Deduplicate event
-ids durably before applying effects: a valid request can repeat within the window, and
-retries change the timestamp while keeping the event id. Empty secrets refuse signing,
-verification and delivery.
+The core signs every event, contract call, and routed system mail in the timestamped
+format: `X-Togavsu-Signature: t=<unix>,v1=<hex>`. The lowercase hex digest is
+HMAC-SHA256 of the decimal timestamp, a dot, and the exact raw body bytes. The core also sends
+`X-Togavsu-Timestamp` with the same Unix seconds.
 
-`modulekit.SignTimestampedWebhook(secret, now, body)` returns the timestamped signature.
-`headers := modulekit.SignWebhookHeaders(secret, now, body)` returns both headers
-(`http.Header`), or nil for an empty secret. Copy them onto the request.
-`modulekit.VerifyWebhook(secret, signature, body, now, 0)` accepts both `t=,v1=` and the
-batch 2 `sha256=<hex>` raw-body HMAC. The timestamp in `t=,v1=` is checked and authenticated.
-`modulekit.VerifyWebhookHeaders(secret, request.Header, body, now, 0)` also checks
-`X-Togavsu-Timestamp` when present; it must match the signed timestamp for `t=,v1=`.
-Zero tolerance means five minutes; a positive tolerance can only shorten it.
+A receiver compares the HMAC in constant time and rejects a timestamp more than five
+minutes from its clock either way. Deduplicate event ids durably before you act on them: a
+valid request can repeat inside the window, and a retry gets a new timestamp but keeps the
+event id. An empty secret refuses signing, verification, and delivery.
 
-Every existing exported name and signature remains available. `SignWebhook` keeps its
-batch 2 `sha256=<hex>` output. That compatibility form has no authenticated time; the
-header-aware verifier checks its separate timestamp when present, but changing that
-unsigned timestamp can bypass its freshness check. Use the timestamped form for new
-senders. A bare `sha256=` signature remains accepted for existing string-API callers.
-The legacy `sha256=` form carries no timestamp, so modules must deduplicate event ids durably.
+| Call | What it does |
+| --- | --- |
+| `modulekit.SignTimestampedWebhook(secret, now, body)` | returns the timestamped signature |
+| `modulekit.SignWebhookHeaders(secret, now, body)` | returns both headers as an `http.Header` (nil for an empty secret); copy them onto the request |
+| `modulekit.VerifyWebhook(secret, signature, body, now, 0)` | accepts `t=,v1=` (its timestamp is checked and authenticated) and the older `sha256=<hex>` raw-body HMAC |
+| `modulekit.VerifyWebhookHeaders(secret, request.Header, body, now, 0)` | also checks `X-Togavsu-Timestamp` when present; for `t=,v1=` it must match the signed timestamp |
 
-Provider webhooks use their provider's own scheme. `ProviderHMAC(secret, body)` and
-`VerifyProviderHMAC(secret, body, decodedSignature)` compute/check HMAC-SHA256.
-`ProviderCRC(secret, challenge)` returns Zoom's hex HMAC for its `encryptedToken` field.
-`ProviderCRCBase64(secret, challenge)` returns the separate `sha256=<base64>` convention;
-it is not Zoom's format. All refuse an empty secret and leave provider-specific issuer,
-audience and token checks to the receiver.
+In every verifier, a zero tolerance means five minutes and a positive tolerance can only
+shorten it.
 
-A Google Pub/Sub push may opt in per hook to receive its provider Authorization header:
+`SignWebhook` still returns the older `sha256=<hex>` form, and `VerifyWebhook` and
+`VerifyWebhookHeaders` still accept it. That form signs no time, so anyone who changes its
+separate timestamp header gets past the freshness check. Use the timestamped form for new
+senders.
+
+Provider webhooks use the provider's own scheme:
+
+- `ProviderHMAC(secret, body)` and `VerifyProviderHMAC(secret, body, decodedSignature)`
+  compute and check HMAC-SHA256.
+- `ProviderCRC(secret, challenge)` returns Zoom's hex HMAC for its `encryptedToken` field.
+- `ProviderCRCBase64(secret, challenge)` returns a `sha256=<base64>` value for providers
+  that use that convention.
+
+All refuse an empty secret. Provider-specific issuer, audience, and token checks are yours.
+
+A Google Pub/Sub push can opt in, per hook, to receive the provider's Authorization header:
 
 ```yaml
 permissions:
@@ -762,46 +848,10 @@ inbound_webhooks:
     forward_authorization: true
 ```
 
-Only that declared hook with the approved scope forwards the header. It is never core
-authentication. The module verifies the provider identity itself. Cookies and core
-context, event, task and public-step credentials are stripped. Other hooks continue
-stripping Authorization. Disabled modules receive nothing.
-
-### Runtime pending criteria and test conversion
-
-A manifest may install while a runtime behavior still waits on core. Name that behavior
-explicitly instead of pretending an accepted field or scope was held back:
-
-```yaml
-pending:
-  - runtime: processor.payment_principal
-    core: CORE-23
-    reason: The core does not yet accept this background payment workflow.
-```
-
-`Pending.Runtime`, `WritePending`, `AddPending` and `togavsu-module pending -runtime`
-support this kind. It does not remove code, permissions or migrations. `Installable`
-reports it in `Held` with `runtime_pending`; contributors can report that acceptance
-criterion pending and run everything else. `RuntimeSupported(name)` and
-`Accepts().runtime_criteria` describe granular implemented behaviors (unlike the broader
-`core_items`). Once supported, the entry becomes unused: strict checks refuse it with
-`pending_unused`. Delete it and run the runtime criterion. Unknown dotted names stay
-pending; a misspelling does not prove an unimplemented feature. The kit's manifest and
-migration inventory now reads the same Goose Up section the core applies, ignoring Down.
-
-`coretest.New` supplies `c.Converter`, an in-process document-conversion stand-in. It
-never reads or writes `/usr/local/bin`. `SetResult(extension, syntheticBytes)` supplies
-an output, `Fail(error)` injects a failure (`nil` restores normal behavior), and `Calls()`
-returns copied inputs/from/to. The default synthetic PDF supports conversion/link/access
-acceptance, not rendering fidelity. Real file access, output checks, immutable versions,
-audit and typed `conversion_of` links still run. Pinned LawCraft rendering remains a
-separate integration criterion. Mail and Markdown rendition stand-ins remain available.
-
-File purge retains immutable record/version metadata but refuses to erase bytes while
-module RESTRICT links retain the file, naming each retaining module. Remove those links
-before retrying. Module events now appear in both the matter timeline and Activities
-Feed. For delegated calls the person stays `actor_id` and the module is recorded in
-`module_id`; for background calls the module is the actor.
+Only that declared hook, with the approved scope, forwards the header. It's never core
+authentication; the module verifies the provider identity itself. Cookies and the core's
+context, event, task, and public-step credentials are still stripped. Other hooks strip
+Authorization, and a disabled module's hooks get no requests at all.
 
 ### Contact phone-row actions
 
@@ -814,38 +864,42 @@ contact_phone_items:
     path: /call
 ```
 
-The contact screen places it beside each readable phone. The core frames the module
-page with the normal sandbox and viewer context, passing only `phone_id` and `contact_id`. The module reads the phone through the API. Opening the frame rechecks contact access. The agent equivalent is
-`GET /api/v1/modules/contact-phone-items?phone_id=` (`listContactPhoneItems` on MCP),
-with cursor pagination. Disabled or unapproved items disappear immediately. This adds
-no contact claim to context tokens and no documents-list action slot.
+The contact screen shows the item beside each phone the viewer can read. The core frames
+the module page with the normal sandbox and viewer context and passes only `phone_id` and
+`contact_id`. The module reads the phone through the API, and opening the frame checks
+contact access again. For agents, use `GET /api/v1/modules/contact-phone-items?phone_id=`
+(`listContactPhoneItems` on MCP), with cursor pagination. A disabled or unapproved item
+disappears at once.
 
-## Core update 2e: authenticated delivery sender
+### File purge
 
-Every core-to-module event, contract call and routed system mail now carries the
-header field `X-Togavsu-Sender`: the pushing provider's module id for contract
-events, the calling consumer's module id for contract calls, and `core` for
-core-emitted events (including grants) and system mail. This is separate from
-payload fields: `module` in a core event still names the recipient. Payload
-`sender` or `provider_id` values are untrusted claims.
+A purge keeps the immutable record and version metadata. It won't erase the bytes while a
+module's RESTRICT link holds the file, and it names each module holding one. Remove those
+links before you retry.
 
-Core-only source and identity labels are reserved module IDs: `core`, `upload`,
-`client_upload`, `editor`, `billing`, `drop_folder`,
-`ui`, `api_token`, `module`, `service`, `system`, `api`, `manual`, `timer`, `import`.
-Manifest validation, local/marketplace installation, catalog publication and contract linking refuse
-them with a reserved-id error. Approved IDs, including `email`, `zoom` and
-`importer`, remain valid for installs, links and authenticated senders even when
-the same label appears in file provenance. Explicit `owner_module_id` determines
-ownership.
-The published `ModuleManifest.id` reservation list is checked against
-`ReservedModuleID` by `TestModuleManifestReservedIDsContract`.
+<a id="core-update-2e-authenticated-delivery-sender"></a>
+## Every delivery names its sender in a signed header
 
-The core reads queued senders from `core.module_deliveries.created_by`, recorded
-when the push was accepted. Historical empty values mean `core`. Retries retain
-that identity and body even after provider links change. An unlink prevents new
-pushes/calls; it does not reattribute a queued delivery to another provider.
+Every core-to-module event, contract call, and routed system mail carries the header
+`X-Togavsu-Sender`. It holds the pushing provider's module id for contract events, the
+calling consumer's module id for contract calls, and `core` for events the core emits
+(grants included) and for system mail. The header is separate from the payload: `module`
+in a core event still names the recipient, and payload `sender` or `provider_id` values are
+untrusted claims.
 
-The existing headers and exact v1 signature remain unchanged:
+These core source and identity labels are reserved and can't be module ids: `core`,
+`upload`, `client_upload`, `editor`, `billing`, `drop_folder`, `ui`, `api_token`,
+`module`, `service`, `system`, `api`, `manual`, `timer`, and `import`. Manifest validation,
+local and marketplace installs, catalog publication, and contract linking refuse them.
+Ids such as `email`, `zoom`, and `importer` stay valid even though the same labels appear
+in file provenance; an explicit `owner_module_id` decides who owns a file.
+
+The sender of a queued delivery is recorded when the push is accepted
+(`core.module_deliveries.created_by`; empty means `core`). Retries keep that sender and
+body even after provider links change. An unlink stops new pushes and calls but doesn't
+move a queued delivery to another provider.
+
+The headers on a delivery:
 
 ```text
 X-Togavsu-Timestamp: <unix>
@@ -854,260 +908,293 @@ X-Togavsu-Sender: <sender>
 X-Togavsu-Sender-Signature: t=<unix>,v2=<hex>
 ```
 
-Both digests are lowercase hex HMAC-SHA256 keyed by the recipient module's
-nonempty webhook secret. Input bytes are UTF-8/ASCII prefixes followed by the
-exact raw body, without a trailing newline:
+Both digests are lowercase hex HMAC-SHA256, keyed by the recipient module's nonempty
+webhook secret. The input bytes are a UTF-8/ASCII prefix followed by the exact raw body,
+with no trailing newline:
 
-- v1: `<unix>.<raw body>` (unchanged).
-- v2: `v2.<unix>.<sender>.<raw body>` (the literal `v2.` separates signature versions).
+- v1: `<unix>.<raw body>`.
+- v2: `v2.<unix>.<sender>.<raw body>` (the literal `v2.` keeps the signature versions
+  apart).
 
-`<unix>` is canonical decimal Unix seconds, identical in all three timestamp
-positions. `<sender>` is `core` or a module id matching
-`^[a-z0-9][a-z0-9-]{0,63}$`; it cannot contain a dot. The v2 signature lives in a
-separate header because the 2d verifier requires exactly `t=…,v1=…` in the
-original header. Modules pinned to 2d continue verifying that same delivery.
+`<unix>` is canonical decimal Unix seconds, the same in all three timestamp positions.
+`<sender>` is `core` or a module id matching `^[a-z0-9][a-z0-9-]{0,63}$`, which has no
+dot. The v2 signature has its own header, so `X-Togavsu-Signature` still carries exactly
+`t=…,v1=…` and a receiver that checks only that header keeps working.
 
-New receivers use
-`sender, err := modulekit.VerifyWebhookSender(secret, request.Header, body, now, 0)`.
-It requires valid timestamped v1 and v2 signatures, compares MACs in constant time,
-and returns an identity only on success. Missing/duplicate sender or signature
-headers, legacy signatures without binding, changed identity/body/timestamps,
-empty secrets and expired signatures fail. Zero tolerance means five minutes in
-either direction; a positive tolerance can only shorten that window.
-`VerifyWebhookHeaders` keeps its existing behavior and does not authenticate
-sender identity. Do not use an unverified sender to select a provider, matter or
-record. Sender identity grants no access to core records. Deduplicate event ids
-durably, including across retries, which receive fresh timestamps/signatures.
+New receivers call
+`sender, err := modulekit.VerifyWebhookSender(secret, request.Header, body, now, 0)`. It
+requires valid timestamped v1 and v2 signatures, compares MACs in constant time, and
+returns an identity only on success. It fails on a missing or duplicate sender or
+signature header, a legacy signature without the sender binding, a changed identity, body,
+or timestamp, an empty secret, and an expired signature. `VerifyWebhookHeaders` doesn't
+authenticate the sender.
 
-For synthetic sender-aware requests, use
-`modulekit.SignWebhookSenderHeaders(secret, now, sender, body)`; it returns all
-four headers, or nil for an empty secret or invalid/reserved module id (including
-`core`). Use `modulekit.SignCoreWebhookHeaders(secret, now, body)` for a synthetic
-core emission. In production, only a queued row with empty `created_by` uses the
-core signer; a nonempty module sender of `core` is refused, including on retry.
-In `coretest.Serve` handlers,
-`sender, body, err := coretest.ReadDelivery(m, request)` reads and verifies using
-the real deployment secret. `c.DeliverEvents()` uses the production queue and
-sender signer for contract events, core events and retries.
+Choose a provider, matter, or record only from a verified sender, and even a verified
+sender gets your module no access to core records.
 
+For tests:
 
-## Core update 2f: intake and document generation
+- `modulekit.SignWebhookSenderHeaders(secret, now, sender, body)` builds a synthetic
+  sender-aware request. It returns all four headers, or nil for an empty secret or an
+  invalid or reserved module id (`core` included).
+- `modulekit.SignCoreWebhookHeaders(secret, now, body)` builds a synthetic core emission.
+  In production only a queued row with an empty `created_by` uses the core signer; a
+  module sender of `core` is refused, on retry too.
+- In a `coretest.Serve` handler, `sender, body, err := coretest.ReadDelivery(m, request)`
+  reads and verifies the delivery with the real deployment secret.
+- `c.DeliverEvents()` uses the production queue and sender signer for contract events,
+  core events, and retries.
 
-`Accepts().core_items` continues to include CORE-23/29/30/31/36. The granular
-`runtime_criteria` now includes `module.permission_reasons`, `module.form_proxy`,
-`file.trashed_delivery`, `calendar.busy_across_walls`, `conflict.named_people`,
-`module.county_read`, `file.service_status`, `file.publication_author`,
-`contract.document_generated`, `coretest.doc_tender` and `contract.processor_payment`.
-Remove matching runtime-pending entries and run those acceptance cases.
-`processor.payment_principal` still describes the separate unrestricted background
-payment workflow and is not claimed by this pre-matter contract.
+<a id="core-update-2f-intake-and-document-generation"></a>
+## Intake forms, conflict names, file authors, and generated documents
 
-The admin Modules tab shows each permission's signed reason, escaped, beside its
-pending/approved/declined decision. Module API permission rows include `reason`.
-During update approval the candidate manifest supplies its declared reasons.
-Urlencoded forms through `/m/` retain their exact bytes after session CSRF parsing,
-including repeated keys and empty fields. The parser's size ceiling and CSRF
-checks still apply; a refused cookie write never reaches the module.
+The Modules and marketplace tab shows each permission's signed reason, escaped, beside its
+pending, approved, or declined decision. Module API permission rows include `reason`.
+During update approval, the candidate manifest supplies its declared reasons.
 
-For occupancy, read `GET /api/v1/calendar-events?view=busy&user_id=…&from_time=…&to_time=…`
-with `calendar:read` (or MCP `listCalendarEvent` with the same query). Both timestamps
-are RFC3339; use an ordered interval within the available-dates maximum range and
-an active user. Standard pagination applies. Rows have **only** `starts_at`,
-`ends_at` and `all_day`, even across walls. Do not use matter/kind filters in this
-view. Ordinary calendar reads still omit hidden events and answer `not_found` on
-walled detail gets. No event ids, titles, matter data or attendee identifiers are
-exposed by the busy view.
+Urlencoded forms sent through `/m/` keep their exact bytes after session CSRF parsing,
+repeated keys and empty fields included. The parser's size ceiling and CSRF checks still
+apply, and a refused cookie write never reaches the module.
+
+### Busy times across walls
+
+For one user's busy times, read
+`GET /api/v1/calendar-events?view=busy&user_id=…&from_time=…&to_time=…` with
+`calendar:read` (or MCP `listCalendarEvent` with the same query). Both timestamps are
+RFC3339; the interval must run forward, stay within the available-dates maximum range, and
+name an active user. Standard pagination applies. Rows hold **only** `starts_at`,
+`ends_at`, and `all_day`, even across walls. Don't use matter or kind filters in this view.
+It exposes no event ids, titles, matter data, or attendee identifiers. Ordinary calendar
+reads still leave out hidden events and answer `not_found` on walled detail gets.
+
+### Conflict checks and counties
 
 `runConflictCheck` accepts optional `{names: ["Synthetic Person", "Another Person"]}`
-in addition to the matter's parties and returns those names with the check.
-Live Practice settings `practice.conflict_additional_names_max` (default 20) and
-`practice.conflict_name_max_chars` (default 200 Unicode characters per name)
-limit this input. Exceeding either returns `validation` on `names` before scoring
-or storing a check, through REST, MCP and direct service calls.
-Use `createConflictRecord` with `conflicts:write` to register each additional
-person; a service call records the module as author and source `service`. Checks
-need `conflicts:read`. Existing wall and attorney-only redaction applies to both.
-`getCounty` now accepts a `settings:read` service call. Each new service operation
-uses its own live `modules.service_call_limit.<operationId>` setting (default 120).
+beside the matter's parties. It returns those names with the check. Two live Practice
+settings limit this input: `practice.conflict_additional_names_max` (default 20) and
+`practice.conflict_name_max_chars` (default 200 Unicode characters per name). Going over
+either returns `validation` on `names` before anything is scored or stored, through REST,
+MCP, and direct service calls. Register each additional person with `createConflictRecord`
+under `conflicts:write`; a service call records the module as author with source
+`service`. Checks need `conflicts:read`. Wall and attorney-only redaction applies to both.
 
-`FileBulkItem` (also single upload publication) accepts optional `status` and
-`on_behalf_of_user_id`. The latter must name an active staff, attorney or admin
-with write access to the actual matter/contact and `attorney_only` placement,
-including contact-only and library publications. The caller's own placement check
-runs first; hidden targets return the same `not_found` for any named author or
-none. Once the caller may write, missing/inactive/outside-wall users, staff on an
-attorney-only publication and other invalid authors all return the same
-`validation` error on `on_behalf_of_user_id`. It records the file/version
-human author without changing the calling module's source, audit identity or
-independent access. Omitting it preserves ordinary authorship. `files:write`
-services may update status on files their module published; the existing signed
-fee-agreement executed callback remains available. A service still cannot reach
-a walled or attorney-only file. `file.trashed` is now a real signed core event.
-Every non-targeted `file.*` event identifying a file, including `file.updated`,
-`file.downloaded`, `file.trashed` and `file.purged`, requires approved `events:read`,
-a matching subscription and approved `files:read`. These events are queued only
-when the module's service principal could read the file's current
-placement at enqueue. This includes `file.purged` and earlier pending events after
-purge: the check uses the retained row and ignores only its purge marker. Hidden,
-walled and attorney-only files remain excluded. Normal file and byte reads still
-return `not_found` after purge; a missing file service/row fails closed and other
-visibility errors stop enqueue.
-Targeted grants and books-reader filtering keep their existing behavior.
+`getCounty` accepts a `settings:read` service call. Each of these calls has its own
+`modules.service_call_limit.<operationId>` setting, like the background reads.
 
-**Behavior change for existing subscribers:** a subscriber without approved
-`files:read` stops receiving `file.updated` and `file.downloaded`. Those events
-also stop for walled, attorney-only or non-matter (contact-only or library) files
-that the subscriber's service principal cannot read. Viewer access on an
-interactive call does not grant background event access.
+### File publication and file events
 
-File ownership is the first-version upload's explicit `owner_module_id`, retained
-and committed with publication, independent of `source`. Adding a later version
-confers no ownership. Ownership-refused service status writes answer `scope_denied`
-for missing IDs and other modules' files alike. Receipt audit transitions are tied
-to `module-processor/{consumer_module_id}/{intent_id}` without adding card data,
-hosted tokens or amounts to audit.
+`FileBulkItem`, and single upload publication, accept optional `status` and
+`on_behalf_of_user_id`. The named user is recorded as the file or version's human author;
+the calling module's source, audit identity, and access don't change. That user must be an
+active staff member, attorney, or admin with write access to the target matter or contact
+and its `attorney_only` placement (contact-only and library publications included). The
+caller's own placement check runs first, and a hidden target returns `not_found` with or
+without a named author. After that, every invalid author returns the same `validation`
+error on `on_behalf_of_user_id`.
 
-### Batch 1 file event subscriptions
+A service with `files:write` can update the status of files its module published, and
+still can't reach a walled or attorney-only file. A file's owner is the explicit
+`owner_module_id` of its first-version upload, whatever its `source`; a later version
+grants no ownership. A status write refused for ownership answers `scope_denied`, for a
+missing id and another module's file alike.
 
-This inventory comes from the five batch 1 specs under `docs/modules/`. Required
-permissions still need admin approval; this is a specification audit, with
-real-package compatibility acceptance pending.
+`file.trashed` is a signed core event. A non-targeted `file.*` event that identifies a file
+(`file.updated`, `file.downloaded`, `file.trashed`, and `file.purged` among them) reaches a
+module only when both of these hold:
 
-| Module spec | Subscriptions to `file.*` events | Spec requests `files:read`? |
+- The module has approved `events:read`, a matching subscription, and approved
+  `files:read`.
+- Its service principal can read the file's current placement when the event is queued.
+
+A subscriber without approved `files:read` gets no `file.updated` or `file.downloaded`.
+Nor does it get events for a file its service principal can't read (walled,
+attorney-only, contact-only, or library), even when a viewer could read the file. After a
+purge, the check uses the retained row and ignores only its purge marker; ordinary reads
+of a purged file still return `not_found`. If the check can't run, the event isn't queued.
+Targeted publication grants and books-reader filtering keep their own rules.
+
+<a id="batch-1-file-event-subscriptions"></a>
+### Which first-party modules subscribe to file events
+
+The five first-party modules subscribe to file events as shown below; the table matches
+each module repository's `package/togavsu-module.yaml`. Each required permission still
+needs admin approval.
+
+| Module | Subscriptions to `file.*` events | Requests `files:read`? |
 | --- | --- | --- |
 | [documents](documents/SPEC.md#3-manifest) | `file.updated`, `file.trashed` | Yes, required |
 | [email](email/SPEC.md#3-manifest) | None; subscribes to `matter.*`, `contact.*` | Yes, required |
 | [client-portal](client-portal/SPEC.md) | None; no subscriptions | Yes, required |
-| [lawpay-docuseal](lawpay-docuseal/SPEC.md) | `file.background_authorized`, a targeted authorization grant; the ordinary-file guard does not apply | Yes, required |
-| [quickbooks](quickbooks/SPEC.md#event-subscriptions) | None; subscribes to invoice/payment/expense events, `trust.entry_posted`, `contact.updated` | No |
+| [lawpay-docuseal](lawpay-docuseal/SPEC.md) | `file.background_authorized`, a targeted authorization grant; the ordinary-file check doesn't apply | Yes, required |
+| [quickbooks](quickbooks/SPEC.md#event-subscriptions) | None; subscribes to invoice, payment, and expense events, `trust.entry_posted`, `contact.updated` | No |
 
-Documents has the required read scope, but updates/trash events for files its
-service principal cannot read are withheld. Its library templates and components
-must not rely on viewer access to receive background events.
+Documents has the required read scope, but update and trash events for files its service
+principal can't read are withheld, library templates and components included.
 
 ### Running Doc Tender jobs
 
-`coretest.New` now supplies `c.DocTender`. Upload/publish a synthetic file through
-the real API, set its category with the metadata API as the module would, then
-call `c.RunDocTender()` (or `c.DocTender.Run()`) to drain currently due production
-jobs. These helpers return the count processed. The real queue, extraction,
-labeling, person locks, immutable Markdown renditions and failure persistence run.
-Models, OCR/document reading and conversion are in-process stand-ins and never
-call an outside provider or install a host program. Media extraction refuses
-unsupported synthetic media rather than invoking host ffmpeg.
+`coretest.New` supplies `c.DocTender`. Upload or publish a synthetic file through the real
+API, set its category through the metadata API the way the module would, then call
+`c.RunDocTender()` (or `c.DocTender.Run()`) to drain the production jobs that are due. Both
+return the count processed. The real queue, extraction, labeling, person locks, immutable
+Markdown renditions, and failure persistence all run, and a closed matter makes no model
+call. Models, OCR and document reading, and conversion are in-process stand-ins; they
+never call an outside provider or install a host program. Media extraction refuses
+unsupported synthetic media instead of running the host's ffmpeg.
 
-`SetCategory(key)` sets the model's proposed existing category; person-locked hints
-stay untouched. `SetText(text)` supplies synthetic OCR/document-reader output;
-native text/PDF/spreadsheet extraction still reads uploaded bytes. `Fail(err)`
-injects an outside-service failure (`nil` restores success). `Calls()` returns a
-copy of model requests (`Task`, `Check`, `FileID`, `MatterID`).
-`RunOnce(ctx) (bool, error)` runs one due job and exposes its result; retries retain
-the real queue schedule. Closed matters make no model call. This verifies module
-integration and category retention; real model quality and rendering fidelity are
-separate acceptance criteria.
+- `SetCategory(key)` sets the model's proposed existing category; hints a person locked
+  stay as they are.
+- `SetText(text)` supplies synthetic OCR or document-reader output. Native text, PDF, and
+  spreadsheet extraction still read the uploaded bytes.
+- `Fail(err)` injects an outside-service failure (`nil` restores success).
+- `Calls()` returns a copy of the model requests (`Task`, `Check`, `FileID`, `MatterID`).
+- `RunOnce(ctx) (bool, error)` runs one due job and returns its result. Retries keep the
+  real queue schedule.
 
 ### Document and payment contracts
 
-The [targeted contract-event envelope](../contracts/README.md) remains accepted:
-`id`, `contract`, `consumer_id`, `occurred_at`, `action`, `payload`.
-For `documents.generate.v1`, the documented generated action is
-`document.generated`. The core preserves that envelope and event id, deduplicates
-per recipient, and signs its linked consumer delivery with the actual provider
-sender. Verify with `ReadDelivery` or `VerifyWebhookSender`. Phone and workflow
-envelopes retain their existing action prefixes. Payload data never grants core
-record access. Do not substitute top-level `type`/`data` or a core-event envelope.
+The core accepts the [targeted contract-event envelope](../contracts/README.md): `id`,
+`contract`, `consumer_id`, `occurred_at`, `action`, `payload`. Every action starts with the
+contract name (`<contract>.…`); `documents.generate.v1` may also send `document.generated`.
+The core keeps that envelope and event id and deduplicates per recipient. The delivery to
+the linked consumer is signed with the real provider as sender. Verify with `ReadDelivery`
+or `VerifyWebhookSender`. Payload data never grants core record access. Don't swap in a
+top-level `type`/`data` or a core-event envelope.
 
-`modulekit.ProcessorPaymentContract`, `ProcessorPaymentWrite` and
-`ProcessorPaymentResult` expose `processor.payment.v1`. Convert integer-cent settings
-with `modulekit.Cents(amountInt64)` when constructing typed requests; no core internal
-import is needed. Its binding
-[definition and processor requirements](../contracts/README.md#processorpaymentv1)
-cover authorize/recover, pending/declined refusal before paid-intake matter writes,
-immutable intent data and recovery without a second authorization. The processor
-module itself is external. Both modules need the declared contract, approved link
-and payment scope. `intent_id` defines durable financial idempotency;
-`Idempotency-Key` keeps its normal length bound but does not cache this contract
-response. Every retry rechecks current scopes and links and returns the current
-recovered intent result. A pre-matter approval is not an unrestricted payment-write grant; its consumer can use the scoped `record` continuation described below.
+`modulekit.ProcessorPaymentContract`, `ProcessorPaymentWrite`, and
+`ProcessorPaymentResult` expose `processor.payment.v1`. Convert integer-cent settings with
+`modulekit.Cents(amountInt64)` when you build typed requests; you don't need a core
+internal import.
 
-For synthetic processor acceptance, use `p := coretest.NewProcessor()` and
-`c.Serve(providerID, p.Handler)` before installing its signed manifest. Declare
-`payment_processor` operating and both contract operations; link the consumer as
-admin. `p.DeclineNext("card_declined")` scripts a decline;
-`p.LoseNextApprovalResponse()` records approval then answers 503, exercising real
-core recovery. `p.Calls()` omits tokens and records verified consumer/operation/intent;
-`p.Charges()` counts new approvals. No outside processor is called.
+The processor is a separate module. Both modules need the declared contract, an approved
+link, and the payment scope. The contract's
+[definition and processor requirements](../contracts/README.md#processorpaymentv1) bind
+both sides:
 
+- The processor provides both `authorize` and `recover`.
+- The consumer writes no paid-intake matter until the payment reads `approved`. A pending
+  or declined payment stops it.
+- An intent's data can't change. A changed authorize body for the same `intent_id` is
+  `idempotency_conflict`.
+- A retry recovers the intent and never authorizes a second time.
 
-## Core update 2g: binding events, browser forms, occupancy and recorded receipts
+`intent_id` is the durable idempotency key. `Idempotency-Key` keeps its normal length limit
+but doesn't cache this contract's response. Every retry checks current scopes and links
+again and returns the current recovered intent result. A pre-matter approval isn't an
+unrestricted payment-write grant; its consumer records the payment through the scoped
+`record` call in [Recorded receipts](#recorded-receipts).
 
-The batch 2 binding contract event shape is
-`{"contract":"<name>","event":"<type>","event_id":"<uuid>","occurred_at":"<RFC3339>","data":{…}}`.
-Post it as the provider to `/api/v1/modules/contracts/{contract}/events`.
-`modulekit.BindingContractEvent` exposes this shape. It reaches every enabled
-consumer declaring the contract with approved `contracts:call` and an admin-approved
-link to this provider. Core preserves the original fields and values; `event` may
-not use any core event namespace. `event_id` must be a UUID and `data` an object.
-Verify the 2e sender-bound delivery, then durably dedupe `event_id` permanently.
-The old targeted `id`/`consumer_id`/`action`/`payload` format remains accepted and
-unchanged, with its existing single-recipient and action-prefix rules. Both use
-the same durable signed retry queue. See [contracts](../contracts/README.md).
-For acceptance, `c.PushContractEvent(providerID, event)` uses the real core;
-`coretest.ReadDelivery` reads and verifies the consumer's original envelope.
+To test against a synthetic processor, call `p := coretest.NewProcessor()` and
+`c.Serve(providerID, p.Handler)` before you install its signed manifest. Declare
+`payment_processor` operating and both contract operations, and link the consumer as admin.
+`p.DeclineNext("card_declined")` scripts a decline. `p.LoseNextApprovalResponse()` records
+the approval, then answers 503, so the core's real recovery runs. `p.Calls()` records the
+verified consumer, operation, and intent without tokens, and `p.Charges()` counts new
+approvals.
 
-Authenticated frame GETs receive a module-bound HMAC token derived from the session in
-`modulekit.FrameSessionCSRFHeader` (`X-Togavsu-Session-CSRF`). Pass it to
-`forms.RenderOptions.CSRFToken`, or render an HTML-escaped hidden input named
-`csrf` in a urlencoded form. The browser cookie jar suffices for its POST.
-Missing, another module's or another session's token is refused. Core API writes
-refuse frame tokens; modules never receive the core-wide CSRF token. Caller headers cannot select the
-token; unauthenticated/bearer-only requests receive none. Never place it in a URL
-or shared cache. Frame responses are `Cache-Control: no-store`. Module context
-verification and public-page CSRF remain separate requirements.
+## Binding events, frame forms, firm occupancy, and recorded receipts
+
+### Binding contract events
+
+The binding contract event shape is
+`{"contract":"<name>","event":"<type>","event_id":"<uuid>","occurred_at":"<RFC3339>","data":{…}}`,
+exposed as `modulekit.BindingContractEvent`. Post it as the provider to
+`/api/v1/modules/contracts/{contract}/events`. It reaches every enabled consumer that
+declares the contract with an approved `contracts:call` and an admin-approved link to this
+provider. The core keeps the original fields and values. `event` may not use any
+core event namespace, `event_id` must be a UUID, and `data` must be an object. Verify the
+[sender-bound delivery](#every-delivery-names-its-sender-in-a-signed-header), then dedupe
+`event_id` durably and permanently.
+
+The targeted format (`id`, `consumer_id`, `action`, `payload`) works too, with its
+single-recipient and action-prefix rules. Both formats use the same durable signed
+retry queue. See [contracts](../contracts/README.md). In tests,
+`c.PushContractEvent(providerID, event)` uses the real core, and `coretest.ReadDelivery`
+reads and verifies the consumer's original envelope.
+
+### Frame session CSRF
+
+An authenticated frame GET receives a module-bound HMAC token, derived from the session,
+in `modulekit.FrameSessionCSRFHeader` (`X-Togavsu-Session-CSRF`). Pass it to
+`forms.RenderOptions.CSRFToken`, or render an HTML-escaped hidden input named `csrf` in a
+urlencoded form. The browser's cookie jar covers the POST.
+
+The core refuses a POST whose token is missing or comes from another module or session,
+and core API writes refuse frame tokens. Modules never receive the core-wide CSRF token.
+Caller headers can't choose the token; unauthenticated and bearer-only requests get none.
+
+Keep the token out of URLs and shared caches. Frame responses are
+`Cache-Control: no-store`.
+
+### Firm occupancy
 
 `calendar-events?view=occupancy&from_time=…&to_time=…` is a service-only read under
-approved `calendar:read`. It includes unwalled events and walled events with no
-active attendee user (2i: deactivated attendees do not count). Reactivation hides
-that walled interval on the next read. Rows contain **only** `starts_at`, `ends_at`
-and `all_day`: the flag is the sole widening of 2h's times-only shape. No ids,
-titles, matters, attendees, video or wall metadata are exposed. Existing range,
-filter and paging checks remain. `modulekit.CalendarOccupancyBlock` and
-`c.CalendarOccupancy(moduleID, from, to)` provide the same shape in coretest.
-`view=busy` retains its requested-user attendee filter and excludes unassigned
-walled events. The deactivated-attendee exception applies only to service occupancy. See
-[calendar video and linked navigation](../api/modules.md#core-update-2i-calendar-video-metadata-and-linked-navigation)
-for `modulekit.CalendarVideo`, location join links and cross-module staff handoffs.
+approved `calendar:read`. It includes events without a wall, and walled events with no
+active attendee user; a deactivated attendee doesn't count. Reactivating that user hides
+the walled interval on the next read. Rows hold **only** `starts_at`, `ends_at`, and
+`all_day`, the same shape as `view=busy`. The usual range, filter, and paging checks
+apply. `modulekit.CalendarOccupancyBlock` is the row type, and
+`c.CalendarOccupancy(moduleID, from, to)` reads it in coretest.
 
-After processor approval, create the matter/contact and call
+`view=busy` keeps its filter to the requested user as attendee and leaves out walled events
+with no one assigned. The deactivated-attendee rule applies only to service occupancy. See
+[calendar video](../api/modules.md#calendar-events-take-an-optional-video-object) for
+`modulekit.CalendarVideo` and location join links, and
+[linked navigation](../api/modules.md#linked-navigation) for staff handoffs between
+modules.
+
+### Writing calendar video fields
+
+`modulekit.CalendarVideoPatch` is a partial video write:
+
+- An omitted field keeps its value; a pointer to nil clears a nullable field.
+- `requested` is required on create. On PATCH it's optional, and null resets it to false.
+- A video PATCH merges concurrent field updates under the event's transaction lock.
+- Provider ids follow the manifest's slug rule: 2 to 42 lowercase characters.
+- A new or changed host must be active. An unchanged host may stay after it's
+  deactivated.
+
+Linked matter tabs keep `matter_id` after checking the viewer's access, even when
+`tabs[].params` doesn't list it; other undeclared params are dropped.
+
+### Recorded receipts
+
+After the processor approves, create the matter or contact, then call
 `/api/v1/modules/contracts/processor.payment.v1/record` with
 `modulekit.ProcessorPaymentRecord{IntentID: intent, MatterID: modulekit.ID(matter), ContactID: modulekit.ID(contact)}`.
-Omit MatterID for a newly created contact-only payment. The consumer needs its
-current `contracts:call` and `payments:write`, both modules' approvals and the link.
-No viewer/context or money fields are accepted. Core binds the target once and
-uses only the stored approval's operating amount, provider and reference, recording
-one completed card payment. HTTP 200 repeats return that same payment, including
-lost-response recovery, without any processor call or second charge. Other-module,
-unknown, pending/declined/trust receipts and changed targets are refused. Matter
-and contact walls are checked on replay too. See the full binding and refusal
-rules in the [record contract](../contracts/README.md#record-the-approved-receipt).
-`c.RecordProcessorPayment(consumerID, request)` exercises this through coretest.
+Leave out `MatterID` for a payment on a newly created contact with no matter.
 
-`Accepts().core_items` still includes CORE-23/29/30/31/36. New granular
-`runtime_criteria` are `contract.binding_events`, `module.frame_session_csrf`,
-`calendar.firm_occupancy` and `processor.receipt_recording`. Remove corresponding
-runtime pending entries and run the module criteria. Unrestricted background
-payment writes (`processor.payment_principal`) remain unavailable.
+The consumer needs its current `contracts:call` and `payments:write`, both modules'
+approvals, and the link. The call takes no viewer context and no money fields. The core
+binds the target once and records one completed card payment from the stored approval's
+operating amount, provider, and reference. A repeat, lost-response recovery included,
+returns HTTP 200 with that same payment and makes no processor call and no second charge.
 
-Core update 2i fix pass: `CalendarVideoPatch` represents partial video writes.
-Omitted fields preserve their values; a pointer to nil clears a nullable field.
-Requested is required on create and optional on PATCH (null resets it to false).
-Video PATCH merges concurrent field updates under the event transaction lock.
-Provider ids use the manifest's 2-to-42-character lowercase slug rule. New or
-changed hosts must be active; an unchanged host may remain after deactivation.
-Linked matter tabs preserve `matter_id` after checking viewer access, even when
-it is absent from `tabs[].params`; other undeclared params are dropped.
+The core refuses:
 
+- another module's receipt, or one it doesn't know;
+- a pending, declined, or trust receipt;
+- a changed target.
+
+Matter and contact walls are checked on replay too. The full binding and refusal rules are
+in the [record contract](../contracts/README.md#record-the-approved-receipt).
+`c.RecordProcessorPayment(consumerID, request)` runs the same call in coretest.
 
 ### Built-in LawPay intake operating fees
 
-Use the [LawPay integration contract](../payments/lawpay.md) for `POST /api/v1/operating/pay`. A pre-matter call uses the module token with `payments:write` and supplies `contact_id` or the module's `intake_reference`, `fee_type` and the Hosted Fields `token_id`. Core stores and logs the approved operating fee and returns a durable `payment_id`; intake conversion stays in the module. Read the receipt with `GET /api/v1/operating/payments/{payment_id}` (`payments:read`). If the module's subsequent conversion write fails, call `POST /api/v1/operating/payments/{payment_id}/write-failure` (`payments:write`) with `error_message`. Core verifies the originating module, logs the failure, sends the LAW-06 missed-charge email using its stored transaction/amount/reference and returns the contact-the-firm message with the transaction id (HTTP 500). Show that message and do not charge again. These receipt routes also accept a module's signed staff viewer context; Client context is refused. The selected processor override continues to return the processor name without charging built-in LawPay.
+Use the [LawPay integration contract](../payments/lawpay.md) for
+`POST /api/v1/operating/pay`. A pre-matter call uses the module token with
+`payments:write` and supplies `contact_id` or the module's `intake_reference`, `fee_type`,
+and the Hosted Fields `token_id`. The core stores and logs the approved operating fee and
+returns a durable `payment_id`; converting the intake stays in the module. Read the receipt
+with `GET /api/v1/operating/payments/{payment_id}` (`payments:read`).
+
+If the module's conversion write fails after that, call
+`POST /api/v1/operating/payments/{payment_id}/write-failure` (`payments:write`) with
+`error_message`. The core checks that the call comes from the module that took the payment
+and logs the failure. It sends the missed-charge email from its stored transaction, amount,
+and reference, then answers HTTP 500 with the contact-the-firm message and the transaction
+id. Show that message and don't charge again. These receipt routes also accept a module's
+signed staff viewer context; client context is refused. When an admin has selected a
+processor module instead of built-in LawPay (Administrative > Payments), operating pay
+returns that processor's id and the server-priced fee and doesn't charge LawPay.

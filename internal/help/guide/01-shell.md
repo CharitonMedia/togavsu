@@ -1,37 +1,67 @@
-# The app shell and home screen
+# Home screen, sidebar, and header
 
 ## Home screen {#home}
 <!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout -->
-**What it does.** Home is a 12-column grid of widgets. Each widget shows only what you can read through the API; a walled matter never appears.
+Home is a grid of widgets, 12 columns wide. A widget shows only what your role can read. A matter you're walled off from never shows up here.
 
-**How to use it.** Click a widget's title to open the full page with the same filters and date range, for example Upcoming deadlines opens the deadlines page on the same dates. Click one row to open that record. Choose **Edit layout** to drag, resize, add and remove widgets; links don't open while you edit. **Save** keeps the layout you work in. **Save as** stores it by name (up to 10 saved layouts by default); you can rename, overwrite, delete or mark one as your default. **Reset** offers your default saved layout first, then your other saved layouts and your role's default; picking one restores it exactly.
+Click a widget's title to open its full page with the same filters. Upcoming deadlines, for example, opens the deadlines page. Click a row to open that record. To get back to Home from anywhere, click **Home** in the sidebar or the firm's short name at the top of it.
 
-**Where.** Sidebar > Home, or the firm short name at the top of the sidebar.
+Click **Edit layout**. Drag a widget to move it, or drag its bottom-right corner to resize it. To put a new one on Home, pick it under **Add widget** and click **Add**. The × on a widget takes it off. Links don't open while you edit. Each change saves as you make it. Click **Done** when you're finished.
+
+**Save as** keeps the current layout under a name, up to 10 by default. Type the name and click **Save layout**. To make it your default, tick Make this my default before you save. The Saved layouts table at the bottom of Home lists each one with **Restore**, **Make default**, **Overwrite**, **Rename**, and **Delete** buttons. Your current default has no **Make default** button.
+
+**Reset** lists your default saved layout first, then your other saved layouts, then your role's starting layout. Pick one and Home goes back to it exactly.
 
 ## Sidebar {#sidebar}
 <!-- path: /api/v1/nav/context | where: Every staff screen > left edge | keywords: collapse, sections, badges, report a problem -->
-The sidebar holds Home, Matters (with the count of active matters), Contacts and Calendar at the top, then the sections Communications, Documents, Litigation, Money, Intake, Activity and System. You see only the entries your role and the installed modules allow. Click a subgroup heading such as Trust to collapse or expand it; the sidebar button in the header collapses the whole sidebar to icons. Both choices are saved with your user, so they follow you to another computer. **Report a problem** at the bottom opens a short form; the report is saved and emailed to the firm's admins.
+Home, Matters, Contacts, and Calendar sit at the top of the sidebar. The number next to Matters counts open matters. Below them come the sections Communications, Documents, Litigation, Money, Intake, Activity, and System. You see only the entries your role and the installed modules allow, and a section with nothing in it for you doesn't show.
+
+Click a subgroup heading such as Trust to fold it up or open it. The menu button at the left of the header shrinks the whole sidebar to icons. Both choices are saved to your account and follow you to any computer.
+
+**Report a problem** at the bottom opens a box for what went wrong, up to 5,000 characters. Click **Send report**. Togavsu saves the report and emails it to the firm's admins.
 
 ## Search {#search}
 <!-- template: dashboard/search.html | path: /search | where: Header > Search box (Ctrl-K) | keywords: find, matter number, phone, invoice number, scope -->
-Type at least two characters in the header's search box; results appear after you stop typing. Pick a scope beside the box: All, Matters, People, Invoices or Files. All shows up to five hits per scope, one scope up to eight. Arrow keys move through the hits, Enter opens one and Escape closes the list. Search honors matter walls and roles in every scope. Press Ctrl-K (Cmd-K on a Mac) from any screen to jump to the box.
+Press Ctrl-K (Cmd-K on a Mac) on any screen to jump to the search box in the header. By default, search starts at two characters and shows results once you stop typing.
+
+The menu next to the box sets the scope: All, Matters, People, Invoices, or Files. All shows up to five hits from each scope by default; a single scope shows up to eight. An admin changes these numbers on Administrative > Lists and search.
+
+Matters match by name, number, or case number. People match by name, email, or phone, and invoices by number. Use the arrow keys to move through the hits, Enter to open one, and Escape to close the list. You won't see a hit from a matter you're walled off from, in any scope.
 
 ## Notifications {#notifications}
 <!-- template: dashboard/notifications.html | path: /notifications | where: Header > Bell | keywords: unread, mark all read, trust flag -->
-The bell in the header shows your unread count. Open it to see recent notifications; clicking one marks it read and opens its item. **Mark all read** clears the count. You see only your own notifications: trust flags, deadline reminders, replenishment requests, matter assignment, and update failures and module alerts for admins.
+The bell in the header shows how many notifications you haven't read. Click it to see the recent ones. Clicking a notification opens its item and marks it read. **Mark all read** clears the count.
+
+You see only your own notifications. They cover trust flags, deadline reminders, replenishment requests, and matter assignment. Admins also get update failures, module alerts, and blocked module connections. Pick which ones reach you, and how, on My settings.
 
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
-Header > Timers opens the timers panel at the side of any screen. This page lists your running and paused timers with a link into that panel. Start as many timers as the firm's Timers per Person setting allows (3 unless your admin changes it), pause and resume them, and use Stop and save to review and save one as a time entry.
+**Timers** in the header opens the Timers panel at the side of any screen; the [Timers panel](/help/topics/billing-timers) topic covers it. **Open timers** on this page opens the same panel.
+
+This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** opens the save review for that timer. A timer becomes a time entry only when you save it.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
-Choose your own light or dark mode and text size (the firm's colors stay), a personal display time zone, your default reminder lead times for events and deadlines, and automatic sign-out after idle time (never longer than the firm allows). The notification grid sets which kinds reach you in-app and by email; the trust below-zero email can't be turned off.
+Click your user chip in the header, then **My settings**.
+
+Display sets light or dark mode, the text size, and the time zone Togavsu shows you; light or dark can also follow your device. The two Reminders boxes take whole days before an event and before a deadline. Put a comma between days to get more than one reminder, as in 5, 1. The idle sign-out box takes minutes, up to the firm's limit printed next to it. Click **Save settings**.
+
+The Notifications grid sets which kinds reach you in the app and by email. Then click **Save notification preferences**. The email for a trust balance below zero is always on.
 
 ## My profile {#profile}
 <!-- template: dashboard/profile.html | path: /me/profile | where: Header > User chip > My profile | keywords: name, initials, phone, picture, password, two-factor, recovery codes, api tokens -->
-Change your name, initials and phone, and upload a profile picture (PNG, JPEG or WebP, up to 256 KB) that the user chip shows instead of your initials. Your email and roles are set by an admin. Change password asks for your current password and signs out your other sessions. Set up two-factor asks for your password, shows a QR code and a key for your authenticator app, and finishes when you enter a code from it; it turns two-factor on, or moves it to a new app, and any older authenticator works until then. New recovery codes replaces your unused codes and shows the new ones once. My API tokens lists the tokens you own; revoke any of them here. Admins can also issue a token for themselves.
+Click your user chip in the header, then **My profile**. Change your name, initials, or phone and click **Save profile**. This page can't change your email or your roles; ask an admin.
+
+Pick a PNG, JPEG, or WebP picture up to 256 KB and click **Upload picture**. The header shows it in place of your initials. **Remove picture** takes it off.
+
+To change your password, type your current one, then the new one twice. It needs at least 12 characters. Click **Change password**. Your other sessions get signed out.
+
+Use **Set up two-factor** to turn two-factor on or to move it to a new phone. Type your password and click the button. Scan the QR code with your authenticator app. Type the six-digit code it shows and click **Confirm**. If two-factor was already on, your old app keeps working until you confirm.
+
+To replace your unused recovery codes, enter your password under New recovery codes and click **Make new codes**. The new codes show only once. Save them right away.
+
+My API tokens lists the tokens you own. Click **Revoke** to stop one. Admins can issue a token for themselves here, and the page shows its secret only once. Everyone else gets tokens from an admin on Administrative > Agents and API.
 
 ## Quick create {#quick-create}
 <!-- template: dashboard/quick_create.html | path: /quick-create | where: Header > Quick create | keywords: new matter, new person, log time -->
-Quick create opens New matter, New person and Log time from any screen. Modules add their own items here.
+Click **New** in the header on any screen. Pick New matter or New person to open a blank form. If you can log time, you'll also see Log time, which opens the Log time panel at the side of the screen.
