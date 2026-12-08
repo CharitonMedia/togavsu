@@ -247,11 +247,11 @@ func (m *systemMailer) alertHeld(ctx context.Context, msg systemMail) bool {
 	if err != nil || len(to) == 0 {
 		return false
 	}
-	text := "A system mail is held.\n\n" +
-		"The email module may have sent it but gave no answer, so Togavsu will not send a second copy by SMTP. " +
-		"Togavsu keeps asking the email module about this mail. If the module answers that it sent it, nothing more is sent; if it answers that it did not, Togavsu sends it the normal way. " +
-		"Turning routing off or disabling the module does not release it.\n\n" +
-		"If the email module stays down, check in it whether this mail went out, and send it again if it did not.\n\n" +
+	text := "Togavsu is holding one system mail.\n\n" +
+		"The email module may have sent it but never answered, so Togavsu won't send a second copy by SMTP. " +
+		"Togavsu keeps asking the module about this mail and sends it the normal way only if the module says it didn't go out. " +
+		"Turning routing off or disabling the module doesn't release it.\n\n" +
+		"If the email module stays down, look in it to see whether this mail went out, and send it again if it didn't.\n\n" +
 		"Mail id: " + msg.ID
 	return m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail held", Text: text}) == nil
 }

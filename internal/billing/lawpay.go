@@ -61,7 +61,7 @@ func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
 }
 func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	if st.trust == "" || st.trustID.IsZero() || s.lawpay.TrustAccount == nil {
-		return domain.Conflict("Choose an active Togavsu trust account in Administrative > Payments.")
+		return domain.Conflict("Under Administrative > Payments, fill in LawPay trust account and enter the id of an active trust account in Togavsu trust account.")
 	}
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }
@@ -75,7 +75,7 @@ func (s *Service) payAccess(ctx context.Context, p domain.Principal, matter, con
 		}
 		u, err := s.d.Practice.User(ctx, p.UserID)
 		if err != nil || u.ContactID != contact {
-			return domain.Forbidden("Session/identity mismatch.")
+			return domain.Forbidden("This payment is set up for a different client, so no charge was made.")
 		}
 		return nil
 	}
@@ -113,7 +113,7 @@ func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bo
 		return &PaymentError{Message: fmt.Sprintf("Minimum deposit is $%.2f.", float64(s.settingInt(ctx, "lawpay.min_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if n > domain.Cents(s.settingInt(ctx, "lawpay.max_deposit_cents")) {
-		return &PaymentError{Message: fmt.Sprintf("Maximum deposit is $%.2f. Please contact the firm for larger deposits.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: fmt.Sprintf("The most you can deposit online is $%.2f, so no charge was made. A larger deposit has to go through the firm.", float64(s.settingInt(ctx, "lawpay.max_deposit_cents"))/100), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	return nil
 }
@@ -185,7 +185,7 @@ func (s *Service) signPaySession(v PaySession) (string, error) {
 }
 func (s *Service) verifyPaySession(ctx context.Context, token string) (PaySession, error) {
 	var v PaySession
-	denied := &domain.APIError{Code: "unauthenticated", Message: "Invalid or expired pay session. Please return and try again."}
+	denied := &domain.APIError{Code: "unauthenticated", Message: "This payment session is no longer valid, so no charge was made."}
 	body, sig, ok := strings.Cut(token, ".")
 	if !ok || len(s.lawpay.SigningKey) == 0 {
 		return v, denied
@@ -247,7 +247,7 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 		return PayResult{}, err
 	}
 	if v.ContactID != user.ContactID {
-		return PayResult{}, domain.Forbidden("Session/identity mismatch.")
+		return PayResult{}, domain.Forbidden("This payment is set up for a different client, so no charge was made.")
 	}
 	if err = s.payAccess(ctx, p, v.MatterID, v.ContactID); err != nil {
 		return PayResult{}, err
@@ -315,11 +315,11 @@ func (s *Service) chargeError(ctx context.Context, tx adapters.Transaction, err 
 			return &PaymentError{Message: lp.Message, Code: lp.Code, HTTPStatus: status}
 		}
 		s.logPaymentError(ctx, matter, "PAY-LP-EXC", err.Error(), ua, "")
-		return &PaymentError{Message: "Payment processing failed", HTTPStatus: http.StatusInternalServerError}
+		return &PaymentError{Message: "The payment hit an error. Togavsu couldn't confirm whether the card was charged.", HTTPStatus: http.StatusInternalServerError}
 	}
 	if tx.Status == "DECLINED" || tx.Status == "FAILED" {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-"+clip(tx.Status, domain.LawPayChargeStatusChars), "LawPay charge "+tx.ID+" returned status "+tx.Status, ua, "")
-		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status), Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
+		return &PaymentError{Message: "Card " + strings.ToLower(tx.Status) + ". No charge was made.", Code: "charge_" + strings.ToLower(tx.Status), HTTPStatus: http.StatusUnprocessableEntity}
 	}
 	if tx.ID == "" || tx.Status != "COMPLETED" && tx.Status != "AUTHORIZED" || tx.AmountCents != int64(expected) {
 		s.logPaymentError(ctx, matter, "PAY-CHRG-UNKNOWN", "LawPay did not confirm charge: transaction="+tx.ID+" status="+tx.Status, ua, "")

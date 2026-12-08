@@ -156,7 +156,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrConflict):
 		problem(w, http.StatusConflict, "conflict", "already exists; listed versions never change")
 	default:
-		problem(w, http.StatusInternalServerError, "internal", "internal error")
+		problem(w, http.StatusInternalServerError, "internal", "the marketplace couldn't finish this request; try again later")
 	}
 }
 
@@ -524,7 +524,7 @@ func (s *Server) apiPull(w http.ResponseWriter, r *http.Request) {
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
 	var b bytes.Buffer
 	if err := s.pages.ExecuteTemplate(&b, name, data); err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		http.Error(w, "The marketplace couldn't show this page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -662,12 +662,12 @@ func (s *Server) formLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	value, err := randomText()
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		http.Error(w, "The marketplace couldn't start your operator session. Sign in again.", http.StatusInternalServerError)
 		return
 	}
 	csrf, err := randomText()
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		http.Error(w, "The marketplace couldn't start your operator session. Sign in again.", http.StatusInternalServerError)
 		return
 	}
 	now := s.now()
@@ -692,7 +692,7 @@ func (s *Server) formOperator(w http.ResponseWriter, r *http.Request) (string, b
 		return "", false
 	}
 	if !hmac.Equal([]byte(r.PostFormValue("csrf")), []byte(o.csrf)) {
-		http.Error(w, "forbidden", http.StatusForbidden)
+		http.Error(w, "This form is out of date. Reload the operator page and try again.", http.StatusForbidden)
 		return "", false
 	}
 	return key, true

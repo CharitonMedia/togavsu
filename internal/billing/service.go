@@ -260,7 +260,7 @@ const dateLayout = "2006-01-02"
 func parseDate(field, v string) (time.Time, error) {
 	t, err := time.Parse(dateLayout, v)
 	if err != nil {
-		return time.Time{}, domain.Invalid(field, "must be a date YYYY-MM-DD")
+		return time.Time{}, domain.Invalid(field, "Enter the date as YYYY-MM-DD.")
 	}
 	return t, nil
 }
@@ -375,7 +375,7 @@ func (s *Service) visible(ctx context.Context, p domain.Principal, matter domain
 
 func (s *Service) matter(ctx context.Context, id domain.ID) (domain.Matter, error) {
 	if id.IsZero() {
-		return domain.Matter{}, domain.Invalid("matter_id", "is required")
+		return domain.Matter{}, domain.Invalid("matter_id", "Pick a matter.")
 	}
 	m, err := s.d.Practice.Matter(ctx, id)
 	if err != nil {
@@ -686,7 +686,7 @@ func (s *Service) Events(ctx context.Context, p domain.Principal, matter domain.
 
 func amountField(field string, v domain.Cents) error {
 	if !positive(int64(v)) {
-		return domain.Invalid(field, "must be greater than zero")
+		return domain.Invalid(field, "The amount must be greater than zero.")
 	}
 	return nil
 }

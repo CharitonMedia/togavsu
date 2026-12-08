@@ -88,11 +88,11 @@ func (m resetMailer) SendEmailChange(email, token string) error {
 	err := m.mail.Send(context.Background(), billing.Message{
 		To:      []string{email},
 		Subject: "Confirm your new Togavsu email",
-		Text: "Someone asked to use this address for a Togavsu account.\n\n" +
+		Text: "Someone asked to move a Togavsu account to this email address.\n\n" +
 			"Confirmation token: " + token + "\n\n" +
-			"Signed in to that account, send it to POST /api/v1/me/email-change/confirm. " +
-			"The token works once and expires soon. Until then the account keeps its old email. " +
-			"If you did not ask for this, ignore this message.",
+			"To confirm, sign in to that account and send the token to POST /api/v1/me/email-change/confirm. " +
+			"The token works once and expires soon. Until it's confirmed, the account keeps its old email. " +
+			"If you didn't ask for this, ignore this message.",
 	})
 	if err != nil {
 		return domain.Conflict("the verification message was not sent; check system mail")

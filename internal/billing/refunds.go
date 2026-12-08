@@ -32,7 +32,7 @@ const (
 	RefundPartial         = "partial"
 )
 
-// Refund is a payment_refunds row (CORE-24). Status is pending, completed or failed.
+// Refund is a payment_refunds row (CORE-24). Status is pending, completed, or failed.
 type Refund struct {
 	domain.Meta
 	PaymentID       domain.ID    `json:"payment_id"`
@@ -187,7 +187,7 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 // A module may present the refund_authorization grant instead of a viewer.
 func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Principal, paymentID, refundID domain.ID, status, grant string) (Refund, error) {
 	if status != RefundCompleted && status != RefundFailed && status != RefundPending {
-		return Refund{}, domain.Invalid("status", "must be pending, completed or failed")
+		return Refund{}, domain.Invalid("status", "must be pending, completed, or failed")
 	}
 	var dp domain.Principal
 	var err error
@@ -198,7 +198,7 @@ func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Princi
 		}
 		// The grant authenticates one pending refund; refuse using it for another.
 		if grantRow.ID != refundID || grantRow.PaymentID != paymentID {
-			return Refund{}, domain.Forbidden("the refund authorization is missing, invalid, expired or revoked")
+			return Refund{}, domain.Forbidden("the refund authorization is missing, invalid, expired, or revoked")
 		}
 		dp = principal
 	} else {
@@ -354,7 +354,7 @@ func (s *Service) refundGrant(ctx context.Context, p domain.Principal, credentia
 	if ClientOnly(p) {
 		return Refund{}, domain.Principal{}, domain.Forbidden("client context cannot write generic refunds, including with a refund grant")
 	}
-	denied := domain.Forbidden("the refund authorization is missing, invalid, expired or revoked")
+	denied := domain.Forbidden("the refund authorization is missing, invalid, expired, or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), refundGrantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")
 	if !ok || !cut {

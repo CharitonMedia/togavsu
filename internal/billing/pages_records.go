@@ -231,7 +231,7 @@ func expenseForm(r *http.Request, prefix string) (ExpenseInput, error) {
 	if m := strings.TrimSpace(r.FormValue(prefix + "markup_percent")); m != "" {
 		n, err := strconv.Atoi(m)
 		if err != nil {
-			return ExpenseInput{}, domain.Invalid(prefix+"markup_percent", "enter a whole percent")
+			return ExpenseInput{}, domain.Invalid(prefix+"markup_percent", "Enter the markup as a whole percent, such as 10.")
 		}
 		in.MarkupPercent = &n
 	}
@@ -305,7 +305,7 @@ func (h *Handler) recordRoutes(post func(string, func(*http.Request, domain.Prin
 		back := "/billing/expenses/" + string(id)
 		file, hdr, err := r.FormFile("receipt")
 		if err != nil {
-			return back, "", domain.Invalid("receipt", "choose the receipt file to upload")
+			return back, "", domain.Invalid("receipt", "Choose a receipt file to upload.")
 		}
 		defer file.Close()
 		_, err = h.Svc.AttachReceipt(r.Context(), p, id, path.Base(strings.ReplaceAll(hdr.Filename, `\`, "/")), file, hdr.Size)

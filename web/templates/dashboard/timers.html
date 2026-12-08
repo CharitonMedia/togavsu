@@ -1,11 +1,11 @@
 {{define "timers.html"}}{{template "shell-top" .}}
 <section class="card timers-page" aria-label="Your timers">
-<p class="time-tools"><a class="button primary" href="/billing/timers" data-popout="/billing/ui/timers">Open timers</a> <a class="button" href="/billing/time">Time entries</a></p>
+<p class="time-tools"><a class="button primary" href="/billing/timers" data-popout="/billing/ui/timers">Open timers</a> <a class="button" href="/billing/time">Time Entries</a></p>
 {{if .Page}}<ul class="timer-list">{{range .Page}}<li><span class="timer-matter">{{.Matter}}</span>
 <span class="tag{{if eq .Status "running"}} tag-running{{end}}">{{if eq .Status "running"}}Running{{else}}Paused{{end}}</span> <span class="muted">{{.Minutes}} min</span>
 {{if eq .Status "running"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/pause"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Pause</button></form>{{else}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/resume"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Resume</button></form>{{end}}
 <form class="inline" method="post" action="/billing/timers/{{.ID}}/review"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Stop and save</button></form></li>{{end}}</ul>
 {{else}}<p class="muted">No timers running.</p>{{end}}
-<p class="muted">A timer only becomes a time entry when you save it.</p>
+<p class="muted">A timer becomes a time entry only when you save it.</p>
 </section>
 {{template "shell-bottom" .}}{{end}}

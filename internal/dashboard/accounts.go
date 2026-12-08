@@ -227,7 +227,7 @@ func (a *Accounts) CreateUser(ctx context.Context, p domain.Principal, in UserIn
 		return domain.User{}, err
 	}
 	if in.Name == nil || in.Email == nil || in.Roles == nil {
-		return domain.User{}, domain.Invalid("name", "name, email and roles are required")
+		return domain.User{}, domain.Invalid("name", "name, email, and roles are required")
 	}
 	if err := checkUserFields(*in.Roles, in); err != nil {
 		return domain.User{}, err
@@ -297,7 +297,7 @@ func checkUserFields(roles []domain.Role, in UserInput) error {
 	}
 	for _, f := range []*string{in.Name, in.Email, in.BarNumber, in.Phone} {
 		if f != nil && utf8.RuneCountInString(*f) > fixed.FieldMax {
-			return domain.Invalid("name", "a field is too long")
+			return domain.Invalid("name", "name, email, and bar number can each be up to 200 characters, and phone up to 40; shorten the long one")
 		}
 	}
 	return nil
@@ -623,11 +623,11 @@ func (a *Accounts) Me(ctx context.Context, p domain.Principal) (MyProfile, error
 
 func checkPhone(ph string) error {
 	if utf8.RuneCountInString(ph) > fixed.PhoneMax {
-		return domain.Invalid("phone", "the phone number is too long")
+		return domain.Invalid("phone", "a phone number can be up to 40 characters; shorten it")
 	}
 	for _, r := range ph {
 		if !strings.ContainsRune("0123456789+-(). x", r) {
-			return domain.Invalid("phone", "a phone number has digits, spaces and + - ( ) . x only")
+			return domain.Invalid("phone", "a phone number has digits, spaces, and + - ( ) . x only")
 		}
 	}
 	return nil

@@ -461,7 +461,7 @@ func (s *Service) importLine(t *txn, matter domain.ID, li LineInput, field strin
 		}
 	case LineAdjustment:
 	default:
-		return Line{}, domain.Invalid(field+"/kind", "must be time, expense, flat_fee or adjustment")
+		return Line{}, domain.Invalid(field+"/kind", "must be time, expense, flat_fee, or adjustment")
 	}
 	if li.Kind != LineTime && li.Kind != LineExpense && !li.SourceID.IsZero() {
 		return Line{}, domain.Invalid(field+"/source_id", "only a time or expense line names a source")

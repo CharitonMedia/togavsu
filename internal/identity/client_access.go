@@ -55,7 +55,7 @@ func (s *Service) CreateClientPortalUser(ctx context.Context, actor domain.Princ
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
 	if name == "" || email == "" || contact.IsZero() || len([]rune(password)) < minPassword() {
-		return domain.User{}, domain.Invalid("email", "name, email, contact and password are required")
+		return domain.User{}, domain.Invalid("email", "name, email, contact, and password are required")
 	}
 	roles := []domain.Role{domain.RoleClient}
 	encoded, err := domain.MarshalRoles(roles)
@@ -97,7 +97,7 @@ func (s *Service) CreateClientPortalUser(ctx context.Context, actor domain.Princ
 // The password value is never audited.
 func (s *Service) SetTemporaryPassword(ctx context.Context, actor domain.Principal, userID domain.ID, password string) error {
 	if len([]rune(password)) < minPassword() {
-		return domain.Invalid("password", "password is too short")
+		return domain.Invalid("password", "the password needs at least 12 characters")
 	}
 	user, err := s.users.Get(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {

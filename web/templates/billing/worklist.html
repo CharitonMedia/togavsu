@@ -9,7 +9,7 @@
 <tr>
   <td data-label="Matter"><a href="/practice/matters/{{.MatterID}}">{{.MatterNumber}}</a> {{.MatterName}}</td>
   <td data-label="Client">{{.ClientName}}</td>
-  <td data-label="Flat fee" class="num">{{if .FlatFeeCents}}{{money .FlatFeeCents}}{{else}}—{{end}}</td>
+  <td data-label="Flat fee" class="num">{{if .FlatFeeCents}}{{money .FlatFeeCents}}{{else}}Not set{{end}}</td>
   <td data-label="Trust balance" class="num">{{money .TrustCents}}</td>
   <td data-label="Status"><span class="tag tag-{{.Status}}">{{label .Status}}</span></td>
   <td>

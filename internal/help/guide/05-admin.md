@@ -27,7 +27,7 @@ Change the user's name, email, phone, roles, and default hourly rate here, plus 
 
 **Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
 
-The Account, Matter walls, and Deactivate panels can be arranged and kept as named setups, the same as on the [Administrative page](/help/topics/admin).
+You can move or hide the Account, Matter walls, and Deactivate panels with **Customize**, as on the [Administrative page](/help/topics/admin). One set of setups covers this page for every user you edit.
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
@@ -50,7 +50,7 @@ Conflict checks show matches that score 60 out of 100 or higher. A check takes u
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
 - Timers per person: 3 running or paused at once. You can set 1 to 20.
-- Default hourly rate for new users.
+- Default hourly rate: $0. A time entry uses it only when neither the matter nor the user has a rate.
 - Mark up expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
 - Expense markup: 0 percent. A new expense gets this markup while Mark up expenses is on, unless its expense type has its own.
 - Show expense markup on invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
@@ -58,7 +58,9 @@ The values below are the defaults.
 - Payment terms: 30 days.
 - Grace period before late interest: 15 days.
 - Late interest: off. Turn it on and set the yearly percent.
-- The default message on invoices, and the activity and expense types offered on entries.
+- The default message on invoices.
+
+The Activity types and Expense types boxes on this tab don't change anything. A new install has no activity or expense types, so nobody can save a time entry until an admin adds an activity type, or an expense until an admin adds an expense type. No screen adds them. Use the API as an admin or with a token that has `settings:write`: `POST /api/v1/activity-types` or `POST /api/v1/expense-types` with a `name`. A `PATCH` on `/api/v1/activity-types/{id}` or `/api/v1/expense-types/{id}` renames a type, or sets `active` to false to take it off the forms.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
@@ -143,19 +145,19 @@ Installed modules are checked for marketplace alerts daily by default; hourly an
 
 Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
 
-**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or points at this same computer, keys the marketplace publishes are trusted without being listed. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
+**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Set the window here, in firm time. Turn on **Pause automatic updates** to hold updates.
+A release install updates its core each night between 2 and 4 a.m. UTC by default; a source build never updates itself. In Central time that's 8 to 10 p.m. in winter and 9 to 11 p.m. in summer. The fields on this tab, **Pause automatic updates** included, don't change anything. There's no tested way to move the window or pause updates.
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
-Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window or while updates are paused.
+Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window.
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-A backup runs every night at 1:00 a.m. firm time, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, the test-restore day, and both keep periods are defaults you can change on this tab.
+A backup runs every night at 1:00 a.m. UTC, and before every update. In Central time, the nightly one starts at 7 p.m. in winter and 8 p.m. in summer. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, test-restore day, and keep-period fields on this tab don't change anything, and there's no tested way to change those values.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 
@@ -199,7 +201,7 @@ One topic of this guide, opened from a screen's **?** icon. It explains the scre
 <!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
 Pick a tab across the top. Each tab's topic above says what it holds.
 
-Tabs that hold more than settings show their parts as panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** to hide a panel, move it up or down, or move it to the side column. Each change is kept as you make it. **Save as** keeps the arrangement as a named setup, and **Reset**, **Manage setups**, and the **Page setup** picker sit above the panels, the same as on the [Matter screen](/help/topics/practice-matter). Your setups are yours alone: one set for the whole Administrative page and one for the Edit a user page. The settings on a tab stay where they are.
+Nine tabs hold panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** and use the buttons on each panel to move it or hide it; each click saves right away. The setup controls sit above the panels and work as on the [Matter screen](/help/topics/practice-matter). One set of setups covers the whole Administrative page, and only you see yours. Settings on a tab never move.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->

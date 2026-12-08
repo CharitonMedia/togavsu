@@ -146,7 +146,7 @@ func (s *Service) CreateFeeAgreements(ctx context.Context, p domain.Principal, i
 		active := map[domain.ID]bool{}
 		for i, in := range items {
 			if in.MatterID == nil || in.MatterID.IsZero() || in.FeeType == nil || in.Services == nil {
-				return itemInvalid(batch, i, domain.Invalid("matter_id", "matter_id, fee_type and services_description are required"))
+				return itemInvalid(batch, i, domain.Invalid("matter_id", "matter_id, fee_type, and services_description are required"))
 			}
 			row := FeeAgreement{MatterID: *in.MatterID, Status: "draft"}
 			if err := s.feeAccess(t.ctx, p, row.MatterID, domain.ActionWrite); err != nil {
@@ -351,7 +351,7 @@ func (s *Service) activeFeeAgreement(ctx context.Context, matter, except domain.
 func (s *Service) applyFeeAgreement(ctx context.Context, p domain.Principal, row *FeeAgreement, in FeeAgreementInput) error {
 	if in.FeeType != nil {
 		if !feeTypes[*in.FeeType] {
-			return domain.Invalid("fee_type", "must be flat, hourly, mixed, contingency or pro_bono")
+			return domain.Invalid("fee_type", "must be flat, hourly, mixed, contingency, or pro_bono")
 		}
 		row.FeeType = *in.FeeType
 	}
@@ -370,7 +370,7 @@ func (s *Service) applyFeeAgreement(ctx context.Context, p domain.Principal, row
 	}
 	if in.Status != nil {
 		if _, ok := feeStatusNext[*in.Status]; !ok {
-			return domain.Invalid("status", "must be draft, sent, signed or void")
+			return domain.Invalid("status", "must be draft, sent, signed, or void")
 		}
 		row.Status = *in.Status
 	}

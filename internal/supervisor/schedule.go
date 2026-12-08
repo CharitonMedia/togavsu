@@ -225,7 +225,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 		if _, err := o.CreateBackup(ctx, reasonNightly); err != nil && !notAttempted(err) {
 			s.failed(ctx, now, scheduledBackup, state.BackupFailures, err, true,
 				"Nightly backup failed",
-				"The nightly backup did not complete.")
+				"The nightly backup didn't finish.")
 		}
 	}
 	if due.Update {
@@ -234,7 +234,7 @@ func (s *Scheduler) Tick(ctx context.Context, now time.Time) error {
 		case err != nil && !notAttempted(err):
 			s.failed(ctx, now, scheduledUpdate, state.UpdateFailures, err, !updatesUnconfigured(err),
 				"Scheduled update check failed",
-				"The scheduled update check did not complete. The running version was left in place.")
+				"The scheduled update check didn't finish. The current version is still running.")
 		case err == nil && result.Status == "up_to_date":
 			// The updater writes no event for this result. Without one the
 			// check would rerun on every tick for the rest of the window.
@@ -274,7 +274,7 @@ func (s *Scheduler) failed(ctx context.Context, now time.Time, task string, prio
 	if !notify || attempt != 1 || o.Outbox == nil {
 		return
 	}
-	body := lead + " The supervisor will try again after " + retry.Format("2006-01-02 15:04 MST") +
-		", backing off after each failure. Later attempts today are recorded in the supervisor ledger and do not send more mail. Cause: " + msg
+	body := lead + " Togavsu tries again after " + retry.Format("2006-01-02 15:04 MST") +
+		" and waits longer after each failure. Retries today send no more email. Cause: " + msg
 	_ = o.Outbox.Notify(ctx, subject, body)
 }

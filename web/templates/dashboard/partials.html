@@ -10,7 +10,7 @@ posts to .Base and, off home, carries back so it returns to the page it came fro
         <label for="layout-name">{{if .Home}}Layout name{{else}}Setup name{{end}}</label><input id="layout-name" name="name" required maxlength="80">
         <label class="check"><input type="checkbox" name="default"> Make this my default</label>
         <button type="submit">Save {{.Noun}}</button>
-      </form>{{else}}<p>You have {{.Limit}} saved {{.Noun}}s, the most allowed. Overwrite or delete one {{if .Home}}below{{else}}first{{end}}.</p>{{end}}
+      </form>{{else}}<p>You have {{.Limit}} saved {{.Noun}}s, the most allowed. Overwrite or delete one {{if .Home}}below{{else}}under Manage setups{{end}}.</p>{{end}}
     </div></details>{{end}}
 
 {{define "layout-reset"}}<details class="menu layouts" id="reset"><summary class="button">Reset</summary>
@@ -27,7 +27,7 @@ posts to .Base and, off home, carries back so it returns to the page it came fro
     <form method="post" action="{{$.Base}}/layouts/{{.ID}}/overwrite" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit">Overwrite</button></form>
     <form method="post" action="{{$.Base}}/layouts/{{.ID}}/rename" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<label class="visually-hidden" for="rn-{{.ID}}">New name</label><input id="rn-{{.ID}}" name="name" value="{{.Name}}" maxlength="80" size="12"><button type="submit">Rename</button></form>
     <form method="post" action="{{$.Base}}/layouts/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit" class="danger">Delete</button></form>
-  </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved {{.Noun}}s. Save as keeps the current {{.Noun}} by name.</p>{{end}}
+  </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved {{.Noun}}s yet. Click Save as to keep the current {{.Noun}} under a name.</p>{{end}}
 </section>{{end}}
 
 {{/* layout-setups is the bar a page other than home draws above its panels: the setup

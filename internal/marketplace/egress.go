@@ -178,7 +178,7 @@ FOR UPDATE OF o`, module, day, string(u.ID)).Scan(&id, &raw)
 	body := egressNoticeText(name, hosts, refusals)
 	if _, err := q.ExecContext(ctx, `INSERT INTO core.mail_outbox (id,created_at,updated_at,created_by,kind,record_id,to_address,subject,body)
 VALUES ($1,$2,$2,$3,$4,$5,$6,$7,$8)
-ON CONFLICT (id) DO UPDATE SET body=EXCLUDED.body,updated_at=EXCLUDED.updated_at`, id, micro(now), string(domain.SystemUserID), EgressDeniedKind, module, u.Email, "Blocked module connection", body); err != nil {
+ON CONFLICT (id) DO UPDATE SET body=EXCLUDED.body,updated_at=EXCLUDED.updated_at`, id, micro(now), string(domain.SystemUserID), EgressDeniedKind, module, u.Email, "Blocked connection from module "+name, body); err != nil {
 		return err
 	}
 	encoded, err := json.Marshal(hosts)

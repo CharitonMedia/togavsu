@@ -99,7 +99,7 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 		c, err := r.Cookie(csrfCookie)
 		token := r.Header.Get("X-CSRF-Token")
 		if err != nil || c.Value == "" || token != c.Value {
-			return domain.Principal{}, domain.Forbidden("csrf")
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 		}
 	}
 	return p, nil
@@ -628,5 +628,5 @@ func viewWindow(view string, date time.Time, loc *time.Location) (time.Time, tim
 		next := time.Date(date.Year(), date.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 		return dayStart(first, loc), dayStart(next, loc), nil
 	}
-	return time.Time{}, time.Time{}, domain.Invalid("view", "view must be day, week or month")
+	return time.Time{}, time.Time{}, domain.Invalid("view", "view must be day, week, or month")
 }

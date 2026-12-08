@@ -166,17 +166,17 @@ func formMinutes(r *http.Request, prefix string) (int64, error) {
 	if v := strings.TrimSpace(r.FormValue(prefix + "hours")); v != "" {
 		h, err := strconv.ParseFloat(v, 64)
 		if err != nil || math.IsNaN(h) || math.IsInf(h, 0) || h > domain.TimeEntryHoursMax {
-			return 0, domain.Invalid(prefix+"hours", "enter the hours worked, such as 1.5")
+			return 0, domain.Invalid(prefix+"hours", "Enter the hours worked, up to 24, such as 1.5.")
 		}
 		minutes := int64(math.Ceil(h*60 - 1e-6))
 		if !positive(minutes) {
-			return 0, domain.Invalid(prefix+"hours", "enter the hours worked, such as 1.5")
+			return 0, domain.Invalid(prefix+"hours", "Enter the hours worked, up to 24, such as 1.5.")
 		}
 		return minutes, nil
 	}
 	minutes, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "minutes")))
 	if err != nil || !positive(int64(minutes)) {
-		return 0, domain.Invalid(prefix+"minutes", "enter the minutes worked")
+		return 0, domain.Invalid(prefix+"minutes", "Enter the minutes worked as a whole number above zero.")
 	}
 	return int64(minutes), nil
 }
@@ -352,7 +352,7 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 	if err != nil {
 		return "", err
 	}
-	pg.Title, pg.Time = "Time entries", rows
+	pg.Title, pg.Time = "Time Entries", rows
 	pg.Activities = h.typeNames(ctx, p, false, pg)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, "") == nil
 	if pg.CanWrite {
@@ -430,7 +430,7 @@ func errText(err error) string {
 	if asAPI(err, &api) {
 		return api.Message
 	}
-	return "Something went wrong. Try again."
+	return "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin."
 }
 
 // logPage is the full page for Log time.
@@ -511,7 +511,7 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 func (h *Handler) fragment(w http.ResponseWriter, name string, data any) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, data); err != nil {
-		http.Error(w, "template error", http.StatusInternalServerError)
+		http.Error(w, "This part of the page didn't load because of a server error. Reload the page; if it still fails, tell your admin.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -690,7 +690,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 			return "", nil, err
 		}
 		if !e.InvoiceID.IsZero() {
-			return "", nil, domain.Conflict("a billed time entry changes only after its invoice is voided")
+			return "", nil, domain.Conflict("This time entry is on an invoice. It can change only after that invoice is voided.")
 		}
 		if err := h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, e.MatterID); err != nil {
 			return "", nil, err
@@ -708,7 +708,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		ctx := r.Context()
 		in, err := h.timeForm(r, "")
 		if err == nil && strings.TrimSpace(r.FormValue("description")) == "" {
-			err = domain.Invalid("description", "describe the work; clients read this on the invoice")
+			err = domain.Invalid("description", "Describe the work. Clients read this on the invoice.")
 		}
 		if err == nil {
 			if v := r.FormValue("user_id"); v != "" {
@@ -752,7 +752,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 			in, err = h.timeForm(r, "")
 		}
 		if err == nil && strings.TrimSpace(r.FormValue("description")) == "" {
-			err = domain.Invalid("description", "describe the work; clients read this on the invoice")
+			err = domain.Invalid("description", "Describe the work. Clients read this on the invoice.")
 		}
 		if err == nil {
 			if minutes, _ := formMinutes(r, ""); minutes == before.Minutes() || strings.TrimSpace(r.FormValue("hours")) == hrs(before.Minutes()) {
@@ -825,7 +825,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 	post("POST /billing/time/{time_entry_id}/review", func(r *http.Request, p domain.Principal) (string, string, error) {
 		desc, act := r.FormValue("description"), domain.ID(r.FormValue("activity_type_id"))
 		if strings.TrimSpace(desc) == "" {
-			return "/billing/time", "", domain.Invalid("description", "describe the work before saving the timer entry")
+			return "/billing/time", "", domain.Invalid("description", "Describe the work before you save this timer entry.")
 		}
 		_, err := h.Svc.UpdateTime(r.Context(), p, domain.ID(r.PathValue("time_entry_id")), TimeInput{Description: &desc, ActivityTypeID: &act})
 		return "/billing/time", "Time entry saved.", err
@@ -903,7 +903,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			notice = "Timer saved."
+			notice = "Timer changes saved."
 		case "review":
 			var t Timer
 			if t, err = h.Svc.UpdateTimer(ctx, p, id, timerForm(r)); err == nil && t.RunningSince != nil {
@@ -934,7 +934,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		case "stop":
 			// The older Stop: a draft time entry that waits for review on Time entries.
 			_, _, err = h.Svc.StopTimer(ctx, p, id)
-			timersReply(w, r, p, backTo(r, "/billing/time"), "", "Timer stopped. Review the draft time entry.", err)
+			timersReply(w, r, p, backTo(r, "/billing/time"), "", "Timer stopped. Fill in its time entry under Review timer entry.", err)
 			return
 		default:
 			redirectBack(w, r, back, "", domain.NotFound("action"))

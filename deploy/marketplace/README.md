@@ -164,7 +164,7 @@ Point the Stripe webhook at `{public_url}/v1/stripe/webhook` and subscribe it on
 ## Use with the core
 
 1. In Togavsu, open **Administrative > Modules and marketplace**. Add the publishing author's public key under **Trusted signing keys**. Over plain http, `togavsu-marketplace` can't vouch for any key; the firm has to trust it.
-2. On the same page, set **Marketplace Address** to `http://togavsu-marketplace:8090`.
+2. On the same page, set **Marketplace address** to `http://togavsu-marketplace:8090`.
 3. Publish. The name `togavsu-marketplace` resolves only inside a container on the stack's `togavsu_default` network, so run `togavsu-module` in one. Run this from the directory that holds `signing.key`, `password.txt`, and the signed package, with `/path/to/togavsu` changed to your Togavsu checkout:
 
 ```sh

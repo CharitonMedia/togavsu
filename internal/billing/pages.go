@@ -184,7 +184,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			}
 			var buf bytes.Buffer
 			if err := h.Templates.ExecuteTemplate(&buf, name, pg); err != nil {
-				http.Error(w, "template error", http.StatusInternalServerError)
+				http.Error(w, "This page didn't load because of a server error. Reload it; if it still fails, tell your admin.", http.StatusInternalServerError)
 				return
 			}
 			frame.Write(w, r, frame.Page{Title: pg.Title, Area: "billing", Body: template.HTML(buf.String()), Notice: pg.Notice, Error: pg.Error})
@@ -254,7 +254,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 		if err != nil {
 			return "/billing", "", err
 		}
-		return "/billing", "Flat fee applied on " + inv.Number + ". Collected.", nil
+		return "/billing", "Flat fee moved from trust to operating for invoice " + inv.Number + ". It now shows Collected.", nil
 	})
 	post("POST /billing/generate", func(r *http.Request, p domain.Principal) (string, string, error) {
 		var ids []domain.ID
@@ -265,7 +265,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			ids = []domain.ID{domain.ID(one)}
 		}
 		if len(ids) == 0 {
-			return "/billing", "", domain.Invalid("matter_id", "select at least one matter")
+			return "/billing", "", domain.Invalid("matter_id", "Tick at least one matter.")
 		}
 		invs, err := h.Svc.DraftInvoices(r.Context(), p, DraftRequest{MatterIDs: ids})
 		if err != nil {
@@ -291,7 +291,7 @@ func formFail(w http.ResponseWriter, err error) {
 	}
 	message := api.Message
 	if api.Code == "csrf_required" || api.Message == "csrf" {
-		message = "Your form could not be verified. Reload the page and try again."
+		message = "Togavsu couldn't verify this form. Reload the page and submit it again."
 	}
 	frame.Bare(w, frame.Page{Title: "Form not submitted", Area: "billing", Status: api.HTTPStatus(), Error: message})
 }
@@ -303,7 +303,7 @@ func asAPI(err error, out **domain.APIError) bool {
 func formCents(r *http.Request, field string) (domain.Cents, error) {
 	c, err := domain.ParseCents(strings.ReplaceAll(r.FormValue(field), ",", ""))
 	if err != nil {
-		return 0, domain.Invalid(field, "enter an amount such as 1500.00")
+		return 0, domain.Invalid(field, "Enter an amount such as 1500.00.")
 	}
 	return c, nil
 }
@@ -349,14 +349,14 @@ func (h *Handler) parseForm(w http.ResponseWriter, r *http.Request) error {
 		if err := r.ParseMultipartForm(multipartSlack); err != nil {
 			var tooBig *http.MaxBytesError
 			if errors.As(err, &tooBig) {
-				return domain.Invalid("receipt", "the file is larger than the upload limit")
+				return domain.Invalid("receipt", "The file is larger than the upload limit. Pick a smaller file.")
 			}
-			return domain.Invalid("form", "unreadable")
+			return domain.Invalid("form", "Togavsu couldn't read the form. Reload the page and try again.")
 		}
 		return nil
 	}
 	if err := r.ParseForm(); err != nil {
-		return domain.Invalid("form", "unreadable")
+		return domain.Invalid("form", "Togavsu couldn't read the form. Reload the page and try again.")
 	}
 	return nil
 }
@@ -534,7 +534,7 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 	switch r.PathValue("action") {
 	case "approve":
 		_, err := h.Svc.ApproveInvoice(ctx, p, id)
-		return back, "Approved.", err
+		return back, "Invoice approved. Send it by email or mark it sent.", err
 	case "send":
 		inv, err := h.Svc.SendInvoice(ctx, p, id, r.FormValue("deliver"))
 		if err == nil && r.FormValue("deliver") == "email" {
@@ -561,7 +561,7 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		}
 		client, acct, _ := strings.Cut(r.FormValue("funds"), "|")
 		_, _, err = h.Svc.ApplyTrust(ctx, p, id, domain.ID(client), domain.ID(acct), amount)
-		return back, "Trust applied.", err
+		return back, "Trust funds applied to this invoice.", err
 	case "payment":
 		amount, err := formCents(r, "amount")
 		if err != nil {
@@ -586,14 +586,14 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		msg, notes := r.FormValue("client_message"), r.FormValue("internal_notes")
 		dispute, disputeNotes := r.FormValue("dispute_status"), r.FormValue("dispute_notes")
 		_, err := h.Svc.UpdateInvoice(ctx, p, id, InvoicePatch{ClientMessage: &msg, InternalNotes: &notes, DisputeStatus: &dispute, DisputeNotes: &disputeNotes})
-		return back, "Saved.", err
+		return back, "Messages, notes, and dispute status saved.", err
 	case "draft":
 		in, err := draftEdit(r)
 		if err != nil {
 			return back, "", err
 		}
 		_, err = h.Svc.EditDraft(ctx, p, id, in)
-		return back, "Draft saved. It needs approval again.", err
+		return back, "Draft saved. Approve it before you send it.", err
 	}
 	return back, "", domain.NotFound("action")
 }

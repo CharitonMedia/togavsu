@@ -659,7 +659,7 @@ func (s *Service) holdForSetup(ctx context.Context, j *Job, cause error) error {
 		j.HeldSince = s.now()
 	}
 	j.Status, j.NextAttempt, j.LastError = StatusHeldAISetup, s.now().Add(s.waitDelay(ctx)), trimErr(cause)
-	if err := s.openException(ctx, j, "provider_down", "the AI tab's setup does not work for this file: "+trimErr(cause), map[string]any{"setup": true}); err != nil {
+	if err := s.openException(ctx, j, "provider_down", "the AI tab's setup doesn't work for this file: "+trimErr(cause), map[string]any{"setup": true}); err != nil {
 		return err
 	}
 	if err := s.release(ctx, *j); err != nil {

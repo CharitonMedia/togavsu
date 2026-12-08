@@ -24,7 +24,7 @@
     {{range .Receipts}}<option value="{{.ID}}" {{if eq .ID $e.FileID}}selected{{end}}>{{.Name}}</option>{{end}}
   </select></label>
   {{if not .Receipts}}<p class="muted wide">No receipt files on this matter yet. Upload one below.</p>{{end}}{{end}}
-  {{if and (not .MarkupOn) $e.MarkupPercent}}<p class="muted wide">This expense keeps the {{$e.MarkupPercent}}% markup it was recorded with. Expense markup is now off, so it cannot be changed here.</p>{{end}}
+  {{if and (not .MarkupOn) $e.MarkupPercent}}<p class="muted wide">This expense keeps the {{$e.MarkupPercent}}% markup it was recorded with. Expense markup is off now, so you can't change it here.</p>{{end}}
   <button type="submit">Save expense</button>
 </form>
 {{if .ReceiptsOn}}

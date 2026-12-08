@@ -1633,7 +1633,7 @@ func (s *Service) freshBackup(ctx context.Context, r modRow) (Backup, error) {
 				log.Printf("modules: unlock %s after a failed backup: %v", r.ID, uerr)
 			}
 		}
-		return Backup{}, domain.Conflict("backup failed, so the module data was not deleted: " + err.Error())
+		return Backup{}, domain.Conflict("the backup failed, so the module data wasn't deleted: " + err.Error())
 	}
 	return b, nil
 }
@@ -1686,7 +1686,7 @@ func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, 
 				err = backupHolds(b, r.DataQuietSince)
 			}
 			if err != nil {
-				return View{}, domain.Conflict("that backup can't be used, so the module data was not deleted: " + err.Error() +
+				return View{}, domain.Conflict("that backup can't be used, so the module data wasn't deleted: " + err.Error() +
 					". Leave the backup empty and Togavsu takes a new one")
 			}
 			backup = b.ID

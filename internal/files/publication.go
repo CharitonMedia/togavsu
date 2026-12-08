@@ -11,7 +11,7 @@ func publicationStatus(status string) error {
 	case "", "draft", "final", "executed", "filed", "received":
 		return nil
 	default:
-		return domain.Invalid("status", "status is draft, final, executed, filed or received")
+		return domain.Invalid("status", "status is draft, final, executed, filed, or received")
 	}
 }
 

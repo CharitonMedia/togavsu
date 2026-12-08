@@ -142,13 +142,13 @@ func (s *Service) Firm(ctx context.Context, attorney domain.ID) (map[string]any,
 
 // firmRequired are the firm fields New Pleading needs, with where each comes from.
 var firmRequired = []struct{ key, from string }{
-	{"firmName", "firm name (Firm settings)"},
-	{"address1", "firm address (Firm settings, as street, city, state ZIP)"},
+	{"firmName", "firm name (Administrative > Firm profile)"},
+	{"address1", "firm address (Administrative > Firm profile, as street, city, state ZIP)"},
 	{"city", "firm address city"},
 	{"state", "firm address state"},
 	{"zip", "firm address ZIP"},
-	{"phone", "firm phone (Firm settings)"},
-	{"email", "firm email (Firm settings)"},
+	{"phone", "firm phone (Administrative > Firm profile)"},
+	{"email", "firm email (Administrative > Firm profile)"},
 	{"attorneyName", "the matter's responsible attorney"},
 	{"barNumber", "the responsible attorney's bar number"},
 }
@@ -199,7 +199,7 @@ func (s *Service) PleadingParams(ctx context.Context, p domain.Principal, matter
 		return nil, domain.Conflict("matter details are not available to the editor")
 	}
 	if !pleadingTypes[req.Type] {
-		return nil, domain.Invalid("type", "type is motion, notice, answer or petition")
+		return nil, domain.Invalid("type", "type is motion, notice, answer, or petition")
 	}
 	title := strings.TrimSpace(req.Title)
 	if title == "" {

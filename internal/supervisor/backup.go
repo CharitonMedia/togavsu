@@ -308,7 +308,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		if len(meta.DestinationErrors) > 0 {
 			_ = writeFileAtomic(filepath.Join(s.Dir, id+".json"), mustJSON(meta), 0o600)
 			if s.Outbox != nil {
-				_ = s.Outbox.Notify(ctx, "Backup copy failed", strings.Join(meta.DestinationErrors, "\n"))
+				_ = s.Outbox.Notify(ctx, "Backup copy failed", "Backup "+id+" is saved on this computer, but it didn't reach these backup destinations:\n\n"+strings.Join(meta.DestinationErrors, "\n"))
 			}
 		}
 	}

@@ -332,7 +332,7 @@ func stale(read, now any, what string) error {
 	if reflect.DeepEqual(read, now) {
 		return nil
 	}
-	return domain.Conflict(what + " changed while this change was being made; reload and try again")
+	return domain.Conflict(what + " changed while you were saving; reload the page and try again")
 }
 
 func (s *Service) auditRows(ctx context.Context, p domain.Principal, entity string, id domain.ID, changes []change) error {

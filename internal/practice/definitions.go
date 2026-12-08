@@ -453,13 +453,13 @@ func (s *Service) UpdateMatterMarker(ctx context.Context, p domain.Principal, id
 	}
 	if ok && def.ModuleID == "" && def.Label == MarkerAlsoAsked {
 		if next.PracticeAreaID.IsZero() {
-			return MatterMarker{}, domain.Invalid("practice_area_id", "name the practice area")
+			return MatterMarker{}, domain.Invalid("practice_area_id", "type a practice area id; Also asked about needs one")
 		}
 		if _, err := s.db.Area(ctx, next.PracticeAreaID); err != nil {
 			return MatterMarker{}, domain.Invalid("practice_area_id", "unknown practice area")
 		}
 	} else if !next.PracticeAreaID.IsZero() {
-		return MatterMarker{}, domain.Invalid("practice_area_id", "only Also asked about names a practice area")
+		return MatterMarker{}, domain.Invalid("practice_area_id", "leave the practice area blank; only Also asked about takes one")
 	}
 	if next == prev {
 		return prev, nil

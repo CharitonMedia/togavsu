@@ -1,17 +1,17 @@
 {{if .Warnings}}
 <section class="warn">
-  <h2>This close has a warning</h2>
+  <h2>Money is still owed or held on this matter</h2>
   <ul>
   {{range .Warnings}}<li data-warning="{{.Code}}">{{.Detail}}</li>{{end}}
   </ul>
-  <p>The warning does not block the close.</p>
+  <p>You can still close it.</p>
 </section>
 {{else}}
-<p>No unpaid invoice or leftover trust balance.</p>
+<p>No money is owed or held in trust on this matter.</p>
 {{end}}
 <form class="card" method="post" action="/practice/matters/{{.Matter.Matter.ID}}/close">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <input type="hidden" name="acknowledge" value="1">
-  <p><label>Close reason<br><input name="reason"></label></p>
+  <p><label>Close reason (optional)<br><input name="reason"></label></p>
   <button type="submit">Close matter</button>
 </form>

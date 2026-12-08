@@ -1,9 +1,9 @@
 ---
 name: togavsu-setup
-description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core, supervisor and Laya image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
+description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core, supervisor, and Laya image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
 ---
 
-# Install Togavsu: check the core, supervisor and Laya signatures by digest before the first start
+# Install Togavsu: check the core, supervisor, and Laya signatures by digest before the first start
 
 Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) before the first API call. The install guide for the version you install is at `https://github.com/CharitonMedia/togavsu/blob/$TAG/docs/release/INSTALL.md` (use `main` in place of `$TAG` on the source route).
 
@@ -12,7 +12,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 - Tell the person what you're doing in plain words.
 - Never make up a password, passphrase, or key. Ask the person for every one. The admin password and the backup passphrase each need at least 12 characters.
 - Tell the person to write the backup passphrase down and keep it off this computer. Without it no backup can be restored.
-- Leave Sign In Without a Password (`security.password_optional`) off. Never run `core setup-test-install` or `core load-sample-firm`; they're for throwaway demo installs.
+- Leave Sign in without a password (`security.password_optional`) off. Never run `core setup-test-install` or `core load-sample-firm`; they're for throwaway demo installs.
 - If a signature check fails, stop. Start nothing, and tell the person which image failed.
 - Never put a password, passphrase, API key, setup code, or token in your output or in any file; that includes `.env` and your report. Hold each one in a shell variable for the one call that needs it, then clear the variable. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup code in route A: show it to the person and nowhere else.
 - Steps 6 to 10 need the token to last from call to call. If your tool starts a fresh shell for every command, run those steps as one bash script that reads the secrets from environment variables. Never write a secret into the script file.
@@ -24,7 +24,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 
 Ask these in one message before you start, and note the answers:
 
-1. Which computer is this, and does it stay on overnight? By default, backups run at 1:00 a.m. and updates install between 2:00 and 4:00 a.m., firm time.
+1. Which computer is this, and does it stay on every evening and overnight? By default, backups run at 1:00 a.m. UTC and updates install between 2:00 and 4:00 a.m. UTC. The firm's time zone doesn't move them. After the person answers question 3, tell them those times in the firm's time zone.
 2. The address staff will use: `localhost` for this computer only, the computer's IPv4 address on the office network, or a domain such as `togavsu.yourfirm.com`. An IPv6 address won't work. Tell the person the address is fixed at the first start; starting later under a different one stops the stack with "domain file does not match TOGAVSU_DOMAIN". A public domain needs its DNS pointed at this computer and ports 80 and 443 reachable from the internet; it then gets a public certificate on its own.
 3. The firm's name and time zone (an IANA name such as `America/Chicago`).
 4. The first admin's name and email.
@@ -90,8 +90,8 @@ Empty output with no curl error means no release is published; use the source ro
 With a release (tag `$TAG`):
 
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/togavsu-install-$TAG.zip` and unzip it (`unzip`, or `Expand-Archive` in PowerShell). Work in the `togavsu` folder it makes. That folder holds the release's pinned `compose.yaml` and the `deploy/` files it needs, release keys included. A clone works too: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .`, then download the release's `compose.yaml` asset over the cloned one.
-2. List the images it will run: `docker compose config --images`. The core, supervisor and Laya (Doc Tender's category model) lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all three this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
-3. Pull the images, then check the core, supervisor and Laya signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
+2. List the images it will run: `docker compose config --images`. The core, supervisor, and Laya (Doc Tender's category model) lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all three this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
+3. Pull the images, then check the core, supervisor, and Laya signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
 
    ```sh
    docker compose pull
@@ -113,7 +113,7 @@ With a release (tag `$TAG`):
 
    In PowerShell:
 
-   - take each core, supervisor and Laya line from `docker compose config --images`, and stop on any line without `@sha256:`;
+   - take each core, supervisor, and Laya line from `docker compose config --images`, and stop on any line without `@sha256:`;
    - mount the key with `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"`;
    - keep the cosign image pinned to the same digest;
    - check `$LASTEXITCODE` after each run.
@@ -196,7 +196,7 @@ For a local model, `PATCH` `ai.local_base_url` with its address, set `ai.primary
 
 ## 9. Backups
 
-1. Read `backups.nightly_time`, `backups.local_retention_days` (30 days by default), and `backups.test_restore_day` (the 1st by default). Tell the person, and change them only if they ask.
+1. Tell the person the backup schedule: 1:00 a.m. UTC each night, local copies kept 30 days, and a test restore on the 1st of each month. The supervisor reads these from its environment (`BACKUP_TIME`, `BACKUP_RETENTION_DAYS`, `TEST_RESTORE_DAY`), and `compose.yaml` sets none of them. The `backups.*` schedule settings aren't read, so don't change them. If the person wants other values, say in the report that there's no tested way to change them yet.
 2. Make one backup now: `POST /api/v1/backups`. It answers `202` with `status: completed`; note its `id`.
 3. Test-restore it with the helper in this skill. It runs inside the supervisor and restores the backup into a temporary database to compare record counts; nothing live changes.
 
@@ -214,7 +214,7 @@ Never use `POST /api/v1/restores`. It replaces the live firm.
 - `GET /api/v1/health` answers `status: ok`.
 - `security.password_optional` is `false`. If it's `true`, tell the person that this install was made as a test install and must not hold client data.
 - `payments.processor` is `lawpay`, the default.
-- `updates.paused` is `false`. Note the update window (`updates.window_start` and `updates.window_end`).
+- Tell the person the update window, 2:00 to 4:00 a.m. UTC, in the firm's time zone. The `updates.*` settings aren't read, so don't change them; there's no tested way to move the window or pause updates.
 - Only ports 80 and 443 are published: `docker compose ps --format '{{.Name}} {{.Ports}}'`.
 - Make every other check first. Then list the tokens (`GET /api/v1/api-tokens`) and revoke any other `togavsu-setup` token you made. The one you're using goes last: `DELETE /api/v1/api-tokens/<id>` with that token answers `204`, and the token stops working. In route A that token is the one the person made; if the call fails, tell them to remove it at Administrative > Agents and API.
 - Delete the scratch package downloads and unset every secret variable. Keep `togavsu-local-root.crt`; staff need it to trust the local certificate.

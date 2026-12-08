@@ -30,19 +30,19 @@ Only an attorney or admin can void an invoice. Reverse any payments on it first;
 
 ## Time Entries {#billing-time}
 <!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
-Money > Time Entries lists time entries, newest first. Pick the staff, matter, From and To dates, billable, or status (unbilled or billed) and click **Apply**. **Clear** drops the filters. The Total in view row adds up the hours and value of the entries shown. Unbilled WIP at the top adds up the billable time in view that isn't on an invoice yet. The table shows the newest 500 entries; narrow the filters to see older ones.
+Money > Time Entries shows the newest 500 time entries you can see, newest first. To find older ones, set the filters (staff, matter, From and To dates, billable, and status) and click **Apply**. **Clear** drops them. Unbilled WIP at the top is the value of the billable time in view that isn't on an invoice yet. The Total in view row under the table adds up the hours and value of every row shown.
 
-Click **+ Log time** to add an entry. Pick the matter, who it's for, the date, and the activity. Type the hours, as in 1.5, and a description; clients read it on the invoice. Billable comes ticked. Click **Save entry**. Togavsu rounds up to the firm's billing increment, 6 minutes by default. At that setting, 0.15 hours bills as 0.2.
+Click **+ Log time** to add an entry. Pick the matter, who it's for, the date, and the activity. Type the hours, such as 1.5, and a description; clients read it on the invoice. Billable comes ticked. Click **Save entry**. Togavsu rounds up to the firm's billing increment, 6 minutes by default. At that setting, 0.15 hours bills as 0.2.
 
-Click **Edit** on an unbilled row to change it right in the table, then click **Save**. **Delete** removes an unbilled entry once you confirm, and the deletion is logged. A billed row shows Locked; it can change only after its invoice is voided.
+Click **Edit** on an unbilled row to change it in the table, then click **Save**. **Delete** asks you to confirm, then removes the entry; the audit log keeps a copy. A billed row shows Locked. It can change only after its invoice is voided.
 
-**Timers** at the top opens the Timers panel. A timer stopped without the save review, through the API for example, shows up under Review timer entry. Fill in its activity and description and click **Save time entry**. Until you do, it stays marked "timer draft: needs review" and won't go on an invoice.
+**Timers** at the top opens the Timers panel. A timer stopped through the API skips the save review and leaves a draft under Review timer entry. Fill in its activity and description and click **Save time entry**. Until you do, it stays marked "timer draft: needs review" and won't go on an invoice.
 
-For several entries at once, open **Bulk entry**. It has five rows, with the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
+For several entries at once, open **Bulk entry**. It has five rows that take the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
 
 ## Log time {#billing-time-log}
 <!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time | keywords: log time, hours, logged for, description -->
-**New** > Log time in the header opens the Log time panel at the side of any screen. Pick the matter, who it's for, the date, and the activity. Type the hours and a description; clients read it on the invoice. Billable comes ticked. Click **Save time entry**. The hours round up to the firm's billing increment, the same as on Money > Time Entries.
+**New** > Log time in the header opens the Log time panel on the right side of the screen you're on. It holds the same fields as **+ Log time** on Money > Time Entries: matter, Logged for, date, hours, activity, description, and Billable. Click **Save time entry**. Togavsu rounds the hours up to the firm's billing increment.
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
@@ -50,15 +50,15 @@ Click **Timers** in the header to open the Timers panel at the side of any scree
 
 To start one, pick the matter or leave it at No matter yet, and type what you're working on. Click **Add timer**. You can pick the matter later, before you save.
 
-Each timer shows its clock, matter, and description. Change the matter or description and it saves as you go. **Pause** stops the clock and keeps the time; **Resume** starts it again. **Reset** sets the clock back to 0:00. **Discard** throws the timer away and logs no time.
+Each timer shows its clock, matter, and description. A change to the matter or description saves on its own. **Pause** stops the clock and keeps the time; **Resume** starts it again. **Reset** puts the clock back to 0:00. **Discard** throws the timer away and logs no time.
 
-Click **Stop and save** to pause the timer and open its save review. Pick the matter if it has none, then check who it's for, the date, the activity, the hours, and the description. Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** returns to the timer, still paused. A timer becomes a time entry only when you save it.
+Click **Stop and save** to pause the timer and open its save review. The hours start at the timed amount rounded up to the firm's billing increment. Pick a matter and an activity if either is blank. Check the rest of the form; Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** closes the review without saving. A timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
 Click an entry's date on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
 
-**Delete time entry** removes it once you confirm, and the deletion is logged.
+**Delete time entry** asks you to confirm, then removes the entry. The audit log keeps a copy.
 
 Once an entry is on an invoice, it's marked billed and the form goes away. It can change or be deleted only after that invoice is voided.
 
@@ -106,7 +106,7 @@ An entry that takes a balance below zero still posts. It raises a trust flag and
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
 
-Each trust page shows its parts as panels: the ledger, balances, replenishment, flags, a flag, reconciliation, and a matter's trust page. Click **Customize** to move a panel up or down, move it to the side column, or hide it. **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker keep named setups for each page, the same as on the [Matter screen](/help/topics/practice-matter). Arranging a page never changes the ledger or its totals.
+Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->
@@ -140,7 +140,7 @@ The list shows the date requested, matter, client, amount, minimum, message, and
 
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
-Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu shows the ledger total, the sum of client balances, and the difference, and saves the result. The History list below keeps every past reconciliation.
+Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->
