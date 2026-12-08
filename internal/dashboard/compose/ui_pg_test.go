@@ -1072,6 +1072,11 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	if r := e.admin.form("/admin/settings", practice); !strings.Contains(queryParam(r.loc, "notice"), "Case number formats changed") || strings.Contains(r.loc, "23AR") {
 		t.Fatalf("JSON save notice: %q (error %q)", queryParam(r.loc, "notice"), queryParam(r.loc, "error"))
 	}
+	// A reset names a grouped setting with its group, as save and error messages do.
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/modules.service_call_limit.getNote", map[string]any{"value": 60})
+	if notice := queryParam(e.admin.form("/admin/settings/modules.service_call_limit.getNote/reset", url.Values{"tab": {"modules"}}).loc, "notice"); notice != "Reset per-minute limit for Read a note to its default." {
+		t.Fatalf("grouped reset notice: %q", notice)
+	}
 	// A secret left blank keeps what is stored.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic-token-value"})
 	pay = e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body

@@ -1369,7 +1369,7 @@ func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string,
 	if _, err := h.Svc.d.Settings.Reset(r.Context(), key, p); err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, "Reset " + settings.LabelOf(key) + " to its default.", nil
+	return back, "Reset " + settings.MessageLabel(key) + " to its default.", nil
 }
 
 func (h *Handler) appearancePost(r *http.Request, p domain.Principal) (string, string, error) {
