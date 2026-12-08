@@ -8,7 +8,7 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 2. Fill in the setup form: the firm name and time zone, then your name, email, and a password of at least 12 characters. The last box is the backup passphrase, also 12 characters or more. Write it down and keep it off this computer. No backup can be restored without it.
 3. Click **Continue**. Setup then offers two-factor. To turn it on, scan the QR code with an authenticator app. Type the six-digit code it shows and click **Turn on two-factor**. Togavsu shows your recovery codes once and signs you in. Save the codes before you leave that page; each one gets you in once if you lose your phone. To skip it for now, click **Skip two-factor and sign in**. It stays optional for every role until an admin requires it under Administrative > Security.
 4. If you skipped two-factor, sign in at /login with your email and password.
-5. You land on Matters. Click **Home** in the sidebar to see the admin role's default widgets. Click a widget's title to open the full page behind it.
+5. You land on Home, which shows the admin role's default widgets. Click a widget's title to open the full page behind it.
 6. Open Administrative > Firm profile. Check the firm name and time zone you typed at setup. Fill in the short name that shows at the top of the sidebar, plus the address and phone.
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
 8. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
