@@ -889,7 +889,11 @@ SCHEMAS = _register(
                 "amount_cents": _cents(),
                 "expense_type_id": _uuid(),
                 "billable": {"type": "boolean"},
-                "markup_percent": {"type": "integer", "minimum": 0},
+                "markup_percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Left out on create: 0 while billing.expense_markup_enabled is off, otherwise the expense type's markup_percent or else billing.expense_markup_percent. While markup is off, a new nonzero value is refused; an update may send back the markup the expense already has.",
+                },
                 "receipt_file_id": _null(_uuid()),
                 "source": {"type": "string"},
                 "custom_fields": _arr(_ref("CustomFieldInput")),
@@ -3939,8 +3943,20 @@ SCHEMAS = _register(
         ),
         "ActivityType": _meta({"name": {"type": "string"}, "active": {"type": "boolean"}}, ["name", "active"]),
         "ActivityTypeWrite": _obj({"name": {"type": "string", "minLength": 1}, "active": {"type": "boolean"}}, ["name"]),
-        "ExpenseType": _meta({"name": {"type": "string"}, "active": {"type": "boolean"}}, ["name", "active"]),
-        "ExpenseTypeWrite": _obj({"name": {"type": "string", "minLength": 1}, "active": {"type": "boolean"}}, ["name"]),
+        "ExpenseType": _meta(
+            {"name": {"type": "string"}, "active": {"type": "boolean"}, "markup_percent": _null({"type": "integer", "minimum": 0})},
+            ["name", "active", "markup_percent"],
+            "markup_percent is the type's own default markup for a new expense while billing.expense_markup_enabled is on; null means the firm default, billing.expense_markup_percent.",
+        ),
+        "ExpenseTypeWrite": _obj(
+            {
+                "name": {"type": "string", "minLength": 1},
+                "active": {"type": "boolean"},
+                "markup_percent": _null({"type": "integer", "minimum": 0, "maximum": 1000}),
+            },
+            ["name"],
+            "markup_percent sets the type's own default markup; null clears it so the type uses the firm default.",
+        ),
         "CustomFieldDefinition": _meta(
             {
                 "record_type": _enum(["matter", "contact", "time_entry", "expense"]),

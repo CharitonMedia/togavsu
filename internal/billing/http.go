@@ -86,7 +86,7 @@ func (h *Handler) Routes() http.Handler {
 		api("POST "+t.path, func(w http.ResponseWriter, r *http.Request, p domain.Principal) { h.createType(w, r, p, t.expense) })
 		api("GET "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 			row, err := h.Svc.Type(r.Context(), p, t.expense, domain.ID(r.PathValue(t.param)))
-			respond(w, http.StatusOK, typeView(row), err)
+			respond(w, http.StatusOK, typeViewOf(t.expense)(row), err)
 		})
 		api("PATCH "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 			h.patchType(w, r, p, t.expense, t.param)
@@ -448,6 +448,37 @@ type typeBody struct {
 	Active *bool   `json:"active"`
 }
 
+// expenseTypeBody adds an expense type's own markup percent. null clears it, so the type
+// uses the firm default; leaving it out keeps it.
+type expenseTypeBody struct {
+	typeBody
+	MarkupPercent optInt `json:"markup_percent"`
+}
+
+// optInt tells a JSON field that is left out from one sent as null.
+type optInt struct {
+	Set   bool
+	Value *int
+}
+
+func (o *optInt) UnmarshalJSON(b []byte) error {
+	o.Set = true
+	return json.Unmarshal(b, &o.Value)
+}
+
+func (b expenseTypeBody) input() TypeInput {
+	return TypeInput{b.Name, b.Active, b.MarkupPercent.Set, b.MarkupPercent.Value}
+}
+
+// typeDst is where a type body decodes. An activity type body has no markup_percent, so one
+// sent there is refused as an unknown field.
+func typeDst(expense bool, body *expenseTypeBody) any {
+	if expense {
+		return body
+	}
+	return &body.typeBody
+}
+
 func (h *Handler) listTypes(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool) {
 	active, err := qBool(r, "active")
 	if err != nil {
@@ -455,22 +486,22 @@ func (h *Handler) listTypes(w http.ResponseWriter, r *http.Request, p domain.Pri
 		return
 	}
 	rows, err := h.Svc.Types(r.Context(), p, expense, active)
-	h.list(w, r, "types", anys(rows, typeView), err)
+	h.list(w, r, "types", anys(rows, typeViewOf(expense)), err)
 }
 
 func (h *Handler) createType(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool) {
-	var body typeBody
-	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.CreateType(r.Context(), p, expense, TypeInput{body.Name, body.Active})
-		return http.StatusCreated, typeView(row), err
+	var body expenseTypeBody
+	h.write(w, r, p, typeDst(expense, &body), func() (int, any, error) {
+		row, err := h.Svc.CreateType(r.Context(), p, expense, body.input())
+		return http.StatusCreated, typeViewOf(expense)(row), err
 	})
 }
 
 func (h *Handler) patchType(w http.ResponseWriter, r *http.Request, p domain.Principal, expense bool, param string) {
-	var body typeBody
-	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.UpdateType(r.Context(), p, expense, domain.ID(r.PathValue(param)), TypeInput{body.Name, body.Active})
-		return http.StatusOK, typeView(row), err
+	var body expenseTypeBody
+	h.write(w, r, p, typeDst(expense, &body), func() (int, any, error) {
+		row, err := h.Svc.UpdateType(r.Context(), p, expense, domain.ID(r.PathValue(param)), body.input())
+		return http.StatusOK, typeViewOf(expense)(row), err
 	})
 }
 

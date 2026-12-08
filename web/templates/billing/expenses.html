@@ -9,13 +9,25 @@
   <label>Date <input type="date" name="incurred_on" value="{{.Today}}" required></label>
   <label>Amount <input name="amount" inputmode="decimal" size="9" required></label>
   <label>Type <select name="expense_type_id" required>{{range .ExpenseTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-  <label>Markup % <input type="number" name="markup_percent" min="0" value="{{.Markup}}" size="4"></label>
+  {{if .MarkupOn}}<label>Markup % <input type="number" name="markup_percent" min="0" size="4" placeholder="Default"></label>{{end}}
   <label class="wide">Description <input name="description" required></label>
   <label><input type="checkbox" name="billable" value="1" checked> Billable</label>
   <button type="submit">Record expense</button>
 </form>
+{{if .MarkupOn}}<p class="muted">Leave Markup % blank to use the expense type's markup, or the firm's when the type has none.</p>{{end}}
 <p class="muted">To attach a receipt, open the expense after recording it and upload the receipt there.</p>
 </div>
+</details>
+{{end}}
+{{if .MarkupTypes}}
+<details class="card">
+<summary>Markup by expense type</summary>
+<form method="post" action="/billing/expense-types/markup" class="grid" aria-label="Markup by expense type">
+  {{template "csrf" .CSRF}}
+  <p class="muted wide">A new expense of a type with a percent here gets that markup. Leave a type blank to use the firm's Expense Markup setting.</p>
+  {{range .MarkupTypes}}<label>{{.Name}}{{if not .Active}} (inactive){{end}} % <input type="number" name="markup.{{.ID}}" min="0" size="4" value="{{with .MarkupPercent}}{{.}}{{end}}"></label>
+  {{end}}<button type="submit">Save type markups</button>
+</form>
 </details>
 {{end}}
 {{template "billing-panels" .}}
@@ -24,13 +36,13 @@
   {{template "csrf" .CSRF}}
   <p class="muted">Fill as many rows as you need; blank rows are skipped. Every row saves, or none do.</p>
   <div class="scroll"><table>
-  <thead><tr><th>Matter</th><th>Date</th><th>Amount</th><th>Type</th><th>Markup %</th><th>Description</th><th>Billable</th></tr></thead>
+  <thead><tr><th>Matter</th><th>Date</th><th>Amount</th><th>Type</th>{{if .MarkupOn}}<th>Markup %</th>{{end}}<th>Description</th><th>Billable</th></tr></thead>
   <tbody>{{range $i := rows 5}}{{$p := printf "items.%d." $i}}<tr>
   <td data-label="Matter"><select name="{{$p}}matter_id" aria-label="Row {{$i}} matter">{{$.MatterOptions}}</select></td>
   <td data-label="Date"><input type="date" name="{{$p}}incurred_on" value="{{$.Today}}" aria-label="Row {{$i}} date"></td>
   <td data-label="Amount"><input name="{{$p}}amount" inputmode="decimal" size="9" aria-label="Row {{$i}} amount"></td>
   <td data-label="Type"><select name="{{$p}}expense_type_id" aria-label="Row {{$i}} type">{{range $.ExpenseTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></td>
-  <td data-label="Markup %"><input type="number" name="{{$p}}markup_percent" min="0" value="{{$.Markup}}" size="4" aria-label="Row {{$i}} markup"></td>
+  {{if $.MarkupOn}}<td data-label="Markup %"><input type="number" name="{{$p}}markup_percent" min="0" size="4" placeholder="Default" aria-label="Row {{$i}} markup"></td>{{end}}
   <td data-label="Description"><input name="{{$p}}description" size="30" aria-label="Row {{$i}} description"></td>
   <td data-label="Billable"><input type="checkbox" name="{{$p}}billable" value="1" checked aria-label="Row {{$i}} billable"></td>
   </tr>{{end}}</tbody></table></div>
@@ -40,10 +52,10 @@
 
 {{define "bp-expenses-recent"}}{{if .Expenses}}
 <div class="scroll"><table>
-<thead><tr><th>Date</th><th>Matter</th><th>Description</th><th>Type</th><th class="num">Amount</th><th class="num">Markup</th><th>Billed</th></tr></thead>
+<thead><tr><th>Date</th><th>Matter</th><th>Description</th><th>Type</th><th class="num">Amount</th>{{if .MarkupColumn}}<th class="num">Markup</th>{{end}}<th>Billed</th></tr></thead>
 <tbody>{{range .Expenses}}<tr><td data-label="Date"><a href="/billing/expenses/{{.ID}}">{{.IncurredOn}}</a></td><td data-label="Matter">{{index $.MatterNames .MatterID}}</td>
 <td data-label="Description">{{.Description}}{{if not .Billable}} <span class="tag">non-billable</span>{{end}}</td><td data-label="Type">{{index $.TypeNames .ExpenseType}}</td>
-<td data-label="Amount" class="num">{{money .AmountCents}}</td><td data-label="Markup" class="num">{{.MarkupPercent}}%</td>
+<td data-label="Amount" class="num">{{money .AmountCents}}</td>{{if $.MarkupColumn}}<td data-label="Markup" class="num">{{.MarkupPercent}}%</td>{{end}}
 <td data-label="Billed">{{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">invoice</a>{{else}}unbilled{{end}}</td></tr>{{end}}</tbody>
 </table></div>
 {{else}}<p class="muted">No expenses.</p>{{end}}
