@@ -1,7 +1,7 @@
 # Supervisor image. The product core image is deploy/core.Dockerfile. cmd/core
 # accepts bootstrap configuration and does not start HTTP or migrations.
 
-FROM golang:1.22-bookworm AS supervisor-build
+FROM golang:1.27-bookworm AS supervisor-build
 WORKDIR /src
 COPY cmd/supervisor ./cmd/supervisor
 COPY internal/supervisor ./internal/supervisor
@@ -10,7 +10,7 @@ COPY internal/demo ./internal/demo
 COPY internal/bootstrap ./internal/bootstrap
 COPY internal/moduleproxy ./internal/moduleproxy
 COPY internal/fieldkey ./internal/fieldkey
-RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > go.mod \
+RUN printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > go.mod \
     && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/supervisor ./cmd/supervisor
 
 # ponytail: the supervisor image runs as root so it can use the Docker socket,

@@ -1,5 +1,5 @@
 # Isolated marketplace scanner. Build from the repository root.
-FROM golang:1.22-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/marketplace-scanner ./marketplace/cmd/marketplace-scanner

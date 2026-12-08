@@ -23,7 +23,7 @@ else
   cp -a "$root/internal/demo" "$work/internal/demo"
   cp -a "$root/internal/bootstrap" "$work/internal/bootstrap"
   cp -a "$root/internal/moduleproxy" "$work/internal/moduleproxy"
-  printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.22\n' > "$work/go.mod"
+  printf 'module github.com/CharitonMedia/togavsu\n\ngo 1.27\n' > "$work/go.mod"
   cd "$work"
 fi
 log=$(mktemp)

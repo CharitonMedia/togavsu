@@ -7,7 +7,7 @@
 # tests otherwise download. It is Ubuntu 26.04 from the QA image's pin and mirror list, the release
 # of GitHub's ubuntu-latest runner. The build context is scripts/ci;
 # scripts/ci/test-supervisor-container.sh builds and runs it. A CI image only: nothing ships it.
-FROM golang:1.22-bookworm AS go
+FROM golang:1.27-bookworm AS go
 FROM docker:27.5.1-cli AS dockercli
 FROM caddy:2.10.2-alpine AS caddy
 
