@@ -3,7 +3,7 @@
 # Mount a config file at /etc/togavsu-marketplace/config.json (see config.example.json),
 # the operator token as the Docker secret marketplace_operator_token, and a volume at
 # /var/lib/togavsu-marketplace for listings and packages.
-FROM golang:1.22-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /out/marketplace ./marketplace/cmd/marketplace

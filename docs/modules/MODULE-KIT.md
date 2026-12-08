@@ -19,7 +19,7 @@ The kit's install checks (`Check`, `Build`, `VerifyFile`) run the core's own ins
 A package that passes them installs on the core version your `go.mod` pins.
 `CONTRIBUTOR-GAPS.md` lists known gaps for outside authors.
 
-You need Go 1.22 or later, the version the core's `go.mod` names. `coretest` also needs a
+You need Go 1.27 or later, the version the core's `go.mod` names. `coretest` also needs a
 Postgres superuser URL in `TOGAVSU_TEST_DATABASE_URL`, and a test marketplace needs Docker.
 
 ## Depending on the core
@@ -540,7 +540,7 @@ pending and never downloads.
 Neither container publishes a port on the host. Run the commands below in a container on
 the stack's `togavsu_default` network, where the marketplace answers at
 `http://togavsu-marketplace:8090`. From your module's repository, open a shell there:
-`docker run --rm -it --network togavsu_default -v "$PWD":/work -w /work golang:1.22-bookworm bash`.
+`docker run --rm -it --network togavsu_default -v "$PWD":/work -w /work golang:1.27-bookworm bash`.
 
 `publish` is the one-command path. It signs in, creating the author account if needed. Then
 it registers and proves the key before uploading each signed package file. A version already

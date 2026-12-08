@@ -3,7 +3,7 @@
 # the four bootstrap values. The go.mod and cmd/core checks still fail the build if
 # those files are removed.
 ARG TOGAVSU_BUILD_TAGS=
-FROM golang:1.22-bookworm AS build
+FROM golang:1.27-bookworm AS build
 ARG TOGAVSU_BUILD_TAGS=
 WORKDIR /src
 COPY . .
