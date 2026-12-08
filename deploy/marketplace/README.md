@@ -1,107 +1,102 @@
-# Marketplace beside the firm stack
+# Running the marketplace beside a firm's stack
 
-The optional `marketplace` Compose profile starts `togavsu-marketplace` and
-`togavsu-marketplace-scanner`. Only the marketplace joins the firm stack's default
-network. Both services share a separate `marketplace_scanner` network; the scanner
-joins only that network, with internet access for registry and database downloads. A normal
-`docker compose up` does not start them. They expose 8090 and 8091 internally.
-Neither service publishes a host port.
+The Compose `marketplace` profile adds two containers: `togavsu-marketplace` on port 8090 and `togavsu-marketplace-scanner` on port 8091. Neither port is published on the host. A plain `docker compose up` doesn't start them.
 
-## Start
+The marketplace joins the firm stack's default network and a separate `marketplace_scanner` network. The scanner joins only `marketplace_scanner`, which has internet access for pulling images and downloading scanner databases.
 
-Configure SMTP in `deploy/marketplace/config.json` before starting. Email verification
-is always required and needs SMTP; the committed deployment leaves `smtp_host` empty
-and refuses to start until it is configured. Existing authors without verification records are
-migrated as verified; newer unverified accounts stay unverified.
+What the service does, its API, and every setting are in `marketplace/README.md`. This page covers deployment.
+
+## Before the first start
+
+The committed `deploy/marketplace/config.json` won't start as is. Email verification is always on and needs mail, and the file leaves `smtp_host` and `mail_from` empty. Set both, and check `operator_email`, before you start it.
 
 ```sh
 docker compose --profile marketplace up -d --build
 ```
 
-The marketplace image runs the web service. The separate scanner image runs
-ClamAV, freshclam, Trivy and crane as UID:GID 65532:65532. The marketplace itself
-runs no scanning tools. The scanner image supports amd64 and arm64. Its Dockerfile
-pins ClamAV and freshclam 1.4.6 from Debian bookworm-security, Trivy 0.77.0 and
-crane 0.22.1. It verifies the published SHA-256 checksums before installation.
-Update the versions and checksums together when upgrading the tools. Debian may
-retire an old package revision from its mirrors, requiring a pin update.
+## Tokens
 
-Bootstrap writes two independent random tokens once, in separate volumes:
+The bootstrap step writes two random tokens once, each in its own volume:
 
-- `/marketsecrets/operator_token` authenticates the marketplace operator.
-- `/scannersecrets/scanner_token` authenticates marketplace scan requests.
+- `/marketsecrets/operator_token` lets the operator sign in to the marketplace.
+- `/scannersecrets/scanner_token` lets the marketplace call the scanner.
 
-Each file is root:65532, mode 0640, in a directory with mode 0750. Bootstrap mounts
-both volumes to write them. The marketplace mounts `marketsecrets` and
-`scannersecrets` read-only; the scanner mounts only `scannersecrets` read-only.
-The scanner cannot read the operator token or SMTP/Stripe credentials. The core,
-supervisor and Caddy mount neither volume. Bootstrap moves an existing shared
-scanner token into `scannersecrets`, preserves its value and removes the old copy.
-Keep the operator token private from module authors.
+Each file is owned by root, group 65532, mode 0640, in a directory with mode 0750. The marketplace mounts both volumes read-only. The scanner mounts only `scannersecrets`, read-only. It can't read the operator token or the SMTP and Stripe credentials. The core, the supervisor, and Caddy mount neither volume.
 
-Marketplace state lives in `marketdata` at `/var/lib/togavsu-marketplace`.
-`scannerdb` holds ClamAV databases at `/var/lib/clamav`. `scannercache` holds the
-Trivy database and analysis cache at `/var/cache/trivy`. Keep both scanner volumes
-across restarts to avoid downloading the databases again. Scan files live under
-`/tmp/togavsu-scanner/scan-*` and are removed after each request, including failures.
-The scanner reads the exported image tar as an archive. It does not unpack that
-tar into a directory.
+If `marketsecrets` holds a `scanner_token` and `scannersecrets` doesn't, bootstrap copies it across unchanged. Bootstrap then deletes `marketsecrets/scanner_token`.
 
-On first start the scanner downloads its databases with `freshclam` and
-`trivy image --download-db-only`. These downloads need internet access. They may
-take several minutes. `GET /healthz` on scanner port 8091 returns 503 until both
-databases are present, then 200. A failed update is logged. Existing databases
-remain usable. Scans and updates share one mutex, so concurrent scans wait and
-cannot use a database while the scanner updates it. The scanner retries database
-updates every six hours by default.
+Keep the operator token away from module authors.
 
-The scanner answers authenticated `POST /v1/scan` requests synchronously. Send
-`Authorization: Bearer <scanner_token>` and JSON with `package_base64`, `image`
-(without a digest) and `digest` (`sha256:` plus 64 lower-case hex digits). Its
-response contains `verdict`, `error`, `malware`, `vulnerabilities`, `secrets`,
-`image` and `engine`. Vulnerabilities and secrets remain findings for the
-marketplace policy to assess. A confirmed missing manifest or repository is reported as unavailable in `image`.
-Registry authorization, network and server failures return verdict `error`.
-A missing image rejects an upload. A missing image on a listed version flags it,
-alerts firms and emails the operator and author. The version stays in rescan rotation.
-The scanner scans every linux platform in an image index and labels its findings
-with the platform. A tool failure or incomplete scan returns verdict `error`.
+## SMTP and Stripe credentials
 
-ClamAV defaults here are 2048M per file, 8192M aggregate scan size, one million
-archive members and 64 levels of nesting. They allow a 2 GB decimal image archive.
-ClamAV has a hard per-file ceiling just below 2 GiB regardless of settings. A larger
-image or a decompression limit cannot receive a clean verdict. The scanner enables
-`--alert-encrypted=yes` so encrypted archives flag the version with a warning. They do
-not count as malware. It also enables `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and limit warnings as
-errors. Image exports stream through a disk size cap equal to the aggregate scan
-size by default. An export over the cap is an error. Raise archive settings when needed, within the engine's limits.
+The committed config reads them from these files:
 
-Registry image hosts must be explicit public DNS names. Single-label names such as
-`postgres`, `core` and `supervisor`, localhost and IP literals are refused. Every
-resolved address must be public; mixed public/private DNS answers are refused.
-The scanner and marketplace apply the same address classification as the core
-module proxy, including metadata, CGNAT and IPv6 transition addresses.
-The scanner API refuses loopback peers before reading requests, and its local
-proxy accepts only CONNECT or absolute-form HTTP proxy requests.
-The image runs no other listeners: ClamAV, freshclam, crane and Trivy run as
-commands, without clamd, a freshclam daemon or a Trivy server.
+- `/marketsecrets/smtp_password`
+- `/marketsecrets/stripe_secret`
+- `/marketsecrets/stripe_webhook_secret`
 
-For isolated tests/dev only, `allowed_insecure_registries` is an exact list of
-registry host[:port] entries, default `[]`, in marketplace JSON. Configure the
-scanner independently with `-allowed-insecure-registries` or the comma-separated
-`ALLOWED_INSECURE_REGISTRIES` environment variable. Both must explicitly allow
-the same test registry. Keep this list empty in deployment; no wildcard is accepted.
+Put each file in the `marketsecrets` volume with the same owner and mode as the operator token. Create only the ones you use. You can mount Docker secrets instead and point `smtp_password_file`, `stripe_secret_file`, and `stripe_webhook_secret_file` at them. Never put a credential value in the JSON.
 
-## Scanner settings
+## Volumes
 
-Set these environment variables on `togavsu-marketplace-scanner`, or pass the
-matching command flags. Flags override environment values. No token value goes
-in Compose or a config file.
+| Volume | Mounted at | Holds |
+| --- | --- | --- |
+| `marketdata` | `/var/lib/togavsu-marketplace` | Marketplace state and package files. Back it up. |
+| `scannerdb` | `/var/lib/clamav` | ClamAV databases. |
+| `scannercache` | `/var/cache/trivy` | Trivy database and analysis cache. |
+
+Keep `scannerdb` and `scannercache` across restarts. Without them the scanner downloads its databases again.
+
+Each scan works in `/tmp/togavsu-scanner/scan-*` and deletes it when the request ends, even on failure. The scanner reads an exported image tar as an archive and never unpacks it to a directory.
+
+## The scanner
+
+The scanner image runs ClamAV, freshclam, Trivy, and crane as UID:GID 65532:65532. The marketplace image runs none of them. Both amd64 and arm64 are supported.
+
+The Dockerfile pins ClamAV and freshclam 1.4.6 from Debian bookworm-security, Trivy 0.77.0, and crane 0.22.1, and checks each against its published SHA-256 before installing. To upgrade a tool, change its version and checksum together. Debian sometimes drops an old package revision from its mirrors; then the pin has to be updated before the image builds.
+
+On first start the scanner downloads its databases with `freshclam` and `trivy image --download-db-only`. That needs internet access and can take several minutes. `GET /healthz` on port 8091 answers 503 until both databases are there, then 200.
+
+The scanner tries to update its databases every six hours by default. A failed update is logged, and the existing databases keep working. Scans and updates take turns on one lock: a scan never runs against a database mid-update.
+
+ClamAV, freshclam, crane, and Trivy run only as commands. The scanner listens on its API port, which refuses requests from loopback addresses before reading them. During a scan it also opens a proxy on 127.0.0.1 for crane and Trivy; that proxy applies the registry rules below and accepts only CONNECT requests and absolute-form HTTP proxy requests.
+
+### Scan API
+
+The marketplace calls `POST /v1/scan` with `Authorization: Bearer <scanner_token>` and this JSON:
+
+- `package_base64`
+- `image`, without a digest
+- `digest`: `sha256:` and 64 lowercase hex digits
+
+The scanner answers when the scan is done. The answer has `verdict`, `error`, `encrypted`, `malware`, `vulnerabilities`, `secrets`, `image`, and `engine`. Encrypted archives, vulnerabilities, and secrets are findings; the marketplace decides what they mean.
+
+A registry that confirms the manifest or repository doesn't exist is reported as unavailable in `image`. Registry sign-in errors, network errors, and server errors return verdict `error`. So does a tool failure or an incomplete scan. The scanner scans every Linux platform in an image index and labels each finding with its platform.
+
+`GET /v1/database`, with the same token, reports the ClamAV database version. The marketplace uses it to time malware rechecks.
+
+### ClamAV limits
+
+The defaults are 2048M per file, 8192M total scan size, one million archive members, and 64 levels of nesting. That allows a 2 GB (decimal) image archive. ClamAV can't scan a single file of 2 GiB or more, whatever the settings say. A larger image, or one that trips a decompression limit, can't get a clean verdict.
+
+The scanner runs `clamscan` with `--alert-encrypted=yes`. An encrypted archive flags the version with a warning; it doesn't count as malware. It also runs with `--alert-exceeds-max=yes` and treats `Heuristics.Limits` and other limit warnings as errors.
+
+Image exports stream to disk under a size cap, which defaults to the total scan size. An export over the cap is an error. Raise the archive settings when you need to, within ClamAV's limits.
+
+### Registry hosts
+
+An image's registry host must be a public DNS name. Single-label names such as `postgres`, `core`, and `supervisor` are refused, as are localhost and IP addresses. Every address the name resolves to must be public; an answer that mixes public and private addresses is refused. The scanner and the marketplace use the same address rules as the core's module proxy, which also block cloud metadata, CGNAT, and IPv6 transition addresses.
+
+For an isolated test or development setup only, you can exempt exact registries. In the marketplace JSON, set `allowed_insecure_registries` to a list of `host[:port]` entries; the default is `[]`. On the scanner, set `-allowed-insecure-registries` or `ALLOWED_INSECURE_REGISTRIES` to a comma-separated list. Both have to allow the same registry. Wildcards aren't accepted. Keep both empty in a real deployment.
+
+### Scanner settings
+
+Set these environment variables on `togavsu-marketplace-scanner`, or pass the matching flags. A flag wins over its environment variable. Token values never go in Compose or a config file.
 
 | Environment | Flag | Default |
 | --- | --- | --- |
 | `LISTEN` | `-listen` | `:8091` |
-| `ALLOWED_INSECURE_REGISTRIES` | `-allowed-insecure-registries` | Empty (tests/dev only) |
+| `ALLOWED_INSECURE_REGISTRIES` | `-allowed-insecure-registries` | Empty (tests and development only) |
 | `TOKEN_FILE` | `-token-file` | `/scannersecrets/scanner_token` |
 | `WORK_DIR` | `-work-dir` | `/tmp/togavsu-scanner` |
 | `CLAMAV_DB_DIR` | `-clamav-db` | `/var/lib/clamav` |
@@ -119,127 +114,66 @@ in Compose or a config file.
 
 ## Marketplace configuration
 
-`deploy/marketplace/config.json` is mounted read-only at
-`/etc/togavsu-marketplace/config.json`. The marketplace safety implementation owns
-these fields. Set `scanner_url` to `http://togavsu-marketplace-scanner:8091` and
-`scanner_token_file` to `/scannersecrets/scanner_token`, the same file the scanner
-reads through `TOKEN_FILE`.
+`deploy/marketplace/config.json` is mounted read-only at `/etc/togavsu-marketplace/config.json`. It sets `scanner_url` to `http://togavsu-marketplace-scanner:8091` and `scanner_token_file` to `/scannersecrets/scanner_token`, the same file the scanner reads through `TOKEN_FILE`.
 
-The committed public address is `https://marketplace.togavsu.com`. Exception mail
-goes to `pnolan@nemolegal.com`. `fee_mode` stays `off`.
+The committed values:
 
-Behind Caddy, set `trusted_proxies` to the stack network's CIDR, for example
-`["172.18.0.0/16"]` only if that is the actual stack network. Check it with
-`docker network inspect <stack>_default`. Caddy must supply the client address as
-the final `X-Forwarded-For` entry. Without this setting the service counts Caddy's
-address for per-IP limits and the distinct-reporter count.
+- `public_url` is `https://marketplace.togavsu.com`. Change it to your own address; email links use it.
+- `operator_email` is `pnolan@nemolegal.com`. Exception mail and reports go there. Change it to your own address.
+- `fee_mode` is `off`. The fee settings are `2000`, `usd`, and `once`: with `stripe` on, each author pays $20 one time. `dummy` runs a test checkout that takes no money.
+- `secure_cookies` is `false`, and `listen` is `0.0.0.0:8090`.
 
-Mail delivery needs `smtp_host`, port 465 or 587, `mail_from` and `operator_email`.
-Set `smtp_user` and `smtp_password_file` if the server requires authentication.
-Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on,
-capped at 60 minutes.
+Mail needs `smtp_host`, port 465 or 587, `mail_from`, and `operator_email`. Add `smtp_user` and `smtp_password_file` if your server needs a sign-in. Port 465 uses TLS from the start; 587 requires STARTTLS. Failed messages stay in the operator outbox and retry after 1, 2, 4 minutes and so on, capped at 60 (`mail_retry_minutes: 1`, `mail_retry_max_minutes: 60`).
 
-A malware hit pulls only that listing. It disappears from search and cannot be
-installed from the marketplace. The hit record keeps the version, package digest,
-image digest, findings and `engine.clamav_db` from the scan. The operator and author
-get an email. The author keeps their account, signing keys and sessions. Firms with
-the affected version installed get an immediate version-specific `pull` alert:
-`Malware hit; pulled pending automatic verification`, delivered by the core through
-its dashboard and email channels. Installed copies keep running.
+The safety defaults in the committed file:
 
-The existing scan worker checks authenticated `GET /v1/database` for the ClamAV
-database sequence. It waits for a higher sequence than the hit used. The scanner
-already refreshes its databases on its normal schedule. The worker then rescans
-the same package and pinned image. It also checks the database in that response.
-The same ClamAV signature at the same location (where/path), on that version and
-image, verifies the hit. A different detection starts a new pending hit and requires
-its own verification after another database update. A generic malware verdict alone
-cannot verify a hit. Verification automatically bans the author, revokes their
-marketplace signing keys, ends their sessions and
-pulls their other listings. Firms with the affected version installed get the
-malware alert. The operator and author get the ban emails. No human check is needed.
-
-A clean recheck clears a pending-only malware pull and emails the operator and author.
-Existing flags and other reasons to keep the listing hidden still apply. Report
-rescans must finish before a report-hidden listing returns. A listing-wide `restore`
-alert supersedes pending pull notices and reaches firm admins through the core;
-previous alerts stay in history. An error or incomplete image scan (unavailable
-image, wrong digest, or no completed image scan) keeps the listing pulled and retries
-with the existing scan backoff. Waiting for a newer database also backs off instead
-of polling every worker tick. A scan of another
-version cannot clear the hit.
-
-Unban allows the author to sign in again. It does not restore keys or listings.
-Every listing pulled by a verified-malware ban stays pulled permanently, including
-the author's other listings without a verified hit and pending hits that later clear.
-The saved listing marker survives restart and unban. Both the operator page and
-restore API refuse these listings, as well as listings awaiting verification.
-A manual operator ban keeps its existing behavior: after unban, its listings can
-be restored individually. New listings created after unban are unaffected; the
-author must register a new signing key because revoked keys stay revoked.
-
-A report hides the listing and queues an automatic rescan unless the same image is
-within 30 days of a clean report rescan. The API answers HTTP 202 with
-`status: rescan_queued, hidden: true` or `status: received_protected, hidden: false`,
-plus an optional message. Worse non-malware findings keep the hold and reports open;
-automatic rescans continue until findings are no worse than the pre-report baseline.
-A new upload or operator Restore cannot clear that hold. Report-only holds offer no
-Restore action.
-
-The safety settings and defaults are:
-
-| Fields | Meaning and default |
+| Fields | Values |
 | --- | --- |
-| `public_url` | Public address used in emailed links. Set it to the deployed address. |
-| `trusted_proxies` | CIDRs allowed to supply the final X-Forwarded-For entry. Default `[]`. |
-| `smtp_host`, `smtp_port`, `smtp_user` | Mail server required for author email verification. Port 465 uses TLS; 587 uses STARTTLS. An empty host refuses startup. |
-| `smtp_password_file`, `mail_from`, `operator_email` | SMTP password path, sender address and exception recipient. Set them for mail delivery. |
-| `mail_retry_minutes`, `mail_retry_max_minutes` | Per-message retry backoff: `1` minute initially, capped at `60` minutes. |
-| `author_fee_cents`, `author_fee_currency`, `author_fee_period` | One-time author registration: `2000`, `usd`, `once`. |
-| `fee_mode` | `off` in the committed config. `dummy` uses a local test checkout. `stripe` enables payment. |
-| `stripe_url` | `https://api.stripe.com`. |
-| `stripe_secret_file`, `stripe_webhook_secret_file` | Secret file paths for Stripe payment and webhook verification. |
-| `stripe_webhook_skew_seconds` | Webhook timestamp allowance: `300`. |
-| `scanner_url`, `scanner_token_file` | Internal scanner URL and shared token path, as above. |
-| `rescan_hours` | Periodic marketplace rescan interval: `24`. |
-| `reject_severities`, `flag_severities`, `reject_secrets` | `['CRITICAL']`, `['HIGH']`, `true`. A malware hit pulls the listing pending an automatic recheck. |
-| `report_threshold`, `report_window_days`, `reports_per_ip_per_day` | `3` distinct repeat IPs for a once-only operator email during the 30-day clean-rescan protection; `30` days between reports from one IP on one module, even after closure; `10` reports per IP per day. Report rescans that clear the findings close reports and lift the report hold; other pull reasons still apply. |
-| `report_requests_per_minute` | `20` report requests per address per minute, counted separately from sign-in and registration. |
-| `login_max_failures`, `login_lockout_minutes`, `ip_requests_per_minute` | `5` failed attempts, `15` minutes, `20` requests per IP per minute on protected public forms. |
-| `email_token_hours` | Email verification lifetime: `48`. |
+| `rescan_hours` | `24` |
+| `reject_severities`, `flag_severities`, `reject_secrets` | `["CRITICAL"]`, `["HIGH"]`, `true` |
+| `report_threshold` | `3` distinct reporting IPs during the 30-day clean-rescan protection trigger one operator email |
+| `report_window_days` | `30` days between reports from one IP on one module, closed reports included |
+| `reports_per_ip_per_day` | `10` |
+| `login_max_failures`, `login_lockout_minutes` | `5` failures, `15` minutes |
+| `ip_requests_per_minute` | `20` per address, shared by author sign-in, signup, and operator sign-in |
+| `report_requests_per_minute` | `20` per address, not in the file; the built-in default applies |
+| `email_token_hours` | `48` |
+| `stripe_url`, `stripe_webhook_skew_seconds` | `https://api.stripe.com`, `300` |
+| `trusted_proxies` | `[]` |
 
-Point the Stripe webhook endpoint at `{public_url}/v1/stripe/webhook` and subscribe
-only to `checkout.session.completed` and `checkout.session.async_payment_succeeded`.
-Events from other products on the same Stripe account and other event types are
-acknowledged and ignored. A banned author's paid checkout is recorded, the ban stays
-in force, and the operator receives one email per event to decide on a refund in the Stripe dashboard.
+### Behind a proxy
 
-Mount SMTP and Stripe credentials as Docker secrets under `/run/secrets/`, or
-place files beside the operator token in `marketsecrets` with the same file
-permissions. Set the corresponding `*_file` fields to those paths. Never put
-credential values in JSON. Separate Docker secrets keep payment and mail
-credentials out of the scanner container. Files in `marketsecrets` are visible only to the marketplace.
+The shipped Caddy config doesn't route to the marketplace. If you put it behind Caddy or another proxy, set `trusted_proxies` to the CIDR the proxy connects from, such as `["172.18.0.0/16"]`, but only if that is your stack network. Check with `docker network inspect togavsu_default`. The proxy has to put the client's address last in `X-Forwarded-For`.
 
-The marketplace does not sell or bill modules. Their providers do. The separate
-one-time author registration fee and emails about authors, scan findings and
-reports are marketplace safety features. Submissions pass an automatic gate;
-there is no human approval step.
+Without this setting, every request looks like it came from the proxy. Per-address limits then count all traffic as one address, and so does the distinct-reporter count.
+
+### Stripe
+
+Point the Stripe webhook at `{public_url}/v1/stripe/webhook` and subscribe it only to `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Other event types, and events from other products on the same Stripe account, are acknowledged and ignored. If a banned author pays, the payment is recorded, the ban stays, and the operator gets one email per event to decide on a refund in the Stripe dashboard.
+
+## Malware, bans, and reports
+
+`marketplace/README.md` has the full rules. The short version for an operator:
+
+- A malware hit pulls only that listing. It drops out of search and can't be installed from the marketplace. Firms with that version get a `pull` alert, `Malware hit; pulled pending automatic verification`, at their next module check (daily by default). The core lists it under **Marketplace alerts** and tells each admin in the app or by email, as that admin's notification settings say. Installed copies keep running.
+- The hit is checked again once the scanner has a newer ClamAV database. The scanner refreshes its databases every six hours; while a hit waits, the marketplace asks for the newer version once a minute, backing off only after a failed check. The same signature at the same place verifies it and bans the author: listings pulled, signing keys revoked, sessions ended. A generic malware verdict alone never verifies a hit. A clean recheck clears a pull that came only from the hit, and firms get a `restore` alert.
+- A listing pulled by a verified-malware ban stays pulled for good, through restarts and unbans. The operator page and the restore API both refuse it, and they refuse a listing still waiting on verification.
+- Unban lets the author sign in again. Keys and listings stay as they are; the author registers a new key for new listings.
+- A report hides the listing and queues an automatic rescan, unless the same image had a clean report rescan in the last 30 days. The API answers HTTP 202 with `status: rescan_queued, hidden: true` or `status: received_protected, hidden: false`, plus an optional message. Only a rescan with findings no worse than before the report lifts the hold. A new upload or Restore can't, and a listing with only a report hold has no Restore button.
 
 ## Use with the core
 
-1. Add the publishing author's public key under **Trusted local signing keys**. Plain
-   http to `togavsu-marketplace` confers no marketplace key trust.
-2. Set **Marketplace Address** (Settings → Modules) to
-   `http://togavsu-marketplace:8090`.
-3. On the same Docker network, publish with:
+1. In Togavsu, open **Administrative > Modules and marketplace**. Add the publishing author's public key under **Trusted signing keys**. Over plain http, `togavsu-marketplace` can't vouch for any key; the firm has to trust it.
+2. On the same page, set **Marketplace Address** to `http://togavsu-marketplace:8090`.
+3. Publish. The name `togavsu-marketplace` resolves only inside a container on the stack's `togavsu_default` network, so run `togavsu-module` in one. Run this from the directory that holds `signing.key`, `password.txt`, and the signed package, with `/path/to/togavsu` changed to your Togavsu checkout:
 
 ```sh
-togavsu-module publish \
+docker run --rm --network togavsu_default \
+  -v /path/to/togavsu:/src -v "$PWD":/work golang:1.22-bookworm \
+  go -C /src run ./cmd/togavsu-module publish \
   -market http://togavsu-marketplace:8090 \
-  -key signing.key -name "Your Name" -email you@example.com \
-  -password-file password.txt module.signed.json
+  -key /work/signing.key -name "Your Name" -email you@example.com \
+  -password-file /work/password.txt /work/module.signed.json
 ```
 
-The author must verify their email, pay the registration fee when enabled, and
-supply `network:` in the manifest. Uploads stay pending until the scan finishes.
-See `marketplace/README.md` and `docs/modules/MODULE-KIT.md`.
+The author has to verify their email, pay the registration fee if it's on, and include `network:` in the manifest. Each upload stays pending until its scan finishes. See also `docs/modules/MODULE-KIT.md`.

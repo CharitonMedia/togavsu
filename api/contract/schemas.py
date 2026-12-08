@@ -2057,7 +2057,7 @@ SCHEMAS = _register(
         ),
         "EditorInfo": _obj(
             {
-                "commit": {"type": "string", "const": "770a8fab12392485c0c2789fb254da7d9296df4d"},
+                "commit": {"type": "string", "const": "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"},
                 "source": {"type": "string", "const": "CharitonMedia/LawCraft"},
                 "read_only": {"type": "boolean", "const": True},
             },
@@ -2118,7 +2118,7 @@ SCHEMAS = _register(
         "DocTenderException": _meta(
             {
                 "file_id": _uuid(),
-                "kind": _enum(["low_confidence", "check_disagreement", "unmatched_matter", "extraction_failed", "password_protected", "damaged", "unsupported_format", "provider_down"]),
+                "kind": _enum(["low_confidence", "check_disagreement", "unmatched_matter", "extraction_failed", "password_protected", "damaged", "unsupported_format", "provider_down", "label_failed", "category_failed"]),
                 "detail": {"type": "string"},
                 "best_answer": {"type": "object", "additionalProperties": True},
                 "status": _enum(["open", "resolved"]),

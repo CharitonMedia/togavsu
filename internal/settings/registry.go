@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -778,6 +779,10 @@ func validateSpecial(def Definition, value string) error {
 		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
+	case "internal_url":
+		if !InternalAddress(value) {
+			return fmt.Errorf("%w: %s must be a service inside this install, such as http://laya:8000, or an https address on the firm's network", ErrInvalid, def.Key)
+		}
 	case "naming_pattern":
 		if err := domain.ValidateNamingPattern(value); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
@@ -867,4 +872,24 @@ func jsonText(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// InternalAddress reports whether value is an http(s) address of a service inside the
+// install: the category model's compose service name, localhost, a loopback IP, or a
+// private IP reached over https. Document text is sent there, so a public host is
+// refused, and a machine elsewhere on the firm's network needs https so the text does
+// not cross it in the clear.
+func InternalAddress(value string) bool {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" ||
+		u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return false
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || (ip.IsPrivate() && u.Scheme == "https")
+	}
+	// A bare service name must be the category model's own (laya, laya-gpu and so on),
+	// so document text can't be pointed at another service such as the database.
+	return host == "localhost" || (strings.HasPrefix(host, "laya") && !strings.ContainsAny(host, ".:"))
 }

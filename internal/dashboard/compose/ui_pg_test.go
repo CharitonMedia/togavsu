@@ -1400,6 +1400,8 @@ func altValue(d settings.Definition) (string, bool) {
 		return `["local-disk"]`, true
 	case "naming_pattern":
 		return "Copy " + d.Default, true
+	case "internal_url":
+		return "http://laya-gpu:8000", true
 	case "regexp_list":
 		var list []string
 		if json.Unmarshal([]byte(d.Default), &list) != nil {

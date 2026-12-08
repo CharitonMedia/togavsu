@@ -71,17 +71,20 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | editor.pdf_previews | PDF previews |
 | doctender.enabled | Doc Tender on |
 | doctender.naming_pattern | File naming pattern |
-| doctender.review_confidence | Review confidence threshold |
+| doctender.review_confidence | Category model confidence |
+| doctender.laya_url | Category model address |
 | doctender.photo_quiet | Photo grouping wait |
 | doctender.retry_schedule | Retry schedule |
 | doctender.review_recipients | Review queue recipients |
-| doctender.daily_summary_enabled | Daily summary email |
-| doctender.daily_summary_time | Daily summary time |
-| doctender.exception_email_interval | Exception email spacing |
+| doctender.daily_notice_time | Daily notice time |
+| doctender.daily_notice_retry | Daily notice retry wait |
+| doctender.daily_notice_overdue | Daily notice overdue after |
 | doctender.lease_timeout | Worker lease length |
-| doctender.max_attempts | Attempts before exception |
+| doctender.max_attempts | Tries before the fallback model |
+| doctender.edit_settle | Edit settle time |
 | doctender.audio_max_gap | Largest transcript gap |
 | doctender.audio_check_window | Transcript check window |
+| doctender.video_segment | Video segment length |
 | doctender.video_frame_interval | Video frame interval |
 | doctender.provider_down_threshold | Provider outage threshold |
 | home.max_saved_layouts | Saved layouts per user |

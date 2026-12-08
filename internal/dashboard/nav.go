@@ -163,6 +163,10 @@ func roleReads(p domain.Principal, res domain.Resource) bool {
 	return domain.Decide(p, domain.AccessInput{Resource: res, Action: domain.ActionRead}).Allow
 }
 
+func roleWrites(p domain.Principal, res domain.Resource) bool {
+	return domain.Decide(p, domain.AccessInput{Resource: res, Action: domain.ActionWrite}).Allow
+}
+
 func (s *Service) entryVisible(p domain.Principal, e NavEntry) bool {
 	if len(e.Roles) > 0 {
 		ok := false

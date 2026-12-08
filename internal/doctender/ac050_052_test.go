@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
@@ -108,11 +109,8 @@ func TestAC051PatternAndCategoryFromTheTab(t *testing.T) {
 	if got.CategoryID == nil || *got.CategoryID != "synthetic_widget" {
 		t.Fatalf("category %v", got.CategoryID)
 	}
-	folders, _ := e.files.Folders(e.ctx, e.attorney, e.open)
-	for _, fo := range folders {
-		if fo.ID == *got.FolderID && fo.Name != "Widgets" {
-			t.Fatalf("filed in %s", fo.Name)
-		}
+	if got.FolderID != nil {
+		t.Fatalf("moved into folder %v; Doc Tender renames in place", *got.FolderID)
 	}
 	// Retiring keeps the category on the file.
 	cats, _ := e.svc.Categories(e.ctx, e.admin)
@@ -288,22 +286,31 @@ func TestMatterMatching(t *testing.T) {
 // file as is with its flag; Retry requeues failed units only.
 func TestReviewActions(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(f *fakeAI) {
-		f.label["UNCLEAR"] = Label{WhatItIs: "meeting note", WhatItIsConfidence: 0.5, Summary: "A note."}
-	})
+	e.ai.set(func(f *fakeAI) { f.category["UNCLEAR"] = map[string]string{"*": "nonsense"} })
 	a := e.upload(e.staff, e.open, "a.txt", "text/plain", []byte("UNCLEAR ONE\n"))
 	b := e.upload(e.staff, e.open, "b.pdf", "application/pdf", damagedPDF())
 	e.drain()
+	for _, wait := range []time.Duration{minuteUnit, 10 * minuteUnit, hourUnit} {
+		e.clock.advance(wait + secondUnit)
+		e.drain()
+	}
 	ea, eb := e.openExceptions(a.ID)[0], e.openExceptions(b.ID)[0]
-	if _, err := e.svc.ResolveException(e.ctx, e.staff, ea.ID, Resolve{Action: "accept"}); !isCode(err, domain.CodeForbidden) {
+	if ea.Kind != "category_failed" {
+		t.Fatalf("item %+v", ea)
+	}
+	var court domain.ID
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT id FROM doc_categories WHERE name = 'court_filing'`).Scan(&court); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.svc.ResolveException(e.ctx, e.staff, ea.ID, Resolve{Action: "correct", CategoryID: &court}); !isCode(err, domain.CodeForbidden) {
 		t.Fatalf("staff resolved: %v", err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, ea.ID, Resolve{Action: "accept"}); err != nil {
+	if _, err := e.svc.ResolveException(e.ctx, e.attorney, ea.ID, Resolve{Action: "correct", CategoryID: &court}); err != nil {
 		t.Fatal(err)
 	}
 	got := e.get(e.attorney, a.ID)
-	if got.Name != "example-2026-0001-meeting-note.txt" || !contains(got.LockedFields, "name") {
-		t.Fatalf("accept: %q locked %v", got.Name, got.LockedFields)
+	if got.CategoryID == nil || *got.CategoryID != "court_filing" || !contains(got.LockedFields, "category") {
+		t.Fatalf("correct: %v locked %v", got.CategoryID, got.LockedFields)
 	}
 	if _, err := e.svc.ResolveException(e.ctx, e.attorney, eb.ID, Resolve{Action: "keep", Note: "client will resend"}); err != nil {
 		t.Fatal(err)

@@ -62,5 +62,5 @@ recipient's nonempty webhook secret. All timestamps, including
 accept within five minutes in either direction. `modulekit.VerifyWebhookSender`
 requires both signatures and returns the verified sender; existing
 `VerifyWebhookHeaders` callers retain their 2d behavior. Deduplicate ids durably.
-See [module API sender binding](../api/modules.md#core-update-2e-authenticated-delivery-sender)
+See [module API sender binding](../api/modules.md#every-delivery-names-its-sender-in-a-signed-header)
 for the complete wire format and kit/coretest helpers.

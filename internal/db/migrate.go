@@ -228,6 +228,9 @@ func migrateOnHeldConn(ctx context.Context, conn *sql.Conn, spec ApplySpec) (int
 		if err := ensureLedger(ctx, private, store); err != nil {
 			return err
 		}
+		if err := store.carryMoved(ctx, private); err != nil {
+			return err
+		}
 		provider, err := goose.NewProvider("", private, files,
 			goose.WithStore(store),
 			goose.WithSessionLocker(schemaSession{schema: spec.Schema}),

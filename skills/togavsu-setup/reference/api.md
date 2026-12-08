@@ -1,6 +1,6 @@
-# Togavsu setup API calls
+# Setup API calls: the nine-scope setup token covers every call from Settings on
 
-Every call goes to `https://<address>`, the address the stack was started with. JSON in and out. A bearer token works only on the routes in `api/openapi/v1/mcp-tools.json`; every route below is one of them except the setup and sign-in calls, which take no token.
+Every call goes to `https://<address>`, the address the stack was started with, and sends and gets JSON. The health, setup, and sign-in calls take no token. The sign-in cookie issues the setup token, and every later call sends that bearer token. A bearer token works only on routes listed in `api/openapi/v1/mcp-tools.json`; every route below from Settings on is one of them.
 
 ## Reaching the install
 
@@ -11,9 +11,9 @@ Pick one way and use it for every call.
 - Local certificate on Windows: `curl.exe -k` against this install's own address only, or `Invoke-RestMethod -SkipCertificateCheck` in PowerShell 7. Never skip certificate checks for any other host.
 - A public domain whose DNS doesn't point here yet: add `--resolve <address>:443:127.0.0.1` so the call reaches this computer.
 
-The examples use Linux `curl` with these variables. Set `C` to the flags you picked. They use `--fail-with-body` so a failed call stops and still shows Togavsu's reason (`{"code","message","field","status"}`); plain `-f` hides it. Run every step that needs `$T` in one shell or one script (SKILL.md, the rules).
+Run the examples with bash; the `A` array below won't parse in `sh`. They use Linux `curl` with these variables. Set `C` to the flags you picked. `--fail-with-body` stops on a failed call and still shows Togavsu's reason (`{"code","message","field","status"}`); plain `-f` hides it. Run every step that needs `$T` in one shell or one script, as the rules in SKILL.md say.
 
-```sh
+```bash
 BASE=https://<address>
 C="--fail-with-body -sS --cacert ./togavsu-local-root.crt"   # drop --cacert for a public certificate
 ```
@@ -22,8 +22,8 @@ In PowerShell, use `curl.exe` with the same arguments, or `Invoke-RestMethod -Me
 
 ## Health and setup state
 
-```sh
-curl $C $BASE/api/v1/health          # {"status":"ok","version":"..."}
+```bash
+curl $C $BASE/api/v1/health          # {"status":"ok","version":"...","demo":false}
 curl $C $BASE/api/v1/setup           # {"ready":false,"setup_code_required":true} before setup
 ```
 
@@ -31,7 +31,7 @@ curl $C $BASE/api/v1/setup           # {"ready":false,"setup_code_required":true
 
 The code comes from `docker compose exec -T core /usr/local/bin/core setup-code`, which makes a new code and prints `TOGAVSU SETUP CODE: XXXX-XXXX-XXXX`.
 
-```sh
+```bash
 CODE=$(docker compose exec -T core /usr/local/bin/core setup-code | sed -n 's/^TOGAVSU SETUP CODE: //p' | tr -d '\r')   # never echo it
 [ -n "$CODE" ] || { echo 'no setup code'; exit 1; }
 # ADMIN_PW and PASSPHRASE hold what the person told you. Never echo them.
@@ -40,15 +40,20 @@ jq -n --arg code "$CODE" --arg firm "<firm name>" --arg tz "<time zone>" \
       --arg pw "$ADMIN_PW" --arg pp "$PASSPHRASE" \
   '{setup_code:$code, firm_name:$firm, time_zone:$tz, admin_name:$name, admin_email:$email, password:$pw, backup_passphrase:$pp}' \
 | { SETUP=$(curl $C -X POST $BASE/api/v1/setup -H 'Content-Type: application/json' --data-binary @-) \
-    && echo setup done || echo "setup failed: $(printf %s "$SETUP" | jq -r '.code // "no answer"')"; }
-unset SETUP
+    || { echo "setup failed: $(printf %s "$SETUP" | jq -r '.code // "no answer"')"; exit 1; }; } || exit 1
+echo setup done
 ```
 
-The answer holds the admin's two-factor secret, so never print it; the block above prints only `setup done` or Togavsu's error code, then clears it. A `201` answer with `"status":"totp_enrollment_required"` means setup is done; two-factor is offered, not required. Leave it for the person. A failure prints Togavsu's reason: `setup_code_invalid` means the code changed: run `setup-code` once more and retry once; if it fails again, stop and tell the person. `already_set_up` means someone finished setup already.
+The answer holds the admin's two-factor secret. Never print it. The block prints only `setup done` or Togavsu's error code; the answer lives only inside the braces, which run in a subshell. A failure stops the script before the sign-in below. A `201` with `"status":"totp_enrollment_required"` means setup is done and two-factor is offered; leave two-factor for the person.
 
-Sign in and issue the setup token. The session lives in a cookie jar in a scratch folder; delete it afterwards.
+On a failure the block prints Togavsu's code:
 
-```sh
+- `setup_code_invalid`: the code changed. Run `setup-code` once more and retry once. If it fails again, stop and tell the person.
+- `already_set_up`: someone has finished setup.
+
+Sign in and issue the setup token. The session lives in a scratch cookie jar; the block deletes it.
+
+```bash
 JAR=$(mktemp)
 LOGIN=$(jq -n --arg e "<admin email>" --arg p "$ADMIN_PW" '{email:$e,password:$p}' \
   | curl $C -c "$JAR" -X POST $BASE/api/v1/auth/login -H 'Content-Type: application/json' --data-binary @-)
@@ -61,27 +66,29 @@ T=$(printf %s "$TOK" | jq -r '.secret // empty'); TOKEN_ID=$(printf %s "$TOK" | 
 rm -f "$JAR"; unset ADMIN_PW PASSPHRASE CODE TOK CSRF LOGIN
 ```
 
-Login answers `status: authenticated` when signed in. Any other status (for example `totp_required`), the account already has two-factor on; use route A instead.
+Login answers `status: authenticated` when signed in. Any other status means two-factor stands in the way: `totp_required` when the account has it on, `enrollment_required` when the firm requires it and the account hasn't set it up. Use route A instead.
+
+The token body leaves out `owner_user_id`; the running core then binds the token to the signed-in admin. The OpenAPI document marks `owner_user_id` as required.
 
 From here on every call sends `-H "Authorization: Bearer $T"`. Writes with a bearer token need no CSRF header.
 
-```sh
+```bash
 A=(-H "Authorization: Bearer $T" -H 'Content-Type: application/json')
 ```
 
 ## Settings
 
-```sh
-curl $C "${A[@]}" "$BASE/api/v1/settings?tab=<tab>"         # list a tab: key, value, default, help
+```bash
+curl $C "${A[@]}" "$BASE/api/v1/settings?tab=<tab>"         # list a tab (notifications_mail, ai, backups, updates): key, value, default, help
 curl $C "${A[@]}" $BASE/api/v1/settings/<key>                # one setting
 curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/<key> -d '{"value": <json value>}'
 ```
 
-Values are typed: strings in quotes, numbers and booleans bare (`{"value":587}`, `{"value":true}`).
+Values are typed: strings in quotes, numbers and booleans bare (`{"value":587}`, `{"value":true}`). The core reads the `tab` query; the OpenAPI document doesn't list it.
 
 ## Mail
 
-```sh
+```bash
 set_setting() { jq -n --argjson v "$2" '{value:$v}' | curl $C "${A[@]}" -X PATCH "$BASE/api/v1/settings/$1" --data-binary @- > /dev/null; }
 set_setting mail.smtp_host     "$(jq -n --arg v '<host>' '$v')"
 set_setting mail.smtp_port     <port>
@@ -90,48 +97,50 @@ set_setting mail.smtp_from     "$(jq -n --arg v '<From address>' '$v')"  # may h
 set_setting mail.smtp_starttls true                                       # false only for a no-sign-in relay
 jq -n --arg p "$SMTP_PW" '{password:$p}' | curl $C "${A[@]}" -X PUT $BASE/api/v1/mail/smtp-password --data-binary @-   # 204
 unset SMTP_PW
-curl $C "${A[@]}" -X POST $BASE/api/v1/mail/test -d '{"to":"<address>"}'   # 202 {"accepted":true}; 400 says why
+curl $C "${A[@]}" -X POST $BASE/api/v1/mail/test -d '{"to":"<test recipient>"}'   # 202 {"accepted":true}; 400 says why
 ```
 
-A 400 of "the test message was not sent: unencrypted connection" means a user name is set and STARTTLS is off; Togavsu won't send a password unencrypted. "the server does not offer STARTTLS" means the server can't encrypt.
+A 400 reading "the test message was not sent: unencrypted connection" means a user name is set and the server didn't offer STARTTLS; Togavsu won't send a password unencrypted. "the server does not offer STARTTLS" means `mail.smtp_starttls` is on and the server can't encrypt.
 
 ## AI provider
 
-```sh
+```bash
 jq -n --arg k "$AI_KEY" '{api_key:$k}' \
   | curl $C "${A[@]}" -X PUT $BASE/api/v1/ai/providers/<anthropic|openai>/key --data-binary @-
-# openai_compatible and local also take base_url:
+# openai_compatible also takes base_url:
 #   jq -n --arg k "$AI_KEY" --arg u "<https://host/v1>" '{api_key:$k, base_url:$u}'
 unset AI_KEY
 curl $C "${A[@]}" -X POST $BASE/api/v1/ai/providers/<provider>/check   # {"ok":true} or {"ok":false,"detail":...}
-curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_provider -d '{"value":"<anthropic|openai|compatible|local>"}'
+curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_provider -d '{"value":"<anthropic|openai|compatible>"}'
 curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_strong_model -d '{"value":"<model>"}'
 curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_fast_model -d '{"value":"<model>"}'
 ```
 
+Every provider refuses an empty `api_key`, `local` included. Doc Tender doesn't start on `local` alone; SKILL.md step 8 says what to do then.
+
 ## Modules
 
-```sh
+```bash
 curl $C "${A[@]}" $BASE/api/v1/trusted-signing-keys          # keys the core trusts for module packages
 curl $C -H "Authorization: Bearer $T" -X POST $BASE/api/v1/modules -F "package=@<dir>/<module>.signed.json"
 #   202: {"id":..., "status":"awaiting_approval", "permissions":[{"scope","reason","required","approved"}], ...}
 curl $C "${A[@]}" $BASE/api/v1/modules                         # data[]: id, name, version, enabled, status
 ```
 
-The person decides the permissions in the browser (SKILL.md step 7). `POST /api/v1/modules/<id>/permissions` needs a decision, `approve` or `decline`, for every pending permission, and the module token it issues can't hold a scope the caller lacks, so the setup token can't approve a module that asks for anything beyond the setup scopes. A required permission that's declined leaves the module uninstalled. Status `installed` with `enabled: true` is done; then check the container with `docker ps --filter label=togavsu.module`.
+The person decides the permissions in the browser (SKILL.md step 7). The same decision through the API is `POST /api/v1/modules/<id>/permissions` with `{"decisions":[{"scope":"...","decision":"approve"}]}`; don't send it with the setup token. Status `installed` with `enabled: true` means done; then check the container with `docker ps --filter label=togavsu.module`.
 
 ## Backups
 
-```sh
+```bash
 curl $C "${A[@]}" -X POST $BASE/api/v1/backups               # 202 with status completed; answer has its id
 curl $C "${A[@]}" $BASE/api/v1/backups                       # data[]: id, created_at, status, bytes, kind
 ```
 
-The test restore has no core API yet. Run it inside the supervisor with `scripts/test-restore.sh`, as SKILL.md step 9 shows. Never call `POST /api/v1/restores` during setup: it replaces the live database.
+The test restore has no core API. Run it inside the supervisor with `scripts/test-restore.sh`, as SKILL.md step 9 shows. Never call `POST /api/v1/restores` during setup; it replaces the live database.
 
 ## Tokens
 
-```sh
+```bash
 curl $C "${A[@]}" $BASE/api/v1/api-tokens                     # data[]: id, name, revoked; check before revoking your own token
 curl $C -H "Authorization: Bearer $T" -X DELETE $BASE/api/v1/api-tokens/$TOKEN_ID   # revoke the setup token last; 204 confirms it, and the token can't be used after
 unset T
