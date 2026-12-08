@@ -3,6 +3,8 @@ package compose
 import (
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -157,5 +159,32 @@ func TestBillingScreenLayoutsRefuseClients(t *testing.T) {
 	}
 	if r := cl.do("GET", "/api/v1/me/layouts?page=billing-invoices", nil); r.code != http.StatusNotFound && r.code != http.StatusForbidden {
 		t.Fatalf("client read billing setups: %d", r.code)
+	}
+}
+
+// Move up on the invoice screen passes the shown panel above, even when the screen
+// leaves out panels between them (no payments on this invoice).
+func TestBillingInvoiceMoveSkipsPanelsLeftOut(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Fenn", nil)
+	inv, _ := e.invoice(id)
+	path := "/billing/invoices/" + inv
+	edit := e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body
+	lacks(t, edit, `data-panel="payments"`)
+	order := regexp.MustCompile(`data-panel="([a-z-]+)"`).FindAllStringSubmatch(edit[:strings.Index(edit, `id="hidden-panels"`)], -1)
+	var shown []string
+	for _, m := range order {
+		shown = append(shown, m[1])
+	}
+	at := slices.Index(shown, "void")
+	if at < 1 {
+		t.Fatalf("panels %v", shown)
+	}
+	above := shown[at-1]
+	has(t, edit, `action="/pages/billing-invoice/panels/void/up" class="inline panel-op"><input type="hidden" name="csrf" value="`+e.atty.csrf+`"><input type="hidden" name="back" value="`+path+`"><input type="hidden" name="past" value="`+above+`">`)
+	e.atty.form("/pages/billing-invoice/panels/void/up", url.Values{"back": {path}, "past": {above}})
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	if strings.Index(page, `data-panel="void"`) > strings.Index(page, `data-panel="`+above+`"`) {
+		t.Fatalf("void did not pass %s", above)
 	}
 }

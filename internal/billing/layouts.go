@@ -188,19 +188,29 @@ type panelCell struct {
 	Top  bool
 	End  bool
 	Fold bool
+	// Prev and Next are the shown panels above and below in the same column.
+	Prev, Next string
 }
 
 // Key names the panel's body template branch: the screen's layout id and the panel id.
 func (c panelCell) Key() string { return c.Pg.LayoutID + "/" + c.P.ID }
 
-// Cell pairs a panel with the screen data for the billing-panel template.
-func (pg *page) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(n - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing}
+// Cell pairs a panel with the screen data for the billing-panel template; col is the
+// panel's column (or the hidden list) and i its place there.
+func (pg *page) Cell(p pagelayout.Placed, i int, col []pagelayout.Placed) panelCell {
+	c := panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(len(col) - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing}
+	if !c.Top {
+		c.Prev = col[i-1].ID
+	}
+	if !c.End {
+		c.Next = col[i+1].ID
+	}
+	return c
 }
 
 // panelOp is one Customize button on a panel.
 type panelOp struct {
-	Base, CSRF, Back, ID, Title, Op, Label string
+	Base, CSRF, Back, ID, Title, Op, Label, Past string
 }
 
 func (c panelCell) op(op, label string) panelOp {
@@ -208,8 +218,19 @@ func (c panelCell) op(op, label string) panelOp {
 }
 
 // Up, Down, Move, Hide and Show are the panel's Customize buttons, as on the matter page.
-func (c panelCell) Up() panelOp   { return c.op("up", "Move up") }
-func (c panelCell) Down() panelOp { return c.op("down", "Move down") }
+// Up and Down name the shown panel they pass, so panels this screen leaves out are
+// skipped.
+func (c panelCell) Up() panelOp {
+	o := c.op("up", "Move up")
+	o.Past = c.Prev
+	return o
+}
+
+func (c panelCell) Down() panelOp {
+	o := c.op("down", "Move down")
+	o.Past = c.Next
+	return o
+}
 func (c panelCell) Hide() panelOp { return c.op("hide", "Hide") }
 func (c panelCell) Show() panelOp { return c.op("show", "Show") }
 func (c panelCell) Move() panelOp {

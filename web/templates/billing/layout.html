@@ -7,20 +7,20 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid billing-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i (len $main))}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}{{end}}
+    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
-    {{range $i, $p := $side}}{{template "billing-panel" ($.Cell $p $i (len $side))}}{{end}}
+    {{range $i, $p := $side}}{{template "billing-panel" ($.Cell $p $i $side)}}{{end}}
   </aside>{{end}}
 </div>
 {{if $l.Editing}}{{$hidden := $l.HiddenIn ""}}
 <section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
   <h2 id="hidden-h">Hidden panels</h2>
-  {{if $hidden}}<ul>{{range $hidden}}<li>{{.Title}} {{template "billing-panel-op" ($.Cell . 0 1).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "billing-panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
 </section>
 {{end}}{{end}}
 
-{{define "billing-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+{{define "billing-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{define "billing-panel"}}{{$id := .P.ID}}{{$k := .Key}}
 {{if .Fold}}<details class="card panel fold" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
