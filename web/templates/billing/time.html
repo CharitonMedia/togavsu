@@ -1,32 +1,79 @@
 {{template "subnav" .}}
-{{if .CanWrite}}
-<details class="new" id="new-time"{{if or .Error .OpenNew}} open{{end}}>
-<summary class="button primary">New time entry</summary>
-<form method="post" action="/billing/time" class="grid card" aria-label="Log time">
-  {{template "csrf" .CSRF}}
-  <label>Matter <select name="matter_id" required>{{.MatterOptions}}</select></label>
-  <label>Date <input type="date" name="worked_on" value="{{.Today}}" required></label>
-  <label>Minutes <input type="number" name="minutes" min="1" value="6" required></label>
-  <label>Activity <select name="activity_type_id" required>{{range .Activities}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-  <label class="wide">Description <input name="description" required></label>
-  <label><input type="checkbox" name="billable" value="1" checked> Billable</label>
-  <button type="submit">Log time</button>
-</form>
-</details>
-<section class="card" aria-labelledby="timer-h">
-<h2 id="timer-h">Timers</h2>
-{{range .Timers}}
-<div class="timer">{{index $.MatterNames .MatterID}} · <span class="tag">{{.Status}}</span> · {{.AccumulatedSeconds}} s counted
-{{if eq .Status "running"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/pause">{{template "csrf" $.CSRF}}<button type="submit">Pause</button></form>
-{{else}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/resume">{{template "csrf" $.CSRF}}<button type="submit">Resume</button></form>{{end}}
-<form class="inline" method="post" action="/billing/timers/{{.ID}}/stop">{{template "csrf" $.CSRF}}<button type="submit">Stop</button></form></div>
-{{else}}<p class="muted">No timer running.</p>{{end}}
-<form method="post" action="/billing/timers">
-  {{template "csrf" .CSRF}}
-  <label>Matter <select name="matter_id">{{.MatterOptions}}</select></label>
-  <button type="submit">Start timer</button>
+{{template "time_summary" .}}
+{{template "time_filters" .}}
+{{template "time_log" .}}
+{{template "time_review" .}}
+{{template "time_entries" .}}
+{{template "time_bulk" .}}
+
+{{define "time_summary"}}{{$v := .TimeView}}
+<section class="time-panel time-summary" id="time-summary" aria-label="Summary">
+  <p class="lede">{{if $v.MatterLabel}}{{$v.MatterLabel}}{{else}}All matters{{end}}. {{$v.Count}} {{if eq $v.Count 1}}entry{{else}}entries{{end}} in view.</p>
+  <div class="stat"><span class="stat-label">Unbilled WIP</span><strong class="stat-value">{{$v.WIP}}</strong><span class="muted">{{$v.WIPHours}} hr billable, not yet invoiced</span></div>
+  <p class="time-tools"><a class="button" href="/billing/timers" data-popout="/billing/ui/timers">Timers</a></p>
+</section>
+{{end}}
+
+{{define "time_filters"}}{{$f := .TimeView.Filter}}
+<section class="time-panel" id="time-filters" aria-label="Filters">
+<form method="get" action="/billing/time" class="filters">
+  <label>Staff <select name="user_id"><option value="">All staff</option>{{range .TimeView.Staff}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Matter <select name="matter_id"><option value="">All matters</option>{{.TimeView.MatterFilter}}</select></label>
+  <label>From <input type="date" name="from_date" value="{{$f.From}}"></label>
+  <label>To <input type="date" name="to_date" value="{{$f.To}}"></label>
+  <label>Billable <select name="billable"><option value="">All</option><option value="yes"{{if eq $f.Billable "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq $f.Billable "no"}} selected{{end}}>No</option></select></label>
+  <label>Status <select name="status"><option value="">All</option><option value="unbilled"{{if eq $f.Status "unbilled"}} selected{{end}}>Unbilled</option><option value="billed"{{if eq $f.Status "billed"}} selected{{end}}>Billed</option></select></label>
+  <p class="filter-actions"><button type="submit">Apply</button> <a class="button" href="/billing/time">Clear</a></p>
 </form>
 </section>
+{{end}}
+
+{{define "time_log"}}{{if .CanWrite}}
+<section class="time-panel" id="time-log" aria-label="Log time">
+<details class="new" id="new-time"{{if or .Error .OpenNew}} open{{end}}>
+<summary class="button primary">+ Log time</summary>
+<form method="post" action="/billing/time" class="grid card log-form" aria-label="Log time">
+  {{template "csrf" .CSRF}}
+  {{template "log_fields" .}}
+  <p class="form-actions"><button type="submit" class="primary">Save entry</button> <a class="button" href="/billing/time">Cancel</a></p>
+</form>
+</details>
+</section>
+{{end}}{{end}}
+
+{{define "time_review"}}{{if and .CanWrite .TimeView.Drafts}}
+<section class="time-panel" id="time-review" aria-label="Timer entries to review">
+{{range .TimeView.Drafts}}{{$act := .ActivityType}}
+<div class="card" aria-label="Review timer entry">
+<h2>Review timer entry</h2>
+<form method="post" action="/billing/time/{{.ID}}/review" class="grid">
+  {{template "csrf" $.CSRF}}
+  <p>{{index $.MatterNames .MatterID}} · {{.WorkedOn}} · {{hours .}} h. It is not invoiced until saved with a description.</p>
+  <label>Activity <select name="activity_type_id" required>{{range $.Activities}}<option value="{{.ID}}" {{if eq (print .ID) $act}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label class="wide">Description <input name="description" value="{{.Description}}" required></label>
+  <button type="submit">Save time entry</button>
+</form>
+</div>
+{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "time_entries"}}{{$v := .TimeView}}
+<section class="time-panel" id="time-entries" aria-labelledby="entries-h">
+<h2 id="entries-h" class="visually-hidden">Entries</h2>
+{{if $v.Rows}}
+<div class="scroll"><table class="time-table">
+<thead><tr><th>Date</th><th>Staff</th><th>Matter</th><th>Client</th><th>Activity</th><th>Description</th><th class="num">Hrs</th><th class="num">Rate</th><th class="num">Value</th><th>Bill</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+<tbody>{{range $v.Rows}}{{template "time_row" .}}{{end}}</tbody>
+<tfoot><tr><th colspan="6" scope="row">Total in view</th><td class="num">{{$v.Hours}}</td><td></td><td class="num">{{$v.Value}}</td><td colspan="3"></td></tr></tfoot>
+</table></div>
+{{if $v.Truncated}}<p class="muted">Showing the newest {{$v.Limit}}. Narrow the filters to see older entries.</p>{{end}}
+{{else}}<p class="muted">No time entries match these filters.</p>{{end}}
+</section>
+{{end}}
+
+{{define "time_bulk"}}{{if .CanWrite}}
+<section class="time-panel" id="time-bulk" aria-label="Bulk entry">
 <details class="card">
 <summary>Bulk entry</summary>
 <form method="post" action="/billing/time/bulk">
@@ -45,26 +92,5 @@
   <button type="submit">Log all rows</button>
 </form>
 </details>
-{{range .Time}}{{if .NeedsReview}}{{$act := .ActivityType}}
-<section class="card" aria-label="Review timer entry">
-<h2>Review timer entry</h2>
-<form method="post" action="/billing/time/{{.ID}}/review" class="grid">
-  {{template "csrf" $.CSRF}}
-  <p>{{index $.MatterNames .MatterID}} · {{.WorkedOn}} · {{hours .}} h. It is not invoiced until saved with a description.</p>
-  <label>Activity <select name="activity_type_id" required>{{range $.Activities}}<option value="{{.ID}}" {{if eq (print .ID) $act}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
-  <label class="wide">Description <input name="description" required></label>
-  <button type="submit">Save time entry</button>
-</form>
 </section>
 {{end}}{{end}}
-{{end}}
-<section aria-labelledby="list-h">
-<h2 id="list-h">Recent time</h2>
-{{if .Time}}
-<div class="scroll"><table>
-<thead><tr><th>Date</th><th>Matter</th><th>Description</th><th class="num">Hours</th><th class="num">Rate</th><th class="num">Amount</th><th>Billed</th></tr></thead>
-<tbody>{{range .Time}}<tr><td><a href="/billing/time/{{.ID}}">{{.WorkedOn}}</a></td><td>{{index $.MatterNames .MatterID}}</td><td>{{.Description}}{{if .NeedsReview}} <span class="tag">timer draft: needs review</span>{{end}}{{if not .Billable}} <span class="tag">non-billable</span>{{end}}</td>
-<td class="num">{{hours .}}</td><td class="num">{{money .RateCents}}</td><td class="num">{{amount .}}</td><td>{{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">invoice</a>{{else}}unbilled{{end}}</td></tr>{{end}}</tbody>
-</table></div>
-{{else}}<p class="muted">No time entries.</p>{{end}}
-</section>

@@ -285,6 +285,15 @@ func (d *Durable) reload(ctx context.Context) {
 	}
 }
 
+// Reload discards Memory changes whose Postgres rows another service's transaction rolled
+// back. A unit that joins that transaction (audit.WithTx) commits its rows inside it, so a
+// later failure there undoes the rows but not the Memory change.
+func (d *Durable) Reload(ctx context.Context) {
+	d.wmu.Lock()
+	defer d.wmu.Unlock()
+	d.reload(ctx)
+}
+
 // stopUnstored ends the process; tests replace it to observe the stop.
 var stopUnstored = func(err error) { log.Fatal(err) }
 
@@ -552,6 +561,15 @@ func (d *Durable) PutField(ctx context.Context, row FieldDef) error {
 func (d *Durable) PutValue(ctx context.Context, row FieldValue) error {
 	return simple(ctx, d, func() error { return d.Memory.PutValue(ctx, row) },
 		record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), body: row})
+}
+
+func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) error {
+	rows := d.Memory.Values(recordID)
+	recs := make([]record, 0, len(rows))
+	for _, row := range rows {
+		recs = append(recs, record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), del: true})
+	}
+	return simple(ctx, d, func() error { return d.Memory.DeleteValues(ctx, recordID) }, recs...)
 }
 
 func (d *Durable) EnsureMarkers(ctx context.Context, labels []string, at time.Time, actor domain.ID, ids func() (domain.ID, error)) error {
