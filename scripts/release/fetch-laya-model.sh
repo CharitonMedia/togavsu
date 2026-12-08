@@ -22,9 +22,10 @@ model_release=laya-model-v4
 release_require "$GH" python3 sha256sum
 [[ -d $context ]] || release_fail "the Laya build context is missing: $context"
 [[ -s $hashes ]] || release_fail "the Laya model hashes are missing: $hashes"
-# Fetch into an empty folder only, so no stray file can ride into the image.
+# Fetch into a folder holding nothing but the committed README.md, so no stray file can
+# ride into the image.
 if [[ -e $context/model ]]; then
-  [[ -d $context/model && -z $(ls -A -- "$context/model") ]] \
+  [[ -d $context/model && -z $(ls -A -- "$context/model" | grep -vx README.md) ]] \
     || release_fail "$context/model already holds files; the release fetches the Laya model fresh"
 fi
 if [[ -e $context/model.sha256 ]]; then
@@ -44,6 +45,8 @@ done < "$work/files"
 (cd "$work/model" && sha256sum --strict --quiet -c -) < "$hashes" \
   || release_fail "a Laya model file from $ORG/togavsu $model_release does not match $hashes"
 mkdir -p -- "$context/model"
+# The service runs as its own user, so every file must be readable by others.
+chmod -R a+rX -- "$work/model"
 cp -R -- "$work/model/." "$context/model/"
 cp -- "$hashes" "$context/model.sha256"
 (cd "$context/model" && sha256sum --strict --quiet -c ../model.sha256) \

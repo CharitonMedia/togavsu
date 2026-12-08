@@ -262,6 +262,11 @@ cmp -s "$test_work/laya-ok/model/encoder/config.json" "$test_work/laya-source/en
 mkdir -p "$test_work/laya-rerun/model"
 cp "$LAYA_MODEL_SHA256" "$test_work/laya-rerun/model.sha256"
 laya_fetch "$test_work/laya-rerun" || fail 'Laya fetch into an empty model folder with the same model.sha256'
+mkdir -p "$test_work/laya-readme/model"
+printf 'The category model files go here.\n' > "$test_work/laya-readme/model/README.md"
+laya_fetch "$test_work/laya-readme" || fail 'Laya fetch into a model folder holding only the committed README.md'
+cmp -s "$test_work/laya-readme/model/model.safetensors" "$test_work/laya-source/model.safetensors" || fail 'Laya fetch beside README.md'
+[[ $(find "$test_work/laya-readme/model" -type f ! -perm -o=r | wc -l) == 0 ]] || fail 'a fetched Laya model file is not readable by the service user'
 mkdir "$test_work/laya-required"
 LAYA_MODEL_SHA256=$test_work/laya-required.sha256 laya_fetch "$test_work/laya-required" || fail 'Laya fetch without question.json'
 laya_listed "$test_work/laya-required" "$test_work/laya-required.sha256" || fail 'unlisted question.json was fetched'
@@ -300,7 +305,7 @@ expect_refusal 'model.sha256 differs from' bash "$fetcher" "$test_work/laya-othe
 expect_refusal 'Laya build context is missing' bash "$fetcher" "$test_work/no-such-context"
 [[ ! -e $test_work/laya-other-hashes/model ]] || fail 'refused Laya fetch created a model folder'
 unset LAYA_MODEL_SHA256
-echo "PASS Laya model fetch: asset mapping, exact file set, model.sha256 copy, optional question.json, missing/changed file, hashes-file and stale-folder refusals"
+echo "PASS Laya model fetch: asset mapping, exact file set, model.sha256 copy, optional question.json, committed README.md, readable files, missing/changed file, hashes-file and stale-folder refusals"
 
 # Full offline signing run: 15 dispatches (core, supervisor, togavsu-laya and 12 modules), 12 packages on
 # module releases, the same 12 and one index on the core release.
