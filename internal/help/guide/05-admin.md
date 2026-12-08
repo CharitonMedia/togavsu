@@ -48,7 +48,7 @@ The values below are the defaults.
 - Late interest: off. Turn it on and set the yearly percent.
 - The default message on invoices.
 
-The Activity Types and Expense Types settings on this tab aren't read. The types offered on time entries and expenses come from `/api/v1/activity-types` and `/api/v1/expense-types`, where an admin adds and edits them.
+The Activity Types and Expense Types boxes on this tab don't change anything. A new install has no activity or expense types, so nobody can save a time entry until an admin adds an activity type, or an expense until an admin adds an expense type. No screen adds them. Use the API as an admin or with a token that has `settings:write`: `POST /api/v1/activity-types` or `POST /api/v1/expense-types` with a `name`. A `PATCH` on `/api/v1/activity-types/{id}` or `/api/v1/expense-types/{id}` renames a type, or sets `active` to false to take it off the forms.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
@@ -136,15 +136,15 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Those hours are UTC, because `compose.yaml` sets the supervisor's `FIRM_TIMEZONE` to UTC. Togavsu doesn't read the settings on this tab, **Pause Automatic Updates** included. The supervisor takes the window and the pause from its own environment variables when it starts: `UPDATE_WINDOW_START`, `UPDATE_WINDOW_END`, and `UPDATES_PAUSED`.
+A release install updates its core each night between 2 and 4 a.m. UTC by default; a source build never updates itself. In Central time that's 8 to 10 p.m. in winter and 9 to 11 p.m. in summer. The fields on this tab, **Pause Automatic Updates** included, don't change anything. There's no tested way to move the window or pause updates.
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
-Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window or while updates are paused.
+Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window.
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-A backup runs every night at 1:00 a.m. UTC, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, the test-restore day, and both keep periods come from the supervisor's environment variables `BACKUP_TIME`, `TEST_RESTORE_DAY`, `BACKUP_RETENTION_DAYS`, and `LOG_RETENTION_DAYS`, read when it starts. The matching settings on this tab aren't read.
+A backup runs every night at 1:00 a.m. UTC, and before every update. In Central time, the nightly one starts at 7 p.m. in winter and 8 p.m. in summer. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, test-restore day, and keep-period fields on this tab don't change anything, and there's no tested way to change those values.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 

@@ -156,7 +156,7 @@ Codes from one area:
 | Editor | 409 `edit_lock_held`, with `holder` (`user_id`, `name`), `since`, and `renewed_at`; 422 `command_refused` |
 | Help layouts | 409 `layout_limit` |
 | Modules | 409 `contract_unlinked`, `marketplace_unconfigured`; 422 `unsigned_module`, `tampered_module`, `migration_refused`, `permission_declined`; 502 `ai_unavailable` |
-| Backups | 400 or 422 `validation_failed` on any backup, destination, upload, or restore route when the supervisor turns the request down as invalid; 502 `supervisor_unavailable`; 503 `not_configured` with no supervisor; `supervisor_error` with the supervisor's status, or 502 |
+| Backups | 400 or 422 `validation_failed` when the supervisor turns a backup, destination, upload, or restore request down as invalid; 422 `validation_failed` when the core rejects a restore's source or passphrase, or a destination test fails; 502 `supervisor_unavailable`; 503 `not_configured` with no supervisor; `supervisor_error` with the supervisor's status, or 502 |
 
 `Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), and on the 503 during a restore (`5`).
 
