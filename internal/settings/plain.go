@@ -28,6 +28,7 @@ const (
 	PlainTaskOverrides = "task_overrides" // read-only table; JSON in Advanced
 	PlainNaming        = "naming"         // pattern + sample file name
 	PlainAdvancedOnly  = "advanced_only"  // shown only behind Advanced
+	PlainMoney         = "money"          // cents setting ↔ dollar amount with a $ sign
 )
 
 // ColorFields are the named slots in appearance.colors.
@@ -73,6 +74,8 @@ func PlainOf(def Definition) string {
 		return PlainBytes
 	}
 	switch def.Kind {
+	case KindCents:
+		return PlainMoney
 	case KindDuration:
 		return PlainDuration
 	case KindJSON:
@@ -140,6 +143,11 @@ func DisplayPlain(def Definition, value string) string {
 	case PlainNaming:
 		return value
 	case PlainAdvancedOnly:
+		return value
+	case PlainMoney:
+		if c, ok := centsOf(def, value); ok {
+			return "$" + c.String()
+		}
 		return value
 	case PlainRaw:
 		if def.Kind == KindBool {
@@ -651,11 +659,40 @@ func ParsePlainForm(def Definition, form url.Values) (string, error) {
 		return ParseNotificationsForm(form)
 	case PlainColors:
 		return ParseColorsForm(form)
+	case PlainMoney:
+		return ParseMoneyPlain(def, form.Get("value"))
 	case PlainNaming, PlainRaw, PlainAdvancedOnly, PlainModelPrices, PlainTaskOverrides:
 		return form.Get("value"), nil
 	default:
 		return form.Get("value"), nil
 	}
+}
+
+// MoneyInput is a stored money value as the dollar amount the admin form shows,
+// such as "175.00". An empty or unreadable value is returned as stored.
+func MoneyInput(def Definition, stored string) string {
+	c, ok := centsOf(def, stored)
+	if !ok {
+		return stored
+	}
+	return c.String()
+}
+
+// ParseMoneyPlain reads a dollar amount typed on the admin form ("$1,750", "175.5")
+// and returns it in the setting's stored form. Empty stays empty.
+func ParseMoneyPlain(def Definition, typed string) (string, error) {
+	text := strings.NewReplacer("$", "", ",", "", " ", "").Replace(strings.TrimSpace(typed))
+	if text == "" {
+		return "", nil
+	}
+	c, err := domain.ParseCents(text)
+	if err != nil {
+		return "", fmt.Errorf("%w: enter a dollar amount such as 175.00", ErrInvalid)
+	}
+	if def.CentsWhole {
+		return fmt.Sprint(int64(c)), nil
+	}
+	return c.String(), nil
 }
 
 func plural(n int64, unit string) string {

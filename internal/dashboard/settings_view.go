@@ -6,7 +6,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
-// templateDict builds a map for nested admin templates (settings-table).
+// templateDict builds a map for nested admin templates (settings-fields).
 func templateDict(values ...any) (map[string]any, error) {
 	if len(values)%2 != 0 {
 		return nil, fmt.Errorf("dict needs even args")
@@ -31,11 +31,20 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 		ValuePlain:    settings.DisplayPlain(e.Definition, e.Value),
 		ReadOnlyPlain: settings.HasAdvancedJSON(e.Definition),
 	}
+	if !e.Secret {
+		row.Shown = e.Value
+	}
 	switch row.Plain {
 	case settings.PlainDuration:
-		row.Amount, row.Unit, _ = settings.DurationParts(e.Value)
+		var n int64
+		n, row.Unit, _ = settings.DurationParts(e.Value)
+		row.Amount = fmt.Sprint(n)
 	case settings.PlainBytes:
-		row.Amount, row.Unit, _ = settings.BytesParts(e.Value)
+		var n int64
+		n, row.Unit, _ = settings.BytesParts(e.Value)
+		row.Amount = fmt.Sprint(n)
+	case settings.PlainMoney:
+		row.Money = settings.MoneyInput(e.Definition, e.Value)
 	case settings.PlainLines, settings.PlainCaseExamples, settings.PlainRetry:
 		row.Lines, _ = settings.FormatLinesPlain(e.Value)
 		if row.Plain == settings.PlainRetry {

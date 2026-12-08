@@ -13,7 +13,7 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
 8. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
 9. Set the layout each role starts with on Administrative > Home screen.
-10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Each setting shows its current value next to its default. A change takes effect on the next request, with no restart.
+10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->
