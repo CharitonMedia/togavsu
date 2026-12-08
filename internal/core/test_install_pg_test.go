@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -27,13 +28,19 @@ import (
 
 func sampleApp(t *testing.T, opts ...func(*Config)) *App {
 	t.Helper()
+	return sampleAppAt(t, time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC), opts...)
+}
+
+// sampleAppAt is sampleApp with its clock fixed at now.
+func sampleAppAt(t *testing.T, now time.Time, opts ...func(*Config)) *App {
+	t.Helper()
 	ctx := context.Background()
 	dsn := testDSN(t)
 	role := testkit.AppRole(t, dsn)
 	if _, err := MigrateSealed(ctx, role, dsn); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{SetupLog: testkit.SetupLog(t), DatabaseURL: role, Key: testKey, Domain: "fictional.example.test", DataDir: t.TempDir(), NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase"), Now: func() time.Time { return time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC) }}
+	cfg := Config{SetupLog: testkit.SetupLog(t), DatabaseURL: role, Key: testKey, Domain: "fictional.example.test", DataDir: t.TempDir(), NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase"), Now: func() time.Time { return now }}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -124,7 +131,7 @@ func TestLoadSampleFirmOnSealedPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if summary.Users != 8 || summary.Clients != 8 || summary.Matters != 10 || summary.TimeEntries != 27 || summary.Expenses != 9 || summary.Invoices != 6 || summary.TrustDeposits != 3 || summary.TrustPayments != 3 || summary.ConflictDecisions != 1 || summary.Documents != 4 || summary.Events != 6 || summary.Deadlines != 6 {
+	if summary.Users != 8 || summary.Clients != 8 || summary.Matters != 10 || summary.TimeEntries != 27 || summary.Expenses != 9 || summary.Invoices != 6 || summary.TrustDeposits != 3 || summary.TrustPayments != 3 || summary.ConflictDecisions != 1 || summary.Documents != 4 || summary.Events != 9 || summary.Deadlines != 6 {
 		t.Fatalf("wrong sample summary: %+v", summary)
 	}
 	if err := a.Trust.VerifyBalances(ctx); err != nil {
@@ -323,5 +330,48 @@ func TestLocalTestInstallTransportAuthorizationAndHold(t *testing.T) {
 	var msg struct{ Message string }
 	if err := json.Unmarshal(again.Body.Bytes(), &msg); err != nil || msg.Message == "" {
 		t.Fatal("setup refusal has no message", err, again.Body.String())
+	}
+}
+
+// TestLoadSampleFirmTodaysCalendar: the sample firm has calendar items on the run day in
+// the firm's time zone, for the admin, Attorney, and Staff sign-ins, so a view of today
+// has something to show after every hourly reset. The clock is 11:30 PM in Chicago and
+// already the next day in UTC; the items still land on the Chicago date.
+func TestLoadSampleFirmTodaysCalendar(t *testing.T) {
+	a := sampleAppAt(t, time.Date(2026, 12, 5, 5, 30, 0, 0, time.UTC))
+	setupSample(t, a)
+	ctx := context.Background()
+	if _, err := a.LoadSampleFirm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	loc := a.Calendar.Zone(ctx)
+	if loc.String() != "America/Chicago" {
+		t.Fatalf("firm zone %s", loc)
+	}
+	from := time.Date(2026, 12, 4, 0, 0, 0, 0, loc)
+	to := from.AddDate(0, 0, 1)
+	for _, role := range []domain.Role{domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff} {
+		login, err := a.Identity.DemoSignIn(ctx, role)
+		if err != nil {
+			t.Fatal(role, err)
+		}
+		roles, err := domain.ParseRoles(login.User.Roles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := domain.Principal{UserID: login.User.ID, Roles: roles, Source: domain.SourceService}
+		events, err := a.Calendar.ListEvents(ctx, p, calendar.EventFilter{From: from, To: to, UserID: login.User.ID})
+		if err != nil {
+			t.Fatal(role, err)
+		}
+		if len(events) != 3 {
+			t.Fatalf("%s has %d items on the run day, want 3", role, len(events))
+		}
+		for _, e := range events {
+			start := e.Start().In(loc)
+			if start.Format("2006-01-02") != "2026-12-04" || e.MatterID.IsZero() || e.Location == "" || !strings.HasPrefix(e.Title, "Fictional ") {
+				t.Fatalf("%s: item %q at %s on matter %q in %q", role, e.Title, start, e.MatterID, e.Location)
+			}
+		}
 	}
 }
