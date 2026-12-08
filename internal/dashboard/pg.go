@@ -19,8 +19,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the dashboard migrations (ui range, 900-949, and 2000 in the
-// page-layouts range, which widened home layouts to every page after the later ranges
+// Migrations returns the dashboard migrations (ui range, 900-949, and 2050 in the
+// page-layouts range, 2050-2099, which widened home layouts to every page after the later ranges
 // were applied on installs). They run
 // with the core migrations in version order, in schema core, under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
