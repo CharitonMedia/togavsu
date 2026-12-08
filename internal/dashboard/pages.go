@@ -543,6 +543,8 @@ type homeView struct {
 	CanSave  bool
 	Editing  bool
 	ErrorMsg string
+	// Alerts are the banners above the grid (HomeAlerts).
+	Alerts []string
 }
 
 func (h *Handler) loadWidgets(ctx context.Context, p domain.Principal, ws []LayoutWidget) []widgetView {
@@ -585,6 +587,10 @@ func (h *Handler) homePage(w http.ResponseWriter, r *http.Request, p domain.Prin
 	limit := h.Svc.LayoutLimit(ctx)
 	v := homeView{Widgets: h.loadWidgets(ctx, p, ws), Layouts: ls, Options: opts, Picker: picker, Limit: limit,
 		CanSave: len(ls) < limit, Editing: r.URL.Query().Get("edit") == "1", ErrorMsg: r.URL.Query().Get("error")}
+	if h.Svc.d.HomeAlerts != nil {
+		// A banner that can't be read is left off; the home screen still draws.
+		v.Alerts, _ = h.Svc.d.HomeAlerts(ctx, p)
+	}
 	return "home.html", "Home", v, nil
 }
 

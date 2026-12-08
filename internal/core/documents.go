@@ -85,7 +85,7 @@ ON CONFLICT (id) DO NOTHING`, string(domain.SystemUserID), at)
 }
 
 // adminMail is system mail to people: the admins (storage alerts, Doc Tender
-// exceptions and the daily summary) or one address (calendar reminders).
+// exceptions and the daily notice) or one address (calendar reminders).
 type adminMail struct {
 	pool *sql.DB
 	mail interface {
@@ -307,7 +307,19 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		}
 		out := files.DocStatus{Label: st.Label}
 		for _, f := range st.Flags {
-			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail})
+			out.Flags = append(out.Flags, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: f.Open})
+		}
+		return out, nil
+	}
+	fh.Summaries = dt.SummaryMap
+	fh.DocViewer = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocViewer, error) {
+		t, err := dt.Tender(ctx, p, id)
+		if err != nil {
+			return files.DocViewer{}, err
+		}
+		out := files.DocViewer{Label: t.Status.Label, Action: t.Action, ActionLabel: t.ActionLabel}
+		for _, f := range t.Attention {
+			out.Attention = append(out.Attention, files.DocFlag{Kind: f.Kind, Label: f.Label, Detail: f.Detail, Open: true})
 		}
 		return out, nil
 	}
@@ -325,7 +337,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily summary), the drop
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
 // folder scan, resuming storage moves a stopped core left running, and calendar
 // reminders.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every

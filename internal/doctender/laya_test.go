@@ -1,0 +1,330 @@
+package doctender
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/files"
+)
+
+// fakeLaya stands in for the category model service. With no answer for a document it
+// answers 503, as the service does with no model loaded, so the language model decides.
+type fakeLaya struct {
+	srv     *httptest.Server
+	mu      sync.Mutex
+	answers map[string]layaAnswer
+	calls   []string
+}
+
+func newFakeLaya(t *testing.T) *fakeLaya {
+	f := &fakeLaya{answers: map[string]layaAnswer{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/categorize" {
+			http.NotFound(w, r)
+			return
+		}
+		var in struct{ Name, Text string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		f.mu.Lock()
+		f.calls = append(f.calls, in.Name)
+		var got *layaAnswer
+		for key, a := range f.answers {
+			if strings.Contains(in.Text, key) {
+				a := a
+				got = &a
+			}
+		}
+		f.mu.Unlock()
+		if got == nil {
+			http.Error(w, "no model loaded", http.StatusServiceUnavailable)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(got)
+	}))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeLaya) answer(key, category string, confidence float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers[key] = layaAnswer{Category: category, Confidence: confidence, Model: "doc-categories-v4", Device: "cpu"}
+}
+
+func (f *fakeLaya) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func (e *env) categoryHow(fileID string) (string, string) {
+	e.t.Helper()
+	var key, how string
+	if err := e.pool.QueryRowContext(e.ctx, `SELECT COALESCE(r.category, ''), r.category_how FROM doc_tender_results r
+JOIN file_versions v ON v.id = r.file_version_id WHERE v.file_id = $1 ORDER BY r.created_at DESC LIMIT 1`, fileID).Scan(&key, &how); err != nil {
+		e.t.Fatal(err)
+	}
+	return key, how
+}
+
+// The category model's pick is applied when it is at least doctender.review_confidence
+// sure, and no language model is asked.
+func TestCategoryModelDecidesWhenSure(t *testing.T) {
+	e := newEnv(t)
+	e.laya.answer("MOTION TO WITHDRAW", "court_filing", 0.99)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	got := e.get(e.attorney, f.ID)
+	if got.CategoryID == nil || *got.CategoryID != "court_filing" {
+		t.Fatalf("category %v", got.CategoryID)
+	}
+	if key, how := e.categoryHow(string(f.ID)); key != "court_filing" || how != "laya" {
+		t.Fatalf("result %s by %s", key, how)
+	}
+	if n := e.ai.callCount("categorizing:"); n != 0 {
+		t.Fatalf("the language model was asked %d times", n)
+	}
+	if len(e.openExceptions(f.ID)) != 0 {
+		t.Fatalf("review items %+v", e.openExceptions(f.ID))
+	}
+}
+
+// Below the confidence setting, or on a category that is not active, the language
+// model decides with the staff rules, and its answer is applied without review.
+func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
+	for _, tc := range []struct {
+		name, laya string
+		conf       float64
+	}{{"unsure", "court_filing", 0.80}, {"not a category", "nonsense", 0.99}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.laya.answer("MOTION TO WITHDRAW", tc.laya, tc.conf)
+			e.ai.set(func(f *fakeAI) { f.category["MOTION TO WITHDRAW"] = map[string]string{"*": "correspondence"} })
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if got := e.get(e.attorney, f.ID); got.CategoryID == nil || *got.CategoryID != "correspondence" {
+				t.Fatalf("category %v", got.CategoryID)
+			}
+			if _, how := e.categoryHow(string(f.ID)); how != "model" {
+				t.Fatalf("decided by %s", how)
+			}
+			if e.laya.count() != 1 || e.ai.callCount("categorizing:") != 1 {
+				t.Fatalf("category model %d calls, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
+			}
+		})
+	}
+}
+
+// The confidence setting moves the line.
+func TestCategoryModelConfidenceIsASetting(t *testing.T) {
+	e := newEnv(t)
+	e.set("doctender.review_confidence", "0.75")
+	e.laya.answer("MOTION TO WITHDRAW", "court_filing", 0.80)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if _, how := e.categoryHow(string(f.ID)); how != "laya" {
+		t.Fatalf("decided by %s", how)
+	}
+}
+
+// A category model that can't be reached, or is turned off, leaves the language model
+// to decide; the file is still categorized.
+func TestCategoryModelOffOrDown(t *testing.T) {
+	for _, url := range []string{"", "http://127.0.0.1:1"} {
+		t.Run("url "+url, func(t *testing.T) {
+			e := newEnv(t)
+			e.set("doctender.laya_url", url)
+			f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+			e.drain()
+			if got := e.get(e.attorney, f.ID); got.CategoryID == nil || *got.CategoryID != "court_filing" {
+				t.Fatalf("category %v", got.CategoryID)
+			}
+			if _, how := e.categoryHow(string(f.ID)); how != "model" {
+				t.Fatalf("decided by %s", how)
+			}
+		})
+	}
+}
+
+// The staff portal's rules come first: a Zoom recording is a call or meeting and mail
+// from the courts' e-filing system is a court notice. No model is asked.
+func TestCategoryRules(t *testing.T) {
+	e := newEnv(t)
+	mail := "From: Missouri Courts <noreply@courts.mo.gov>\nSubject: Notice of filing\n\nA MOTION TO WITHDRAW was filed in 23AR-CV00825.\n"
+	f := e.uploadFrom(e.staff, e.open, "filing.txt", "text/plain", "email", []byte(mail))
+	e.drain()
+	if key, how := e.categoryHow(string(f.ID)); key != "court_notice" || how != "rule" {
+		t.Fatalf("court mail: %s by %s", key, how)
+	}
+	if e.laya.count() != 0 || e.ai.callCount("categorizing:") != 0 {
+		t.Fatalf("a model was asked: category model %d, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
+	}
+	// The same text from another source is not a rule match.
+	g := e.uploadFrom(e.staff, e.open, "filing copy.txt", "text/plain", "upload", []byte(mail))
+	e.drain()
+	if _, how := e.categoryHow(string(g.ID)); how == "rule" {
+		t.Fatal("a staff upload matched the court mail rule")
+	}
+}
+
+func TestRuleCategory(t *testing.T) {
+	for _, tc := range []struct{ source, head, want string }{
+		{"zoom", "", "call_meeting"},
+		{"email", `From: "Case.net" <casenet@courts.mo.gov>`, "court_notice"},
+		{"email", `see https://www.courts.mo.gov/page`, ""},
+		{"upload", `<noreply@courts.mo.gov>`, ""},
+	} {
+		if got := ruleCategory(tc.source, tc.head); got != tc.want {
+			t.Errorf("%s %q: %q, want %q", tc.source, tc.head, got, tc.want)
+		}
+	}
+}
+
+// When every attempt fails to name an active category, the file waits in the review
+// queue as category_failed and a person picks the category.
+func TestCategoryFailedGoesToReview(t *testing.T) {
+	e := newEnv(t)
+	e.ai.set(func(f *fakeAI) { f.category["UNCLEAR"] = map[string]string{"*": "nonsense"} })
+	f := e.upload(e.staff, e.open, "a.txt", "text/plain", []byte("UNCLEAR ONE\n"))
+	e.drain()
+	for _, wait := range []int{1, 10, 60} {
+		e.clock.advance(time.Duration(wait)*minuteUnit + secondUnit)
+		e.drain()
+	}
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "category_failed" {
+		t.Fatalf("items %+v", ex)
+	}
+	if got := e.get(e.attorney, f.ID); got.CategoryID != nil {
+		t.Fatalf("category %v", *got.CategoryID)
+	}
+}
+
+// The category prompt carries the staff portal's rules.
+func TestCategoryPromptCarriesTheRules(t *testing.T) {
+	p := categoryPrompt([]Category{{Key: "court_filing", Description: "Filed pleadings"}})
+	for _, want := range []string{"You file documents", "- court_filing: Filed pleadings", "Depositions are discovery", "only the pleading itself is court_filing", `"confidence"`} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+}
+
+// The training file holds each categorized document an admin can open, its text and
+// its category, and marks the ones a person chose. A walled matter's files stay out
+// for an admin outside the wall; staff can't download it.
+func TestCategoryTrainingFile(t *testing.T) {
+	e := newEnv(t)
+	a := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	b := e.upload(e.staff, e.open, "letter.txt", "text/plain", []byte("LETTER to opposing counsel about the hearing.\n"))
+	e.upload(e.staff, e.walled, "sealed.txt", "text/plain", []byte("MOTION TO SEAL\n"))
+	e.drain()
+	key := "contracts_agreements"
+	if _, err := e.files.UpdateMetadata(e.ctx, e.attorney, b.ID, files.Metadata{CategoryID: &key}); err != nil {
+		t.Fatal(err)
+	}
+	var buf strings.Builder
+	if _, err := e.svc.CategoryTraining(e.ctx, e.staff, &buf); !isCode(err, domain.CodeForbidden) {
+		t.Fatalf("staff exported: %v", err)
+	}
+	n, err := e.svc.CategoryTraining(e.ctx, e.admin, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[domain.ID]TrainingRow{}
+	for _, ln := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var r TrainingRow
+		if err := json.Unmarshal([]byte(ln), &r); err != nil {
+			t.Fatalf("%v: %s", err, ln)
+		}
+		rows[r.FileID] = r
+	}
+	if n != 2 || len(rows) != 2 {
+		t.Fatalf("%d rows: %+v", n, rows)
+	}
+	if r := rows[a.ID]; r.Category != "court_filing" || r.Corrected || !strings.Contains(r.Text, "Counsel for Jordan Example") {
+		t.Fatalf("motion row %+v", r)
+	}
+	if r := rows[b.ID]; r.Category != "contracts_agreements" || !r.Corrected {
+		t.Fatalf("corrected row %+v", r)
+	}
+}
+
+// A category model that answers more slowly than the AI tab's wait is treated as down:
+// the language model picks the category.
+func TestCategoryModelStalls(t *testing.T) {
+	e := newEnv(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(release); slow.Close() })
+	e.set("doctender.laya_url", slow.URL)
+	e.set("ai.timeout", "1s")
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if got := e.get(e.attorney, f.ID); got.CategoryID == nil || *got.CategoryID != "court_filing" {
+		t.Fatalf("category %v", got.CategoryID)
+	}
+	if _, how := e.categoryHow(string(f.ID)); how != "model" {
+		t.Fatalf("decided by %s", how)
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("client went away") }
+
+// The training export is on the audit log before any text leaves, so a stream that breaks
+// partway is still recorded, and each row carries no more text than the model reads.
+func TestCategoryTrainingAuditedFirstAndCut(t *testing.T) {
+	e := newEnv(t)
+	e.upload(e.staff, e.open, "long.txt", "text/plain", []byte("MOTION TO WITHDRAW\n"+strings.Repeat("word ", 4000)))
+	e.drain()
+	if _, err := e.svc.CategoryTraining(e.ctx, e.admin, brokenWriter{}); err == nil {
+		t.Fatal("a broken stream reported success")
+	}
+	var n int
+	if err := e.pool.QueryRowContext(e.ctx, db.Rebind(`SELECT COUNT(*) FROM audit_log WHERE entity = ? AND field = ?`, "postgres"), "doc_tender_training_export", "started").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("%d start records", n)
+	}
+	var buf strings.Builder
+	if _, err := e.svc.CategoryTraining(e.ctx, e.admin, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var r TrainingRow
+	if err := json.Unmarshal([]byte(strings.TrimSpace(buf.String())), &r); err != nil {
+		t.Fatal(err)
+	}
+	if got := len([]rune(r.Text)); got > layaTextChars {
+		t.Fatalf("row text %d runes", got)
+	}
+}
+
+// A category model call is on the AI call log like any other model call.
+func TestCategoryModelCallLogged(t *testing.T) {
+	e := newEnv(t)
+	e.laya.answer("MOTION TO WITHDRAW", "court_filing", 0.99)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+		t.Fatalf("%d category model calls logged", n)
+	}
+}
