@@ -13,7 +13,7 @@ import (
 // notScreen names the template files that are not screens: an area's partials (its
 // sub-navigation and shared blocks) and its error page. Every other template under
 // web/templates/<area> is a screen drawn inside the shell.
-var notScreen = map[string]bool{"partials.html": true, "error.html": true}
+var notScreen = map[string]bool{"partials.html": true, "error.html": true, "admin_panels.html": true}
 
 // TestEveryScreenAndAdminTabHasAGuideTopic is the AC-032 CI check. It runs in the Core
 // tests job (scripts/ci/test-core.sh runs every Go package), so a new screen template

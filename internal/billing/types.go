@@ -80,6 +80,13 @@ func (t TimeEntry) Reviewed() bool { return !t.NeedsReview }
 // Minutes is the billed duration.
 func (t TimeEntry) Minutes() int64 { return int64(t.Increments) * int64(t.IncrementMinutes) }
 
+// Amount is the entry's rate times its minutes, rounded to the cent exactly as invoices
+// and the time pages round it.
+func (t TimeEntry) Amount() (domain.Cents, error) { return timeAmount(t.RateCents, t.Minutes()) }
+
+// Hours is the entry's time as the time pages show it: two decimals.
+func (t TimeEntry) Hours() string { return hours(t.Minutes()) }
+
 // Timer is an active or stopped timer. RunningSince is set while it runs.
 type Timer struct {
 	domain.Meta

@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves the trust JSON API (the /api/v1 contract routes) and the trust pages.
@@ -27,6 +28,10 @@ type Handler struct {
 	Scopes    func(r *http.Request, need ...string) error
 	FS        fs.FS
 	Templates *template.Template
+	// Layouts keeps each user's arrangement and named setups of the trust screens
+	// (internal/pagelayout). The core sets it to the dashboard; nil draws each screen's
+	// declared arrangement with no setup controls.
+	Layouts pagelayout.Layouts
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and
