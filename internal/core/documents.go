@@ -85,7 +85,7 @@ ON CONFLICT (id) DO NOTHING`, string(domain.SystemUserID), at)
 }
 
 // adminMail is system mail to people: the admins (storage alerts, Doc Tender
-// exceptions and the daily summary) or one address (calendar reminders).
+// exceptions and the daily notice) or one address (calendar reminders).
 type adminMail struct {
 	pool *sql.DB
 	mail interface {
@@ -337,7 +337,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 }
 
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
-// (each file as it arrives, retries, the nightly sweep and the daily summary), the drop
+// (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
 // folder scan, resuming storage moves a stopped core left running, and calendar
 // reminders.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every

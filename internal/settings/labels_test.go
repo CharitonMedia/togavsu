@@ -155,8 +155,6 @@ var expectedLabels = map[string]string{
 	"doctender.photo_quiet":                    "Photo Grouping Wait",
 	"doctender.retry_schedule":                 "Retry Schedule",
 	"doctender.review_recipients":              "Review Queue Recipients",
-	"doctender.daily_summary_enabled":          "Daily Summary Email",
-	"doctender.daily_summary_time":             "Daily Summary Time",
 	"doctender.daily_notice_time":              "Daily Notice Time",
 	"doctender.daily_notice_retry":             "Daily Notice Retry Wait",
 	"doctender.daily_notice_overdue":           "Daily Notice Overdue After",

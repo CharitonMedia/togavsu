@@ -29,8 +29,12 @@ type movedMigration struct {
 // movedMigrations lists renumbered migrations. An install that ran the old number with
 // the same checksum has already run the new one, so the new number is recorded as run
 // instead of running the SQL a second time.
-var movedMigrations = []movedMigration{
-	{owner: CoreOwner, from: 201, to: 1801}, // matter intake, moved to the LawPay range
+var movedMigrations = knownMovedMigrations()
+
+func knownMovedMigrations() []movedMigration {
+	return []movedMigration{
+		{owner: CoreOwner, from: 201, to: 1801}, // matter intake, moved to the LawPay range
+	}
 }
 
 // carryMoved records each moved migration this install already ran under its old number.

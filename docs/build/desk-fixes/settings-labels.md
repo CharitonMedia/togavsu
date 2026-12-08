@@ -76,8 +76,6 @@ Use these labels exactly, in Title Case as written.
 | doctender.photo_quiet | Photo Grouping Wait |
 | doctender.retry_schedule | Retry Schedule |
 | doctender.review_recipients | Review Queue Recipients |
-| doctender.daily_summary_enabled | Daily Summary Email |
-| doctender.daily_summary_time | Daily Summary Time |
 | doctender.exception_email_interval | Exception Email Spacing |
 | doctender.lease_timeout | Worker Lease Length |
 | doctender.max_attempts | Tries Before the Fallback Model |

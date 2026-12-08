@@ -38,6 +38,7 @@ const (
 	reasonSweep         = "sweep"
 	reasonReopen        = "reopen"
 	reasonReprocess     = "reprocess"
+	reasonRerun         = "rerun"
 	methodCheckFallback = "check_method"
 )
 
@@ -368,7 +369,7 @@ func (s *Service) Drain(ctx context.Context) error {
 }
 
 // Run is the background worker: it processes jobs as they arrive (Wake), sleeps until
-// the next due attempt, runs the nightly sweep and sends the daily summary.
+// the next due attempt, runs the nightly sweep and sends the daily needs-attention notice.
 func (s *Service) Run(ctx context.Context) error {
 	for {
 		if err := s.Drain(ctx); err != nil && ctx.Err() == nil {
@@ -812,6 +813,68 @@ func (s *Service) Reprocess(ctx context.Context, p domain.Principal, fileID doma
 			return err
 		}
 		return s.appendEvent(ctx, "doc_tender.retry_scheduled", "doc_tender_job", id, matter, "Doc Tender reprocess requested")
+	})
+	s.signal()
+	return id, err
+}
+
+// Rerun is the viewer's Re-run naming and category: a new job for the file's current
+// version that keeps every read of the last published job for it (pages, photos,
+// sheets, transcript), so only the label and category steps run again and the file is
+// published again with what they find. A version with no published job is reprocessed
+// in full.
+func (s *Service) Rerun(ctx context.Context, p domain.Principal, fileID domain.ID) (domain.ID, error) {
+	if !reviewer(p) {
+		return "", domain.Forbidden("only admins and attorneys reprocess files")
+	}
+	f, err := s.d.Files.Get(ctx, p, fileID)
+	if err != nil {
+		return "", err
+	}
+	if f.Library {
+		return "", domain.Invalid("file_id", "library files are not processed by Doc Tender")
+	}
+	if f.CurrentVersionID == nil {
+		return "", domain.Invalid("file_id", "the file has no version")
+	}
+	matter := domain.ID("")
+	if f.MatterID != nil {
+		matter = *f.MatterID
+	}
+	var id domain.ID
+	err = s.tx(ctx, func(ctx context.Context) error {
+		var last string
+		err := s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status = ?
+ORDER BY finished_at DESC, id DESC LIMIT 1`, string(*f.CurrentVersionID), kindFile, StatusPublished).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		reason := reasonRerun
+		var keep []Unit
+		if last != "" {
+			all, err := s.units(ctx, domain.ID(last))
+			if err != nil {
+				return err
+			}
+			for _, u := range all {
+				if u.Name != "label" && u.Name != "categorize" {
+					keep = append(keep, u)
+				}
+			}
+		}
+		if len(keep) == zero {
+			reason = reasonReprocess
+		}
+		if id, err = s.Enqueue(ctx, f.ID, *f.CurrentVersionID, matter, reason); err != nil {
+			return err
+		}
+		for _, u := range keep {
+			preset := u
+			if err := s.insertUnit(ctx, id, u.Name, u.Ordinal, &preset); err != nil {
+				return err
+			}
+		}
+		return s.appendEvent(ctx, "doc_tender.retry_scheduled", "doc_tender_job", id, matter, "Doc Tender re-run of naming and category requested")
 	})
 	s.signal()
 	return id, err

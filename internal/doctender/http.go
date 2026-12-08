@@ -287,8 +287,8 @@ func (s *Service) actionFor(p domain.Principal, library, closed bool, status str
 
 // RunFile is the viewer's Process with Doc Tender or Re-run naming and category button.
 // It refuses a file on a closed matter (closed matters spend nothing) and a file whose
-// state no longer allows that action (a stale page), then queues the file through
-// Reprocess.
+// state no longer allows that action (a stale page), then queues the file: Process
+// through Reprocess, Re-run through Rerun, which keeps the file's reads.
 func (s *Service) RunFile(ctx context.Context, p domain.Principal, fileID domain.ID, action string) (domain.ID, error) {
 	if !reviewer(p) {
 		return "", domain.Forbidden("only admins and attorneys run Doc Tender on a file")
@@ -305,6 +305,9 @@ func (s *Service) RunFile(ctx context.Context, p domain.Principal, fileID domain
 	}
 	if t.Action != action {
 		return "", domain.Conflict("the file is not in a state that allows this; reload the page")
+	}
+	if action == ActionRerun {
+		return s.Rerun(ctx, p, fileID)
 	}
 	return s.Reprocess(ctx, p, fileID)
 }

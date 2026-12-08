@@ -182,7 +182,7 @@ func TestGroupingIsOneReadWithNoSecondModel(t *testing.T) {
 	}
 }
 
-// Opus checkpoint P2: review mail and the daily summary describe an attorney-only file
+// Opus checkpoint P2: review mail and the daily notice describe an attorney-only file
 // by kind only, as they do a walled one, since the recipients may be any address.
 func TestReviewMailRedactsAttorneyOnlyFiles(t *testing.T) {
 	e := newEnv(t)
@@ -201,17 +201,17 @@ func TestReviewMailRedactsAttorneyOnlyFiles(t *testing.T) {
 	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
 		t.Fatal(err)
 	}
-	summary, err := e.svc.DailySummary(e.ctx, e.clock.now())
+	_, notice, err := e.svc.DailyNotice(e.ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := strings.Join(e.mail.all(), "\n") + "\n" + summary
+	out := strings.Join(e.mail.all(), "\n") + "\n" + notice
 	if !strings.Contains(out, "an attorney-only file") {
-		t.Fatalf("mail and summary do not mention the item by kind:\n%s", out)
+		t.Fatalf("mail and notice do not mention the item by kind:\n%s", out)
 	}
 	for _, leak := range []string{"Plea offer", "not valid UTF-8"} {
 		if strings.Contains(out, leak) {
-			t.Fatalf("mail or summary shows %q for an attorney-only file:\n%s", leak, out)
+			t.Fatalf("mail or notice shows %q for an attorney-only file:\n%s", leak, out)
 		}
 	}
 }

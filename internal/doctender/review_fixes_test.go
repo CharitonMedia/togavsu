@@ -149,7 +149,7 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		t.Fatalf("item page leaks %v: %s", l, row.BestJSON)
 	}
 
-	// Mail to admins and the daily summary carry nothing about the walled matter.
+	// The daily notice to admins carries nothing about the walled matter.
 	if err := e.svc.FlushExceptionMail(e.ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -160,12 +160,12 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 	if l := leaks(mail); l != nil {
 		t.Fatalf("mail leaks %v:\n%s", l, mail)
 	}
-	summary, err := e.svc.DailySummary(e.ctx, e.clock.now())
+	_, notice, err := e.svc.DailyNotice(e.ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := leaks(summary); l != nil {
-		t.Fatalf("summary leaks %v:\n%s", l, summary)
+	if l := leaks(notice); l != nil {
+		t.Fatalf("notice leaks %v:\n%s", l, notice)
 	}
 
 	// A grouping call on the walled matter (a matter, no file) is not in a walled-out
@@ -665,7 +665,7 @@ func TestPersonsMatterDecisionStaysSettled(t *testing.T) {
 }
 
 // Opus checkpoint P2: every model call is logged with its cost from the AI tab's model
-// prices (PRD 8.21 Cost), so the Spend report and daily summary show spend, not $0.00.
+// prices (PRD 8.21 Cost), so the Spend report shows spend, not $0.00.
 func TestCallLogCostFromModelPrices(t *testing.T) {
 	e := newEnv(t)
 	// One cent per input token and two per output token, so each row's cost is exact.

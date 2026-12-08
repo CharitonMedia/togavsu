@@ -80,8 +80,6 @@ func TestPRDDefaults(t *testing.T) {
 		"doctender.photo_quiet":                                "10m0s",
 		"doctender.retry_schedule":                             `["0s","1m0s","10m0s","1h0m0s"]`,
 		"doctender.review_recipients":                          "admins",
-		"doctender.daily_summary_enabled":                      "true",
-		"doctender.daily_summary_time":                         "07:00",
 		"doctender.daily_notice_time":                          "07:00",
 		"doctender.daily_notice_retry":                         "1h0m0s",
 		"doctender.daily_notice_overdue":                       "26h0m0s",

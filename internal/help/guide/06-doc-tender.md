@@ -6,11 +6,11 @@ Doc Tender processes every file that lands in a matter as it arrives: staff and 
 
 ### What it does with each file type
 - Text, Markdown and HTML are read as they are.
-- Word and other documents (DOCX, DOC, ODT, RTF) are converted and checked against the document's own word and page counts.
-- Spreadsheets (XLSX and CSV) become one table per sheet, checked by row and column counts.
-- PDFs are read page by page. A text layer is checked against an OCR read of the same page; a scanned page is checked against a second read by Tesseract. A failure resumes at the page that failed, never at page 1.
-- Photos are read and described. Photos of one multi-page document are grouped once the matter has had no new photos for 10 minutes, into one PDF with the photos as its pages; the photos stay linked as its sources.
-- Audio gets a transcript with speakers and timestamps, checked for gaps. Video adds what is on screen, one frame a second, on the same timeline.
+- Word and other documents (DOCX, DOC, ODT, RTF) are converted. A document that converts is kept; its own word and page counts are noted beside it.
+- Spreadsheets (XLSX, XLS and CSV) become one table per sheet.
+- PDFs are read page by page. A page with a usable text layer is kept as it is. A scanned page goes to the OCR model on the AI tab; on its last try it goes to Tesseract and then to the second vision model. A damaged PDF gets a repair pass before it is called damaged. A failure resumes at the page that failed, never at page 1.
+- Photos are read and described, and keep their own date, camera and place. Photos of one multi-page document are grouped once the matter has had no new photos for 10 minutes, into one PDF with the photos as its pages; the photos stay linked as its sources. When grouping keeps failing, each photo is filed on its own.
+- Audio gets a transcript with timestamps, checked for gaps. Video is read in 2-minute stretches and written up as an overview, a timeline, the key moments and any gaps. The transcript and the write-up are saved as PDFs next to the recording.
 - Anything else is flagged as unsupported and stays available.
 
 Every processed file gets a Markdown copy, kept for good next to the original with the same name and the .md extension. Search and modules read it. Then Doc Tender labels the file (what it is, its date, a summary and the key names, dates, amounts and case numbers, each cited to its page or timestamp) and picks one category. The file stays in the folder it arrived in; the category is recorded on it. A category never sets a deadline or sends anything.
@@ -22,12 +22,14 @@ Two rules come first: a Zoom recording is a call or meeting, and an email from c
 Each file gets one name from the naming pattern, by default client last name, matter number, what it is and the document's own date, lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. The date is left off when the document has none. A clash in the same matter adds -2, -3. Status never goes in a name. Doc Tender names a file once; a name, category, matter or grouping a person sets is locked and Doc Tender never changes it.
 
 ### The review queue and how to clear it
-Only exceptions reach the queue: a file it can't match to a matter, or that looks like it belongs to another; a label, category or extraction that still failed after its retries; a password-protected, damaged or unsupported file; or a provider down for an hour. A label or category Doc Tender settles is published without a stop in the queue. The sidebar's Doc Tender entry shows the live count of open items you can see. Every file in the queue stays listed, viewable and downloadable with its flag.
+Only exceptions reach the queue: a file it can't match to a matter, or that looks like it belongs to another; a label, category or extraction that still failed after its retries; a password-protected, damaged or unsupported file; or a provider down for an hour. A label or category Doc Tender settles is published without a stop in the queue. Each file with an open item carries a **Needs attention** badge in file lists and on its page. Admins and attorneys can press **Process with Doc Tender** or **Re-run** there.
+
+One email at 7:00 a.m. firm time lists every file that needs attention, day after day until each one clears. No email goes out on a day with nothing open. If that email hasn't gone out for 26 hours, admins see a banner on the home page. The sidebar's Doc Tender entry shows the live count of open items you can see. Every file in the queue stays listed, viewable and downloadable with its flag.
 
 Open an item with **Review**. It shows the file, what's wrong and Doc Tender's best answer. Clear it with **Accept** (take the best answer), **Correct** (give the right name, category or grouping), **Assign matter**, **Retry** (run the failed step again) or **Keep as is** (the file stays as it is with its flag). Doc Tender never moves a file between matters on its own.
 
 ### Where its settings live
-The Doc Tender tab ([Administrative > Doc Tender](/admin/doc-tender), admins only) holds the naming pattern, the categories, the category model's confidence and address, the training file for retraining it, the quiet time before photos group, the retry schedule, who gets review emails, the daily summary and spend by day, matter and file type. Its models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
+The Doc Tender tab ([Administrative > Doc Tender](/admin/doc-tender), admins only) holds the naming pattern, the categories, the category model's confidence and address, the training file for retraining it, the quiet time before photos group, the retry schedule, who gets review emails, the time of the daily email and spend by day, matter and file type. Its models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
 
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->

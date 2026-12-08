@@ -347,54 +347,27 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 	return out, nil
 }
 
-// dailyWork runs the nightly sweep once per firm day, the daily summary email at
-// doctender.daily_summary_time and the needs-attention notice at
-// doctender.daily_notice_time (notice.go).
+// dailyWork runs the nightly sweep once per firm day and the needs-attention notice at
+// doctender.daily_notice_time (notice.go). The notice is the only Doc Tender email of
+// the day.
 func (s *Service) dailyWork(ctx context.Context) error {
-	return errors.Join(s.dailyNotice(ctx), s.sweepAndSummary(ctx))
+	return errors.Join(s.dailyNotice(ctx), s.dailySweep(ctx))
 }
 
-func (s *Service) sweepAndSummary(ctx context.Context) error {
+func (s *Service) dailySweep(ctx context.Context) error {
 	zone, _ := s.setting(ctx, "firm.time_zone")
-	now := s.now()
-	local, err := domain.InZone(now, zone)
+	local, err := domain.InZone(s.now(), zone)
 	if err != nil {
-		local = now
+		local = s.now()
 	}
 	today := local.Format(time.DateOnly)
-	if done, err := s.ranOn(ctx, "sweep", today); err != nil || !done {
-		if err != nil {
-			return err
-		}
-		if _, err := s.Sweep(ctx); err != nil {
-			return err
-		}
-		if err := s.markRan(ctx, "sweep", today); err != nil {
-			return err
-		}
-	}
-	on, err := s.boolSetting(ctx, "doctender.daily_summary_enabled")
-	if err != nil || !on || s.d.Mail == nil {
+	if done, err := s.ranOn(ctx, "sweep", today); err != nil || done {
 		return err
 	}
-	at, err := s.setting(ctx, "doctender.daily_summary_time")
-	if err != nil {
+	if _, err := s.Sweep(ctx); err != nil {
 		return err
 	}
-	if local.Format("15:04") < at {
-		return nil
-	}
-	if done, err := s.ranOn(ctx, "summary", today); err != nil || done {
-		return err
-	}
-	body, err := s.DailySummary(ctx, now)
-	if err != nil {
-		return err
-	}
-	if err := s.mailReviewers(ctx, "Doc Tender daily summary "+today, body); err != nil {
-		return err
-	}
-	return s.markRan(ctx, "summary", today)
+	return s.markRan(ctx, "sweep", today)
 }
 
 func (s *Service) ranOn(ctx context.Context, kind, day string) (bool, error) {
@@ -410,42 +383,4 @@ func (s *Service) markRan(ctx context.Context, kind, day string) error {
 	_, err := s.exec(ctx, `INSERT INTO doc_tender_mail (kind, sent_at, sent_on) VALUES (?,?,?)
 ON CONFLICT (kind) DO UPDATE SET sent_at = excluded.sent_at, sent_on = excluded.sent_on`, kind, us(s.now()), day)
 	return err
-}
-
-// DailySummary is the daily email: files processed since the last summary, open exceptions
-// with their ages, and spend.
-func (s *Service) DailySummary(ctx context.Context, now time.Time) (string, error) {
-	// The summary covers the time since the last one.
-	var last int64
-	if err := s.row(ctx, `SELECT sent_at FROM doc_tender_mail WHERE kind = 'summary'`).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", err
-	}
-	since := last
-	var processed int
-	if err := s.row(ctx, `SELECT COUNT(*) FROM doc_tender_jobs WHERE kind = 'file' AND status IN ('published', 'exception') AND finished_at >= ?`, since).Scan(&processed); err != nil {
-		return "", err
-	}
-	open, err := s.exceptionsWhere(ctx, `status = 'open' ORDER BY opened_at`)
-	if err != nil {
-		return "", err
-	}
-	var calls, tokens int
-	var cost int64
-	if err := s.row(ctx, `SELECT COUNT(*), COALESCE(SUM(prompt_tokens + completion_tokens), 0), COALESCE(SUM(cost_cents), 0) FROM ai_call_log
-WHERE created_at >= ? AND task IN ('ocr', 'photo_description', 'photo_grouping', 'transcription', 'labeling', 'categorizing')`, since).Scan(&calls, &tokens, &cost); err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Files processed since the last summary: %d\n", processed)
-	fmt.Fprintf(&b, "Open review-queue items: %d\n", len(open))
-	for _, e := range open {
-		age := now.Sub(e.openedAt).Round(minuteUnit)
-		if what := s.restrictedItem(ctx, e); what != "" {
-			fmt.Fprintf(&b, "  - %s, open %s: %s\n", e.Label(), age, what)
-			continue
-		}
-		fmt.Fprintf(&b, "  - %s, open %s: %s\n", e.Label(), age, e.Detail)
-	}
-	fmt.Fprintf(&b, "Spend since the last summary: %d model calls, %d tokens, %s\n", calls, tokens, domain.Cents(cost).String())
-	return b.String(), nil
 }

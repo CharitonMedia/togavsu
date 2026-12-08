@@ -332,3 +332,43 @@ func TestViewerRunButtons(t *testing.T) {
 		t.Fatalf("outsider read a walled file's state: %v", err)
 	}
 }
+
+// Re-run naming and category keeps the file's reads: a scanned PDF's pages are not
+// read again, only the label and category steps run, and the file is published again.
+func TestRerunKeepsReads(t *testing.T) {
+	e := newEnv(t)
+	scan := e.upload(e.staff, e.open, "scan.pdf", "application/pdf", scannedPDF(t, 3))
+	e.drain()
+	first := e.jobFor(scan.ID)
+	if first.Status != StatusPublished {
+		t.Fatalf("first run %s %s", first.Status, first.LastError)
+	}
+	ocr := e.aiCalls("file_id = ? AND task = 'ocr'", string(scan.ID))
+	labels := e.aiCalls("file_id = ? AND task = 'labeling'", string(scan.ID))
+	if ocr == 0 || labels == 0 {
+		t.Fatalf("first run made %d OCR and %d labeling calls", ocr, labels)
+	}
+	if _, err := e.svc.RunFile(e.ctx, e.attorney, scan.ID, ActionRerun); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	again := e.jobFor(scan.ID)
+	if again.ID == first.ID || again.Status != StatusPublished || again.Reason != reasonRerun {
+		t.Fatalf("re-run job %+v", again)
+	}
+	if got := e.aiCalls("file_id = ? AND task = 'ocr'", string(scan.ID)); got != ocr {
+		t.Fatalf("re-run read the pages again: %d OCR calls, was %d", got, ocr)
+	}
+	if got := e.aiCalls("file_id = ? AND task = 'labeling'", string(scan.ID)); got <= labels {
+		t.Fatalf("re-run did not label: %d labeling calls, was %d", got, labels)
+	}
+	pages := 0
+	for _, u := range e.unitsFor(again.ID) {
+		if strings.HasPrefix(u.Name, "page ") {
+			pages++
+		}
+	}
+	if pages != 3 {
+		t.Fatalf("re-run job carries %d pages", pages)
+	}
+}
