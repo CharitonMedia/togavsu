@@ -188,3 +188,21 @@ func TestBillingInvoiceMoveSkipsPanelsLeftOut(t *testing.T) {
 		t.Fatalf("void did not pass %s", above)
 	}
 }
+
+// At phone width the billing panels stack each table row with its column names and
+// keep every control and fieldset inside the panel (the visual QC run measures it);
+// here the labels and the served styles are checked.
+func TestBillingPanelsFitPhoneWidth(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Lark", nil)
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{"matter_id": id, "worked_on": firmToday(), "increments": 4,
+		"description": "Synthetic review of the inventory", "activity_type_id": e.activityID, "billable": true, "rate_cents": 300_00})
+	draft := items(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": id}))[0]["id"].(string)
+	page := e.atty.must(http.StatusOK, "GET", "/billing/invoices/"+draft, nil).body
+	has(t, page, `data-panel="draft"`, `<td data-label="Description"><input name="line.0.description"`, `<td data-label="Amount" class="num"><input name="line.0.amount"`)
+	has(t, e.atty.must(http.StatusOK, "GET", "/billing/expenses", nil).body, `<td data-label="Description"><input name="items.0.description"`)
+	has(t, e.atty.must(http.StatusOK, "GET", "/billing/reports/ar-aging", nil).body, `<thead>`)
+	css := e.atty.must(http.StatusOK, "GET", "/ui/static/app.css", nil).body
+	has(t, css, ".area-billing .billing-grid fieldset{min-width:0;max-width:100%;box-sizing:border-box}",
+		".area-billing .billing-grid td[data-label]::before{content:attr(data-label)")
+}

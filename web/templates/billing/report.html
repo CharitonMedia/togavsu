@@ -18,6 +18,6 @@
 {{define "bp-report-rows"}}{{$cols := shown .Report.Columns}}
 <div class="scroll"><table>
 <thead><tr>{{range $cols}}<th{{if isMoney .}} class="num"{{end}}>{{heading .}}</th>{{end}}</tr></thead>
-<tbody>{{range .Report.Rows}}{{$row := .}}<tr>{{range $cols}}{{if isMoney .}}<td class="num">{{centsCell (index $row .)}}</td>{{else}}<td class="nowrap">{{cell (index $row .)}}</td>{{end}}{{end}}</tr>{{else}}<tr><td colspan="{{len $cols}}" class="muted">No rows.</td></tr>{{end}}</tbody>
+<tbody>{{range .Report.Rows}}{{$row := .}}<tr>{{range $cols}}{{if isMoney .}}<td class="num" data-label="{{heading .}}">{{centsCell (index $row .)}}</td>{{else}}<td class="nowrap" data-label="{{heading .}}">{{cell (index $row .)}}</td>{{end}}{{end}}</tr>{{else}}<tr><td colspan="{{len $cols}}" class="muted">No rows.</td></tr>{{end}}</tbody>
 </table></div>
 {{end}}

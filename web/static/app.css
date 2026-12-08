@@ -286,6 +286,28 @@ td.nowrap{white-space:nowrap}
 .area-billing .timer{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.4rem 0}
 .area-billing form.draft fieldset{border:1px solid var(--line);border-radius:6px;display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;width:100%}
 .area-billing form.draft fieldset label{display:flex;gap:.3rem;align-items:center}
+/* Billing panels at phone width: each table row becomes a block with its column names, and every
+   control, label and fieldset fits inside its panel. Desk layout is unchanged. */
+@media (max-width:700px){
+  .area-billing .billing-grid .scroll{overflow-x:visible}
+  .area-billing .billing-grid table,.area-billing .billing-grid tbody,.area-billing .billing-grid tfoot,.area-billing .billing-grid tr,.area-billing .billing-grid td,.area-billing .billing-grid tfoot th{display:block;width:auto;max-width:100%;box-sizing:border-box}
+  .area-billing .billing-grid thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .area-billing .billing-grid tbody tr{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px}
+  .area-billing .billing-grid td{border:0;padding:3px 0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .area-billing .billing-grid td[data-label]::before{content:attr(data-label);display:inline-block;min-width:7rem;margin-right:6px;color:var(--muted);font-size:.85rem}
+  .area-billing .billing-grid tfoot tr{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
+  .area-billing .billing-grid tfoot th,.area-billing .billing-grid tfoot td{border:0;text-align:left}
+  .area-billing .billing-grid input:not([type=checkbox]):not([type=radio]),.area-billing .billing-grid select,.area-billing .billing-grid textarea{max-width:100%;min-width:0;box-sizing:border-box}
+  .area-billing .billing-grid td input:not([type=checkbox]):not([type=radio]),.area-billing .billing-grid td select{width:100%}
+  .area-billing .billing-grid fieldset{min-width:0;max-width:100%;box-sizing:border-box}
+  .area-billing .billing-grid form>*,.area-billing .billing-grid fieldset>*{min-width:0;max-width:100%}
+  .area-billing .billing-grid label{flex-wrap:wrap;max-width:100%}
+  .area-billing .billing-grid fieldset label{flex:1 1 100%}
+  .area-billing .billing-grid fieldset label input,.area-billing .billing-grid fieldset label select{flex:1 1 8rem}
+  .area-billing .billing-grid .panel-head,.area-billing .actions{flex-wrap:wrap}
+  .area-billing .page-setups .saved-layouts{overflow-x:auto}
+  .area-billing details.new input:not([type=checkbox]),.area-billing details.new select{max-width:100%;min-width:0}
+}
 .area-trust .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem;align-items:end}
 .area-trust .grid .wide{grid-column:1/-1}
 .area-trust .debit{color:var(--danger)}

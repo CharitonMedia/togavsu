@@ -65,4 +65,4 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{end}}
 
 {{define "bp-history"}}<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Role</th><th>Field</th><th>Old</th><th>New</th><th>Kind</th><th>Note</th></tr></thead>
-<tbody>{{range .}}<tr><td class="nowrap">{{.When}}</td><td>{{.Who}}</td><td>{{.Role}}</td><td>{{.Field}}</td><td class="clip">{{.Old}}</td><td class="clip">{{.New}}</td><td>{{.Kind}}</td><td class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>{{end}}
+<tbody>{{range .}}<tr><td data-label="When" class="nowrap">{{.When}}</td><td data-label="Who">{{.Who}}</td><td data-label="Role">{{.Role}}</td><td data-label="Field">{{.Field}}</td><td data-label="Old" class="clip">{{.Old}}</td><td data-label="New" class="clip">{{.New}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="Note" class="clip">{{.Note}}</td></tr>{{else}}<tr><td colspan="8" class="muted">No changes recorded.</td></tr>{{end}}</tbody></table></div>{{end}}

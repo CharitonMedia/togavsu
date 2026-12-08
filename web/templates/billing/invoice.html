@@ -9,7 +9,7 @@
 <div class="scroll"><table>
 <thead><tr><th>Line</th><th>Kind</th><th class="num">Amount</th></tr></thead>
 <tbody>
-{{range .Lines}}<tr><td>{{.Description}}</td><td>{{.Kind}}</td><td class="num">{{money .AmountCents}}</td></tr>{{end}}
+{{range .Lines}}<tr><td data-label="Line">{{.Description}}</td><td data-label="Kind">{{.Kind}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}
 </tbody>
 <tfoot>
 <tr><th colspan="2">Subtotal</th><td class="num">{{money .SubtotalCents}}</td></tr>
@@ -44,11 +44,11 @@
   <thead><tr><th>Kind</th><th>Description</th><th class="num">Amount</th><th>Remove</th></tr></thead>
   <tbody>
   {{range .DraftLines}}{{$p := printf "line.%d." .Index}}
-  <tr><td>{{.Kind}}{{if .MatterFee}} · matter fee{{end}}{{if .FeeItemID}} · fee item{{end}}
+  <tr><td data-label="Kind">{{.Kind}}{{if .MatterFee}} · matter fee{{end}}{{if .FeeItemID}} · fee item{{end}}
     <input type="hidden" name="{{$p}}kind" value="{{.Kind}}"><input type="hidden" name="{{$p}}source_id" value="{{.SourceID}}"><input type="hidden" name="{{$p}}fee_item_id" value="{{.FeeItemID}}"></td>
-  <td><input name="{{$p}}description" value="{{.Description}}" aria-label="Line {{.Index}} description" size="40" required></td>
-  <td class="num"><input name="{{$p}}amount" value="{{money .AmountCents}}" aria-label="Line {{.Index}} amount" inputmode="decimal" size="9" required></td>
-  <td><input type="checkbox" name="{{$p}}remove" value="1" aria-label="Remove line {{.Index}}"></td></tr>
+  <td data-label="Description"><input name="{{$p}}description" value="{{.Description}}" aria-label="Line {{.Index}} description" size="40" required></td>
+  <td data-label="Amount" class="num"><input name="{{$p}}amount" value="{{money .AmountCents}}" aria-label="Line {{.Index}} amount" inputmode="decimal" size="9" required></td>
+  <td data-label="Remove"><input type="checkbox" name="{{$p}}remove" value="1" aria-label="Remove line {{.Index}}"></td></tr>
   {{end}}
   </tbody></table></div>
   {{if .Unbilled}}
@@ -144,7 +144,7 @@
 {{end}}
 
 {{define "bp-invoice-payments"}}<div class="scroll"><table><thead><tr><th>Received</th><th>Method</th><th>Reference</th><th>Status</th><th class="num">Amount</th></tr></thead>
-<tbody>{{range .Payments}}<tr><td>{{.ReceivedOn}}</td><td>{{.Method}}</td><td>{{.ReferenceNumber}}</td><td>{{.Status}}</td><td class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
+<tbody>{{range .Payments}}<tr><td data-label="Received">{{.ReceivedOn}}</td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td></tr>{{end}}</tbody></table></div>
 {{end}}
 
 {{define "bp-invoice-void"}}{{$inv := .Invoice}}<form method="post" action="/billing/invoices/{{$inv.ID}}/void">

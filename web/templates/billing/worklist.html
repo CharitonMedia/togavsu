@@ -7,11 +7,11 @@
 <tbody>
 {{range .Worklist.Flat}}
 <tr>
-  <td><a href="/practice/matters/{{.MatterID}}">{{.MatterNumber}}</a> {{.MatterName}}</td>
-  <td>{{.ClientName}}</td>
-  <td class="num">{{if .FlatFeeCents}}{{money .FlatFeeCents}}{{else}}—{{end}}</td>
-  <td class="num">{{money .TrustCents}}</td>
-  <td><span class="tag tag-{{.Status}}">{{label .Status}}</span></td>
+  <td data-label="Matter"><a href="/practice/matters/{{.MatterID}}">{{.MatterNumber}}</a> {{.MatterName}}</td>
+  <td data-label="Client">{{.ClientName}}</td>
+  <td data-label="Flat fee" class="num">{{if .FlatFeeCents}}{{money .FlatFeeCents}}{{else}}—{{end}}</td>
+  <td data-label="Trust balance" class="num">{{money .TrustCents}}</td>
+  <td data-label="Status"><span class="tag tag-{{.Status}}">{{label .Status}}</span></td>
   <td>
   {{if and (eq .Status "ready_to_apply") $.CanTrust}}
     <form class="inline" method="post" action="/billing/flat-fees/{{.MatterID}}/apply">
@@ -39,10 +39,10 @@
 <tbody>
 {{range .Worklist.Hourly}}
 <tr>
-  <td><input type="checkbox" name="matter_id" value="{{.MatterID}}" aria-label="Select {{.MatterNumber}}"></td>
-  <td><a href="/practice/matters/{{.MatterID}}">{{.MatterNumber}}</a> {{.MatterName}}</td>
-  <td>{{.ClientName}}</td>
-  <td class="num">{{money .UnbilledCents}}</td>
+  <td data-label="Select"><input type="checkbox" name="matter_id" value="{{.MatterID}}" aria-label="Select {{.MatterNumber}}"></td>
+  <td data-label="Matter"><a href="/practice/matters/{{.MatterID}}">{{.MatterNumber}}</a> {{.MatterName}}</td>
+  <td data-label="Client">{{.ClientName}}</td>
+  <td data-label="Unbilled" class="num">{{money .UnbilledCents}}</td>
   <td>{{if $.CanWrite}}<button type="submit" name="one" value="{{.MatterID}}">Generate draft invoice</button>{{end}}</td>
 </tr>
 {{end}}
