@@ -161,6 +161,23 @@ func TestUIVisualQC(t *testing.T) {
 	// Desk-fix marketplace catalog: Modules tab at phone width with three listings.
 	seedMarketplaceListings(t, e)
 	add(qcPage{Name: "modules-marketplace-phone", Role: "admin", Path: "/admin?tab=modules", Width: 390, Height: 844, Full: true})
+	// Billing screens at phone width, standard and Customize: every table row, control
+	// and fieldset stays inside its panel. The invoice is a draft so Edit draft shows.
+	lark, _, _ := e.matter("Estate of Lark", nil)
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{"matter_id": lark, "worked_on": today, "increments": 4,
+		"description": "Synthetic review of the inventory and the long list of assets for the court", "activity_type_id": e.activityID, "billable": true, "rate_cents": 300_00})
+	draft := items(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": lark}))[0]["id"].(string)
+	for _, b := range []struct{ name, path string }{
+		{"generate", "/billing"}, {"invoices", "/billing/invoices"}, {"invoice-draft", "/billing/invoices/" + draft}, {"invoice-sent", "/billing/invoices/" + invoice},
+		{"payments", "/billing/payments"}, {"ar-aging", "/billing/reports/ar-aging"}, {"expenses", "/billing/expenses"},
+	} {
+		sep := "?"
+		if strings.Contains(b.path, "?") {
+			sep = "&"
+		}
+		add(qcPage{Name: "billing-" + b.name + "-phone", Role: "attorney", Path: b.path, Width: 390, Height: 844, Full: true})
+		add(qcPage{Name: "billing-" + b.name + "-phone-arrange", Role: "attorney", Path: b.path + sep + "edit=1", Width: 390, Height: 844, Full: true})
+	}
 	add(qcPage{Name: "09-collapsed-sidebar", Role: "staff", Path: "/", Action: "collapse"})
 	add(qcPage{Name: "10-deadlines-click-through", Role: "staff", Path: "/calendar/deadlines?from_date=" + today + "&to_date=" + time.Now().AddDate(0, 0, 7).Format("2006-01-02") + "&status=open&include_overdue=true"})
 	add(qcPage{Name: "01-home", Role: "accountant", Path: "/", Full: true})

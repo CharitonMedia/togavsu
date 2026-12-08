@@ -19,8 +19,10 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the dashboard migrations (ui range, 900-949). They run after the
-// core migrations, in schema core, under the core owner.
+// Migrations returns the dashboard migrations (ui range, 900-949, and 2050 in the
+// page-layouts range, 2050-2099, which widened home layouts to every page after the later ranges
+// were applied on installs). They run
+// with the core migrations in version order, in schema core, under the core owner.
 func Migrations() ([]db.Migration, error) { return db.LoadFS(migrationFS) }
 
 // PG is the Postgres Store on the core pool (search_path core).
@@ -46,9 +48,9 @@ func decodeWidgets(s string) ([]LayoutWidget, error) {
 	return w, nil
 }
 
-func (s PG) Working(ctx context.Context, user domain.ID) ([]LayoutWidget, bool, error) {
+func (s PG) Working(ctx context.Context, user domain.ID, page string) ([]LayoutWidget, bool, error) {
 	var raw string
-	err := s.DB.QueryRowContext(ctx, `SELECT widgets FROM home_working_layouts WHERE user_id = $1`, string(user)).Scan(&raw)
+	err := s.DB.QueryRowContext(ctx, `SELECT widgets FROM home_working_layouts WHERE user_id = $1 AND page = $2`, string(user), page).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil
 	}
@@ -59,25 +61,25 @@ func (s PG) Working(ctx context.Context, user domain.ID) ([]LayoutWidget, bool, 
 	return w, err == nil, err
 }
 
-func (s PG) PutWorking(ctx context.Context, user domain.ID, widgets []LayoutWidget, at time.Time) error {
+func (s PG) PutWorking(ctx context.Context, user domain.ID, page string, widgets []LayoutWidget, at time.Time) error {
 	raw, err := encodeWidgets(widgets)
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO home_working_layouts (user_id, updated_at, widgets) VALUES ($1, $2, $3)
-		ON CONFLICT (user_id) DO UPDATE SET updated_at = excluded.updated_at, widgets = excluded.widgets`,
-		string(user), micro(at), raw)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO home_working_layouts (user_id, page, updated_at, widgets) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (user_id, page) DO UPDATE SET updated_at = excluded.updated_at, widgets = excluded.widgets`,
+		string(user), page, micro(at), raw)
 	return err
 }
 
-const layoutCols = `id, created_at, updated_at, created_by, user_id, name, (is_default = 1), slot, widgets`
-const layoutInsertCols = `id, created_at, updated_at, created_by, user_id, name, is_default, slot, widgets`
+const layoutCols = `id, created_at, updated_at, created_by, user_id, page, name, (is_default = 1), slot, widgets`
+const layoutInsertCols = `id, created_at, updated_at, created_by, user_id, page, name, is_default, slot, widgets`
 
 func scanLayout(row interface{ Scan(...any) error }) (Layout, error) {
 	var l Layout
 	var created, updated int64
 	var id, by, user, raw string
-	if err := row.Scan(&id, &created, &updated, &by, &user, &l.Name, &l.Default, &l.Slot, &raw); err != nil {
+	if err := row.Scan(&id, &created, &updated, &by, &user, &l.Page, &l.Name, &l.Default, &l.Slot, &raw); err != nil {
 		return Layout{}, err
 	}
 	w, err := decodeWidgets(raw)
@@ -89,8 +91,8 @@ func scanLayout(row interface{ Scan(...any) error }) (Layout, error) {
 	return l, nil
 }
 
-func (s PG) Layouts(ctx context.Context, user domain.ID) ([]Layout, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+layoutCols+` FROM home_layouts WHERE user_id = $1 ORDER BY slot`, string(user))
+func (s PG) Layouts(ctx context.Context, user domain.ID, page string) ([]Layout, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+layoutCols+` FROM home_layouts WHERE user_id = $1 AND ($2::text = '' OR page = $2::text) ORDER BY page, slot`, string(user), page)
 	if err != nil {
 		return nil, err
 	}
@@ -116,12 +118,12 @@ func (s PG) InsertLayout(ctx context.Context, l Layout) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.DB.ExecContext(ctx, `INSERT INTO home_layouts (`+layoutInsertCols+`) VALUES ($1, $2, $2, $3, $4, $5, 0, $6, $7)`,
-		string(l.ID), micro(l.CreatedAt), string(l.CreatedBy), string(l.UserID), l.Name, l.Slot, raw)
+	_, err = s.DB.ExecContext(ctx, `INSERT INTO home_layouts (`+layoutInsertCols+`) VALUES ($1, $2, $2, $3, $4, $5, $6, 0, $7, $8)`,
+		string(l.ID), micro(l.CreatedAt), string(l.CreatedBy), string(l.UserID), l.Page, l.Name, l.Slot, raw)
 	switch {
-	case isUnique(err, "home_layouts_user_id_slot_key"):
+	case isUnique(err, "home_layouts_user_page_slot_key"):
 		return ErrSlotTaken
-	case isUnique(err, "home_layouts_user_id_name_key"):
+	case isUnique(err, "home_layouts_user_page_name_key"):
 		return domain.Conflict("a saved layout already has that name")
 	}
 	return err
@@ -135,7 +137,7 @@ func (s PG) UpdateLayout(ctx context.Context, l Layout) error {
 	var id string
 	err = s.DB.QueryRowContext(ctx, `UPDATE home_layouts SET name = $1, widgets = $2, updated_at = $3 WHERE id = $4 AND user_id = $5 RETURNING id`,
 		l.Name, raw, micro(l.UpdatedAt), string(l.ID), string(l.UserID)).Scan(&id)
-	if isUnique(err, "home_layouts_user_id_name_key") {
+	if isUnique(err, "home_layouts_user_page_name_key") {
 		return domain.Conflict("a saved layout already has that name")
 	}
 	return notFound(err)
@@ -146,18 +148,18 @@ func (s PG) DeleteLayout(ctx context.Context, user, id domain.ID) error {
 	return notFound(s.DB.QueryRowContext(ctx, `DELETE FROM home_layouts WHERE id = $1 AND user_id = $2 RETURNING id`, string(id), string(user)).Scan(&gone))
 }
 
-func (s PG) SetDefault(ctx context.Context, user, id domain.ID, at time.Time) error {
+func (s PG) SetDefault(ctx context.Context, user domain.ID, page string, id domain.ID, at time.Time) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `UPDATE home_layouts SET is_default = 0, updated_at = $1 WHERE user_id = $2 AND is_default = 1`, micro(at), string(user)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE home_layouts SET is_default = 0, updated_at = $1 WHERE user_id = $2 AND page = $3 AND is_default = 1`, micro(at), string(user), page); err != nil {
 		return err
 	}
 	if !id.IsZero() {
 		var marked string
-		if err := notFound(tx.QueryRowContext(ctx, `UPDATE home_layouts SET is_default = 1, updated_at = $1 WHERE id = $2 AND user_id = $3 RETURNING id`, micro(at), string(id), string(user)).Scan(&marked)); err != nil {
+		if err := notFound(tx.QueryRowContext(ctx, `UPDATE home_layouts SET is_default = 1, updated_at = $1 WHERE id = $2 AND user_id = $3 AND page = $4 RETURNING id`, micro(at), string(id), string(user), page).Scan(&marked)); err != nil {
 			return err
 		}
 	}

@@ -50,6 +50,8 @@ type documents struct {
 	Editor    *editor.Service
 	DocTender *doctender.Service
 	editorH   *editor.Handler
+	calH      *calendar.Handler
+	filesH    *files.Handler
 	handlers  []http.Handler
 	mail      adminMail
 	// bg is work started by a request that outlives it (a storage move); Close cancels
@@ -287,6 +289,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
+	d.calH = ch
 	if d.editorH, err = editor.NewHandler(ed, editorpages.FS, editor.DistDir(cfg.EditorDist), p); err != nil {
 		return err
 	}
@@ -298,6 +301,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 		return err
 	}
 	d.bgCtx, d.stopBg = context.WithCancel(context.Background())
+	d.filesH = fh
 	fh.BackgroundContext = d.bgCtx
 	fh.Background = func(f func()) { spawn(&d.bg, f) }
 	fh.DocStatus = func(ctx context.Context, p domain.Principal, id domain.ID) (files.DocStatus, error) {

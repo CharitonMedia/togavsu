@@ -97,7 +97,7 @@ The Reports tab sits above every billing screen, Money > Invoices included. It o
 For AR aging, pick an As of date. For the others, pick From and To dates. Click **Run**. The screen shows the first 50 rows by default. **Export CSV** downloads every row.
 
 ## Trust overview {#trust-ledger}
-<!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal -->
+<!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
 The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. An attorney or admin fixes one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
@@ -105,6 +105,8 @@ To post, open **New entry**. Pick the account, matter, and type. Type the amount
 An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney.
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
+
+Each trust page shows its parts as panels: the ledger, balances, replenishment, flags, a flag, reconciliation, and a matter's trust page. Click **Customize** to move a panel up or down, move it to the side column, or hide it. **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker keep named setups for each page, the same as on the [Matter screen](/help/topics/practice-matter). Arranging a page never changes the ledger or its totals.
 
 ## Trust Balances {#trust-balances}
 <!-- template: trust/balances.html | path: /trust/balances | where: Money > Trust > Trust Balances | keywords: client balance, matter balance, account -->

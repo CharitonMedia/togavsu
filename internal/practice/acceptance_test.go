@@ -317,7 +317,7 @@ func TestAC023ReopenAndZeroFee(t *testing.T) {
 	if !timelineHas(timeline, "client returned") {
 		t.Fatal(timeline)
 	}
-	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(card, "data-reason=\"client returned\"") || !strings.Contains(card, ">Who<") || !strings.Contains(card, ">Note<") {
 		t.Fatal(card)
 	}
@@ -376,7 +376,7 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 	if !historyHas(history, "name", "First name", "Second name") || !historyHas(history, "name", "Second name", "Third name") {
 		t.Fatal(history)
 	}
-	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	card := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(card, "Edit history") || !strings.Contains(card, "First name") || !strings.Contains(card, "Third name") {
 		t.Fatal(card)
 	}
@@ -432,11 +432,11 @@ func TestAC024HistoryRedactsAttorneyOnly(t *testing.T) {
 	if status != 200 || strings.Contains(body, secret) || !strings.Contains(body, `"redacted":true`) {
 		t.Fatalf("history api %d %s", status, body)
 	}
-	staffCard := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
+	staffCard := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if strings.Contains(staffCard, secret) || strings.Contains(staffCard, other) || !strings.Contains(staffCard, Redacted) {
 		t.Fatal("staff card showed the secret")
 	}
-	attorneyCard := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID))
+	attorneyCard := getHTML(t, svc, attorney, "/practice/matters/"+string(matter.ID)+"?tab=timeline")
 	if !strings.Contains(attorneyCard, secret) || !strings.Contains(attorneyCard, other) {
 		t.Fatal("attorney card dropped a change")
 	}

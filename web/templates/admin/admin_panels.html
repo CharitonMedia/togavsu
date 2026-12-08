@@ -1,0 +1,315 @@
+{{/* The Administrative pages' panels (internal/pagelayout/pages_admin.go). Each tab
+that holds panels draws the viewer's arrangement of them with the matter page's setup
+bar, Customize buttons and hidden panel list (practice/matter.html). Inside a panel, $ is
+the cell: $.CSRF is the form token and .V is the page's data. */}}
+
+{{/* admin-arranged is the top of an admin tab: the setup bar, the Customize hint, a
+just-issued token, and the tab's panels (the AI call log draws below the settings). */}}
+{{define "admin-arranged"}}{{$g := .Grid}}{{if $g.Any}}{{.Layout.Tools}}
+{{if $g.Editing}}<p class="customize-hint" id="customize-hint">Customize this tab: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}{{end}}
+{{with .Issued}}<section class="card issued" role="status" id="issued-token"><h2>Token issued: {{.Name}}</h2>
+<p>Copy this token now. It is shown only on this page and can't be shown again.</p>
+<p><code class="secret" id="token-secret">{{.Secret}}</code></p>
+<p class="muted">Scopes: {{join .Scopes ", "}}</p></section>{{end}}
+{{if ne .Tab "ai"}}{{template "admin-grid" $g}}{{end}}{{end}}
+
+{{define "admin-grid"}}{{if .Any}}
+<div class="matter-grid admin-grid{{if not .Side}} one{{end}}">
+  <div class="matter-main">
+    {{range .Main}}{{template "admin-panel" .}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+  </div>
+  {{if .Side}}<aside class="matter-side" aria-label="Side panels">
+    {{range .Side}}{{template "admin-panel" .}}{{end}}
+  </aside>{{end}}
+</div>
+{{if .Editing}}<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if .Hidden}}<ul>{{range .Hidden}}<li>{{.P.Title}} {{template "admin-panel-op" .Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels here.</p>{{end}}
+</section>{{end}}
+{{end}}{{end}}
+
+{{define "admin-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "admin-panel"}}{{$id := .P.ID}}
+<section class="card panel" data-panel="{{$id}}"{{with .Anchor}} id="{{.}}"{{end}}>
+  <div class="panel-head">
+    <h2>{{if eq $id "user-details"}}{{with .V}}{{.Row.User.Name}}{{if not .Row.User.Active}} <span class="tag">deactivated</span>{{end}}{{end}}{{else}}{{.P.Title}}{{end}}</h2>
+    {{if .Editing}}<div class="panel-ops">{{if not .Top}}{{template "admin-panel-op" .Up}}{{end}}{{if not .End}}{{template "admin-panel-op" .Down}}{{end}}{{template "admin-panel-op" .Move}}{{template "admin-panel-op" .Hide}}</div>{{end}}
+  </div>
+  {{template "admin-panel-body" .}}
+</section>{{end}}
+
+{{define "admin-panel-body"}}{{$id := .P.ID}}{{with .V}}
+{{if eq $id "user-seats"}}
+<p><strong>{{.Seats.Staff}}</strong> active staff seats (admin, attorney, staff and accountant users).</p>
+<p class="muted">{{.Seats.Clients}} active client-portal users, not counted as seats.</p>
+{{else if eq $id "users"}}
+{{if .Users}}<table class="users"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Roles</th><th>Active</th><th></th></tr></thead><tbody>
+{{range .Users}}<tr id="u-{{.User.ID}}"{{if not .User.Active}} class="inactive"{{end}}><td>{{.User.Name}}</td><td>{{.User.Email}}</td><td>{{.Phone}}</td><td>{{range $i, $r := .Roles}}{{if $i}}, {{end}}{{$r}}{{end}}</td><td>{{if .User.Active}}Yes{{else}}No{{end}}</td><td><a href="/admin/users/{{.User.ID}}">Edit</a></td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No users to show.</p>{{end}}
+<p class="muted">Edit a user to change roles, the default hourly rate, bar number and state, the linked contact or matter walls, or to deactivate them.</p>
+{{else if eq $id "add-user"}}
+<form method="post" action="/admin/users" class="form-grid" id="add-user"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="roles_sent" value="1">
+  <label for="nu-name">Name</label><input id="nu-name" name="name" required maxlength="200" autocomplete="off">
+  <label for="nu-email">Email</label><input id="nu-email" name="email" type="email" required maxlength="200" autocomplete="off">
+  <label for="nu-phone">Phone</label><input id="nu-phone" name="phone" type="tel" maxlength="40">
+  <fieldset><legend>Roles</legend>{{range .Roles5}}<label class="check"><input type="checkbox" name="roles" value="{{.}}"> {{.}}</label>{{end}}</fieldset>
+  <label for="nu-password">Starting password (at least 12 characters)</label><input id="nu-password" name="password" type="password" required minlength="12" autocomplete="new-password">
+  <label for="nu-rate">Default hourly rate, dollars</label><input id="nu-rate" name="rate" inputmode="decimal" placeholder="0">
+  <label for="nu-bar">Bar number (attorneys)</label><input id="nu-bar" name="bar_number" maxlength="200">
+  <label for="nu-state">Bar state (attorneys)</label><input id="nu-state" name="bar_state" maxlength="2" placeholder="MO">
+  <label for="nu-contact">Linked contact id (client users)</label><input id="nu-contact" name="linked_contact_id">
+  <div><button type="submit">Add user</button> <span class="muted">They set up two-factor at their first sign-in. The add is audited.</span></div>
+</form>
+{{else if eq $id "role-layouts"}}
+<p>Users start from their role's layout and can always reset to it. Add or remove widgets here; positions follow the order.</p>
+{{range .Roles}}{{$role := .Role}}{{$titles := .Titles}}
+<details class="role-layout" id="role-{{.Role}}"><summary>{{.Role}} ({{len .Widgets}} widgets)</summary>
+  <ol>{{range $i, $w := .Widgets}}<li>{{index $titles $w.WidgetID}} <span class="muted">x {{$w.X}}, y {{$w.Y}}, {{$w.W}}×{{$w.H}}</span>
+    <form method="post" action="/admin/role-layouts/{{$role}}/widgets/{{$i}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove</button></form></li>{{end}}</ol>
+  <form method="post" action="/admin/role-layouts/{{.Role}}/widgets" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <label for="add-{{.Role}}">Add widget</label><select id="add-{{.Role}}" name="widget_id">{{range .Picker}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select><button type="submit">Add</button></form>
+</details>{{end}}
+{{else if eq $id "appearance"}}
+<form method="post" action="/admin/appearance" class="form-grid appearance" id="appearance-form">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <h2>Staff portal colors</h2>
+  <label for="preset">Preset</label>
+  <select id="preset" name="preset"><option value="custom"{{if not .Appearance.Preset}} selected{{end}}>Custom colors</option>{{$cur := .Appearance.Preset}}{{range .Presets}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+  <label for="staff_sidebar">Sidebar</label><input id="staff_sidebar" name="staff_sidebar" type="color" value="{{.Appearance.StaffSidebar}}">
+  <label for="staff_header">Header</label><input id="staff_header" name="staff_header" type="color" value="{{.Appearance.StaffHeader}}">
+  <label for="staff_page">Page</label><input id="staff_page" name="staff_page" type="color" value="{{.Appearance.StaffPage}}">
+  <label for="staff_accent">Accents</label><input id="staff_accent" name="staff_accent" type="color" value="{{.Appearance.StaffAccent}}">
+  <h2>Client portal</h2>
+  <label for="client_header">Client portal header</label><input id="client_header" name="client_header" type="color" value="{{.Appearance.ClientHeader}}">
+  <div class="client-preview" data-color="{{.Appearance.ClientHeader}}" id="client-preview"><span>Client portal header preview</span></div>
+  <h2>Typography</h2>
+  <label for="heading_font">Heading font</label><select id="heading_font" name="heading_font">{{$h := .Appearance.HeadingFont}}{{range .Fonts}}<option{{if eq . $h}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <label for="body_font">Body font</label><select id="body_font" name="body_font">{{$b := .Appearance.BodyFont}}{{range .Fonts}}<option{{if eq . $b}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <label for="text_size">Text size</label><select id="text_size" name="text_size">{{$t := .Appearance.TextSize}}<option value="sm"{{if eq $t "sm"}} selected{{end}}>Small</option><option value="md"{{if eq $t "md"}} selected{{end}}>Medium</option><option value="lg"{{if eq $t "lg"}} selected{{end}}>Large</option></select>
+  <label for="amode">Firm default mode</label><select id="amode" name="mode">{{$m := .Appearance.Mode}}<option value="device"{{if eq $m "device"}} selected{{end}}>Follow the device</option><option value="light"{{if eq $m "light"}} selected{{end}}>Light</option><option value="dark"{{if eq $m "dark"}} selected{{end}}>Dark</option></select>
+  <div><button type="submit">Save appearance</button> <span class="muted">Each change is audited and shows on the next page load.</span></div>
+</form>
+{{else if eq $id "ai-call-log"}}
+{{with .AICalls}}
+<form method="get" action="/admin" class="filters"><input type="hidden" name="tab" value="ai">
+  <label for="ai-task">Task</label><select id="ai-task" name="task"><option value="">All tasks</option>{{$t := .Task}}{{range .Tasks}}<option{{if eq . $t}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <label for="ai-provider">Provider</label><select id="ai-provider" name="provider"><option value="">All providers</option>{{$pr := .Provider}}{{range .Providers}}<option{{if eq . $pr}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <button type="submit">Filter</button>
+</form>
+{{if .Calls}}<table class="ai-calls"><thead><tr><th>When</th><th>Task</th><th>Provider</th><th>Model</th><th>Tokens in</th><th>Tokens out</th><th>Fallback</th><th>Asked by</th></tr></thead><tbody>
+{{range .Calls}}<tr id="call-{{.ID}}"><td>{{when .CreatedAt}}</td><td>{{.Task}}</td><td>{{.Provider}}</td><td><code>{{.Model}}</code></td><td>{{.TokensIn}}</td><td>{{.TokensOut}}</td><td>{{if .FellBack}}Used the secondary provider{{else}}No{{end}}</td><td>{{.Requester}}</td></tr>{{end}}</tbody></table>
+{{else}}<p class="hint">No AI calls match.</p>{{end}}
+{{if .Older}}<p><a href="{{.Older}}">Older calls</a></p>{{end}}
+<p class="muted">Calls on matters behind a wall you are not on are not listed. The same log is at /api/v1/ai/calls.</p>
+{{end}}
+{{else if eq $id "help-sections"}}
+{{range .Help}}<div class="help-admin-section"><h3>{{.Title}} <span class="muted">order {{.SortOrder}}</span></h3>
+  <form method="post" action="/admin/help/sections/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove section</button></form>
+  {{if .Items}}<ul>{{range .Items}}<li>{{.Title}} <span class="tag">{{.Kind}}</span> <span class="muted">order {{.SortOrder}}</span>
+    <form method="post" action="/admin/help/items/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove</button></form></li>{{end}}</ul>{{else}}<p class="hint">No items in this section yet.</p>{{end}}
+</div>{{else}}<p class="hint">No firm help sections yet.</p>{{end}}
+<form method="post" action="/admin/help/sections" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <h3>Add a section</h3>
+  <label for="hs-title">Title</label><input id="hs-title" name="title" required maxlength="200">
+  <label for="hs-order">Sort order</label><input id="hs-order" name="sort_order" type="number">
+  <div><button type="submit">Add section</button></div></form>
+{{if .Help}}<form method="post" action="/admin/help/items" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <h3>Add an item</h3>
+  <label for="hi-section">Section</label><select id="hi-section" name="section_id">{{range .Help}}<option value="{{.ID}}">{{.Title}}</option>{{end}}</select>
+  <label for="hi-title">Title</label><input id="hi-title" name="title" required maxlength="200">
+  <label for="hi-kind">Kind</label><select id="hi-kind" name="kind"><option value="text">Text</option><option value="video">Video</option><option value="image">Image</option></select>
+  <label for="hi-body">Text, or an https link for a video</label><textarea id="hi-body" name="body" rows="4"></textarea>
+  <label for="hi-file">File id of an uploaded image or video</label><input id="hi-file" name="file_id">
+  <label for="hi-order">Sort order</label><input id="hi-order" name="sort_order" type="number">
+  <div><button type="submit">Add item</button></div></form>{{end}}
+{{else if eq $id "marketplace"}}
+{{with .Modules}}
+<p class="muted">Address: <code class="clip">{{.Address}}</code></p>
+{{if .ComposeHTTP}}<p class="hint">This marketplace is reached without https, so only the built-in Chariton Media key (while trusted) and your trusted local keys can approve an install. <a href="#trusted-keys">Trusted signing keys</a></p>{{end}}
+<form method="get" action="/admin" class="inline market-search"><input type="hidden" name="tab" value="modules"><label for="mq">Search the marketplace</label> <input id="mq" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
+{{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
+{{if .Unreachable}}<p class="error" role="alert">The marketplace isn't reachable at {{.Address}}.</p>
+<p>Set <a href="/admin?tab=modules#s-modules.marketplace_address">Marketplace address</a> in Settings, on the Modules tab.</p>
+<p class="hint">Install from a file stays available below.</p>
+{{else}}{{range .Listings}}<article class="listing" id="listing-{{.ID}}"><h3>{{.Name}} <span class="muted">{{.Version}} by {{.Author}}</span></h3>
+{{if .Flagged}}<p class="warning" role="alert">{{.FlagText}}</p>{{end}}
+<p class="muted">{{.Notice}}</p>
+<p>Price: {{if .PriceNote}}{{.PriceNote}}{{else}}Free{{end}} · signed by <code class="clip">{{.SigningKey}}</code></p>
+<details class="listing-perms"><summary>Permissions ({{len .Permissions}})</summary>
+<ul>{{range .Permissions}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{range .Network}}<p>{{.}}</p>{{end}}
+</details>
+{{if eq .Action "install"}}<form method="post" action="/admin/modules/install-listing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="listing_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Install</button></form>
+{{else if eq .Action "update"}}<form method="post" action="/admin/modules/update" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Update to {{.Version}}</button></form>
+{{else if eq .Action "installed"}}<span class="muted">Installed</span>
+{{else if eq .Action "installed_newer"}}<span class="muted">Installed {{.InstalledVersion}}</span>{{end}}
+</article>{{else}}<p class="hint">No marketplace listings to show.</p>{{end}}{{end}}
+{{end}}
+{{else if eq $id "module-alerts"}}
+{{with .Modules}}
+{{if .CheckError}}<p class="error" role="alert">The marketplace check failed: {{.CheckError}}</p>{{end}}
+<p class="muted">Last check {{if .Check.AttemptedAt.IsZero}}not run yet{{else}}{{when .Check.AttemptedAt}}{{if .Check.LastError}} (failed: {{.Check.LastError}}){{end}}{{end}}. Nothing is switched off remotely: you decide whether to keep, disable, update or remove a module.</p>
+{{if .Alerts}}<ul class="alerts">{{range .Alerts}}<li id="alert-{{.ID}}" class="warning"><strong>{{.ModuleID}}</strong> {{if .InstalledVersion}}{{.InstalledVersion}}{{end}} · {{.Kind}} · {{.Warning}} <span class="muted">{{when .RaisedAt}}</span></li>{{end}}</ul>
+{{else}}<p class="hint">No alerts for the installed modules.</p>{{end}}
+{{end}}
+{{else if eq $id "installed-modules"}}
+{{with .Modules}}
+{{if .Modules}}{{range .Modules}}<article class="module" id="module-{{.ID}}">
+<h3>{{.Name}} <span class="muted">{{.ID}} {{.Version}}</span> <span class="tag">{{.Status}}</span>{{if .Replaces}} <span class="tag">replaces {{.Replaces}}</span>{{end}}</h3>
+{{if .LastError}}<p class="error" role="alert">{{.LastError}}</p>{{end}}
+{{if or .PublicPages .PublicOperations}}<p class="muted" id="public-{{.ID}}">Public pages: {{if .PublicPages}}{{range $i, $p := .PublicPages}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}{{else}}none{{end}}. Public operations (required core-signed public credential as <code>Authorization: Bearer</code> or <code>X-Togavsu-Public-Step</code>; limited to these operations): {{if .PublicOperations}}{{range $i, $o := .PublicOperations}}{{if $i}}, {{end}}<code>{{$o}}</code>{{end}}{{else}}none{{end}}.</p>{{end}}
+{{if not .HasNetwork}}<p class="muted">This module does not connect to the internet.</p>{{end}}
+{{if .PriceDisplay}}<p class="muted" id="price-{{.ID}}">Listed price (provider information only; Togavsu never charges it): {{.PriceDisplay}}</p>{{end}}
+{{if .Undecided}}<form method="post" action="/admin/modules/permissions" class="form-grid permissions"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
+<p>This module asks for these permissions. Declining a required one cancels the install.</p>
+{{range .Permissions}}{{if eq .Decision "pending"}}<fieldset><legend>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}}{{if .Required}} (required){{end}}</legend><p>{{.Reason}}</p>
+<label class="check"><input type="radio" name="scope:{{.Scope}}" value="approve" required> Approve</label> <label class="check"><input type="radio" name="scope:{{.Scope}}" value="decline"> Decline</label></fieldset>{{else}}<p>{{if .Network}}{{if eq .Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{.NetworkLabel}}{{end}}{{else}}<code>{{.Scope}}</code>{{end}} ({{.Decision}}): {{.Reason}}</p>{{end}}{{end}}
+<div><button type="submit">Save decisions</button></div></form>
+{{else}}<p class="muted">Permissions: {{range $i, $p := .Permissions}}{{if $i}}, {{end}}{{if $p.Network}}{{if eq $p.Network.Host "*"}}<span class="warning">Can connect to any public internet address</span>{{else}}{{$p.NetworkLabel}}{{end}}{{else}}<code>{{$p.Scope}}</code>{{end}} ({{if $p.Approved}}approved{{else}}declined{{end}}): {{$p.Reason}}{{end}}</p>{{end}}
+{{if or (eq .Status "installed") (eq .Status "disabled")}}
+{{if eq .Source "marketplace"}}<form method="post" action="/admin/modules/report" class="form-grid module-report"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}">
+<label for="report-{{.ID}}">Reason for reporting</label><textarea id="report-{{.ID}}" name="reason" required></textarea><div><button type="submit">Report this module</button></div></form>{{end}}
+<div class="actions">
+{{if .Enabled}}<form method="post" action="/admin/modules/disable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Disable</button></form>
+{{else}}<form method="post" action="/admin/modules/enable" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><button type="submit">Enable</button></form>{{end}}
+</div>
+{{if .Settings}}<form method="post" action="/admin/modules/settings" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Settings</h4>
+{{$mod := .ID}}{{range .Settings}}<label for="ms-{{$mod}}-{{.Key}}">{{.Label}}</label>{{if .Options}}<select id="ms-{{$mod}}-{{.Key}}" name="setting:{{.Key}}">{{$v := .Value}}{{range .Options}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>{{else}}<input id="ms-{{$mod}}-{{.Key}}" name="setting:{{.Key}}"{{if .Secret}} type="password" autocomplete="new-password" placeholder="set; type to replace"{{else}} value="{{.Value}}"{{end}}>{{end}}{{end}}
+<div><button type="submit">Save settings</button></div></form>{{end}}
+<form method="post" action="/admin/modules/update" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Update</h4>
+<label for="up-{{.ID}}">Signed package file</label><input id="up-{{.ID}}" type="file" name="package">
+<label for="upv-{{.ID}}">or marketplace version</label><input id="upv-{{.ID}}" name="version" placeholder="1.1.0">
+<div><button type="submit">Update</button> <span class="muted">A failed update keeps the running version.</span></div></form>
+<form method="post" action="/admin/modules/uninstall" class="form-grid uninstall"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><h4>Remove</h4>
+<label class="check"><input type="radio" name="data" value="keep" checked> Keep data (the schema stays, locked, for a reinstall)</label>
+<label class="check"><input type="radio" name="data" value="delete"> Delete data (after a fresh backup)</label>
+<label for="un-{{.ID}}">To delete data, type the module id</label><input id="un-{{.ID}}" name="confirmation" autocomplete="off">
+<div><button type="submit" class="danger">Remove</button></div></form>
+{{end}}
+</article>{{end}}
+{{else}}<p class="hint">No modules installed.</p>{{end}}
+{{end}}
+{{else if eq $id "install-module"}}
+{{with .Modules}}
+<form method="post" action="/admin/modules/install" enctype="multipart/form-data" class="form-grid" id="install-module"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="pkg">Signed package file</label><input id="pkg" type="file" name="package" required>
+<div><button type="submit">Install</button> <span class="muted">The signature is checked against the keys your firm trusts before anything runs.</span></div>
+</form>
+{{end}}
+{{else if eq $id "replaced-domains"}}
+{{with .Modules}}
+<table><thead><tr><th>Domain</th><th>Handled by</th><th></th></tr></thead><tbody>
+{{$cands := .Candidates}}{{range .Domains}}<tr id="domain-{{.Domain}}"><td>{{.Domain}}</td><td>{{if .ModuleID}}{{.ModuleID}}{{else}}Core{{end}}</td>
+<td><form method="post" action="/admin/modules/domain" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="domain" value="{{.Domain}}">
+<label class="visually-hidden" for="dh-{{.Domain}}">Handler for {{.Domain}}</label><select id="dh-{{.Domain}}" name="module_id"><option value="">Core</option>{{$cur := .ModuleID}}{{range index $cands .Domain}}<option{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button type="submit">Switch</button></form></td></tr>{{end}}
+</tbody></table>
+{{end}}
+{{else if eq $id "contract-links"}}
+{{with .Modules}}
+<p class="muted">Approve a link between a consumer and a provider. Modules never learn each other's address; the core proxies every call.</p>
+{{if .Contracts}}<table><thead><tr><th>Contract</th><th>Consumer</th><th>Provider</th><th></th></tr></thead><tbody>
+{{range .Contracts}}<tr id="contract-{{.ID}}"><td><code>{{.Contract}}</code></td><td>{{.ConsumerID}}</td><td>{{.ProviderID}}</td>
+<td><form method="post" action="/admin/modules/contract-unlink" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="link_id" value="{{.ID}}"><button type="submit" class="danger">Unlink</button></form></td></tr>{{end}}
+</tbody></table>{{else}}<p class="hint">No contract links yet.</p>{{end}}
+<form method="post" action="/admin/modules/contract-link" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="cl-contract">Contract</label><input id="cl-contract" name="contract" required placeholder="phone.provider.v1">
+<label for="cl-consumer">Consumer module id</label><input id="cl-consumer" name="consumer_id" required>
+<label for="cl-provider">Provider module id</label><input id="cl-provider" name="provider_id" required>
+<div><button type="submit">Link</button></div></form>
+{{end}}
+{{else if eq $id "banner-order"}}
+{{with .Modules}}
+<p class="muted">Order modules with a staff banner. Empty keeps install order.</p>
+{{if .Banners}}<ul>{{range .Banners}}<li><code>{{.ModuleID}}</code></li>{{end}}</ul>
+<form method="post" action="/admin/modules/banner-order" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="banner-order-input">Order (module ids, comma or space separated)</label>
+<input id="banner-order-input" name="order" value="{{range $i, $id := .BannerOrder}}{{if $i}} {{end}}{{$id}}{{end}}" placeholder="google-notebooklm other-mod">
+<div><button type="submit">Save banner order</button></div></form>
+{{else}}<p class="hint">No installed modules declare a staff banner.</p>{{end}}
+{{end}}
+{{else if eq $id "trusted-keys"}}
+{{with .Modules}}
+<p class="hint">Chariton Media (built in) is trusted by default. You can remove it and restore it here; its name and public key cannot be edited.</p>
+{{if .Keys}}<table><thead><tr><th>Name</th><th>Key id</th><th></th></tr></thead><tbody>{{range .Keys}}<tr id="key-{{.ID}}"><td>{{.Name}}{{if .BuiltIn}} <span class="muted">Built in{{if .Removed}}; removed{{end}}</span>{{end}}</td><td><code class="clip">{{.KeyID}}</code></td>
+<td>{{if and .BuiltIn .Removed}}<form method="post" action="/admin/modules/key-restore" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit">Restore</button></form>{{else}}<form method="post" action="/admin/modules/key-delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="key_id" value="{{.ID}}"><button type="submit" class="danger">Remove</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+{{end}}<p class="hint">Over https or loopback, keys published through the marketplace are trusted without being listed here.</p>
+<form method="post" action="/admin/modules/key-add" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="key-name">Name</label><input id="key-name" name="name" required maxlength="200" placeholder="Our patched builds">
+<label for="key-pem">Ed25519 public key (PEM)</label><textarea id="key-pem" name="public_key_pem" rows="4" required></textarea>
+<div><button type="submit">Add key</button></div></form>
+{{end}}
+{{else if eq $id "api-tokens"}}
+{{if .Tokens}}<table class="tokens"><thead><tr><th>Name</th><th>Acts as</th><th>Scopes</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody>
+{{range .Tokens}}<tr id="t-{{.ID}}"><td>{{.Name}}</td><td>{{.Owner}}</td><td class="scopes">{{join .Scopes ", "}}</td><td>{{when .CreatedAt}}</td><td>{{if .Revoked}}Revoked{{else}}Active{{end}}</td>
+<td>{{if not .Revoked}}<form method="post" action="/admin/api-tokens/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Revoke</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+{{else}}<p class="hint">No API tokens yet.</p>{{end}}
+<p class="muted">A token acts as its user, inside that user's role and walls, and only with its scopes. Module tokens are issued when a module is installed.</p>
+{{else if eq $id "issue-token"}}
+<form method="post" action="/admin/api-tokens" class="form-grid" id="issue-token"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label for="tk-name">Name</label><input id="tk-name" name="name" required maxlength="200" placeholder="Research agent">
+  <label for="tk-owner">Acts as</label><select id="tk-owner" name="owner_user_id">{{range .Owners}}<option value="{{.ID}}">{{.Name}} ({{.Email}})</option>{{end}}</select>
+  <fieldset class="scope-list"><legend>Scopes</legend>{{range .Scopes}}<label class="check"><input type="checkbox" name="scopes" value="{{.Scope}}"> <code>{{.Scope}}</code> <span class="muted">{{.Description}}</span></label>{{end}}</fieldset>
+  <div><button type="submit">Issue token</button> <span class="muted">Scopes can't go beyond your role or the user's.</span></div>
+</form>
+{{else if eq $id "opening-invoices"}}
+<p class="muted">Bring each client's open balance in as a sent invoice with one Balance forward line. Historical numbers stay out of the normal sequence. Set <code>billing.invoice_number_start</code> on Time and billing so numbers at or above that floor are refused.</p>
+<form method="post" action="/admin/migration/opening-invoice" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="oi-matter">Matter id</label><input id="oi-matter" name="matter_id" required placeholder="uuid">
+<label for="oi-number">Historical invoice number</label><input id="oi-number" name="number" required>
+<label for="oi-issued">Invoice date</label><input id="oi-issued" name="issued_on" type="date" required>
+<label for="oi-due">Due date (optional)</label><input id="oi-due" name="due_on" type="date">
+<label for="oi-amount">Amount due</label><input id="oi-amount" name="amount_due" inputmode="decimal" required placeholder="0.00">
+<label for="oi-paid">Amount paid to date (optional)</label><input id="oi-paid" name="amount_paid" inputmode="decimal" placeholder="0.00">
+<label for="oi-msg">Message (optional)</label><input id="oi-msg" name="message" size="40">
+<label for="oi-dor">Document of record file id (optional)</label><input id="oi-dor" name="document_of_record_file_id" placeholder="uuid">
+<label for="oi-dor-name">Document of record file name (optional)</label><input id="oi-dor-name" name="document_file_name" placeholder="opening-4521.pdf">
+<label for="oi-contact">Contact email (optional)</label><input id="oi-contact" name="contact_email" type="email">
+<label for="oi-ref">External ref (optional)</label><input id="oi-ref" name="external_ref">
+<div><button type="submit">Import opening invoice</button></div>
+</form>
+{{else if eq $id "opening-csv"}}
+<p class="muted">Columns: matter_id, number, issued_on, amount_due, due_on, message, contact_email, document_file_name, amount_paid, external_ref. Preview every row before anything is written; the whole file commits in one transaction or not at all. File names resolve to matter uploads; contact email must match a client on the matter.</p>
+<form method="post" action="/admin/migration/opening-csv" enctype="multipart/form-data" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<label for="oi-csv">CSV file</label><input id="oi-csv" type="file" name="csv" accept=".csv,text/csv" required>
+<label class="check"><input type="checkbox" name="commit" value="1"> Commit after preview (must preview this exact file first; leave unchecked to preview only)</label>
+<div><button type="submit">Upload CSV</button></div>
+</form>
+{{if .MigrationPreview}}<div class="scroll" id="csv-preview"><h3>Preview</h3>
+<table><thead><tr><th>Row</th><th>Result</th></tr></thead><tbody>
+{{range .MigrationPreview}}<tr{{if not .OK}} class="warn"{{end}}><td>{{.Index}}</td><td>{{if .Skipped}}Already imported ({{.ExternalRef}}){{else if .OK}}OK{{else}}{{.Error}}{{end}}</td></tr>{{end}}
+</tbody></table></div>{{end}}
+{{if .MigrationNotice}}<p class="notice" role="status">{{.MigrationNotice}}</p>{{end}}
+{{else if eq $id "system-seats"}}
+<p><strong>{{.Seats.Staff}}</strong> active staff seats (admin, attorney, staff and accountant users).</p>
+<p class="muted">{{.Seats.Clients}} active client-portal users, not counted as seats.</p>
+{{else if eq $id "problem-reports"}}
+{{if .Problems}}<table><thead><tr><th>When</th><th>Page</th><th>Report</th></tr></thead><tbody>{{range .Problems}}<tr><td>{{when .CreatedAt}}</td><td>{{.Page}}</td><td class="pre">{{.Message}}</td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No problem reports.</p>{{end}}
+{{else if eq $id "audit-log"}}
+{{if .Audit}}<table class="audit"><thead><tr><th>When</th><th>Who</th><th>Source</th><th>Record</th><th>Field</th><th>Old</th><th>New</th></tr></thead><tbody>{{range .Audit}}<tr><td>{{when .At}}</td><td>{{.Actor}} {{.Role}}</td><td>{{.Source}}</td><td>{{.Entity}}</td><td>{{.Field}}</td><td>{{.Old}}</td><td>{{.New}}</td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No audit rows to show.</p>{{end}}
+<p class="muted">The full log is at /api/v1/audit-log.</p>
+{{else if eq $id "user-details"}}{{$u := .Row.User}}
+<form method="post" action="/admin/users/{{$u.ID}}" class="form-grid" id="edit-user"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="roles_sent" value="1">
+  <label for="eu-name">Name</label><input id="eu-name" name="name" value="{{$u.Name}}" required maxlength="200">
+  <label for="eu-email">Email</label><input id="eu-email" name="email" type="email" value="{{$u.Email}}" required maxlength="200">
+  <label for="eu-phone">Phone</label><input id="eu-phone" name="phone" type="tel" value="{{.Row.Phone}}" maxlength="40">
+  <fieldset><legend>Roles</legend>{{$have := .Row.Roles}}{{range .Roles}}{{$r := .}}<label class="check"><input type="checkbox" name="roles" value="{{.}}"{{range $have}}{{if eq . $r}} checked{{end}}{{end}}> {{.}}</label>{{end}}</fieldset>
+  <label for="eu-rate">Default hourly rate, dollars</label><input id="eu-rate" name="rate" inputmode="decimal" value="{{.RateText}}">
+  <label for="eu-bar">Bar number (attorneys)</label><input id="eu-bar" name="bar_number" value="{{$u.BarNumber}}" maxlength="200">
+  <label for="eu-state">Bar state (attorneys)</label><input id="eu-state" name="bar_state" value="{{$u.BarState}}" maxlength="2" placeholder="MO">
+  <label for="eu-contact">Linked contact id (client users)</label><input id="eu-contact" name="linked_contact_id" value="{{str $u.ContactID}}">
+  <div><button type="submit">Save</button> <span class="muted">Each changed field is audited with its old and new value.</span></div>
+</form>
+{{else if eq $id "user-walls"}}{{$u := .Row.User}}
+{{$id := $u.ID}}{{if .Walls}}<table><thead><tr><th>Matter</th><th>People on the wall</th><th>{{$u.Name}}</th><th></th></tr></thead><tbody>
+{{range .Walls}}<tr id="w-{{.MatterID}}"><td>{{.Number}} {{.Name}}</td><td>{{.Members}}</td><td>{{if .OnWall}}On the wall{{else}}Not on the wall{{end}}</td>
+<td>{{if .OnWall}}<form method="post" action="/admin/users/{{$id}}/walls/{{.MatterID}}/remove" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Remove from wall</button></form>
+{{else}}<form method="post" action="/admin/users/{{$id}}/walls" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="matter_id" value="{{.MatterID}}"><button type="submit">Add to wall</button></form>{{end}}</td></tr>{{end}}</tbody></table>
+{{else}}<p class="hint">No walled matters you can see.</p>{{end}}
+<p class="muted">A wall limits a matter to the people on it. Put a wall on a matter from the matter itself; here you add or remove this user on existing walls. The last person can't be removed here, because an empty wall opens the matter.</p>
+{{else if eq $id "user-deactivate"}}{{$u := .Row.User}}
+{{if not $u.Active}}<p>This user is deactivated. They can't sign in and their API tokens don't work.</p>
+{{else if .Self}}<p class="hint">You can't deactivate yourself.</p>
+{{else}}<p>A deactivated user can't sign in, their sessions end and their API tokens stop working. Their records and audit history stay.</p>
+<form method="post" action="/admin/users/{{$u.ID}}/deactivate"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit" class="danger">Deactivate {{$u.Name}}</button></form>{{end}}
+{{end}}{{end}}{{end}}
