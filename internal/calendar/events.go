@@ -36,7 +36,7 @@ func (s *Service) validateEvent(ctx context.Context, p domain.Principal, in *Eve
 		return domain.Invalid("title", "title is required")
 	}
 	if !validKind(in.Kind) {
-		return domain.Invalid("kind", "kind must be court_date, client_meeting, deadline, block or other")
+		return domain.Invalid("kind", "kind must be court_date, client_meeting, deadline, block, or other")
 	}
 	if in.StartsAt.IsZero() {
 		return domain.Invalid("starts_at", "start is required")

@@ -51,7 +51,7 @@ func (s *Service) DemoSignIn(ctx context.Context, role domain.Role) (LoginResult
 		if on, err := s.TOTPConfirmed(ctx, user.ID); err != nil {
 			return err
 		} else if on {
-			return domain.Forbidden("This sample account has two-factor sign-in set up; it waits for the next reset")
+			return domain.Forbidden("This sample account has two-factor turned on, so it can't be used until the next demo reset")
 		}
 		return s.audit.Atomic(ctx, func(ctx context.Context) error {
 			if err := s.record(ctx, principalOf(user, roles), audit.Change{Entity: "login", EntityID: user.ID, Field: signInField, New: "succeeded", Reason: "demo sign-in as " + string(role)}); err != nil {

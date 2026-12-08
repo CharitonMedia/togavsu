@@ -574,8 +574,8 @@ func (s *Service) alert(ctx context.Context, backend domain.ID, o object, cause 
 	detail := fmt.Sprintf("%s %s of file %s failed its check on backend %s: %v", o.Kind, o.ID, o.FileID, backend, cause)
 	emailed := false
 	if s.mail != nil {
-		emailed = s.mail.MailAdmins(ctx, "Togavsu storage alert: a file failed its integrity check", detail+
-			"\n\nThe file stays listed. Restore the bytes from a backup or another backend copy.") == nil
+		emailed = s.mail.MailAdmins(ctx, "Togavsu storage alert: a file failed its integrity check", "A stored file no longer matches the checksum Togavsu saved for it, or it's missing, so Togavsu refused to read it.\n\n"+detail+
+			"\n\nThe file stays listed. Put back a good copy from a backup or from another storage backend.") == nil
 	}
 	m, err := s.meta(domain.SystemUserID)
 	if err == nil {

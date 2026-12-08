@@ -102,6 +102,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	bs, err := billing.New(billing.Deps{
 		Store: bstore, Practice: store, Walls: walls, Audit: aud, Settings: reg,
 		Trust: link, Mail: mail, Mirror: store, Receipts: fileLink, InvoiceFiles: fileLink, Custom: custom, Now: now,
+		Logo: fileLink.Logo,
 		Users: func(ctx context.Context) ([]domain.User, error) {
 			page, err := users.List(ctx, repository.Filter{})
 			return page.Items, err

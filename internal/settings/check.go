@@ -674,6 +674,16 @@ func fixedSite(path, fn string) bool {
 	case strings.HasSuffix(slash, "internal/billing/invoices.go"):
 		// Hours text: decimal base and two fraction digits, as "%d.%02d" writes them.
 		return fn == "appendHours"
+	case strings.HasSuffix(slash, "internal/billing/pdf_rows.go"):
+		// Invoice PDF text: regexp capture-group indexes, a single unit for expenses and flat
+		// fees, two cent digits, thousands grouping, and the first letter of a status.
+		switch fn {
+		case "pdfRow", "parseCents", "dollars", "statusLabel":
+			return true
+		}
+	case strings.HasSuffix(slash, "internal/billing/pdf.go"):
+		// Logo decoding: zero-size image checks and the opaque alpha value of 8-bit color.
+		return fn == "parseLogo" || fn == "flateImage"
 	case strings.HasSuffix(slash, "internal/billing/money.go"):
 		// Exact multiplication: a zero factor and the int64 overflow check.
 		return fn == "product"

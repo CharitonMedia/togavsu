@@ -12,7 +12,7 @@ Click **Edit layout**. Drag a widget to move it, or drag its bottom-right corner
 
 **Reset** lists your default saved layout first, then your other saved layouts, then your role's starting layout. Pick one and Home goes back to it exactly.
 
-Most other staff pages, the matter screen among them, show their parts as panels that you arrange the same way. Each page keeps its own arrangement and its own named setups, so a setup saved on a matter never changes Home. On those pages, **Customize**, **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker sit at the top. The [Matter screen](/help/topics/practice-matter) topic says how each one works.
+The matter screen and many other staff pages are built from panels instead of widgets. Panels move with buttons: click **Customize** above them, then the buttons on each one. Those pages call a saved layout a setup. Each page keeps its own setups. A setup saved on the matter screen covers every matter and leaves Home alone. The [Matter screen](/help/topics/practice-matter) topic explains **Customize**, **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker.
 
 ## Sidebar {#sidebar}
 <!-- path: /api/v1/nav/context | where: Every staff screen > left edge | keywords: collapse, sections, badges, report a problem -->
@@ -38,9 +38,9 @@ You see only your own notifications. They cover trust flags, deadline reminders,
 
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
-**Timers** in the header opens the Timers panel at the side of any screen; the [Timers panel](/help/topics/billing-timers) topic covers it. **Open timers** on this page opens the same panel.
+**Timers** in the header opens the Timers panel on the right side of the screen. The [Timers panel](/help/topics/billing-timers) topic covers it.
 
-This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses the timer and opens its save review. A timer becomes a time entry only when you save it.
+This page lists your running and paused timers, each with its matter and minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses it and opens the save review. **Open timers** opens the Timers panel. A timer becomes a time entry only when you save it.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
@@ -66,4 +66,4 @@ My API tokens lists the tokens you own. Click **Revoke** to stop one. Admins can
 
 ## Quick create {#quick-create}
 <!-- template: dashboard/quick_create.html | path: /quick-create | where: Header > Quick create | keywords: new matter, new person, log time -->
-Click **New** in the header on any screen. Pick New matter or New person to open a blank form. If you can log time, you'll also see Log time, which opens the Log time panel at the side of the screen.
+Click **New** in the header on any screen. It lists New matter, New person, and Log time, minus any your role can't open. New matter and New person open a blank form. Log time opens the Log time panel on the right side of the screen.

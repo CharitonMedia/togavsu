@@ -24,7 +24,7 @@ func (s *Service) Setup(ctx context.Context, in SetupInput) (Enrollment, error) 
 		return Enrollment{}, domain.Invalid("firm_name", "firm name, admin name, and email are required")
 	}
 	if len([]rune(in.Password)) < minPassword() || len(in.BackupPassphrase) < minPassword() {
-		return Enrollment{}, domain.Invalid("password", "password is too short")
+		return Enrollment{}, domain.Invalid("password", "the password and the backup passphrase each need at least 12 characters")
 	}
 	if _, err := domain.LoadZone(in.TimeZone); err != nil {
 		return Enrollment{}, domain.Invalid("time_zone", "time zone is not recognized")
@@ -482,7 +482,7 @@ func (s *Service) RequestPasswordReset(ctx context.Context, email string) error 
 // The reset token is claimed before the password changes, so one token changes it once.
 func (s *Service) ConfirmPasswordReset(ctx context.Context, token, next string) error {
 	if len([]rune(next)) < minPassword() {
-		return domain.Invalid("password", "password is too short")
+		return domain.Invalid("password", "the password needs at least 12 characters")
 	}
 	_, sess, user, err := s.loadChallenge(ctx, token, purposePassword)
 	if err != nil {
@@ -739,7 +739,7 @@ func (s *Service) checkFactor(ctx context.Context, caller Caller, factor Factor,
 		n++
 	}
 	if !singleFactor(n) {
-		return domain.Unauthenticated("a current factor is required")
+		return domain.Unauthenticated("give exactly one of these: your current password, a two-factor code, a recovery code, or a reauthentication token")
 	}
 	user, err := s.users.Get(ctx, caller.Principal.UserID)
 	if err != nil {

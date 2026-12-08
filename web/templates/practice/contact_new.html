@@ -91,15 +91,15 @@
 </form>
 <aside class="contact-form-rail">
   <section class="card">
-    <h2>Notes</h2>
-    <p>Email is optional and need not be unique.</p>
-    <p>Phones are saved in one format, so (660) 555-0100 and 660-555-0100 match.</p>
-    <p>Details such as gender, marital status or employer are the firm's custom fields for contacts; an admin sets which ones show here.</p>
-    <p>Every field can be changed later on the contact page.</p>
+    <h2>Before you save</h2>
+    <p>Email is optional. Two contacts can share an email address.</p>
+    <p>(660) 555-0100 and 660-555-0100 save as the same number. Start a number outside the US with +, and leave off any extension.</p>
+    <p>Gender, marital status, employer, and other details the firm tracks are custom fields. An admin sets which ones show here.</p>
+    <p>You can change any of this later on the contact page.</p>
   </section>
   <section class="card">
     <h2>Sensitive fields</h2>
-    {{if $s.CanSetID}}<p>The {{if $org}}EIN{{else}}SSN{{end}} is encrypted when saved and is never shown again. Only attorneys and admins can set it.</p>
+    {{if $s.CanSetID}}<p>Togavsu encrypts the {{if $org}}EIN{{else}}SSN{{end}} when you save it and never shows it again. Only attorneys and admins can set it.</p>
     {{else}}<p>Only attorneys and admins can set an SSN or EIN.</p>{{end}}
   </section>
 </aside>

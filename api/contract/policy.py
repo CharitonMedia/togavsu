@@ -1435,7 +1435,7 @@ def grant_scope_denial(call: dict, needed) -> str | None:
     """Grant workflows still require module_scopes. A presented bearer also needs the effective token.
 
     Empty or omitted token scopes, empty or omitted approvals, and a current approval list that
-    drops the scope do not fall back to stale module_scopes. PRD 9.3.
+    drops the scope never fall back to stale module_scopes.
     """
     required = [scope for scope in (needed or [])]
     if any(scope not in set(call.get("module_scopes") or []) for scope in required):
@@ -2882,7 +2882,7 @@ def issue_api_token(operation: dict, call: dict) -> dict:
 
 
 def module_secret_access(operation: dict, call: dict) -> str:
-    """module_secrets:write is the calling module's own sealed secret store only (CORE-06)."""
+    """module_secrets:write reaches only the calling module's own sealed secret store."""
     principal = operation["x-togavsu-access"].get("module_principal") or {}
     if (
         not principal.get("own_secrets_only")
@@ -3093,7 +3093,7 @@ def attach_matter_marker(store: dict, call: dict) -> dict:
 
 
 def webhook_signature(secret: bytes | str, body: bytes | str, timestamp: int = 1800000000) -> str:
-    """Core v1.0.0 signature: timestamp + dot + exact raw body."""
+    """Core webhook signature: HMAC-SHA256 of the timestamp, a dot, and the exact raw body."""
     key = secret.encode("utf-8") if isinstance(secret, str) else secret
     payload = body.encode("utf-8") if isinstance(body, str) else body
     signed = str(timestamp).encode("ascii") + b"." + payload
@@ -3703,7 +3703,7 @@ def _safe_href(value: str | None) -> str | None:
 
 
 class _MarkdownHTML(HTMLParser):
-    """Allowlist rebuild. This models guide rendering. It is not UI acceptance."""
+    """Allowlist rebuild. This models guide rendering only; it doesn't test the screens."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)

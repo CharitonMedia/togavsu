@@ -18,9 +18,9 @@ import (
 // Exception kinds (the API contract's enum).
 var exceptionKinds = map[string]string{
 	"low_confidence":     "Low confidence",
-	"check_disagreement": "Check models disagree",
+	"check_disagreement": "Check model disagrees",
 	"unmatched_matter":   "Matter not matched",
-	"extraction_failed":  "Extraction failed",
+	"extraction_failed":  "Couldn't read the file",
 	"password_protected": "Password-protected",
 	"damaged":            "Damaged file",
 	"unsupported_format": "Unsupported format",
@@ -403,7 +403,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 		}
 	case "correct":
 		if in.Name == "" && in.CategoryID == nil && in.MatterID == nil && in.Grouping == "" {
-			return Exception{}, domain.Invalid("action", "a correction names a name, category, matter or grouping")
+			return Exception{}, domain.Invalid("action", "a correction needs a name, category, matter, or grouping")
 		}
 		if in.MatterID != nil {
 			if err := s.setMatter(ctx, p, f, *in.MatterID); err != nil {
@@ -432,7 +432,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 		}
 	case "assign_matter":
 		if in.MatterID == nil {
-			return Exception{}, domain.Invalid("matter_id", "assign_matter needs a matter")
+			return Exception{}, domain.Invalid("matter_id", "Assign matter needs a matter id")
 		}
 		if err := s.setMatter(ctx, p, f, *in.MatterID); err != nil {
 			return Exception{}, err
@@ -458,7 +458,7 @@ func (s *Service) ResolveException(ctx context.Context, p domain.Principal, id d
 			requeue = true
 		}
 	default:
-		return Exception{}, domain.Invalid("action", "action is accept, correct, assign_matter, retry or keep")
+		return Exception{}, domain.Invalid("action", "action is accept, correct, assign_matter, retry, or keep")
 	}
 	resolution := in.Action
 	if in.Note != "" {

@@ -104,7 +104,7 @@ func (a *App) eventWriter(ctx context.Context, p domain.Principal) error {
 		return nil
 	}
 	if !staffRole(p) {
-		return domain.Forbidden("admin, attorney or staff role is required")
+		return domain.Forbidden("admin, attorney, or staff role is required")
 	}
 	return nil
 }
@@ -364,7 +364,7 @@ func (a *App) parseEventQuery(ctx context.Context, r *http.Request) (eventQuery,
 	case "", "staff", "client", "agent", "module", "system":
 		out.ActorKind = k
 	default:
-		return out, domain.Invalid("actor_kind", "actor_kind is staff, client, agent, module or system")
+		return out, domain.Invalid("actor_kind", "actor_kind is staff, client, agent, module, or system")
 	}
 	for name, dst := range map[string]*domain.ID{"actor_id": &out.ActorID, "matter_id": &out.MatterID} {
 		if v := q.Get(name); v != "" {
@@ -437,7 +437,7 @@ func (a *App) listEventsJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !staffRole(p) {
-		writeErr(w, domain.Forbidden("admin, attorney or staff role is required"))
+		writeErr(w, domain.Forbidden("admin, attorney, or staff role is required"))
 		return
 	}
 	ctx := r.Context()

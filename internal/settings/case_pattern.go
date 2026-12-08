@@ -22,11 +22,11 @@ const (
 func DeriveCasePattern(example string) (string, error) {
 	ex := strings.TrimSpace(example)
 	if ex == "" {
-		return "", fmt.Errorf("%w: empty example", ErrInvalid)
+		return "", fmt.Errorf("%w: one example is empty; remove it or type a case number", ErrInvalid)
 	}
 	// Forty characters is a format bound for one example, not a firm setting.
 	if utf8.RuneCountInString(ex) > 40 {
-		return "", fmt.Errorf("%w: example %q is longer than 40 characters", ErrInvalid, ex)
+		return "", fmt.Errorf("%w: example %q is longer than 40 characters; shorten it", ErrInvalid, ex)
 	}
 	// The derived pattern uses \d and [A-Z], which match ASCII only, so a letter or
 	// digit outside A to Z and 0 to 9 would give a pattern that never matches its
@@ -34,14 +34,14 @@ func DeriveCasePattern(example string) (string, error) {
 	hasDigit := false
 	for _, r := range ex {
 		if (unicode.IsDigit(r) || unicode.IsLetter(r)) && r > unicode.MaxASCII {
-			return "", fmt.Errorf("%w: example %q has a letter or digit other than A to Z and 0 to 9", ErrInvalid, ex)
+			return "", fmt.Errorf("%w: example %q has a letter or digit other than A to Z and 0 to 9; retype it with plain letters and digits", ErrInvalid, ex)
 		}
 		if unicode.IsDigit(r) {
 			hasDigit = true
 		}
 	}
 	if !hasDigit {
-		return "", fmt.Errorf("%w: example %q has no digit", ErrInvalid, ex)
+		return "", fmt.Errorf("%w: example %q has no digit; type a real case number", ErrInvalid, ex)
 	}
 
 	type run struct {

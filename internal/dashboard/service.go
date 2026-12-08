@@ -236,7 +236,7 @@ func (s *Service) validateWidgets(viewer domain.Principal, ws []LayoutWidget) er
 			return domain.Invalid(field+".widget_id", "unknown widget or not available to this role: "+w.WidgetID)
 		}
 		if w.Hidden {
-			return domain.Invalid(field+".hidden", "home leaves a widget out of the layout instead of hiding it")
+			return domain.Invalid(field+".hidden", "home can't hide a widget; leave it out of widgets instead")
 		}
 		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns {
 			return domain.Invalid(field, "widget is outside the 12-column grid")
@@ -256,7 +256,7 @@ func (s *Service) validate(viewer domain.Principal, page string, ws []LayoutWidg
 	}
 	def, ok := s.pages.get(page)
 	if !ok {
-		return domain.Invalid("page", "unknown page: "+page)
+		return domain.Invalid("page", "page "+page+" doesn't keep layouts; GET /api/v1/layout-pages lists the pages that do")
 	}
 	if len(ws) > fixed.MaxWidgetsPerLayout {
 		return domain.Invalid("widgets", fmt.Sprintf("a layout holds at most %d panels", fixed.MaxWidgetsPerLayout))
@@ -265,14 +265,14 @@ func (s *Service) validate(viewer domain.Principal, page string, ws []LayoutWidg
 	for i, w := range ws {
 		field := fmt.Sprintf("widgets[%d]", i)
 		if !def.has(w.WidgetID) {
-			return domain.Invalid(field+".widget_id", "unknown panel on this page: "+w.WidgetID)
+			return domain.Invalid(field+".widget_id", "this page has no panel "+w.WidgetID)
 		}
 		if seen[w.WidgetID] {
-			return domain.Invalid(field+".widget_id", "panel is placed twice: "+w.WidgetID)
+			return domain.Invalid(field+".widget_id", "panel "+w.WidgetID+" appears twice; list it once")
 		}
 		seen[w.WidgetID] = true
 		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns || w.Y < fixed.GridOrigin || w.H < fixed.MinWidgetSize {
-			return domain.Invalid(field, "panel place is out of range")
+			return domain.Invalid(field, "place the panel inside the 12-column grid: x and y 0 or more, w and h 1 or more, and x plus w no more than 12")
 		}
 	}
 	return nil
@@ -358,7 +358,7 @@ func (s *Service) standard(ctx context.Context, p domain.Principal, page string)
 	}
 	def, ok := s.pages.get(page)
 	if !ok {
-		return nil, domain.Invalid("page", "unknown page: "+page)
+		return nil, domain.Invalid("page", "page "+page+" doesn't keep layouts; GET /api/v1/layout-pages lists the pages that do")
 	}
 	return def.standard(), nil
 }

@@ -7,6 +7,6 @@
 {{define "timer_list"}}{{if .Page}}<ul class="timers">{{range .Page}}<li><span class="timer-matter">{{.Matter}}</span> <span class="timer-status">{{.Status}}, {{.Minutes}} min</span>
 {{if eq .Status "running"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/pause"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Pause</button></form>{{else if eq .Status "paused"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/resume"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Resume</button></form>{{end}}
 {{if ne .Status "stopped"}}<form class="inline" method="post" action="/billing/timers/{{.ID}}/stop"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Stop</button></form>{{end}}</li>{{end}}</ul>{{else}}<p class="hint">No timers running.</p>{{end}}
-<p><a href="/billing/time">Start a timer on Time Entries</a></p>{{end}}
+<p><a href="/billing/time">Time Entries</a></p>{{end}}
 
 {{define "error.html"}}{{template "shell-top" .}}<p><a href="/">Back to Home</a></p>{{template "shell-bottom" .}}{{end}}

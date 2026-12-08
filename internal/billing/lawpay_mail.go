@@ -68,9 +68,9 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	if len(to) == 0 {
 		return domain.Conflict("missed-charge recipients unavailable")
 	}
-	subject, description := "LawPay charge could not be recorded", "LawPay approved a charge, but Togavsu could not record it."
+	subject, description := "LawPay charge could not be recorded", "LawPay approved this charge, but Togavsu or a module could not record it, and nothing retries it. Before you record anything by hand, compare the transaction in the LawPay console with this client's payments in Togavsu, so the money isn't entered twice."
 	if strings.Contains(account, "No-Go refund") {
-		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued a No-Go refund, but Togavsu could not record its reversal."
+		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued this No-Go refund, but Togavsu could not record its reversal. Togavsu still shows the payment as completed. Don't refund it again in LawPay."
 	}
-	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\nClient: %s (%s)\nMatter: %s — %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s (%s)\nMatter: %s, %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
 }

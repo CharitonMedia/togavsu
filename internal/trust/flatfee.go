@@ -87,7 +87,7 @@ func (s *Service) collected(ctx context.Context, matter domain.ID) (int64, error
 // audit.WithTx transaction, writes the payment, and then calls Committed.
 func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in ApplyFlatFeeInput, key string) (PostResult, error) {
 	if in.AmountCents == nil || !positive(*in.AmountCents) {
-		return PostResult{}, domain.Invalid("amount_cents", "confirm the amount to apply")
+		return PostResult{}, domain.Invalid("amount_cents", "Enter the amount to apply. It must be greater than zero.")
 	}
 	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionTrustWithdraw, in.MatterID); err != nil {
 		return PostResult{}, err
@@ -97,7 +97,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 		return PostResult{}, notFound(err, "matter")
 	}
 	if m.BillingType != "flat" {
-		return PostResult{}, domain.Invalid("matter_id", "the matter is not billed as a flat fee")
+		return PostResult{}, domain.Invalid("matter_id", "This matter isn't billed as a flat fee.")
 	}
 	client := in.ClientID
 	if client.IsZero() {
@@ -116,9 +116,9 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 			}
 			switch st.Status {
 			case FeeNeedsAmount:
-				return PostResult{}, domain.Invalid("matter_id", "the matter has no flat fee amount")
+				return PostResult{}, domain.Invalid("matter_id", "This matter has no flat fee amount yet, so there's nothing to apply.")
 			case FeeCollected:
-				return PostResult{}, domain.Conflict("the flat fee is already collected")
+				return PostResult{}, domain.Conflict("This flat fee is already collected.")
 			}
 			account := in.TrustAccountID
 			if account.IsZero() {
@@ -179,7 +179,7 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 			continue
 		}
 		if !funded.IsZero() {
-			return "", domain.Invalid("trust_account_id", "more than one trust account holds funds; pick one")
+			return "", domain.Invalid("trust_account_id", "More than one trust account holds this client's funds on this matter. Apply the fee from the Flat-fee matters table on Money > Billing / Generate.")
 		}
 		funded = id
 	}
@@ -187,7 +187,7 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 		return "", err
 	}
 	if funded.IsZero() {
-		return "", domain.Invalid("trust_account_id", "no trust account holds funds for this client on the matter")
+		return "", domain.Invalid("trust_account_id", "No trust account holds funds for this client on this matter.")
 	}
 	return funded, nil
 }

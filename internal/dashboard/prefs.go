@@ -151,7 +151,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		case "light", "dark", "device", "firm":
 			m.Mode = *in.Mode
 		default:
-			return domain.Invalid("mode", "mode is light, dark, device or firm")
+			return domain.Invalid("mode", "mode is light, dark, device, or firm")
 		}
 	}
 	if in.TextSize != nil {
@@ -159,7 +159,7 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		case "sm", "md", "lg", "firm":
 			m.TextSize = *in.TextSize
 		default:
-			return domain.Invalid("text_size", "text size is sm, md, lg or firm")
+			return domain.Invalid("text_size", "text size is sm, md, lg, or firm")
 		}
 	}
 	if in.IdleTimeoutSeconds != nil {
@@ -466,12 +466,12 @@ func (s *Service) SetAppearance(ctx context.Context, p domain.Principal, a Appea
 	switch a.TextSize {
 	case "", "sm", "md", "lg":
 	default:
-		return Appearance{}, domain.Invalid("text_size", "text size is sm, md or lg")
+		return Appearance{}, domain.Invalid("text_size", "text size is sm, md, or lg")
 	}
 	switch a.Mode {
 	case "", "light", "dark", "device":
 	default:
-		return Appearance{}, domain.Invalid("mode", "mode is light, dark or device")
+		return Appearance{}, domain.Invalid("mode", "mode is light, dark, or device")
 	}
 	colors, _ := json.Marshal(c)
 	want := map[string]string{
@@ -601,7 +601,7 @@ func (s *Service) mailProblem(ctx context.Context, r ProblemReport) error {
 			who = u.Name + " <" + u.Email + ">"
 		}
 	}
-	body := "A problem was reported in Togavsu.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.Format(time.RFC3339) + "\n\n" + r.Message + "\n"
+	body := "A staff member reported a problem in Togavsu. Admins can also find it on Administrative > System.\n\nFrom: " + who + "\nPage: " + r.Page + "\nAt: " + r.CreatedAt.Format(time.RFC3339) + "\n\n" + r.Message + "\n"
 	var firstErr error
 	for _, addr := range to {
 		// ponytail: ceiling: a failed send is not retried; the report stays on the

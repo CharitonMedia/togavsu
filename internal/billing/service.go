@@ -25,6 +25,7 @@ type Practice interface {
 	Contact(ctx context.Context, id domain.ID) (domain.Contact, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	Emails(contact domain.ID) []domain.ContactEmail
+	Addresses(contact domain.ID) []domain.ContactAddress
 	User(ctx context.Context, id domain.ID) (domain.User, error)
 	MatterMarkers(matter domain.ID) []practice.MatterMarker
 }
@@ -203,7 +204,7 @@ type Deps struct {
 	// Custom holds time entry and expense custom field values (practice's custom
 	// fields). While it is nil, records show no custom fields and the PUT routes refuse.
 	Custom CustomFields
-	// Logo returns the bytes of the firm logo file. A JPEG is drawn on the invoice PDF.
+	// Logo returns the bytes of the firm logo file. A JPEG or PNG is drawn on the invoice PDF.
 	Logo func(ctx context.Context, fileID domain.ID) ([]byte, error)
 	// Users lists the firm's users for the time screens' staff filter and "Logged for"
 	// picker. While it is nil, those lists hold only the caller.
@@ -260,7 +261,7 @@ const dateLayout = "2006-01-02"
 func parseDate(field, v string) (time.Time, error) {
 	t, err := time.Parse(dateLayout, v)
 	if err != nil {
-		return time.Time{}, domain.Invalid(field, "must be a date YYYY-MM-DD")
+		return time.Time{}, domain.Invalid(field, "Enter the date as YYYY-MM-DD.")
 	}
 	return t, nil
 }
@@ -375,7 +376,7 @@ func (s *Service) visible(ctx context.Context, p domain.Principal, matter domain
 
 func (s *Service) matter(ctx context.Context, id domain.ID) (domain.Matter, error) {
 	if id.IsZero() {
-		return domain.Matter{}, domain.Invalid("matter_id", "is required")
+		return domain.Matter{}, domain.Invalid("matter_id", "Pick a matter.")
 	}
 	m, err := s.d.Practice.Matter(ctx, id)
 	if err != nil {
@@ -686,7 +687,7 @@ func (s *Service) Events(ctx context.Context, p domain.Principal, matter domain.
 
 func amountField(field string, v domain.Cents) error {
 	if !positive(int64(v)) {
-		return domain.Invalid(field, "must be greater than zero")
+		return domain.Invalid(field, "The amount must be greater than zero.")
 	}
 	return nil
 }

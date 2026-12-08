@@ -1,7 +1,7 @@
 # API and MCP coverage
 
-Generated from `api/openapi/v1/openapi.json`. This is the contract matrix for AC-002.
-It does not claim the handlers or the MCP server are implemented.
+Generated from `api/openapi/v1/openapi.json`. Each row is one operation and its MCP tool, roles, and scopes.
+docs/api/conventions.md describes where the running core differs from the OpenAPI document.
 
 | Feature | Method | Path | Operation | MCP | Roles | Scopes |
 | --- | --- | --- | --- | --- | --- | --- |

@@ -1,4 +1,4 @@
-"""Component schemas for the Togavsu OpenAPI 3.1 proposal."""
+"""Component schemas for the Togavsu core OpenAPI 3.1 document."""
 
 from __future__ import annotations
 
@@ -52,12 +52,12 @@ PROBLEM_CODES = [
 
 
 def _trust_reversal_schema() -> dict:
-    """Read response only. A client cannot post this shape through TrustEntryWrite."""
+    """Read response only. A client can't post this shape through TrustEntryWrite."""
     return _obj(
         {
             "id": _uuid(),
             "created_at": _dt(),
-            "created_by": _uuid("User who posted the compensation, or the nil id for System."),
+            "created_by": _uuid("User who posted the reversal, or the nil id when the system posted it."),
             "trust_account_id": _uuid(),
             "client_id": _uuid(),
             "matter_id": _uuid(),
@@ -65,12 +65,12 @@ def _trust_reversal_schema() -> dict:
             "amount_cents": {
                 "type": "integer",
                 "not": {"const": 0},
-                "description": "Signed cents. Negative debits the client and pairs with direction debit. Positive credits the client and pairs with direction credit.",
+                "description": "Signed cents. The sign matches direction: negative with debit, positive with credit.",
             },
-            "direction": _enum(["credit", "debit"], "debit undoes a deposit. credit undoes a withdrawal, transfer, or refund."),
+            "direction": _enum(["credit", "debit"], "debit undoes a deposit; credit undoes a withdrawal, transfer, or refund."),
             "method": _PAY_METHOD,
             "description": {"type": "string"},
-            "reverses_entry_id": _uuid("The original ledger row. This compensation does not edit that row."),
+            "reverses_entry_id": _uuid("The ledger row this reverses. That row is never edited."),
             "included": _ref("Included"),
         },
         [
@@ -107,16 +107,16 @@ def _trust_entry_schema(*, read: bool, adjustment: bool) -> dict:
         properties["amount_cents"] = {
             "type": "integer",
             "not": {"const": 0},
-            "description": "Signed cents. Positive credits the client. Negative debits the client.",
+            "description": "Signed cents. Positive credits the client; negative debits.",
         }
         properties["adjustment_direction"] = _enum(
             ["credit", "debit"],
-            "credit matches a positive amount. debit matches a negative amount.",
+            "Must match the sign of amount_cents: credit for positive, debit for negative.",
         )
         required.append("adjustment_direction")
     else:
         properties["entry_type"] = _enum(non_adjust)
-        properties["amount_cents"] = _cents("Zero or greater. Direction comes from entry_type, not from the sign.")
+        properties["amount_cents"] = _cents("Zero or greater. entry_type sets the direction.")
     if read:
         properties = {
             "id": _uuid(),
@@ -146,7 +146,7 @@ def _dt(description: str = "UTC timestamp.") -> dict:
     return {"type": "string", "format": "date-time", "description": description}
 
 
-def _date(description: str = "Calendar date.") -> dict:
+def _date(description: str = "Calendar date, YYYY-MM-DD.") -> dict:
     return {"type": "string", "format": "date", "description": description}
 
 
@@ -154,7 +154,7 @@ def _cents(description: str = "Integer cents, zero or greater.") -> dict:
     return {"type": "integer", "minimum": 0, "description": description}
 
 
-def _signed_cents(description: str = "Integer cents. Negative is a balance or an adjustment, not a ledger amount.") -> dict:
+def _signed_cents(description: str = "Integer cents. A balance or an adjustment can be negative.") -> dict:
     return {"type": "integer", "description": description}
 
 
@@ -176,7 +176,7 @@ def _enum(values: list[str], description: str = "") -> dict:
 def _readable_text(description: str = "") -> dict:
     """Plain string or the shared attorney-only marker. Write schemas stay plain strings."""
     return {
-        "description": description or 'Plain text, or {"redacted": true} when the caller cannot read an attorney-only value.',
+        "description": description or 'Plain text, or {"redacted": true} when the caller can\'t read an attorney-only value.',
         "anyOf": [{"type": "string"}, _ref("RedactedText")],
     }
 
@@ -214,7 +214,7 @@ def _meta(extra: dict, required: list[str], description: str = "", mutable: bool
     properties = {
         "id": _uuid(),
         "created_at": _dt(),
-        "created_by": _uuid("User who created the row, or the nil id for System."),
+        "created_by": _uuid("User who created the row, or the nil id when the system created it."),
     }
     base_required = ["id", "created_at", "created_by"]
     if mutable:
@@ -238,12 +238,12 @@ def _register(schemas: dict[str, dict]) -> dict[str, dict]:
             patch.pop("required", None)
             patch["properties"]["status"] = _enum(
                 ["prospect", "open", "on_hold"],
-                "PATCH may move among prospect, open, and on_hold. closed is closeMatter only. A closed matter is not updated here.",
+                "PATCH moves a matter among prospect, open, and on_hold. Use closeMatter to close one. A closed matter can't be patched.",
             )
             patch["description"] = (
                 "Ordinary matter updates. Omitted fields stay as they are. "
-                "status cannot be closed and cannot change a closed matter. "
-                "closeMatter closes. reopenMatter restores the status from before the close."
+                "status can't be set to closed, and a closed matter can't be changed here. "
+                "Use closeMatter to close; reopenMatter restores the status from before the close."
             )
             generated["MatterWritePatch"] = patch
             continue
@@ -278,7 +278,7 @@ _PARTY = _enum(
         "officer",
         "authorized_user",
     ],
-    "Seeded party roles. The admin can add more; those use their own key.",
+    "Seeded party roles. An admin can add more, each with its own key.",
 )
 _INVOICE_STATUS = _enum(["draft", "sent", "viewed", "paid", "void"])
 _PAY_STATUS = _enum(["pending", "completed", "failed", "reversed"])
@@ -292,7 +292,7 @@ _ACTOR = _enum(["staff", "client", "agent", "module", "system"])
 _FONTS = ["Lora", "Merriweather", "Libre Baskerville", "Source Serif", "Inter", "IBM Plex Sans", "Source Sans", "Atkinson Hyperlegible"]
 
 def _trust_flag_schema(scope: str, owners: list[str]) -> dict:
-    """One flag shape. scope is const so matter, client, and account do not overlap."""
+    """One shape per scope. The const scope keeps the matter, client, and account shapes apart."""
     properties = {
         "trust_entry_id": _uuid(),
         "balance_cents": _signed_cents(),
@@ -316,22 +316,22 @@ SCHEMAS = _register(
         "RedactedText": _obj(
             {"redacted": {"const": True}},
             ["redacted"],
-            "Attorney-only text withheld from this caller. Events, webhooks, file summaries, and history rows use this same object.",
+            "Attorney-only text withheld from this caller. File summaries, history rows, and audit values use this same object.",
         ),
         "Uuid": _uuid(),
         "Role": _ROLE,
         "Problem": _obj(
             {
-                "type": {"type": "string", "format": "uri", "description": "Problem type URI under the firm origin."},
+                "type": {"type": "string", "format": "uri", "description": "Problem type URI. The running core doesn't send it."},
                 "title": {"type": "string"},
                 "status": {"type": "integer"},
                 "code": _enum(PROBLEM_CODES),
                 "detail": {"type": "string"},
-                "request_id": _uuid("Request id, also sent as X-Request-Id."),
+                "request_id": _uuid("Request id. The running core doesn't send it and doesn't create X-Request-Id."),
                 "errors": _arr(_ref("FieldError")),
             },
             ["type", "title", "status", "code", "detail", "request_id"],
-            "Error body for every non-2xx JSON response.",
+            "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status; Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id. This schema requires type, title, status, code, detail, and request_id and allows no other field but errors, so a running error body won't validate against it.",
         ),
         "FieldError": _obj(
             {
@@ -344,14 +344,14 @@ SCHEMAS = _register(
         "Page": _obj(
             {
                 "limit": {"type": "integer", "minimum": 1},
-                "next_cursor": _null({"type": "string", "description": "Opaque cursor. Null is the last page."}),
+                "next_cursor": _null({"type": "string", "description": "Opaque cursor. Null means this is the last page."}),
             },
             ["limit", "next_cursor"],
-            "Cursor page. The client passes next_cursor back as the cursor parameter.",
+            "Cursor page. Send next_cursor back as the cursor parameter to get the next page.",
         ),
         "Included": _obj(
             {},
-            description="Module extension rows keyed by module-id.view. A table that is not keyed to this core record cannot be included.",
+            description="Module extension rows keyed by module-id.view. A module table that isn't keyed to this core record can't be included.",
         ),
         "Contact": _meta(
             {
@@ -394,7 +394,7 @@ SCHEMAS = _register(
                 "also_known_as": _arr({"type": "string"}),
                 "date_of_birth": _null(_date()),
                 "date_of_death": _null(_date()),
-                "identifier": {"type": "string", "description": "SSN or EIN. Stored encrypted. Never returned in the clear to a caller without attorney-only access."},
+                "identifier": {"type": "string", "description": "SSN or EIN. Stored encrypted. A caller without attorney-only access never gets it in the clear."},
                 "identifier_kind": _null(_enum(["ssn", "ein"])),
                 "entity_type": {"type": "string"},
                 "formation_state": {"type": "string"},
@@ -403,7 +403,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["kind"],
-            "Writable contact fields. full_name is computed. custom_fields is written in the same transaction as the contact. Required definitions that apply must be present.",
+            "Writable contact fields. The server builds full_name. custom_fields are written in the same transaction as the contact, and every required definition that applies must be present.",
         ),
         "ContactAddress": _meta(
             {
@@ -420,7 +420,7 @@ SCHEMAS = _register(
                 "effective_to": _null(_date()),
             },
             ["contact_id", "label", "primary", "line1", "city", "region", "postal_code", "country"],
-            "Postal address. History is a new row, not an overwrite of an effective range.",
+            "Postal address. A change adds a row; the old row keeps its effective dates.",
         ),
         "ContactAddressWrite": _obj(
             {
@@ -496,11 +496,11 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
-                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "intake_dob": _null(_date("Date of birth taken at intake. A core field, separate from custom fields.")),
                 "opposing_party": _null({"type": "string"}),
                 "situation_brief": _null({"type": "string"}),
                 "intake_flags": _arr({"type": "string"}),
-                "intake_conflicts_result": {"type":"string", "readOnly":True, "description":"Core sets no_go after the No-Go transaction and seal succeed."},
+                "intake_conflicts_result": {"type":"string", "readOnly":True, "description":"The core sets no_go once the No-Go transaction and its audit seal succeed."},
                 "stage": {"type": "string"},
                 "case_number": {"type": "string"},
                 "state_case_number": {"type": "string"},
@@ -508,7 +508,7 @@ SCHEMAS = _register(
                 "county_id": _null(_uuid()),
                 "client_position": {"type": "string"},
                 "opened_on": _date(),
-                "closed_on": _null(_date("Last close date. Reopen does not clear it.")),
+                "closed_on": _null(_date("Last close date. Reopen doesn't clear it.")),
                 "close_reason": {"type": "string"},
                 "status_before_close": _null(_MATTER_STATUS),
                 "statute_of_limitations_on": _null(_date()),
@@ -520,16 +520,16 @@ SCHEMAS = _register(
                 "referral_source_id": _null(_uuid()),
                 "evergreen_minimum_cents": _null(_cents()),
                 "pro_bono": {"type": "boolean"},
-                "zero_fee": {"type": "boolean", "description": "Zero fee is not pro bono. These matters drop out of AR aging and collections."},
+                "zero_fee": {"type": "boolean", "description": "A zero-fee matter is a separate flag from pro_bono. Zero-fee matters drop out of AR aging and collections."},
                 "also_asked_about_practice_area_id": _null(_uuid()),
                 "unchecked_conflicts": {"type": "boolean", "description": "True until every party has a conflict check."},
-                "archived": {"type": "boolean", "description": "Set by archiveMatter. Distinct from closed."},
+                "archived": {"type": "boolean", "description": "Set by archiveMatter. Archived and closed are separate states."},
                 "custom_fields": _arr(_ref("CustomFieldValue")),
                 "glance": _ref("MatterGlance"),
                 "included": _ref("Included"),
             },
             ["number", "name", "practice_area_id", "status", "billing_type", "opened_on", "pro_bono", "zero_fee", "unchecked_conflicts", "archived", "custom_fields", "glance"],
-            "A matter for staff. A client receives MatterClient. Walled matters are omitted for a caller who is not on the wall.",
+            "A matter as firm users see it. A client gets MatterClient instead. A caller off the wall never sees a walled matter.",
         ),
         "MatterClient": _obj(
             {
@@ -543,14 +543,14 @@ SCHEMAS = _register(
                 "responsible_attorney_name": {"type": "string"},
             },
             ["id", "number", "name", "status", "practice_area_name", "opened_on", "responsible_attorney_name"],
-            "The client allowlist for matter JSON and MCP. A field that is not here is not returned.",
+            "The fields a client gets for a matter in JSON and MCP. No other field is returned.",
         ),
         "MatterWrite": _obj(
             {
                 "name": {"type": "string", "minLength": 1},
                 "practice_area_id": _uuid(),
                 "status": _MATTER_STATUS,
-                "intake_dob": _null(_date("Core matter intake date of birth; separate from custom fields.")),
+                "intake_dob": _null(_date("Date of birth taken at intake. A core field, separate from custom fields.")),
                 "opposing_party": _null({"type": "string"}),
                 "situation_brief": _null({"type": "string"}),
                 "intake_flags": _arr({"type": "string"}),
@@ -589,7 +589,7 @@ SCHEMAS = _register(
                 "open_doc_tender_exceptions": {"type": "integer", "minimum": 0},
             },
             ["stage", "trust_balance_cents", "time_logged_hours", "time_entry_count", "days_open", "invoice_count", "file_count", "open_doc_tender_exceptions"],
-            "At a Glance card.",
+            "The matter's At a Glance card figures.",
         ),
         "CloseMatter": _obj({"reason": {"type": "string"}}, [], "Close reason. The close is stored even when warnings are present."),
         "CloseResult": _obj(
@@ -606,10 +606,10 @@ SCHEMAS = _register(
                 ),
             },
             ["matter", "warnings"],
-            "Close result. warnings does not stop the close. The preview method returns the same shape and writes nothing.",
+            "Close result. Warnings don't stop the close. The preview method returns this shape and writes nothing.",
         ),
-        "ReopenMatter": _obj({"reason": {"type": "string", "minLength": 1}}, ["reason"], "Required reason. The previous status is restored. Close date and close reason stay on the record."),
-        "MergeRequest": _obj({"survivor_id": _uuid("Record that remains.")}, ["survivor_id"]),
+        "ReopenMatter": _obj({"reason": {"type": "string", "minLength": 1}}, ["reason"], "Required reason. Reopening restores the status from before the close; the close date and close reason stay on the record."),
+        "MergeRequest": _obj({"survivor_id": _uuid("The record that stays.")}, ["survivor_id"]),
         "MergeResult": _obj(
             {
                 "survivor_id": _uuid(),
@@ -617,7 +617,7 @@ SCHEMAS = _register(
                 "modules_relinked": _arr(_obj({"module_id": {"type": "string"}, "rows": {"type": "integer", "minimum": 0}}, ["module_id", "rows"])),
             },
             ["survivor_id", "archived_id", "modules_relinked"],
-            "Merge moves module foreign keys in the same transaction and archives the other record. It does not hard-delete.",
+            "Merge moves module foreign keys in the same transaction and archives the other record instead of deleting it.",
         ),
         "MatterParty": _meta(
             {
@@ -651,16 +651,16 @@ SCHEMAS = _register(
                 "user_ids": _arr(_uuid(), "Users allowed through the wall. Empty removes the wall."),
             },
             ["matter_id", "user_ids"],
-            "Replacement set of users on the wall. Anyone else loses the matter from lists, search, widgets, reports, and the API.",
+            "The full set of users on the wall, replacing the old one. Anyone left off loses the matter from lists, search, widgets, reports, and the API.",
         ),
         "MatterMarker": _meta(
             {
                 "matter_id": _uuid(),
                 "marker_id": _uuid(),
-                "practice_area_id": _null(_uuid("Set when the marker is Also asked about.")),
+                "practice_area_id": _null(_uuid("Set when the marker is the Also asked about marker.")),
             },
             ["matter_id", "marker_id"],
-            "A marker pinned to a matter. Pro bono and zero fee are also booleans on the matter.",
+            "A marker pinned to a matter. Pro bono and zero fee are booleans on the matter as well.",
         ),
         "MatterMarkerWrite": _obj(
             {"matter_id": _uuid(), "marker_id": _uuid(), "practice_area_id": _null(_uuid())},
@@ -698,7 +698,7 @@ SCHEMAS = _register(
                 "target": _module_local_path("Optional module-local page. A URL, scheme, or other module's route is rejected."),
             },
             ["label", "color"],
-            "Own-namespace marker. The module id comes from the signed token, not this body.",
+            "A marker in the calling module's own namespace. The module id always comes from the signed token.",
         ),
         "ModuleMarker": _meta(
             {
@@ -706,7 +706,7 @@ SCHEMAS = _register(
                 "color": {"type": "string", "pattern": "^#[0-9A-Fa-f]{6}$"},
                 "active": {"type": "boolean"},
                 "module_id": _module_id("Signed module that owns this marker."),
-                "namespace": _module_id("Same value as module_id. Firm markers are not stored on this route."),
+                "namespace": _module_id("Same value as module_id. Firm markers aren't stored on this route."),
                 "target": _null({"type": "string", "description": "Sanitized display target, or null when the marker is only a header label."}),
                 "placement": {"const": "matter-header"},
             },
@@ -725,7 +725,7 @@ SCHEMAS = _register(
                 "signed_file_id": _null(_uuid()),
                 "signature_module_id": {
                     "type": "string",
-                    "description": "Module that moved the agreement to sent; only that module may service-call it to signed (CORE-25).",
+                    "description": "Module that moved the agreement to sent. Only that module may move it to signed with a service call.",
                 },
                 "included": _ref("Included"),
             },
@@ -755,7 +755,7 @@ SCHEMAS = _register(
                 "pinned": {"type": "boolean"},
                 "tags": _arr({"type": "string"}),
                 "status": _enum(["active", "archived"]),
-                "rich_text": {"type": "boolean", "description": "True when an agent or module wrote the note. The server sanitizes it before display."},
+                "rich_text": {"type": "boolean", "description": "True when an agent or a module wrote the note. The server sanitizes it before display."},
                 "included": _ref("Included"),
             },
             ["author_id", "title", "body", "pinned", "tags", "status", "rich_text"],
@@ -806,20 +806,20 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["matter_id", "worked_on", "increments", "description", "activity_type_id"],
-            "custom_fields is written in the same transaction as the time entry. Definitions follow the matter's practice area.",
+            "custom_fields are written in the same transaction as the time entry. The matter's practice area decides which definitions apply.",
         ),
         "Timer": _meta(
             {
-                "matter_id": _null(_uuid("The timer's matter. Null until one is picked; saving needs a matter.")),
+                "matter_id": _null(_uuid("The timer's matter. Null until one is set; saveTimer and stopTimer need one.")),
                 "user_id": _uuid(),
                 "started_at": _dt(),
-                "accumulated_seconds": {"type": "integer", "minimum": 0, "description": "Seconds already counted. Pause stores them. Resume does not zero them."},
+                "accumulated_seconds": {"type": "integer", "minimum": 0, "description": "Seconds counted so far. Pause saves them and resume keeps them."},
                 "status": _enum(["running", "paused"]),
-                "description": {"type": "string", "description": "What the work is. Copied to the time entry when the timer is saved or stopped."},
-                "activity_type_id": _null(_uuid("Activity type chosen for the time entry, if any.")),
+                "description": {"type": "string", "description": "What the work is. Saving or stopping the timer copies it to the time entry."},
+                "activity_type_id": _null(_uuid("The activity type for the time entry, or null if none is set yet.")),
             },
             ["matter_id", "user_id", "started_at", "accumulated_seconds", "status"],
-            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most billing.timers_active_max active timers (default 3, as in the staff portal).",
+            "A running or paused timer. List and resume return only active timers; stopTimer returns StoppedTimer. accumulated_seconds carries across pause and resume. One user can have at most billing.timers_active_max active timers (default 3).",
         ),
         "StoppedTimer": _obj(
             {
@@ -833,35 +833,35 @@ SCHEMAS = _register(
                 "time_entry_id": _uuid("The draft time entry created by this stop."),
             },
             ["id", "matter_id", "user_id", "started_at", "stopped_at", "accumulated_seconds", "status", "time_entry_id"],
-            "Terminal timer. status is stopped. It is not an active timer and is not returned by list or resume.",
+            "A stopped timer. status is stopped, and list and resume never return it.",
         ),
         "TimerWrite": _obj(
-            {"matter_id": _uuid("Optional. A timer may start with no matter; the matter is picked before it saves."), "description": {"type": "string"}},
+            {"matter_id": _uuid("Optional. Leave it out to start a timer with no matter; set the matter before the timer is saved."), "description": {"type": "string", "description": "Optional. What the work is. On a resumed timer, a non-empty value replaces the old one."}},
             None,
-            "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict.",
+            "Starts a timer for the caller, on a matter or with no matter yet. If the caller has a paused timer on that matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer; a running one there is a 409 conflict. A start with no matter always makes a new timer. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict.",
         ),
         "TimerPatch": _obj(
-            {"matter_id": _null(_uuid("The new matter, or null to clear it; the timer then keeps running with no matter until one is picked before it saves.")), "description": {"type": "string"}, "activity_type_id": _uuid()},
+            {"matter_id": _null(_uuid("The new matter, or null to clear it. The clock doesn't change either way.")), "description": {"type": "string"}, "activity_type_id": _uuid()},
             None,
-            "Changes the timer's matter, description or activity type. Omitted fields stay as they are; matter_id null clears the matter. Moving to a matter that already has the caller's active timer is a conflict.",
+            "Changes the timer's matter, description, or activity type without touching its clock. Omitted fields stay as they are; matter_id null clears the matter. Moving the timer to a matter where the caller already has an active timer is a 409 conflict, and so is a stopped timer.",
         ),
         "TimerSave": _obj(
             {
                 "matter_id": _uuid("Defaults to the timer's matter. Required one way or the other."),
                 "user_id": _uuid("Defaults to the caller."),
                 "worked_on": _date("Defaults to today."),
-                "increments": {"type": "integer", "minimum": 1, "description": "Defaults to the timed seconds rounded up to the firm's increment, at least one increment."},
+                "increments": {"type": "integer", "minimum": 1, "description": "Defaults to the timed seconds rounded up to whole firm increments, at least one."},
                 "description": {"type": "string", "description": "Defaults to the timer's description. Required one way or the other."},
                 "activity_type_id": _uuid("Defaults to the timer's activity type. Required one way or the other."),
-                "billable": {"type": "boolean"},
+                "billable": {"type": "boolean", "description": "Defaults to true."},
             },
             None,
-            "Stops the timer and saves one reviewed time entry from it: this body is the review (the Timers popout's save form sends it), so the entry is finished and needs_review is false. stopTimer, which stops without a review, creates a draft that needs review.",
+            "The review saveTimer takes. Every field is optional; each says what it defaults to. The saved entry has needs_review false. stopTimer takes no review and leaves a draft with needs_review true.",
         ),
         "TimerStopResult": _obj(
             {"timer": _ref("StoppedTimer"), "time_entry": _ref("TimeEntry")},
             ["timer", "time_entry"],
-            "Stopping a timer creates one draft time entry. timer.status is stopped and timer.time_entry_id is that time entry.",
+            "Stopping a timer creates one draft time entry. timer.status is stopped, and timer.time_entry_id names the new entry.",
         ),
         "Expense": _meta(
             {
@@ -899,7 +899,7 @@ SCHEMAS = _register(
                 "custom_fields": _arr(_ref("CustomFieldInput")),
             },
             ["matter_id", "incurred_on", "description", "amount_cents", "expense_type_id"],
-            "custom_fields is written in the same transaction as the expense. Definitions follow the matter's practice area.",
+            "custom_fields are written in the same transaction as the expense. The matter's practice area decides which definitions apply.",
         ),
         "InvoiceLine": _obj(
             {
@@ -934,7 +934,7 @@ SCHEMAS = _register(
                 "paid_at": _null(_dt()),
                 "client_message": {"type": "string"},
                 "internal_notes": {"type": "string", "description": "Staff only. Absent from InvoiceClient."},
-                "imported": {"type": "boolean", "description": "Opening-invoice import marker (CORE-37)."},
+                "imported": {"type": "boolean", "description": "True when the invoice came from an opening-balance import."},
                 "import_source": {
                     "type": "string",
                     "enum": ["form", "csv", "api"],
@@ -944,7 +944,7 @@ SCHEMAS = _register(
                 "document_of_record_file_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                    "description": "The original invoice PDF, shown in place of a rendered one.",
                 },
                 "document_of_record_version_id": {
                     "type": "string", "format": "uuid", "readOnly": True,
@@ -972,11 +972,11 @@ SCHEMAS = _register(
                 "sent_at": _null(_dt()),
                 "paid_at": _null(_dt()),
                 "client_message": {"type": "string"},
-                "imported": {"type": "boolean", "description": "Opening-invoice import marker (CORE-37)."},
+                "imported": {"type": "boolean", "description": "True when the invoice came from an opening-balance import."},
                 "document_of_record_file_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                    "description": "The original invoice PDF, shown in place of a rendered one.",
                 },
                 "document_of_record_version_id": {
                     "type": "string", "format": "uuid", "readOnly": True,
@@ -984,7 +984,7 @@ SCHEMAS = _register(
                 },
             },
             ["id", "matter_id", "number", "issued_on", "status", "lines", "subtotal_cents", "adjustment_cents", "interest_cents", "total_cents", "amount_paid_cents", "balance_due_cents"],
-            "The client allowlist for invoice JSON, CSV, and MCP. A field that is not here is not returned, including a field added to the staff invoice later.",
+            "The fields a client gets for an invoice in JSON, CSV, and MCP. No other field is returned, including one added to the staff invoice later.",
         ),
         "InvoiceClientHistoryEntry": _obj(
             {
@@ -993,7 +993,7 @@ SCHEMAS = _register(
                 "field": _enum(["status", "total_cents", "amount_paid_cents", "balance_due_cents", "sent_at", "paid_at", "client_message", "lines"]),
             },
             ["at", "actor_kind", "field"],
-            "Client invoice history. old_value and new_value are absent. internal_notes is not a field.",
+            "Client invoice history. It has no old_value, new_value, or internal_notes.",
         ),
         "InvoicePatch": _obj(
             {
@@ -1023,14 +1023,14 @@ SCHEMAS = _register(
              "skipped": {"type": "boolean"}, "external_ref": {"type": "string"},
              "reason": {"type": "string"}},
             ["index", "row", "ok"],
-            "One row result, identical in preview and commit. Row is one-based; index is zero-based. A failed batch writes nothing, including rows marked ok.",
+            "One row's result, the same in preview and commit. row counts from 1; index counts from 0. A failed batch writes nothing, rows marked ok included.",
         ),
         "InvoiceWrite": _obj(
             {
                 "matter_id": _uuid(),
                 "number": {"type": "string", "minLength": 1},
                 "issued_on": _date(),
-                "due_on": _date("Optional due date on opening and historic imports (CORE-37)."),
+                "due_on": _date("Optional due date on opening and historic imports."),
                 "status": _INVOICE_STATUS,
                 "lines": _arr(_ref("InvoiceLine")),
                 "subtotal_cents": _signed_cents(),
@@ -1051,7 +1051,7 @@ SCHEMAS = _register(
                 "document_of_record_file_id": {
                     "type": "string",
                     "format": "uuid",
-                    "description": "Original invoice PDF shown instead of a render (CORE-37).",
+                    "description": "The original invoice PDF, shown in place of a rendered one.",
                 },
                 "document_of_record_version_id": {
                     "type": "string", "format": "uuid", "readOnly": True,
@@ -1060,7 +1060,7 @@ SCHEMAS = _register(
                 "source": {
                     "type": "string",
                     "enum": ["form", "csv", "api"],
-                    "description": "Opening import channel (CORE-37). The core sets imported and import_source from this; do not send those response-only fields on write.",
+                    "description": "Opening-import channel. The core sets imported and import_source from it; don't send those response-only fields.",
                 },
             },
             [
@@ -1077,13 +1077,13 @@ SCHEMAS = _register(
                 "balance_due_cents",
                 "write_off_cents",
             ],
-            "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance reconcile. Opening imports may set source, external_ref, document_of_record_file_id and due_on (CORE-37).",
+            "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on.",
         ),
         "InvoiceDraftRequest": {
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
-                "A flat-fee matter bills the fee. Exactly one selector is set: matter_id, or matter_ids, or from_date with to_date. "
-                "A date range does not require a matter id. The server drafts only matters the caller is allowed to bill."
+                "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
+                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),
@@ -1095,7 +1095,7 @@ SCHEMAS = _register(
                 _obj(
                     {"from_date": _date("First day included."), "to_date": _date("Last day included.")},
                     ["from_date", "to_date"],
-                    "Draft authorized matters with unbilled work on these dates. matter_id is not required.",
+                    "Draft authorized matters with unbilled work on these dates. matter_id isn't required.",
                 ),
             ],
         },
@@ -1108,11 +1108,11 @@ SCHEMAS = _register(
         "ApplyTrust": _obj(
             {
                 "client_id": _uuid("The client whose trust is debited. A matter can have more than one client."),
-                "trust_account_id": _uuid("The active firm account that holds this client's matter balance. The server does not pick another account."),
-                "amount_cents": _cents("Explicit amount. The server does not substitute the balance."),
+                "trust_account_id": _uuid("The active firm account that holds this client's matter balance. The server doesn't pick another account."),
+                "amount_cents": _cents("Explicit amount. The server never substitutes the balance."),
             },
             ["client_id", "trust_account_id", "amount_cents"],
-            "Moves trust funds from the named account to operating, posts one ledger entry, and applies a payment to the invoice.",
+            "Moves trust money from the named account to operating, posts one ledger entry, and applies the payment to the invoice.",
         ),
         "WriteOff": _obj({"amount_cents": _cents(), "reason": {"type": "string", "minLength": 1}}, ["amount_cents", "reason"]),
         "Payment": _meta(
@@ -1129,18 +1129,18 @@ SCHEMAS = _register(
                 "trust_entry_id": _null(_uuid()),
                 "fee_type": {"type":"string"},
                 "is_pro_bono": {"type":"boolean"},
-                "source": {"type": "string", "description": "manual, api, lawpay or a module id."},
+                "source": {"type": "string", "description": "manual, api, lawpay, or a module id."},
                 "refunded_cents": _cents("Sum of pending and completed refunds. Read-only."),
                 "refund_state": _enum(["none", "partial", "full"], "Read-only aggregate. Payment status stays completed."),
                 "replenishment_request_id": _null(_uuid("Optional active replenishment this trust payment satisfies.")),
                 "imported": {
                     "type": "boolean",
-                    "description": "True when this is the amount-paid-to-date payment from an opening invoice import: method other, no money moved (CORE-37).",
+                    "description": "True for the amount-paid-to-date payment an opening invoice import posts: method other, and no money moved.",
                 },
                 "included": _ref("Included"),
             },
             ["contact_id", "matter_id", "amount_cents", "destination", "method", "status", "source", "trust_account_id", "refunded_cents", "refund_state"],
-            "A payment. Amount, destination, and trust account do not change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
+            "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
             "description": "Records a payment. Standard and emergency consultation fee_type values on operating payments use the current consult-fees setting for every method, unless is_pro_bono. Off or unset consultation fees are refused. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
@@ -1231,13 +1231,12 @@ SCHEMAS = _register(
         "PaymentStatusWrite": _obj(
             {"status": _enum(["pending", "completed", "failed"])},
             ["status"],
-            "Pending may become completed or failed. The same status is idempotent and writes nothing. "
-            "Completed, failed, and reversed do not move through this method. "
-            "A settled correction is reversePayment, which needs trust:withdraw when the payment posted trust. "
-            "Sending failed for a completed payment is rejected. reversed cannot become completed.",
+            "pending can move to completed or failed. Sending the current status again writes nothing. "
+            "completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. "
+            "Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust.",
         ),
         "ProcessorInitializationWrite": {
-            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. The grant is delivered to the module and is not in this request.",
+            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. The grant is delivered to the module and isn't in this request.",
             "oneOf": [
                 _obj(
                     {
@@ -1270,7 +1269,7 @@ SCHEMAS = _register(
         "ProcessorInitialization": _obj(
             {
                 "id": _uuid(),
-                "payment_id": _uuid("Reserved at authorization. createPayment must use this id and cannot insert a second payment for this initialization."),
+                "payment_id": _uuid("Reserved at authorization. createPayment must use this id and can't insert a second payment for this initialization."),
                 "processor_module_id": _module_id(),
                 "contact_id": _uuid(),
                 "matter_id": _uuid(),
@@ -1318,7 +1317,7 @@ SCHEMAS = _register(
                 "revoked",
                 "issued_by",
             ],
-            "Bounded processor capability issued by the core. It is not an admin grant and it does not require a signed-in viewer.",
+            "A processor grant the core issues for one payment. It carries no admin rights and needs no signed-in viewer.",
         ),
         "TrustAccount": _meta(
             {
@@ -1330,7 +1329,7 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["bank", "name", "iolta", "last_four", "active"],
-            "A firm trust bank account. The full account number is not stored.",
+            "A firm trust bank account. The full account number isn't stored.",
         ),
         "TrustAccountWrite": _obj(
             {
@@ -1345,9 +1344,9 @@ SCHEMAS = _register(
         "TrustEntry": {
             "description": (
                 "Append-only ledger row. Deposit, withdrawal, transfer, and refund amounts are zero or greater. "
-                "An adjustment amount is signed: positive credits the client and negative debits the client. "
-                "A reversal is read-only compensation: amount_cents is signed, direction is debit when the amount is negative, "
-                "and reverses_entry_id names the original row. TrustEntryWrite does not accept entry_type reversal."
+                "An adjustment amount is signed; a positive amount credits the client. "
+                "A reversal is a read-only row that undoes another: amount_cents is signed, direction is debit when the amount is negative, "
+                "and reverses_entry_id names the original row. TrustEntryWrite refuses entry_type reversal."
             ),
             "oneOf": [
                 _trust_entry_schema(read=True, adjustment=False),
@@ -1369,7 +1368,7 @@ SCHEMAS = _register(
                 "flags": _arr(_ref("TrustFlag")),
             },
             ["entry", "balances", "flags"],
-            "The entry is posted. flags is non-empty when the matter, client, or account balance went below zero.",
+            "The posted entry. flags lists each matter, client, or account balance that went below zero.",
         ),
         "TrustBalances": _obj(
             {
@@ -1381,7 +1380,7 @@ SCHEMAS = _register(
             "Snapshot returned with one posted entry. The entry already names the client, matter, and account. The list endpoint uses TrustBalanceRow.",
         ),
         "TrustBalanceRow": {
-            "description": "One balance the caller can tie to an owner. matter sets client_id and matter_id. client sets client_id. account sets trust_account_id.",
+            "description": "One balance tied to its owner. A matter balance sets client_id and matter_id, a client balance sets client_id, and an account balance sets trust_account_id.",
             "oneOf": [
                 _obj(
                     {
@@ -1412,7 +1411,7 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlag": {
-            "description": "A below-zero flag for a matter, a client, or a trust account. Email goes to the admins and the responsible attorney.",
+            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
             "oneOf": [
                 _trust_flag_schema("matter", ["client_id", "matter_id"]),
                 _trust_flag_schema("client", ["client_id"]),
@@ -1437,13 +1436,13 @@ SCHEMAS = _register(
             {
                 "id": _uuid(),
                 "matter_id": _uuid(),
-                "amount_cents": _cents("Requested amount. Renamed from amount_requested_cents for the client allowlist."),
+                "amount_cents": _cents("Requested amount. The staff record calls it amount_requested_cents."),
                 "message": {"type": "string"},
                 "status": _enum(["active", "satisfied", "cancelled"]),
                 "created_at": _dt(),
             },
             ["id", "matter_id", "amount_cents", "message", "status", "created_at"],
-            "The client allowlist for replenishment JSON and MCP. A field that is not here is not returned.",
+            "The fields a client gets for a replenishment request in JSON and MCP. No other field is returned.",
         ),
         "MeTrustMatter": _obj(
             {
@@ -1462,7 +1461,7 @@ SCHEMAS = _register(
                 "description": {"type": "string"},
             },
             ["date", "type", "amount_cents", "description"],
-            "One ledger entry naming the calling client. No account numbers and no other client's figures.",
+            "One ledger entry naming the calling client. It shows no account numbers and no other client's figures.",
         ),
         "TrustReplenishmentWrite": _obj(
             {
@@ -1485,7 +1484,7 @@ SCHEMAS = _register(
                 "client_sum_difference_cents": _signed_cents("ledger_total_cents minus client_balances_sum_cents."),
             },
             ["trust_account_id", "statement_on", "statement_balance_cents", "ledger_total_cents", "client_balances_sum_cents", "statement_difference_cents", "client_sum_difference_cents"],
-            "A monthly reconciliation. Differences are stored, including zero.",
+            "A monthly reconciliation. The statement difference is stored, even when it's zero; client_sum_difference_cents is worked out from the stored totals each time it's read.",
         ),
         "TrustReconciliationWrite": _obj(
             {
@@ -1501,60 +1500,60 @@ SCHEMAS = _register(
              "event_id": {"type":"string", "format":"uuid"}, "occurred_at": _dt(),
              "data": {"type":"object", "additionalProperties":True}},
             ["contract", "event", "event_id", "occurred_at", "data"],
-            "Binding batch 2 event, unchanged to all approved linked consumers. Contract equals route; event cannot use a core event namespace. Deduplicate event_id permanently.",
+            "Provider event. Every enabled consumer that declares the contract, holds approved contracts:call, and is linked to this provider gets the fields unchanged. contract must match the route, and event can't use a core event namespace. The core queues each event_id once per consumer.",
         ),
         "TargetedContractEvent": _obj(
             {"id":{"type":"string", "minLength":1}, "contract":{"type":"string", "minLength":1},
              "consumer_id":{"type":"string", "minLength":1}, "occurred_at":_dt(),
              "action":{"type":"string", "minLength":1}, "payload":{}},
             ["id", "contract", "consumer_id", "occurred_at", "action"],
-            "Also accepted unchanged: targeted 2f envelope, delivered only to consumer_id. Existing action-prefix rules apply.",
+            "The older targeted envelope, still accepted. It goes only to consumer_id. action starts with the contract prefix (document.generated for documents.generate.v1) and stays outside core event namespaces.",
         ),
         "ProcessorPaymentRecord": _obj(
             {"intent_id":{"type":"string", "pattern":"^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
              "matter_id":_uuid(), "contact_id":_uuid()},
             ["intent_id", "contact_id"],
-            "Record an approved operating receipt once, bound to the consuming module and newly created matter (contact must be its party), or a newly created contact when matter_id is omitted. No viewer or provider call. Money fields are forbidden; repeats return the same Payment.",
+            "Records an approved operating receipt once, bound to the consuming module and to a matter it created (the contact must be a party on it), or to a contact it created when matter_id is omitted. There's no viewer and no provider call. Money fields are refused, and a repeat returns the same Payment.",
         ),
         "CalendarOccupancyBlock": _obj(
             {"starts_at":_dt(), "ends_at":_dt(), "all_day":{"type":"boolean"}}, ["starts_at", "ends_at", "all_day"],
-            "Service-only firm-wide occupancy under calendar:read, including events on walled matters only when they have no assigned attendee user (no active attendee users; inactive users do not count). Start/end and all_day only: all_day is the sole widening of the times-only shape; exact requested interval overlap; no identifiers, video or other details.",
+            "Firm-wide occupancy for a service call under calendar:read. An event on a walled matter counts only when it has no assigned attendee user; an inactive user doesn't count as assigned. Each block is an event that overlaps the requested interval and carries only starts_at, ends_at, and all_day.",
         ),
         "CalendarBusyBlock": _obj(
             {"starts_at": _dt(), "ends_at": _dt(), "all_day": {"type": "boolean"}},
             ["starts_at", "ends_at", "all_day"],
-            "Occupancy only, including walled events. No event, matter, attendee or author identifiers or details.",
+            "Occupancy only, walled events included. It carries no event, matter, attendee, or author ids or details.",
         ),
         "ProcessorPaymentWrite": _obj(
             {"intent_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"},
              "amount_cents": {"type": "integer", "minimum": 1}, "destination": {"const": "operating"},
              "payment_token": {"type": "string", "minLength": 1, "writeOnly": True}},
             ["intent_id", "amount_cents", "destination", "payment_token"],
-            "processor.payment.v1 authorize: a processor-hosted field token only. Approved payments:write required on both modules and consumer bearer. Never raw card data. Core stores a digest only.",
+            "processor.payment.v1 authorize request. payment_token is a token from the processor's hosted fields; raw card data is never accepted. Both modules need approved payments:write, and so does the consumer's bearer. The core stores only a digest.",
         ),
         "ProcessorPaymentRecover": _obj(
             {"intent_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"}}, ["intent_id"],
-            "Recover a previously attempted processor.payment.v1 intent. Never reauthorizes an ambiguous attempt.",
+            "Recovers an earlier processor.payment.v1 intent. An ambiguous attempt is never authorized a second time.",
         ),
         "ProcessorPaymentResult": _obj(
             {"intent_id": {"type": "string"}, "status": _enum(["approved", "declined", "pending"]),
              "amount_cents": {"type": "integer", "minimum": 1}, "destination": {"const": "operating"},
              "reference_number": {"type": "string", "minLength": 1, "maxLength": 200, "pattern": "\\S"}, "decline_code": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$"}},
             ["intent_id", "status", "amount_cents", "destination"],
-            "Approved requires reference_number, declined forbids it; pending forbids both optional fields. All results must match the original intent/amount/destination. Only approved permits paid-intake continuation. No core matter/contact/payment write occurs in the broker.",
+            "approved requires reference_number. declined refuses it, and pending refuses both reference_number and decline_code. Every result must match the original intent, amount, and destination. Only approved lets paid intake go on. The broker writes no core matter, contact, or payment.",
         ),
         "CalendarVideo": _obj(
             {"requested":{"type":"boolean"}, "provider":_null({"type":"string", "pattern":"^[a-z][a-z0-9-]{0,40}[a-z0-9]$", "minLength":2, "maxLength":42}),
              "host_user_id":_null(_uuid()), "provider_meeting_id":_null({"type":"string", "maxLength":200})},
             ["requested"],
-            "Video booking metadata. Requested is required on create. Provider follows the manifest module-id rule (2 to 42 lowercase slug characters). New or changed hosts must be active core users; unchanged hosts may remain after deactivation. Location holds the join link.",
+            "Video booking details. requested is required on create. provider follows the manifest module-id rule (2 to 42 lowercase slug characters). A new or changed host must be an active core user; a host left unchanged stays after deactivation. location holds the join link.",
         ),
         "CalendarVideoPatch": _obj(
             {"requested": _null({"type":"boolean"}),
              "provider":_null({"type":"string", "pattern":"^[a-z][a-z0-9-]{0,40}[a-z0-9]$", "minLength":2, "maxLength":42}),
              "host_user_id":_null(_uuid()), "provider_meeting_id":_null({"type":"string", "maxLength":200})},
             [],
-            "PATCH merges supplied fields against the current video object under a row lock. Omitted fields are preserved; null clears a field (requested resets to false). Whole video null clears the object. A patch on absent video starts with requested false and null fields. New or changed hosts must be active; an unchanged deactivated host is preserved.",
+            "PATCH merges the supplied fields into the current video object under a row lock. Omitted fields stay; null clears a field, and a null requested goes back to false. A null video clears the whole object. A patch on an event with no video starts from requested false and null fields. A new or changed host must be active; an unchanged deactivated host stays.",
         ),
         "CalendarEvent": _meta(
             {
@@ -1640,7 +1639,7 @@ SCHEMAS = _register(
                 "letter_salutation": {"type": "string"},
             },
             ["user_id", "start_date"],
-            "Read-only available-dates request. It creates, changes, and deletes no calendar event.",
+            "Read-only available-dates request. It writes no calendar event.",
         ),
         "AvailableDatesResponse": _obj(
             {
@@ -1674,19 +1673,19 @@ SCHEMAS = _register(
                 "financial_classification": _null(
                     _enum(
                         ["receipt", "invoice_pdf"],
-                        "Set by the core. receipt is an expense receipt. invoice_pdf is a stored invoice PDF. Every other file leaves this null. A caller cannot set it.",
+                        "Set by the core. receipt is an expense receipt. invoice_pdf is a stored invoice PDF. Every other file leaves this null. A caller can't set it.",
                     )
                 ),
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
                 "library": {
                     "type": "boolean",
-                    "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender does not process it.",
+                    "description": "Firm library file. When true, matter_id and contact_id are null. Firm roles only; Doc Tender doesn't process it.",
                 },
                 "source": {"type": "string"},
                 "arrived_as": {"type": "string", "description": "Name the file arrived with. Kept for audit and page order. Not the display name."},
                 "locked_fields": _arr(_enum(["name", "category", "matter", "grouping"])),
-                "summary": _readable_text("Hover summary from the published Doc Tender result. Omitted when that result does not exist yet. Attorney-only text is {\"redacted\": true}."),
+                "summary": _readable_text("Hover summary from the published Doc Tender result. Omitted when that result doesn't exist yet. Attorney-only text is {\"redacted\": true}."),
                 "current_version_id": _null(_uuid()),
                 "trashed_at": _null(_dt()),
                 "trashed_by": _null(_uuid()),
@@ -1694,11 +1693,11 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["name", "extension", "origin", "attorney_only", "shared_with_client", "library", "source", "locked_fields", "warnings"],
-            "A core file record. Bytes live on a storage backend under an opaque key that this API does not return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests cannot set it. library is a firm-shared file with no matter or contact.",
+            "A core file record. Bytes live on a storage backend under an opaque key that this API doesn't return. financial_classification is server-owned: an expense receipt or a stored invoice PDF. Write requests can't set it. library is a firm-shared file with no matter or contact.",
         ),
-        "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. A rename is edit history."),
+        "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
         "FileMove": _obj({"folder_id": _null(_uuid())}, ["folder_id"], "Moves the record between folders. Bytes stay where they are."),
-        "FileStatusWrite": _obj({"status": _FILE_STATUS}, ["status"], "Mark draft, final, executed, or filed. A model does not set status."),
+        "FileStatusWrite": _obj({"status": _FILE_STATUS}, ["status"], "Mark draft, final, executed, filed, or received. Doc Tender never sets status."),
         "FileTrash": _obj({}, description="Moves the file to the trash. It stays listed and restorable."),
         "FilePurge": _obj({"confirm_name": {"type": "string", "minLength": 1}}, ["confirm_name"], "Admin only. The typed name must match. The audit row remains."),
         "FileVersion": _meta(
@@ -1716,7 +1715,7 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["file_id", "number", "storage_backend_id", "size_bytes", "sha256", "media_type", "saved_by", "how", "quarantined"],
-            "An immutable file version. The storage key is not in the API.",
+            "An immutable file version. The storage key isn't in the API.",
             mutable=False,
         ),
         "FileGrantView": _obj(
@@ -1744,7 +1743,7 @@ SCHEMAS = _register(
                 "page": _ref("Page"),
             },
             ["projection", "data", "page"],
-            "One page of grant version projections. projection is grant so an empty data array is not also a FileVersion page.",
+            "One page of grant version projections. projection is grant, so an empty page can't pass as a FileVersion page.",
         ),
         "FileRendition": _meta(
             {
@@ -1756,18 +1755,18 @@ SCHEMAS = _register(
                 "made_by": {"type": "string"},
             },
             ["file_version_id", "kind", "number", "size_bytes", "sha256", "made_by"],
-            "A rendition. Markdown copies are kept. Reprocessing adds a version and does not overwrite.",
+            "A rendition. Markdown copies are kept. Reprocessing adds a version and never overwrites one.",
             mutable=False,
         ),
         "FileUploadUserOwner": _obj(
             {"owner_kind": {"const": "user"}, "owner_user_id": _uuid("The signed-in user who started the upload.")},
             ["owner_kind", "owner_user_id"],
-            "Interactive or client upload. The server sets the user. The client cannot name another user.",
+            "Interactive or client upload. The server sets the user. The client can't name another user.",
         ),
         "FileUploadModuleOwner": _obj(
             {"owner_kind": {"const": "module"}, "owner_module_id": _module_id("The installed module that owns this upload.")},
             ["owner_kind", "owner_module_id"],
-            "Background upload. The owner is the installed module. There is no fabricated user id.",
+            "Background upload. The installed module owns it, and no user id stands in for the module.",
         ),
         "FileUpload": _obj(
             {
@@ -1780,7 +1779,7 @@ SCHEMAS = _register(
                 "status": _enum(["receiving", "staged", "published", "expired"]),
             },
             ["id", "owner", "chunk_size_bytes", "next_offset", "size_bytes", "expires_at", "status"],
-            "A resumable upload. owner is either a user or a module. An upload with neither is invalid. Chunks are files.upload_chunk_bytes, starting at 8 MB. status staged means the bytes are stored and no file record exists yet.",
+            "A resumable upload. owner is a user or a module; an upload with neither is invalid. Chunk size is files.upload_chunk_bytes, 8 MiB (8,388,608 bytes) by default. status staged means the bytes are stored and no file record exists yet.",
         ),
         "FileUploadWrite": _obj(
             {
@@ -1805,7 +1804,7 @@ SCHEMAS = _register(
                 "contact_id": _null(_uuid()),
                 "name": {"type": "string"},
                 "status": _enum(["draft", "final", "executed", "filed", "received"]),
-                "on_behalf_of_user_id": _uuid("Optional active staff, attorney or admin with write access to the actual matter/contact placement and attorney_only flag, including library publications; recorded as file author. Caller access is checked first: an inaccessible target returns the same not_found regardless of author. Once the caller may write, all author failures return the same validation error. Module and source service remain in audit."),
+                "on_behalf_of_user_id": _uuid("Optional file author: an active staff member, attorney, or admin with write access to the file's matter or contact and its attorney_only flag, library files included. The caller's access is checked first, so a target the caller can't reach returns not_found whatever author is named. After that, every author failure returns the same validation error. The audit row still names the module and source service."),
                 "attorney_only": {"type": "boolean"},
                 "shared_with_client": {"type": "boolean"},
                 "library": {
@@ -1817,7 +1816,7 @@ SCHEMAS = _register(
             "Publishes one staged upload. upload_id is unique in the batch. A repeated id rejects the batch. Publishing an upload that already has a file replays that file and emits no new version event. library true requires matter_id and contact_id null.",
         ),
         "BackgroundFileGrantRequest": {
-            "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body cannot name a module id, a role, or an expiry.",
+            "description": "Matter publication names one authorized matter. Unassigned ingestion names no matter. The body can't name a module id, a role, or an expiry.",
             "oneOf": [
                 _obj(
                     {
@@ -1831,7 +1830,7 @@ SCHEMAS = _register(
                     {
                         "assignment": {"const": "unassigned"},
                         "source": _enum(["email", "zoom", "importer", "drop_folder"]),
-                        "contact_id": _null(_uuid("Optional contact already authorized for this module. Not a matter guess.")),
+                        "contact_id": _null(_uuid("Optional contact this module is already authorized for.")),
                         "queue": {"type": "string", "minLength": 1, "description": "Optional review queue key owned by this module."},
                     },
                     ["assignment", "source"],
@@ -1839,7 +1838,7 @@ SCHEMAS = _register(
             ],
         },
         "BackgroundFileAuthorization": {
-            "description": "Core-issued pre-upload grant. Matter grants name one matter. Unassigned grants create files with no matter and cannot assign one. Not an admin grant.",
+            "description": "Pre-upload grant the core issues. A matter grant names one matter. An unassigned grant creates files with no matter and can't assign one. It carries no admin rights.",
             "oneOf": [
                 _obj(
                     {
@@ -1848,11 +1847,11 @@ SCHEMAS = _register(
                         "matter_id": _uuid(),
                         "source": _enum(["email", "zoom", "importer", "drop_folder"]),
                         "allowed_operations": _arr({"type": "string"}),
-                        "expires_at": _dt("After this instant the grant is forbidden."),
+                        "expires_at": _dt("Calls under the grant after this time are refused as forbidden."),
                         "revoked": {"type": "boolean"},
                         "expired": {"type": "boolean"},
                         "issued_by": {"const": "core"},
-                        "upload_ids": _arr(_uuid(), "Uploads created under this grant. Empty until createFileUpload."),
+                        "upload_ids": _arr(_uuid(), "Uploads created under this grant. Empty until the first createFileUpload."),
                         "tenant_id": {"type": "string", "minLength": 1},
                     },
                     ["module_id", "assignment", "matter_id", "source", "allowed_operations", "expires_at", "revoked", "expired", "issued_by", "upload_ids", "tenant_id"],
@@ -1885,7 +1884,7 @@ SCHEMAS = _register(
                 "matter_id": _null(_uuid()),
                 "contact_id": _null(_uuid()),
             },
-            description="Metadata a person may edit without a new file version. Doc Tender still cannot replace a person-locked name, category, matter, or grouping. Name stays on the rename method. Folder stays on the move method.",
+            description="Metadata a person may edit without a new file version. Doc Tender still can't replace a person-locked name, category, matter, or grouping. Change the name with renameFile and the folder with moveFile.",
         ),
         "FileLink": _meta(
             {
@@ -1894,7 +1893,7 @@ SCHEMAS = _register(
                 "relationship": _enum(["conversion_of", "grouped_photo_source", "attachment"]),
             },
             ["from_file_id", "to_file_id", "relationship"],
-            "A typed link. conversion_of: to_file was converted from from_file. grouped_photo_source: from_file is a photo in the grouped to_file. attachment: to_file is attached to from_file. A caller who cannot read either file does not receive the link. The relationship does not change after create.",
+            "A typed link. conversion_of: to_file was converted from from_file. grouped_photo_source: from_file is a photo in the grouped to_file. attachment: to_file is attached to from_file. A caller who can't read both files doesn't get the link. The relationship never changes after create.",
             mutable=False,
         ),
         "FileLinkWrite": _obj(
@@ -1926,8 +1925,8 @@ SCHEMAS = _register(
         ),
         "FileArchiveEntry": {
             "description": (
-                "One zip member. Exactly one of version_id or rendition_id. path is relative, /-separated, at most 255 bytes, "
-                "with no leading /, no backslash, no . or .. segment and no control character; paths are unique without regard to case."
+                "One zip member. Set exactly one of version_id or rendition_id. path is relative and /-separated, at most 255 bytes, "
+                "with no leading /, no backslash, no . or .. segment, and no control character. Paths must be unique, ignoring case."
             ),
             "oneOf": [
                 _obj(
@@ -1962,9 +1961,9 @@ SCHEMAS = _register(
         },
         "FileArchiveRequest": {
             "description": (
-                "Exactly one of file_ids, folder_id or entries. confirm_quarantine defaults to false. "
+                "Set exactly one of file_ids, folder_id, or entries. confirm_quarantine defaults to false. "
                 "A quarantined version without confirmation returns quarantine_confirmation_required and no zip. "
-                "Credentials are checked once when the request starts; the zip streams to completion after token expiry."
+                "Credentials are checked once, at the start; the zip finishes streaming even if the token expires midway."
             ),
             "oneOf": [
                 _obj(
@@ -2002,7 +2001,7 @@ SCHEMAS = _register(
                         },
                     },
                     ["entries"],
-                    "Named version or rendition members (CORE-21).",
+                    "Named version or rendition members.",
                 ),
             ],
         },
@@ -2010,12 +2009,12 @@ SCHEMAS = _register(
         "EditLock": _obj(
             {"file_id": _uuid(), "user_id": _uuid(), "since": _dt(), "renewed_at": _dt()},
             ["file_id", "user_id", "since", "renewed_at"],
-            "The lock lapses after editor.lock_timeout_seconds without a renewal. The starting value is 5 minutes.",
+            "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default; this document names the setting editor.lock_timeout_seconds.",
         ),
         "Folder": _meta(
             {"matter_id": _uuid(), "name": {"type": "string"}, "sort_order": {"type": "integer"}},
             ["matter_id", "name", "sort_order"],
-            "A folder record. Moving a file between folders does not move bytes.",
+            "A folder record. Moving a file between folders doesn't move bytes.",
         ),
         "FolderWrite": _obj({"matter_id": _uuid(), "name": {"type": "string", "minLength": 1}, "sort_order": {"type": "integer"}}, ["matter_id", "name"]),
         "StorageBackend": _meta(
@@ -2029,7 +2028,7 @@ SCHEMAS = _register(
                 "drop_folder": {"type": "boolean"},
             },
             ["kind", "name", "encryption", "default", "health", "backed_up", "drop_folder"],
-            "Storage adapter settings. Secrets are write-only. S3 and Dropbox encryption cannot be turned off.",
+            "Storage adapter settings. Secrets are write-only. S3 and Dropbox encryption can't be turned off.",
         ),
         "StorageBackendWrite": _obj(
             {
@@ -2039,7 +2038,7 @@ SCHEMAS = _register(
                 "default": {"type": "boolean"},
                 "backed_up": {"type": "boolean"},
                 "drop_folder": {"type": "boolean"},
-                "settings": {"type": "object", "additionalProperties": True, "description": "Backend settings. Secret fields are stored encrypted and are not returned."},
+                "settings": {"type": "object", "additionalProperties": True, "description": "Backend settings. Secret fields are stored encrypted and aren't returned."},
             },
             ["kind", "name"],
         ),
@@ -2088,7 +2087,7 @@ SCHEMAS = _register(
                 "read_only": {"type": "boolean", "const": True},
             },
             ["commit", "source", "read_only"],
-            "Pinned LawCraft commit. It is not a setting.",
+            "The LawCraft commit this build pins. No setting changes it.",
         ),
         "EditorCommand": _obj(
             {
@@ -2138,7 +2137,7 @@ SCHEMAS = _register(
                 "last_error": {"type": "string"},
             },
             ["file_version_id", "stage", "status", "attempts"],
-            "A Doc Tender job. A closed matter is stored as not_processed_matter_closed and makes no model call. Library files are not_processed_library and never queued. The published labels are getDocTenderResult, not this object.",
+            "A Doc Tender job. A closed matter is stored as not_processed_matter_closed and makes no model call. Library files are not_processed_library and never queued. Published labels come from getDocTenderResult.",
             mutable=False,
         ),
         "DocTenderException": _meta(
@@ -2165,7 +2164,7 @@ SCHEMAS = _register(
                 "note": {"type": "string"},
             },
             ["action"],
-            "A person resolving an exception locks name, category, matter, or grouping when they set one. Doc Tender does not change a locked field later.",
+            "A person resolving an exception locks name, category, matter, or grouping when they set one. Doc Tender doesn't change a locked field later.",
         ),
         "Citation": {
             "description": "Where the field was read. At least one of page or timestamp is non-null.",
@@ -2202,7 +2201,7 @@ SCHEMAS = _register(
         ),
         "DocTenderResult": _obj(
             {
-                "id": _uuid("The doc_tender_results row. An extension table keys to this id."),
+                "id": _uuid("The doc_tender_results row id. A module extension table keys to it."),
                 "file_id": _uuid(),
                 "file_version_id": _uuid(),
                 "summary": _readable_text(),
@@ -2221,7 +2220,7 @@ SCHEMAS = _register(
         ),
         "DocTenderFileStatus": _obj(
             {
-                "status": {"type": "string", "description": "The newest job's status; empty when no job has run. Library files report not_processed_library with no job."},
+                "status": {"type": "string", "description": "The newest job's status, or empty when no job has run. A library file reports not_processed_library with no job."},
                 "label": {"type": "string"},
                 "flags": _arr(
                     _obj(
@@ -2289,7 +2288,7 @@ SCHEMAS = _register(
                 "included": _ref("Included"),
             },
             ["name", "email", "roles", "active"],
-            "A user. Password, TOTP secret, and recovery codes are not on this object.",
+            "A user. Password, TOTP secret, and recovery codes aren't on this object.",
         ),
         "UserCreate": _obj(
             {
@@ -2348,7 +2347,7 @@ SCHEMAS = _register(
                 "address": _null(_ref("MailingAddress")),
             },
             ["contact_id", "email", "phone", "address"],
-            "Client-linked contact primary email, phone and mailing address. Sign-in email is separate.",
+            "Primary email, phone, and mailing address of the client's linked contact. The sign-in email is separate.",
         ),
         "ClientAppointment": _obj(
             {
@@ -2361,7 +2360,7 @@ SCHEMAS = _register(
                 "matter_id": _uuid("Matter the appointment belongs to."),
             },
             ["title", "kind", "start", "end", "all_day", "location", "matter_id"],
-            "Upcoming client_meeting or court_date on a matter the client can read. No notes, attendees or other calendar fields.",
+            "Upcoming client_meeting or court_date on a matter the client can read. No notes, attendees, or other calendar fields.",
         ),
         "MeContactWrite": _obj(
             {
@@ -2373,12 +2372,12 @@ SCHEMAS = _register(
                 }),
                 "address": _ref("MailingAddress"),
             },
-            description="Optional primary email, phone and mailing address. Omitted fields are left unchanged. Sign-in email stays on requestEmailChange.",
+            description="Optional primary email, phone, and mailing address. Omitted fields stay as they are. The sign-in email changes only through requestEmailChange.",
         ),
         "EmailChangeRequest": _obj(
             {"email": {"type": "string", "format": "email"}},
             ["email"],
-            "The address the caller wants. It is not saved until confirmEmailChange.",
+            "The address the caller wants. It isn't saved until confirmEmailChange.",
         ),
         "EmailChangePending": _obj(
             {"status": {"const": "verification_sent"}, "email": {"type": "string", "format": "email"}},
@@ -2408,8 +2407,8 @@ SCHEMAS = _register(
         "ApiTokenWrite": {
             "description": (
                 "An admin issues a token bound to one user or one module. "
-                "Requested scopes must be within the issuing credential and within that owner's role or approved module permissions. "
-                "A bearer cannot gain scopes it does not already hold."
+                "The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. "
+                "The running core binds a body with neither owner_user_id nor module_id to the calling user; this schema requires one of them."
             ),
             "oneOf": [
                 _obj(
@@ -2495,7 +2494,7 @@ SCHEMAS = _register(
                 "currency": _enum(["USD"], "Always USD."),
             },
             ["firm_name", "time_zone", "currency"],
-            "Firm books profile for a module books reader (CORE-02).",
+            "Firm profile for a module with books read access.",
         ),
         "BooksMatter": _obj(
             {
@@ -2507,7 +2506,7 @@ SCHEMAS = _register(
                 "responsible_attorney_user_id": _null(_uuid()),
             },
             ["id", "number", "name", "status", "client_contact_id", "responsible_attorney_user_id"],
-            "Matter projection for a module books reader. A walled matter is not_found.",
+            "Matter as a module with books read access sees it. A walled matter returns not_found.",
         ),
         "BooksBillingAddress": _obj(
             {
@@ -2546,7 +2545,7 @@ SCHEMAS = _register(
                 "billing_address",
                 "archived",
             ],
-            "Billing details for a contact the books reader may see. No date of birth, identifier, tags or custom fields.",
+            "Billing details for a contact the books reader may see. No date of birth, identifier, tags, or custom fields.",
         ),
         "UserDirectoryEntry": _obj(
             {
@@ -2564,7 +2563,7 @@ SCHEMAS = _register(
                 "name": {"type": "string"},
             },
             ["id", "name"],
-            "Client projection of a directory row: active staff, attorney or admin users only.",
+            "A directory row as a client sees it: active staff, attorney, and admin users only.",
         ),
         "ClientAccess": _obj(
             {
@@ -2599,7 +2598,7 @@ SCHEMAS = _register(
         "ClientAccessTemporaryPassword": _obj(
             {"temporary_password": {"type": "string", "minLength": 12}},
             ["temporary_password"],
-            "Temporary password shown once. Never logged or audited.",
+            "Temporary password, shown once. It's never logged or audited.",
         ),
         "ClientAccessStatus": _obj(
             {
@@ -2627,7 +2626,7 @@ SCHEMAS = _register(
         "FactorReauthentication": {
             "description": (
                 "Recent proof of an existing factor, required before resetTotp or regenerateRecoveryCodes. "
-                "A boolean is not accepted. totp_code is a code for the current secret, not the replacement. "
+                "A boolean is refused. totp_code comes from the current secret; a code from the replacement doesn't count. "
                 "reauthentication_token is a server-issued proof bound to this user and this action."
             ),
             "oneOf": [
@@ -2644,7 +2643,7 @@ SCHEMAS = _register(
                 "subgroups": _arr(_obj({"id": {"type": "string"}, "collapsed": {"type": "boolean"}}, ["id", "collapsed"])),
             },
             ["collapsed", "subgroups"],
-            "Saved per user and applied on the next computer.",
+            "Saved per user, so it follows the user to the next computer.",
         ),
         "NotificationPreference": _obj(
             {
@@ -2654,7 +2653,7 @@ SCHEMAS = _register(
                 "email_required": {"type": "boolean"},
             },
             ["kind", "in_app", "email", "email_required"],
-            "One cell of the preference grid. email_required true cannot be turned off.",
+            "One cell of the preference grid. email_required true can't be turned off.",
         ),
         "NotificationPreferences": _obj({"items": _arr(_ref("NotificationPreference"))}, ["items"]),
         "HomeLayout": _meta(
@@ -2665,7 +2664,7 @@ SCHEMAS = _register(
                 "widgets": _arr(_ref("LayoutWidget")),
             },
             ["page", "name", "default", "widgets"],
-            "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, on each page: every page has its own count. The working layout is a different resource and does not count.",
+            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -2681,7 +2680,7 @@ SCHEMAS = _register(
                 "filters": {"type": "object", "additionalProperties": True},
                 "hidden": {
                     "type": "boolean",
-                    "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead.",
+                    "description": "Away from home, true hides the panel and keeps its place. Home can't hide a widget; leave it out of widgets instead.",
                 },
             },
             ["widget_id", "x", "y", "w", "h"],
@@ -2731,7 +2730,7 @@ SCHEMAS = _register(
                 ),
             },
             ["id", "title", "target", "page_path", "rows"],
-            "Widget payload. The title target carries the same filters as the rows. A walled matter is absent.",
+            "Widget payload. The title target carries the same filters as the rows. A walled matter never appears.",
         ),
         "Notification": _meta(
             {
@@ -2764,7 +2763,7 @@ SCHEMAS = _register(
                 },
                 "link_path": {
                     "type": "string",
-                    "description": "Optional path starting with /portal/ or /modules/. Absolute URL is appended to text.",
+                    "description": "Optional path starting with /portal/ or /modules/. The core appends the absolute URL to text.",
                 },
                 "matter_id": _uuid(
                     "Optional matter. Required with to_contact_ids. With any sent recipient, emits mail.sent on the timeline."
@@ -2787,8 +2786,8 @@ SCHEMAS = _register(
                 },
             },
             "description": (
-                "sendModuleMail body (CORE-04). Exactly one of to_user_ids or to_contact_ids. "
-                "The core resolves addresses and never returns them."
+                "sendModuleMail body. Set exactly one of to_user_ids or to_contact_ids. "
+                "The core looks up the addresses and never returns them."
             ),
         },
         "ModuleMailRecipientResult": _obj(
@@ -2812,7 +2811,7 @@ SCHEMAS = _register(
                 "name_tokens": {"type": "array", "maxItems": 50, "items": {"type": "string"}},
                 "known_matter_ids": {"type": "array", "maxItems": 50, "items": _uuid(), "uniqueItems": True},
             },
-            "description": "matchMail body (CORE-26). Each list is at most 50 entries.",
+            "description": "matchMail body. Each list holds at most 50 entries.",
         },
         "MailMatchContact": _obj(
             {
@@ -2852,10 +2851,10 @@ SCHEMAS = _register(
                     "description": "Map of requested address to matching non-archived contacts.",
                 },
                 "matters": _arr({"$ref": "#/components/schemas/MailMatchMatter"}),
-                "match_token": {"type": "string", "description": "Service call only: task authorization naming the module and returned matter ids, valid 15 minutes."},
+                "match_token": {"type": "string", "description": "Service calls only: a task authorization naming the module and the returned matter ids, valid for 15 minutes."},
             },
             ["contacts_by_address", "matters"],
-            "matchMail response (CORE-26).",
+            "matchMail response.",
         ),
         "MailFilingGrantRequest": _obj(
             {
@@ -2864,7 +2863,7 @@ SCHEMAS = _register(
                 "message_key": {"type": "string", "minLength": 1},
             },
             ["match_token", "matter_id", "message_key"],
-            "issueMailFilingGrant body (CORE-27).",
+            "issueMailFilingGrant body.",
         ),
         "MailFilingAuthorization": _obj(
             {
@@ -2877,7 +2876,7 @@ SCHEMAS = _register(
                 "issued_by": {"type": "string"},
             },
             ["task_authorization", "module_id", "matter_id", "message_key", "expires_at", "allowed_operations", "issued_by"],
-            "Mail filing task authorization (CORE-27), valid 15 minutes.",
+            "Mail filing task authorization, valid for 15 minutes.",
         ),
 
         "ModuleMailResult": _obj(
@@ -2919,8 +2918,8 @@ SCHEMAS = _register(
                 },
             },
             "description": (
-                "createNotification body (CORE-03). Exactly one of user_id, audience, or recipient_roles. "
-                "The actor is the token, not a field in the body."
+                "createNotification body. Set exactly one of user_id, audience, or recipient_roles. "
+                "The actor always comes from the token."
             ),
         },
         "CreateNotificationResult": _obj(
@@ -2949,7 +2948,7 @@ SCHEMAS = _register(
                 "groups": _arr(_obj({"scope": {"type": "string"}, "hits": _arr(_ref("SearchHit"))}, ["scope", "hits"])),
             },
             ["query", "scope", "groups"],
-            "Grouped hits. An empty group is the no-match result. The UI sentence is: No matches for {query} in {scope}.",
+            "Grouped hits. An empty group means no match; the search page then reads: No matches for {query} in {scope}.",
         ),
         "ClientNavEntry": _obj(
             {
@@ -2958,12 +2957,12 @@ SCHEMAS = _register(
                 "title": {"type": "string", "minLength": 1},
             },
             ["module_id", "tab_id", "title"],
-            "One client portal nav tab from an enabled module (CORE-10).",
+            "One client portal nav tab from an enabled module.",
         ),
         "ClientNavContext": _obj(
             {"data": _arr(_ref("ClientNavEntry"))},
             ["data"],
-            "Client portal navigation entries for tabs with nav true (CORE-10).",
+            "Client portal navigation entries for tabs with nav true.",
         ),
         "NavContext": _obj(
             {
@@ -2981,7 +2980,7 @@ SCHEMAS = _register(
                 "modules": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
             },
             ["is_admin", "firm_short_name", "staff_portal_label", "sidebar_collapsed", "subgroups", "badges", "entries", "modules"],
-            "Everything the sidebar needs. Hiding an entry here is not the access check.",
+            "Everything the sidebar needs. Leaving an entry out of the sidebar doesn't block access; each route checks access on its own.",
         ),
         "HelpSection": _meta({"title": {"type": "string"}, "sort_order": {"type": "integer"}}, ["title", "sort_order"]),
         "HelpSectionWrite": _obj({"title": {"type": "string", "minLength": 1}, "sort_order": {"type": "integer"}}, ["title"]),
@@ -3067,7 +3066,7 @@ SCHEMAS = _register(
                 "client_visible": {"type": "boolean"},
             },
             ["actor_kind", "action", "record_type", "record_id", "summary", "client_visible"],
-            "An activity-stream event. Clients cannot spoof actor_kind or actor_id.",
+            "An activity-stream event. The server sets actor_kind and actor_id.",
             mutable=False,
         ),
         "EventWrite": _obj(
@@ -3085,15 +3084,15 @@ SCHEMAS = _register(
         "TaskAuthorization": _obj(
             {
                 "module_id": _module_id("The registered module this delivery is for."),
-                "event_id": _uuid("The event id. A different event cannot reuse the grant."),
+                "event_id": _uuid("The event id. The grant works for this event only."),
                 "event_type": {"type": "string"},
                 "file_id": _uuid(),
                 "version_id": _uuid(),
                 "matter_id": _null(_uuid()),
-                "allowed_operations": _arr({"type": "string"}, "Operation ids the grant permits. Others are forbidden."),
+                "allowed_operations": _arr({"type": "string"}, "Operation ids the grant permits. Any other operation is forbidden."),
                 "allowed_fields": _arr({"type": "string"}, "Metadata fields the grant permits."),
-                "expires_at": _dt("After this instant the grant is forbidden."),
-                "revoked": {"type": "boolean", "description": "A core revocation makes the grant forbidden."},
+                "expires_at": _dt("Calls under the grant after this time are refused as forbidden."),
+                "revoked": {"type": "boolean", "description": "True once the core revokes the grant; calls under it are then forbidden."},
             },
             [
                 "module_id",
@@ -3106,7 +3105,7 @@ SCHEMAS = _register(
                 "expires_at",
                 "revoked",
             ],
-            "Core-issued capability for one event's file and version. It is not an admin grant and it does not require an iframe token.",
+            "A grant for one event's file and version, as this document defines it for file.version_created. The running core doesn't issue it, and file.version_created deliveries carry none.",
         ),
         "WebhookEvent": _obj(
             {
@@ -3118,18 +3117,18 @@ SCHEMAS = _register(
                 "record_type": {"type": "string"},
                 "record_id": {"type": "string"},
                 "matter_id": _null(_uuid()),
-                "summary": _readable_text("Plain summary, or {\"redacted\": true} when the text is attorney-only. Null is not a summary."),
+                "summary": _readable_text("Plain summary, or {\"redacted\": true} when the text is attorney-only."),
                 "task_authorization": _null(_ref("TaskAuthorization")),
                 "processor_authorization": _null(_ref("ProcessorAuthorization")),
                 "background_file_authorization": _null(_ref("BackgroundFileAuthorization")),
                 "client_id": _null(_uuid()),
                 "trust_account_id": _null(_uuid()),
-                "balance_cents": _null({"type": "integer", "description": "Resulting balance in cents. Negative is below zero."}),
+                "balance_cents": _null({"type": "integer", "description": "The balance after the entry, in cents. A negative value is below zero."}),
                 "trust_entry_id": _null(_uuid("Ledger row that left the balance below zero.")),
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex> HMAC-SHA256 of timestamp + dot + raw body, keyed with the module's webhook secret; X-Togavsu-Timestamp repeats the signed timestamp, checked within five minutes with constant-time comparison. The kit also accepts sha256=<hex> raw-body HMAC with an optional unsigned timestamp, which offers no timestamp replay protection. Deduplicate event ids for both forms. A plain hash of the body is not a signature. file.version_created includes task_authorization for the subscribed module. payment.processor_authorized includes processor_authorization for the registered processor. file.background_authorized includes background_file_authorization for the installed module. Other events set all three to null. Ordinary file events require events:read, files:read and a subscription, and use the retained file row’s current placement visibility at enqueue. Only the purge marker is ignored, so file.purged and earlier pending file events can deliver after purge; walled and attorney-only files remain hidden, and ordinary file reads still return not_found. Missing file services or rows fail closed; other visibility errors abort enqueue. trust.flag_raised also includes client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and it is delivered only to a subscriber with trust:read. " + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\n" + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -3139,7 +3138,7 @@ SCHEMAS = _register(
                 "bytes": {"type": "integer", "minimum": 0},
                 "kind": _enum(["nightly", "pre_update", "manual", "safety", "imported"]),
                 "files": {"type": "boolean", "description": "The archive holds every file version and rendition (Markdown copies included) from the backed-up storage backends. False for the safety backup a restore takes while the core is stopped."},
-                "destination_errors": {"type": "array", "items": {"type": "string"}, "description": "Destinations the archive could not be copied to. The admin is mailed as well."},
+                "destination_errors": {"type": "array", "items": {"type": "string"}, "description": "Destinations the archive couldn't be copied to. Every active admin also gets an email."},
             },
             ["status", "kind"],
             "A backup archive. The bytes are encrypted with the backup passphrase.",
@@ -3166,13 +3165,13 @@ SCHEMAS = _register(
             {
                 "id": {"type": "string", "pattern": "^restore-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}$", "description": "Supervisor restore id."},
                 "backup_id": _null(_BACKUP_ID),
-                "error": {"type": "string", "description": "Why a failed restore stopped. invalid_backup includes a damaged or partial file set, refused before the database swap. files_rolled_back means the file bytes could not be written, so the safety backup taken before the swap was restored as a separate restore of that backup and the previous data is live. files_not_restored means the database was restored, the file bytes were not, and the rollback did not complete."},
+                "error": {"type": "string", "description": "Why a failed restore stopped. invalid_backup includes a damaged or partial file set, refused before the database swap. files_rolled_back means the file bytes could not be written, so the safety backup taken before the swap was restored as a separate restore of that backup and the previous data is live. files_not_restored means the database was restored, the file bytes were not, and the rollback didn't complete."},
                 "status": _enum(["running", "completed", "failed"]),
                 "interrupts_users": {"type": "boolean", "const": True},
-                "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and does not carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments or sealed client identifiers sealed with that missing key. Absent when nothing was lost."},
+                "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
             },
             ["status", "interrupts_users"],
-            "A restore. This is the operation that interrupts users.",
+            "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
         ),
         "BackupUpload": _obj(
@@ -3182,7 +3181,7 @@ SCHEMAS = _register(
                 "bytes": {"type": "integer", "minimum": 0},
             },
             ["upload_token", "checksum", "bytes"],
-            "Produced by uploading a backup archive the admin downloaded. The token is the source for a restore. It is not itself a restore.",
+            "Returned when an admin uploads a backup archive. Pass upload_token to createRestore as the restore source; the upload alone restores nothing.",
         ),
         "RestoreWrite": _obj(
             {
@@ -3206,19 +3205,19 @@ SCHEMAS = _register(
         ),
         "UpdateStart": _obj(
             {},
-            description="Starts an update now. A scheduled run stays inside the window. This admin action may run outside the window.",
+            description="Starts an update now. Scheduled runs keep to the update window; this admin call can run outside it.",
         ),
         "ManifestNetworkEntry": {
             **_obj(
                 {
                     "host": {"type": "string", "description": "Lower-case DNS name, *.domain, or *. IP literals are refused."},
-                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Only a firm admin may save or change this setting through Admin > Modules or the admin settings API; module-credential writes are refused and audited regardless of network approval. Its saved admin address is a mail or HTTPS server, including LAN hosts. Port 443 accepts a bare host or an https URL with no port or port 443; mail ports accept a bare host or host:port only when the port matches the entry. Only the saved host is permitted through CONNECT; unsafe addresses and core interface subnets are refused."},
-                    "port": {"type": "integer", "description": "Defaults to 443 for host; required for host_setting: 25, 465, 587, 143, 993 or 443."},
+                    "host_setting": {"type": "string", "minLength": 1, "description": "Key of a string setting in the same manifest. Only a firm admin can save or change it, under Admin > Modules or through the admin settings API; a write with the module's own credentials is refused and audited, whatever network approval the module holds. The saved value names a mail or HTTPS server, LAN hosts included. For port 443 it's a bare host or an https URL with no port or port 443; for a mail port it's a bare host, or host:port when the port matches the entry. CONNECT reaches only the saved host. Unsafe addresses and the core's own interface subnets are refused."},
+                    "port": {"type": "integer", "description": "Defaults to 443 for host. Required for host_setting: 25, 465, 587, 143, 993, or 443."},
                     "reason": {"type": "string", "minLength": 1, "maxLength": 500},
                     "required": {"type": "boolean", "default": True},
                 },
                 ["reason"],
-                "Declared internet access. Exactly one of host or host_setting. A wildcard excludes its apex. Host * ignores its port.",
+                "Declared internet access. Set exactly one of host or host_setting. *.domain doesn't match the bare domain. Host * ignores its port.",
             ),
             "oneOf": [{"required": ["host"], "not": {"required": ["host_setting"]}}, {"required": ["host_setting", "port"], "not": {"required": ["host"]}, "properties": {"port": {"enum": [25, 465, 587, 143, 993, 443]}}}],
             "allOf": [{
@@ -3228,7 +3227,7 @@ SCHEMAS = _register(
         },
         "ModuleReport": _obj(
             {"reason": {"type": "string", "minLength": 1, "maxLength": 500}},
-            ["reason"], "Reports an installed marketplace module to its marketplace.",
+            ["reason"], "Reports an installed marketplace module to the marketplace that lists it.",
         ),
         "ModuleReportAnswer": {"type":"object","additionalProperties":True,"description":"The marketplace's answer to the firm's report."},
         "Module": _obj(
@@ -3241,7 +3240,7 @@ SCHEMAS = _register(
                 "replaces": _null(_enum(["time", "trust", "calendar"])),
                 "status": _enum(["awaiting_approval", "installed", "disabled", "uninstalling"]),
                 "price": {
-                    "description": "Manifest price (CORE-35): legacy string form is price_display only; structured form uses amount_cents, currency, interval, note. The core never charges it.",
+                    "description": "Manifest price. The older string form fills price_display only; the structured form uses amount_cents, currency, interval, and note. The core never charges it.",
                     "oneOf": [
                         {"type": "string"},
                         _obj(
@@ -3256,7 +3255,7 @@ SCHEMAS = _register(
                 },
                 "price_display": {
                     "type": "string",
-                    "description": "Human-readable price shown on the install screen (CORE-35).",
+                    "description": "Price text shown on the install screen.",
                 },
             },
             ["id", "name", "version", "enabled", "permissions", "status"],
@@ -3271,7 +3270,7 @@ SCHEMAS = _register(
                 "created_at": {"type": "string", "format": "date-time"},
             },
             ["id", "contract", "consumer_id", "provider_id", "created_at"],
-            "An admin-approved consumer↔provider link for one named contract (CORE-31).",
+            "An admin-approved link between a consumer module and a provider module for one named contract.",
         ),
         "ModuleStaffBanner": _obj(
             {
@@ -3281,12 +3280,12 @@ SCHEMAS = _register(
                 "src": {"type": "string"},
             },
             ["module_id", "path", "height", "src"],
-            "One staff banner slot for an enabled module (CORE-34).",
+            "One staff banner slot for an enabled module.",
         ),
         "ModuleInstall": _obj(
             {"source": _enum(["local", "marketplace"]), "listing_id": {"type": "string"}, "version": {"type": "string"}},
             ["source"],
-            "Marketplace install. A local package is multipart on the same path.",
+            "Marketplace install. A local package goes to the same path as multipart.",
         ),
         "ModuleUpdate": _obj(
             {
@@ -3294,7 +3293,7 @@ SCHEMAS = _register(
                 "version": {"type": "string", "description": "Required when source is marketplace. The package manifest supplies it for a local upload."},
             },
             ["source"],
-            "Selects the next version. A local package is the multipart alternative on the same path.",
+            "Selects the next version. A local package goes to the same path as multipart.",
         ),
         "ModuleUpdateResult": _obj(
             {
@@ -3303,25 +3302,25 @@ SCHEMAS = _register(
                 "outcome": _enum(["updated", "awaiting_approval", "kept_previous"]),
             },
             ["module", "previous_version", "outcome"],
-            "awaiting_approval means new permissions are waiting and the old version keeps running. kept_previous means a failed signature, migration, or health check left the installed version in place.",
+            "awaiting_approval: new permissions wait for an admin and the old version keeps running. kept_previous: a failed signature, migration, or health check left the installed version in place.",
         ),
         "ModulePermissions": _obj(
             {"decisions": _arr(_obj({"scope": {"type": "string"}, "decision": _enum(["approve", "decline"])}, ["scope", "decision"]))},
             ["decisions"],
-            "Approves or declines scopes and network entries from the signed manifest. Network decisions use the scope key returned in Module.permissions. required on this request is ignored. "
-            "A declined required permission cancels the install. Declining an optional permission leaves it off the token. "
-            "The previous version keeps running when a new version asks for more.",
+            "Approves or declines scopes and network entries from the signed manifest. A network decision uses the scope key Module.permissions returns. The signed manifest decides what's required; a required flag on this request is ignored. "
+            "Declining a required permission cancels the install. A declined optional permission stays off the token. "
+            "When a new version asks for more, the previous version keeps running.",
         ),
         "ModuleUninstall": _obj(
             {"data": _enum(["keep", "delete"]), "confirmation": {"type": "string"}, "backup_id": _null(_uuid())},
             ["data", "confirmation"],
-            "delete drops the schema only after backup_id names a completed backup and confirmation equals the module id.",
+            "confirmation must equal the module id for keep and delete alike. delete drops the module's schema only after a backup. backup_id can name a completed backup from this installation, taken after the module was disabled and its data last changed; leave it empty and the core takes a new backup first.",
         ),
         "TrustedKey": _meta(
             {
                 "name": {"type": "string"},
                 "public_key_pem": {"type": "string"},
-                "built_in": {"type": "boolean", "readOnly": True, "description": "True for the fixed Chariton Media (built in) key."},
+                "built_in": {"type": "boolean", "readOnly": True, "description": "True for the Chariton Media (built in) key that ships with the core."},
                 "removed": {"type": "boolean", "readOnly": True, "description": "True when built-in trust has been removed; false for ordinary local keys."},
             },
             ["name", "public_key_pem", "built_in", "removed"],
@@ -3331,7 +3330,7 @@ SCHEMAS = _register(
         "DomainHandler": _obj(
             {"domain": _enum(["time", "trust", "calendar"]), "module_id": {"type": "string"}, "handler": _enum(["core", "module"])},
             ["domain", "handler"],
-            "Which implementation serves the domain. Switching back sets module_id empty and handler core. Core data stays readable.",
+            "Which implementation serves the domain. Switching back to the core sets module_id empty and handler core. Core data stays readable.",
         ),
         "DomainHandlerWrite": _obj({"module_id": {"type": "string"}}, description="Empty module_id restores the core."),
         "MarketplaceListing": _obj(
@@ -3349,35 +3348,35 @@ SCHEMAS = _register(
                         ["version", "released_at"],
                     )
                 ),
-                "price_note": {"type": "string", "description": "The provider's listing price information, including any provider disclaimer. Togavsu never sells or bills modules."},
+                "price_note": {"type": "string", "description": "The provider's price text for the listing, including any provider disclaimer. Togavsu never sells or bills modules."},
                 "flagged": {"type": "boolean"},
                 "flag_note": {"type": "string"},
                 "pulled": {"type": "boolean"},
                 "notice": {"type": "string"},
             },
             ["id", "name", "author", "version", "signing_key", "permissions", "version_history", "price_note", "flagged", "pulled", "notice"],
-            "A marketplace listing as the core shows it. The notice states that the marketplace does not review modules.",
+            "A marketplace listing as the core shows it. The notice says the marketplace doesn't review modules.",
         ),
         "ModuleAlert": _meta(
             {"module_id": {"type": "string"}, "kind": _enum(["flag", "pull", "malware", "restore"]), "note": {"type": "string"}},
             ["module_id", "kind", "note"],
-            "An alert delivered to admins by dashboard and email.",
+            "An alert sent to admins on the dashboard and by email.",
         ),
         "ContextToken": _obj(
             {
                 "token": {"type": "string"},
                 "expires_at": _dt(),
-                "viewer_user_id": _uuid("The caller. A client cannot name another user."),
-                "roles": _arr(_ROLE, "The caller's roles. A client token does not gain firm roles."),
+                "viewer_user_id": _uuid("The caller. A client can't name another user."),
+                "roles": _arr(_ROLE, "The caller's roles. A client token never gains a firm role."),
                 "matter_id": _null(_uuid()),
                 "allowed_operations": _arr({"type": "string"}, "Operation ids this token may accompany."),
             },
             ["token", "expires_at", "viewer_user_id", "roles", "allowed_operations"],
-            "Short-lived signed context. It is not the session cookie. A client receives only their own shared matter and the upload operations.",
+            "Short-lived signed context, separate from the session cookie. A client's token covers only that client's own shared matter and the upload operations.",
         ),
         "ContextTokenRequest": _obj(
             {"matter_id": _null(_uuid())},
-            description="The viewer is the authenticated caller. user_id and roles are not accepted.",
+            description="The viewer is the signed-in caller. The body can't set user_id or roles.",
         ),
         "ModuleSecret": _obj(
             {
@@ -3394,7 +3393,7 @@ SCHEMAS = _register(
                 },
             },
             ["name", "value"],
-            "One sealed secret opened for the calling module (CORE-06).",
+            "One sealed secret, opened for the calling module.",
         ),
         "ModuleSecretWrite": _obj(
             {
@@ -3422,7 +3421,7 @@ SCHEMAS = _register(
                 },
             },
             ["id", "module_id", "user_id", "name", "created_at", "last_used_at"],
-            "One module device grant (CORE-28). The secret is omitted on list.",
+            "One module device grant. List leaves the secret out.",
         ),
         "ModuleDeviceWrite": _obj(
             {
@@ -3451,7 +3450,7 @@ SCHEMAS = _register(
                 "checksum": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
             },
             ["version", "name", "checksum"],
-            "Reference to one numbered migration. This contract records the checksum. Applying the SQL is pending and is not performed here.",
+            "One numbered migration and its checksum. The core applies new migrations in order at install and update, and refuses a package that changes or drops a migration that already ran.",
         ),
         "ManifestExtension": _obj(
             {
@@ -3472,13 +3471,12 @@ SCHEMAS = _register(
                 "scope": {"type": "string", "pattern": "^views:" + MODULE_ID_PATTERN[1:-1] + r"\.[a-z0-9_]+:read$"},
             },
             ["name", "core_record", "key_column", "columns", "scope"],
-            "Published read view keyed to one core record. include= uses scope views:{module_id}.{view}:read.",
+            "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read.",
         ),
         "ManifestCustomField": {
             "description": (
-                "A module-owned custom field. The key is namespaced by the signed manifest id. "
-                "Ownership is that id, not a module id supplied by the caller. "
-                "Section 8.14 types and record targets. Adding a field does not change the database schema."
+                "A module-owned custom field. The running core reads record, key, label, and type and refuses any other field. It needs a core record name in record, a label that isn't blank, and a key of up to 63 lowercase letters, digits, or underscores that doesn't start with a digit. "
+                "An entry shaped by this schema is refused: the core doesn't read record_type, field_type, sort_order, required, options, or practice_area_ids, and this schema's dotted, module-namespaced key fails the core's key rule. Adding a field doesn't change the database schema."
             ),
             "oneOf": [
                 _obj(
@@ -3517,13 +3515,13 @@ SCHEMAS = _register(
             },
             [],
             "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. "
-            "Custom fields and extension tables are the two ways a module adds fields to a core record. "
-            "A present declaration that breaks this shape is rejected. Migration execution and custom-field registration remain pending.",
+            "A module adds fields to a core record with custom fields or extension tables. "
+            "The running core reads data.extends, data.views, and data.custom_fields and refuses unknown keys at every level. It has no extensions or migrations key, and this schema's view and custom-field entries use field names it doesn't read, so any entry shaped by this schema gets the manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields.",
         ),
         "ManifestPermission": {
             "description": (
-                "Canonical form is scope plus required. required defaults to true. "
-                "A string is shorthand for required true. The core normalizes that shorthand only after the package signature verifies."
+                "The full form is scope plus required, and required defaults to true. "
+                "The running core installs only this form and refuses a package whose manifest lists a bare string; this document accepts a bare string as shorthand for a required scope."
             ),
             "oneOf": [
                 {"type": "string", "minLength": 1},
@@ -3536,7 +3534,7 @@ SCHEMAS = _register(
         },
         "ModuleManifest": _obj(
             {
-                "id": _module_id("Module slug. The same pattern as the {module_id} path parameter. Not a path. Core-only source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
+                "id": _module_id("Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
                 "name": {"type": "string"},
                 "version": {"type": "string"},
                 "author": {"type": "string"},
@@ -3544,10 +3542,10 @@ SCHEMAS = _register(
                 "license": {"type": "string"},
                 "price_note": {"type": "string"},
                 "image": _obj({"reference": {"type": "string"}, "digest": {"type": "string"}}, ["reference", "digest"]),
-                "network": {"type":"array","items":_ref("ManifestNetworkEntry"),"maxItems":32,"description":"Absent means legacy unrestricted access; [] means no internet. Required for marketplace uploads."},
-                "permissions": _arr(_ref("ManifestPermission"), "Requested scopes. A string means required. An object may set required false."),
-                "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows; requires contacts:read. Module paths are framed with a viewer context.")),
-                "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Per-hook Authorization forwarding requires approved webhooks:authorization. Provider credentials are never core auth.")),
+                "network": {"type":"array","items":_ref("ManifestNetworkEntry"),"maxItems":32,"description":"Absent means the older unrestricted access; [] means no internet. A marketplace upload must include it."},
+                "permissions": _arr(_ref("ManifestPermission"), "Requested scopes, each an object with scope and an optional required flag that defaults to true. The running core refuses a bare string here; this document accepts one as a required scope."),
+                "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows. Needs contacts:read. The core frames the module path with a viewer context.")),
+                "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Forwarding the Authorization header for a hook needs approved webhooks:authorization. A provider's credentials never authenticate to the core.")),
                 "widgets": _arr(_ref("ManifestWidget")),
                 "sidebar": _arr(_ref("ManifestSidebarEntry")),
                 "sidebar_panel": _ref("ManifestSidebarPanel"),
@@ -3563,11 +3561,11 @@ SCHEMAS = _register(
             },
             ["id", "name", "version", "image", "permissions"],
             "Signed togavsu-module.yaml as JSON. A widget without a click-through target fails install. "
-            "help and tabs may be omitted. A present help object or tab must be a complete contribution. "
-            "Registering manifest help pages into the help center at install remains pending.",
+            "help and tabs are optional, but a help object or tab that's present must be complete. "
+            "The core adds the help pages to the help center when the module comes up.",
         ),
         "ManifestWidgetTarget": {
-            "description": "A module-local page, or an allowlisted core page with typed filters. Not a raw URL.",
+            "description": "A module-local page, or an allowlisted core page with typed filters. A raw URL is refused.",
             "oneOf": [
                 _obj(
                     {
@@ -3593,7 +3591,7 @@ SCHEMAS = _register(
                         ),
                         "filters": _obj(
                             {
-                                "matter_id": _null(_uuid("Matter filter. A walled matter the caller cannot see is not_found.")),
+                                "matter_id": _null(_uuid("Matter filter. A walled matter the caller can't see is not_found.")),
                                 "from_date": _date(),
                                 "to_date": _date(),
                                 "view": _enum(["day", "week", "month"]),
@@ -3632,7 +3630,7 @@ SCHEMAS = _register(
             {
                 "id": {"type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"},
                 "title": {"type": "string", "minLength": 1},
-                "markdown": {"type": "string", "minLength": 1, "description": "Markdown body. The core sanitizes it when rendering."},
+                "markdown": {"type": "string", "minLength": 1, "description": "Markdown body. The core sanitizes it when it renders the page."},
                 "keywords": _arr({"type": "string", "minLength": 1}, "Search keywords."),
                 "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ManifestHelpCover"}},
             },
@@ -3649,8 +3647,8 @@ SCHEMAS = _register(
                 "pages": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/ManifestHelpPage"}},
             },
             ["pages"],
-            "Module guide. Omit help when the module has no pages. An empty object is not a guide. "
-            "Copying these pages into the help center at install remains pending.",
+            "Module guide. Omit help when the module has no pages; an empty object is refused. "
+            "The core adds these pages to the help center when the module comes up.",
         ),
         "ManifestTab": _obj(
             {
@@ -3668,7 +3666,7 @@ SCHEMAS = _register(
                 "roles": _arr(_ROLE),
             },
             ["id", "title", "placement", "target", "scopes", "roles"],
-            "A home-screen or matter-screen tab. Placement is not an admin or profile page. target is module-local.",
+            "A home-screen or matter-screen tab. It can't be placed on an admin or profile page. target is module-local.",
         ),
         "ManifestSidebarEntry": _obj(
             {
@@ -3690,7 +3688,7 @@ SCHEMAS = _register(
                 "roles": _arr(_ROLE, "Roles that may render the entry and open the target."),
             },
             ["id", "section", "label", "icon", "order", "target", "scopes", "roles"],
-            "A sidebar entry. id is unique in the manifest. target is a module-local path, not a core route or another module's path. Two ids with different targets open two pages.",
+            "A sidebar entry. id is unique in the manifest. target is a module-local path; a core route or another module's path is refused. Two ids with different targets open two pages.",
         ),
         "ManifestSidebarPanel": _obj(
             {
@@ -3713,7 +3711,7 @@ SCHEMAS = _register(
                 "roles": _arr(_ROLE),
             },
             ["id", "label", "target", "scopes", "roles"],
-            "A quick-create item. target is a module-local path. The same normalization and role and scope checks apply as sidebar entries.",
+            "A quick-create item. target is a module-local path. It gets the same normalization and role and scope checks as a sidebar entry.",
         ),
         "ManifestSearchScope": _obj(
             {"id": {"type": "string"}, "label": {"type": "string"}},
@@ -3729,7 +3727,7 @@ SCHEMAS = _register(
                 "roles": _arr(_ROLE),
             },
             ["id", "title", "target", "scopes", "roles"],
-            "A matter-screen panel. target is required and is not derived from the id.",
+            "A matter-screen panel. target is required; the core never builds it from the id.",
         ),
         "ManifestMatterAction": _obj(
             {
@@ -3740,7 +3738,7 @@ SCHEMAS = _register(
                 "roles": _arr(_ROLE),
             },
             ["id", "label", "target", "scopes", "roles"],
-            "A matter-screen action. target is required and is not derived from the id.",
+            "A matter-screen action. target is required; the core never builds it from the id.",
         ),
         "ManifestMatterScreen": _obj(
             {
@@ -3776,7 +3774,7 @@ SCHEMAS = _register(
         "AiCallRequest": _obj(
             {"task": {"type": "string", "minLength": 1}, "input": {"type": "object", "additionalProperties": True}, "matter_id": _null(_uuid())},
             ["task", "input"],
-            "A module asks the core to run a model. The module does not receive the provider key.",
+            "A module asks the core to run a model. The module never gets the provider key.",
         ),
         "AiCall": _meta(
             {
@@ -3788,7 +3786,7 @@ SCHEMAS = _register(
                 "cost_micro_usd": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Sum of attempt costs in millionths of a US dollar. 15000 is $0.015000. Zero is an unpriced call.",
+                    "description": "Sum of attempt costs in millionths of a US dollar; 15000 is $0.015. Zero means the call had no price.",
                 },
                 "fell_back": {"type": "boolean"},
                 "attempts": _arr(_ref("AiCallAttempt")),
@@ -3820,7 +3818,7 @@ SCHEMAS = _register(
         "SeatCount": _obj(
             {"active_seats": {"type": "integer", "minimum": 0}, "by_role": {"type": "object", "additionalProperties": {"type": "integer"}}},
             ["active_seats", "by_role"],
-            "Active seats for a commercial host to bill from. Client-only users are counted in by_role and not in active_seats. No license key is checked.",
+            "Active seats a commercial host can bill from. Client-only users count in by_role but not in active_seats. No license key is checked.",
         ),
         "ConflictRecord": _meta(
             {
@@ -3857,7 +3855,7 @@ SCHEMAS = _register(
         "ConflictHit": _obj(
             {
                 "id": _uuid(),
-                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Recorded refund outcome and errors visible to staff; contains no conflict reason."},
+                "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"}}},"required":["success","errors"],"additionalProperties":False,"description":"Refund outcome and errors staff can see. It never holds a conflict reason."},
                 "matched_record_type": _enum(["contact", "party", "conflict_record"]),
                 "matched_id": _uuid(),
                 "score": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -3868,15 +3866,15 @@ SCHEMAS = _register(
             ["id", "matched_record_type", "matched_id", "score", "name"],
         ),
         "ConflictCheck": _meta(
-            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Advisory problems or sequence errors; a failure after an issued refund includes its confirmation id and amount. Refund/reversal and any sent email stand."}},"required":["success","errors"],"additionalProperties":False},
+            {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Warnings or sequence errors. A failure after a refund went out includes the refund's confirmation id and amount. The refund, its reversal, and any email already sent stand."}},"required":["success","errors"],"additionalProperties":False},
                 "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
-            "Hits at or above practice.conflict_score_floor. Scoring runs in the application, not in SQL.",
+            "Hits that score at or above practice.conflict_score_minimum, 60 by default; this document names the setting practice.conflict_score_floor. The core scores hits in its own code, outside the database.",
         ),
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. Only an attorney records No-Go; every other role receives redacted conflict reasons. A missing client email or unconfigured system mail prevents No-Go from starting. Core commits a refund-started mark before calling LawPay. No-Go first attempts the latest completed LawPay operating card consultation refund and immediately reverses that payment with reason and refund id, then emails the client. One core transaction clears the four core intake fields, locks the core Client user (or records not locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and validates the dedicated conflict audit seal (LAW-18). A failed email or transaction leaves those core changes rolled back; refund/reversal and any sent email stand. A repeated decision reuses the reversed refund id, amount and original timestamp. A reversal-write failure logs and displays the No-Go refund id and sends the missed-charge email. A later mark without reversal records refund outcome unknown: check the LawPay console, with no new refund. No retry or queue.",
+            "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one.",
         ),
         "PracticeArea": _meta(
             {
@@ -3929,7 +3927,7 @@ SCHEMAS = _register(
                 "active": {"type": "boolean"},
             },
             ["name", "description", "default_amount_cents", "active"],
-            "A catalog item. Deactivating it leaves past invoices as they were.",
+            "A fee catalog item. Deactivating it leaves past invoices as they were.",
         ),
         "FeeItemWrite": _obj(
             {
@@ -3971,7 +3969,7 @@ SCHEMAS = _register(
                 "module_id": {"type": "string"},
             },
             ["record_type", "key", "label", "field_type", "sort_order", "required", "practice_area_ids", "retired"],
-            "A custom field. Adding one does not change the database schema. Retiring hides it and keeps values.",
+            "A custom field. Adding one doesn't change the database schema. Retiring one hides it and keeps its values.",
         ),
         "CustomFieldDefinitionWrite": _obj(
             {
@@ -3991,7 +3989,7 @@ SCHEMAS = _register(
             ["definition_id", "key"],
         ),
         "CustomFieldInput": {
-            "description": "One custom-field value written with the record. Exactly one value key is set, and it must match the definition type. Other properties are rejected.",
+            "description": "One custom-field value written with the record. Set exactly one value key, matching the definition type. Other properties are refused.",
             "oneOf": [
                 _obj({"definition_id": _uuid(), "key": {"type": "string", "minLength": 1}, "text": {"type": "string"}}, ["definition_id", "key", "text"]),
                 _obj({"definition_id": _uuid(), "key": {"type": "string", "minLength": 1}, "long_text": {"type": "string"}}, ["definition_id", "key", "long_text"]),
@@ -4038,10 +4036,10 @@ SCHEMAS = _register(
             {
                 "client_id": _uuid("Which client's trust is debited when the matter has more than one client."),
                 "trust_account_id": _uuid("The active firm account that holds that client's matter balance."),
-                "amount_cents": _cents("Explicit amount. The UI may prefill the matter flat fee; the server does not."),
+                "amount_cents": _cents("Explicit amount. The screen may prefill the matter's flat fee; the server never does."),
             },
             ["client_id", "trust_account_id", "amount_cents"],
-            "Applies the flat fee from the named client and trust account. A different account on the same matter is not debited.",
+            "Applies the flat fee from the named client and trust account. No other account on the matter is debited.",
         ),
         "LoginRequest": _obj({"email": {"type": "string", "format": "email"}, "password": {"type": "string"}}, ["email", "password"]),
         "LoginResponse": _obj(
@@ -4063,7 +4061,7 @@ SCHEMAS = _register(
                 "secret": {"type": "string", "description": "Base32 TOTP secret, shown once."},
             },
             ["status", "enrollment_token", "otpauth_uri", "secret"],
-            "Issued before a session exists. The next call is confirmTotpEnrollment.",
+            "Issued before a session exists. Send enrollment_token to confirmTotpEnrollment next.",
         ),
         "TotpResetChallenge": _obj(
             {
@@ -4071,7 +4069,7 @@ SCHEMAS = _register(
                 "enrollment_token": {"type": "string", "minLength": 1},
                 "expires_at": _dt("The token is refused after this time."),
                 "otpauth_uri": {"type": "string"},
-                "secret": {"type": "string", "description": "Pending base32 secret, shown once. It is not active yet."},
+                "secret": {"type": "string", "description": "Pending base32 secret, shown once. It turns on only after confirmTotpReset."},
             },
             ["status", "enrollment_token", "expires_at", "otpauth_uri", "secret"],
             "Authenticated reset challenge. The current secret stays active until confirmTotpReset. The token is single-use.",
@@ -4095,7 +4093,7 @@ SCHEMAS = _register(
                 "code": {"type": "string", "minLength": 6},
             },
             ["enrollment_token", "code"],
-            "Confirms the first TOTP code. No session is required.",
+            "Confirms the first TOTP code. No session is needed.",
         ),
         "SessionStarted": _obj(
             {
@@ -4125,7 +4123,7 @@ SCHEMAS = _register(
             ["setup_code", "firm_name", "time_zone", "admin_name", "admin_email", "password", "backup_passphrase"],
             "First-run setup requires the current setup code. A missing or wrong code returns 403 setup_code_invalid and writes no firm or account data. A second completed setup returns already_set_up. Two-factor enrollment is optional by default.",
         ),
-        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}, "demo": {"type": "boolean", "description": "True only in a public demo build; release images must report false."}}, ["status", "version", "demo"]),
+        "Health": _obj({"status": {"type": "string", "const": "ok"}, "version": {"type": "string"}, "demo": {"type": "boolean", "description": "True only in a public demo build. Release images report false."}}, ["status", "version", "demo"]),
         "MailPassword": _obj({"password": {"type": "string", "minLength": 1}}, ["password"]),
         "MailTest": _obj({"to": {"type": "string", "format": "email"}}, ["to"]),
         "JsonRpcRequest": _obj(
@@ -4136,7 +4134,7 @@ SCHEMAS = _register(
                 "params": {"type": "object", "additionalProperties": True},
             },
             ["jsonrpc", "method"],
-            "MCP JSON-RPC. Methods: initialize, tools/list, tools/call. tools/call params.name is an operationId. params.arguments contains path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments.",
+            "MCP JSON-RPC. Methods: initialize, ping, tools/list, and tools/call, plus the notifications/initialized notification. For tools/call, params.name is an operationId and params.arguments holds path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments. The running core needs a session or a bearer on every method except notifications/initialized.",
         ),
         "JsonRpcResponse": _obj(
             {
@@ -4197,7 +4195,7 @@ QUERY = {
         "in": "query",
         "required": False,
         "schema": {"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
-        "description": "Page size. Replaced from api.page_size and api.max_page_size, or from the list's own page-size setting.",
+        "description": "Page size. Defaults to api.page_size, or to the list's own page-size setting; api.max_page_size caps it.",
     },
     "include": _query(
         "include",
@@ -4207,10 +4205,10 @@ QUERY = {
     "format": _query("format", _enum(["json", "csv"]), "json is the default. csv returns text/csv."),
     "q": _query("q", {"type": "string"}, "Case-insensitive substring."),
     "archived": _query("archived", {"type": "boolean"}, "Filter by the archived flag. Default lists omit archived rows."),
-    "kind": _query("kind", {"type": "string"}, "Kind filter. The resource description names the values."),
+    "kind": _query("kind", {"type": "string"}, "Kind filter. The operation description lists the values."),
     "tag": _query("tag", {"type": "string"}, "Tag filter."),
-    "email": _query("email", {"type": "string"}, "Exact-match contact email filter (CORE-30 service-call lookup)."),
-    "phone": _query("phone", {"type": "string"}, "Exact-match contact phone E.164 filter (CORE-30 service-call lookup)."),
+    "email": _query("email", {"type": "string"}, "Exact-match contact email filter, for service-call lookups."),
+    "phone": _query("phone", {"type": "string"}, "Exact-match contact phone filter in E.164, for service-call lookups."),
 
     "matter_id": _query("matter_id", _ref("Uuid"), "Matter filter."),
     "contact_id": _query("contact_id", _ref("Uuid"), "Contact filter."),
@@ -4252,10 +4250,10 @@ QUERY = {
         },
         "description": "Up to 100 user ids. When set, only those users are returned.",
     },
-    "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only across matter walls; requires user_id, from_time and to_time and refuses matter_id/kind filters."),
+    "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only, across matter walls. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."),
     "disposition": _query("disposition", _enum(["inline", "attachment"]), "Download disposition."),
     "confirm": _query("confirm", {"type": "boolean"}, "Must be true to download a quarantined version."),
-    "confirm_quarantine": _query("confirm_quarantine", {"type": "boolean"}, "Must be true to download a quarantined file. Omitted or false returns quarantine_confirmation_required and no bytes."),
+    "confirm_quarantine": _query("confirm_quarantine", {"type": "boolean"}, "Must be true to download a quarantined file. Omitted or false returns quarantine_confirmation_required with no bytes."),
     "pinned": _query("pinned", {"type": "boolean"}, "Pinned note filter."),
     "read": _query("read", {"type": "boolean"}, "Read notification filter."),
     "billing_type": _query("billing_type", _BILLING, "Matter billing type."),
@@ -4264,7 +4262,7 @@ QUERY = {
     "screen": _query("screen", {"type": "string"}, "Guide topic screen id."),
     "section_id": _query("section_id", _ref("Uuid"), "Help section filter."),
     "as_of": _query("as_of", _date(), "Report as-of date."),
-    "ai_task": _query("task", {"type": "string"}, "AI task filter, such as labeling, categorizing, ocr, summaries or a module task."),
+    "ai_task": _query("task", {"type": "string"}, "AI task filter, such as labeling, categorizing, ocr, summaries, or a module task."),
     "ai_provider": _query("provider", _enum(["anthropic", "openai", "compatible", "local"]), "AI provider filter."),
     "ai_module_id": _query("module_id", {"type": "string"}, "Module that asked. Calls the core made itself have no module."),
     "custom": {
@@ -4287,28 +4285,28 @@ PARAM_SCHEMA = {
         "minLength": 3,
         "maxLength": 128,
         "pattern": r"^[a-z][a-z0-9_-]*(\.[a-z][a-z0-9_-]*)+$",
-        "description": "Named, versioned module service contract (CORE-31), such as phone.provider.v1.",
+        "description": "Named, versioned module service contract, such as phone.provider.v1.",
     },
     "operation": {
         "type": "string",
         "minLength": 1,
         "maxLength": 63,
         "pattern": "^[a-z][a-z0-9_-]{0,62}$",
-        "description": "Operation name on a provided module contract (CORE-31).",
+        "description": "Operation name on a provided module contract.",
     },
     "hook_id": {
         "type": "string",
         "minLength": 1,
         "maxLength": 63,
         "pattern": "^[a-z][a-z0-9_-]{0,62}$",
-        "description": "Inbound webhook id from the module manifest (CORE-07).",
+        "description": "Inbound webhook id from the module manifest.",
     },
     "name": {
         "type": "string",
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^[a-z0-9/_-]{1,128}$",
-        "description": "Module secret name. May include / (for example qbo/client_secret).",
+        "description": "Module secret name. It may include /, as in qbo/client_secret.",
     },
     "domain": _enum(["time", "trust", "calendar"]),
     "provider": _enum(["anthropic", "openai", "openai_compatible", "local"]),
@@ -4347,7 +4345,7 @@ PARAM_SCHEMA = {
     "name": {
         "type": "string",
         "pattern": "^[a-z0-9/_-]{1,128}$",
-        "description": "Module secret name (CORE-06). May include slashes.",
+        "description": "Module secret name. It may include slashes.",
     },
     "page_id": {"type": "string", "minLength": 1},
     "listing_id": {"type": "string", "minLength": 1},
@@ -4366,7 +4364,7 @@ COMPONENTS = {
             "type": "http",
             "scheme": "bearer",
             "bearerFormat": "togavsu-token",
-            "description": "Revocable bearer token for an agent or a module. Scopes are required in addition to the role check.",
+            "description": "Revocable bearer token for an agent or a module. The token needs the operation's scopes, and the role check still runs.",
         },
     },
     "parameters": {
@@ -4375,14 +4373,14 @@ COMPONENTS = {
             "in": "header",
             "required": False,
             "schema": {"type": "string", "minLength": 1, "maxLength": 200},
-            "description": "Optional on writes. The same key and body replay the original response for api.idempotency_retention_hours. The same key and a different body returns idempotency_conflict.",
+            "description": "Optional on writes, 1 to 200 characters. The same key and body replay the stored response for api.idempotency_retention_hours (24 by default). The same key with a different body returns idempotency_conflict.",
         },
         "csrfToken": {
             "name": "X-CSRF-Token",
             "in": "header",
             "required": False,
             "schema": {"type": "string"},
-            "description": "Required when the session cookie authenticates an unsafe method. Ignored for a bearer token. Sending both the cookie and a bearer token returns ambiguous_auth.",
+            "description": "Required when the session cookie authenticates an unsafe method. Ignored for a bearer token. Sending both the cookie and a bearer token returns 400 validation on field authorization; this document calls that ambiguous_auth.",
         },
     },
     "headers": {
@@ -4403,15 +4401,15 @@ _PROBLEM_CONTENT = {"application/problem+json": {"schema": _ref("Problem")}}
 COMPONENTS["responses"] = {
     "Problem": {"description": "A problem+json error.", "content": _PROBLEM_CONTENT},
     "Unauthorized": {"description": "Missing or invalid authentication.", "content": _PROBLEM_CONTENT},
-    "Forbidden": {"description": "Authenticated, but the role or scope does not allow this.", "content": _PROBLEM_CONTENT},
+    "Forbidden": {"description": "Signed in, but the role or scope doesn't allow this.", "content": _PROBLEM_CONTENT},
     "NotFound": {
-        "description": "The record is missing, or a matter wall hides it. Both cases use not_found.",
+        "description": "The record is missing or a matter wall hides it. The body is the same either way.",
         "content": _PROBLEM_CONTENT,
     },
-    "Conflict": {"description": "The write conflicts with current state, including an Idempotency-Key reused with a different body.", "content": _PROBLEM_CONTENT},
+    "Conflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _PROBLEM_CONTENT},
     "Unprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _PROBLEM_CONTENT},
     "TooManyRequests": {
-        "description": "Rate limit. The limit is security.api_rate_limit_per_minute.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names that setting security.api_rate_limit_per_minute. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
         "content": _PROBLEM_CONTENT,
     },

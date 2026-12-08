@@ -25,7 +25,7 @@
       {{if .Missing}}<p class="hint">{{.Missing}}</p>{{else if .Rows}}<ul class="rows">{{range .Rows}}<li><a href="{{.TargetPath}}"><span class="row-title">{{.Title}}</span>{{if .Subtitle}}<span class="row-sub">{{.Subtitle}}</span>{{end}}</a></li>{{end}}</ul>{{else}}<p class="hint">Nothing here right now.</p>{{end}}
     </section>
   </div>
-{{else}}<p class="hint">No widgets on this layout. Choose Edit layout to add some.</p>
+{{else}}<p class="hint">No widgets on this layout. Click Edit layout to add some.</p>
 {{end}}
 </div>
 {{template "layout-manage" .Bar}}

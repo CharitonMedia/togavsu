@@ -35,7 +35,7 @@ func (s *Service) validateDeadline(ctx context.Context, p domain.Principal, in *
 		in.Status = StatusOpen
 	}
 	if !validStatus(in.Status) {
-		return domain.Invalid("status", "status must be open, done or waived")
+		return domain.Invalid("status", "status must be open, done, or waived")
 	}
 	offsets, err := normalizeOffsets(in.Offsets)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *Service) UpdateDeadline(ctx context.Context, p domain.Principal, id dom
 	if patch.Status != nil {
 		in.Status = *patch.Status
 		if in.Status == "" {
-			return Deadline{}, domain.Invalid("status", "status must be open, done or waived")
+			return Deadline{}, domain.Invalid("status", "status must be open, done, or waived")
 		}
 	}
 	if patch.Offsets != nil {
@@ -203,7 +203,7 @@ func (s *Service) ListDeadlines(ctx context.Context, p domain.Principal, f Deadl
 		}
 	}
 	if f.Status != "" && !validStatus(f.Status) {
-		return nil, domain.Invalid("status", "status must be open, done or waived")
+		return nil, domain.Invalid("status", "status must be open, done, or waived")
 	}
 	if !f.MatterID.IsZero() && !s.visible(ctx, p, f.MatterID) {
 		return nil, domain.NotFound("matter")

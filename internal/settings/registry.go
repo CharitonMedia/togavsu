@@ -720,7 +720,7 @@ func validate(def Definition, value string) error {
 	switch def.Kind {
 	case KindBool:
 		if value != "true" && value != "false" {
-			return fmt.Errorf("%w: %s wants true or false", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s needs true or false", ErrInvalid, def.Key)
 		}
 	case KindInt:
 		n, err := strconv.ParseInt(value, 10, 64)
@@ -728,7 +728,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && n < def.Min || def.HasMax && n > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindCents:
 		if def.Optional && value == "" {
@@ -739,7 +739,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && int64(n) < def.Min || def.HasMax && int64(n) > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindDuration:
 		d, err := time.ParseDuration(value)
@@ -747,7 +747,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && int64(d) < def.Min || def.HasMax && int64(d) > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindEnum:
 		if !contains(def.Allowed, value) {
@@ -785,7 +785,7 @@ func validateSpecial(def Definition, value string) error {
 	case "https_url":
 		u, err := url.Parse(value)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
-			return fmt.Errorf("%w: %s requires an HTTPS address", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s needs an address that starts with https://", ErrInvalid, def.Key)
 		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
@@ -799,7 +799,7 @@ func validateSpecial(def Definition, value string) error {
 		}
 	case "time_of_day":
 		if !timeOfDay.MatchString(value) {
-			return fmt.Errorf("%w: %s time of day", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s needs a 24-hour time, such as 07:00", ErrInvalid, def.Key)
 		}
 	case "day_list":
 		parts := strings.Split(value, ",")

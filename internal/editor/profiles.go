@@ -56,7 +56,7 @@ func (s *Service) validateProfile(ctx context.Context, body map[string]any) ([]b
 		}
 	}
 	if !safeProfileID(lawcraftID(body)) {
-		return nil, domain.Invalid("body.id", "the profile id must be letters, digits, hyphens or underscores")
+		return nil, domain.Invalid("body.id", "the profile id must be letters, digits, hyphens, or underscores")
 	}
 	// LawCraft's verified flag is not the caller's to set: approval is a person's action.
 	body["verified"] = false

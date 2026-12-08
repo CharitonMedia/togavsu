@@ -1,4 +1,4 @@
-"""Route table for the Togavsu core API proposal."""
+"Route table for the Togavsu core API."
 
 from __future__ import annotations
 
@@ -245,7 +245,7 @@ def _platform(api: Contract) -> None:
         "/api/v1/openapi.json",
         operation_id="getOpenAPI",
         summary="OpenAPI document",
-        description="This OpenAPI 3.1 document. Public, so an agent can find the contract before it has a token.",
+        description="Returns this OpenAPI 3.1 document. Public, so an agent can read the contract before it has a token.",
         tag="Platform",
         features=["openapi"],
         roles=None,
@@ -293,7 +293,7 @@ def _platform(api: Contract) -> None:
         "/healthz",
         operation_id="getHealthz",
         summary="Process health",
-        description="Unauthenticated liveness for the proxy and the updater. It returns no firm data.",
+        description="Public liveness check for the proxy and the updater. Returns no firm data.",
         tag="Platform",
         features=["health"],
         roles=None,
@@ -324,17 +324,17 @@ def _platform(api: Contract) -> None:
         operation_id="postMcp",
         summary="MCP transport",
         description=(
-            "JSON-RPC 2.0 endpoint. initialize and tools/list describe the tools and need no credential. "
-            "tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments "
-            "carries path parameters, query parameters, idempotency_key, and body. "
-            "Authorization is decided from that operation before any effect. "
-            "A public operation, including first-run setup, login, and TOTP enrollment, is reachable with no session and no bearer. "
-            "Every other tool requires the same session cookie or bearer as its HTTP operation. "
-            "An invalid credential is unauthenticated. Cookie and bearer together are ambiguous_auth. "
-            "Arguments must not carry Authorization, Host, or roles. "
-            "A cookie tools/call that changes state sends X-CSRF-Token as this HTTP header. It is not a tool argument. The core verifies that header. A caller flag is not proof. "
-            "A bearer call does not send it. A read-only cookie call does not need it. "
-            "A tool error uses the problem body and sets the JSON-RPC error data to that problem."
+            "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the "
+            "operationId, and params.arguments carries path, query, body, idempotency_key, headers, and "
+            "context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's "
+            "credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method "
+            "except notifications/initialized needs the session cookie or a bearer token, initialize and "
+            "tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. "
+            "A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in "
+            "params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a "
+            "tool result with isError true and the core's error body in structuredContent. The security list on this "
+            "operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; "
+            "the running core refuses both."
         ),
         tag="Platform",
         features=["mcp"],
@@ -373,10 +373,13 @@ def _platform(api: Contract) -> None:
         operation_id="createSetup",
         summary="Run first-run setup",
         description=(
-            "Requires the current one-time setup_code from the core log or core setup-code command. A missing or wrong code returns 403 setup_code_invalid before any firm or account write. Five wrong guesses across all clients replace the code and print the new one in the core log. "
-            "Creates the firm and the first admin, deletes the stored code hash, then returns an enrollment challenge with otpauth_uri and the TOTP secret. "
-            "No session cookie is set. Setup is complete at this point. Two-factor is optional unless security.totp_required.admin is on: "
-            "the next call is confirmTotpEnrollment to turn it on, or login to skip it. A later setup call returns already_set_up."
+            "Needs the current one-time setup_code, printed in the core log or by the core setup-code command. A "
+            "missing or wrong code returns 403 setup_code_invalid before anything is written. After five wrong "
+            "guesses from any client, the core replaces the code and prints the new one in the log. Creates the "
+            "firm and the first admin, deletes the stored code hash, and returns an enrollment challenge with "
+            "otpauth_uri and the TOTP secret. No session cookie is set, and setup is complete. Two-factor is "
+            "optional unless security.totp_required.admin is on: call confirmTotpEnrollment to turn it on, or "
+            "login to skip it. A second setup call returns already_set_up."
         ),
         tag="Platform",
         features=["setup"],
@@ -454,9 +457,9 @@ def _identity(api: Contract) -> None:
         operation_id="confirmTotpEnrollment",
         summary="Confirm TOTP enrollment and open a session",
         description=(
-            "Public. Confirms the first code for the enrollment_token from setup or startTotpEnrollment. "
-            "Sets the session cookie and returns the initial recovery codes once. "
-            "An authenticated reset uses resetTotp and confirmTotpReset, not this step."
+            "Public. Confirms the first code for the enrollment_token from setup or startTotpEnrollment, sets the "
+            "session cookie, and returns the first recovery codes once. A signed-in user who resets two-factor "
+            "uses resetTotp and confirmTotpReset instead."
         ),
         tag="Identity",
         features=["auth", "setup"],
@@ -533,7 +536,7 @@ def _identity(api: Contract) -> None:
         operation_id="getMe",
         summary="Current user",
         description=(
-            "The signed-in profile. Password and TOTP material are not included. "
+            "The signed-in profile. Password and TOTP material aren't included. "
             "A client also receives access_ended_matters, the count of closed matters whose access window has ended."
         ),
         tag="Identity",
@@ -577,7 +580,7 @@ def _identity(api: Contract) -> None:
         summary="List upcoming client appointments",
         description=(
             "Returns upcoming client_meeting and court_date events on matters the client can read. "
-            "Each row carries title, kind, start, end, all_day, location and matter_id only. "
+            "Each row carries title, kind, start, end, all_day, location, and matter_id only. "
             "The firm calendar-events collection stays staff-only."
         ),
         tag="Calendar",
@@ -684,10 +687,10 @@ def _identity(api: Contract) -> None:
         operation_id="requestEmailChange",
         summary="Request an email change",
         description=(
-            "Starts a verified change of the caller's own email. The address is not saved yet. "
+            "Starts a verified change of the caller's own email. The address isn't saved yet. "
             "A verification message goes to the new address. "
             "An address that belongs to another user returns duplicate_email. "
-            "roles and linked_contact_id remain rejected on updateMe."
+            "updateMe still refuses roles and linked_contact_id."
         ),
         tag="Identity",
         features=["profile"],
@@ -738,12 +741,12 @@ def _identity(api: Contract) -> None:
         operation_id="resetTotp",
         summary="Reset two-factor",
         description=(
-            "Starts a replacement enrollment for the signed-in user only after recent reauthentication. "
-            "The body is a current password, a code from the current authenticator, an unused recovery code, or a server-issued reauthentication token bound to this user and resetTotp. "
-            "A boolean, or a code from the new secret, is not proof. "
-            "The current secret stays active until confirmTotpReset accepts the first code. "
-            "The response includes a single-use enrollment_token that expires. "
-            "Another user's reset is not_found."
+            "Starts a new enrollment for the signed-in user after a fresh check of who they are. The body carries "
+            "the current password, a code from the current authenticator, an unused recovery code, or a "
+            "server-issued reauthentication token bound to this user and resetTotp. A boolean or a code from the "
+            "new secret doesn't count. The current secret stays active until confirmTotpReset accepts the first "
+            "new code. The response includes a single-use enrollment_token that expires. Another user's reset is "
+            "not_found."
         ),
         tag="Identity",
         features=["auth"],
@@ -760,10 +763,9 @@ def _identity(api: Contract) -> None:
         operation_id="confirmTotpReset",
         summary="Confirm a two-factor reset",
         description=(
-            "Activates the pending secret for the signed-in user and then invalidates the old one. "
-            "The enrollment_token is the one resetTotp returned, and it is spent by a correct code. "
-            "A wrong code, an expired token, or a replay does not change the active secret. "
-            "A token issued for another user is forbidden."
+            "Activates the pending secret for the signed-in user, then retires the old one. Send the "
+            "enrollment_token that resetTotp returned; a correct code spends it. A wrong code, an expired token, "
+            "or a replay leaves the active secret alone. A token issued for another user is forbidden."
         ),
         tag="Identity",
         features=["auth"],
@@ -781,8 +783,8 @@ def _identity(api: Contract) -> None:
         operation_id="regenerateRecoveryCodes",
         summary="Regenerate recovery codes",
         description=(
-            "Replaces the user's recovery codes only after the same recent reauthentication as resetTotp. "
-            "The proof must be bound to regenerateRecoveryCodes. The new codes are returned once."
+            "Replaces the user's recovery codes after the same fresh check as resetTotp, with proof bound to "
+            "regenerateRecoveryCodes. The new codes are returned once."
         ),
         tag="Identity",
         features=["auth"],
@@ -811,7 +813,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/me/settings",
         operation_id="updateMeSettings",
         summary="Update my settings",
-        description="A user can choose a shorter idle timeout than the firm maximum and cannot choose a longer one.",
+        description="idle_timeout_seconds runs from 60 seconds up to the firm's idle timeout; a value outside that range returns validation on idle_timeout_seconds.",
         tag="Identity",
         features=["me-settings"],
         roles=ANY,
@@ -940,9 +942,9 @@ def _identity(api: Contract) -> None:
         operation_id="getFirmProfile",
         summary="Get the firm profile",
         description=(
-            "Returns name, short_name, address, phone, email, website, logo_file_id and time_zone from the firm.* "
-            "settings, plus client_portal (client portal colors and label from Appearance). Read only; writes stay "
-            "on the admin settings. Every role, including client, may read."
+            "Returns name, short_name, address, phone, email, website, logo_file_id, and time_zone from the "
+            "firm.* settings, plus client_portal, the client portal colors and label from Appearance. Every role "
+            "may read it, clients included. Change these values through the admin settings."
         ),
         tag="Settings",
         features=["firm-profile"],
@@ -958,8 +960,8 @@ def _identity(api: Contract) -> None:
         operation_id="getBooksProfile",
         summary="Get the books profile",
         description=(
-            "Firm name, time zone and currency for a module's books reader (CORE-02). "
-            "Currency is always USD. Module token with books:read; service call only."
+            "Firm name, time zone, and currency for a module that syncs the books. Currency is always USD. Module "
+            "token with books:read, called with no viewer."
         ),
         tag="Billing",
         features=["books"],
@@ -975,9 +977,8 @@ def _identity(api: Contract) -> None:
         operation_id="getBooksMatter",
         summary="Get a matter for books sync",
         description=(
-            "Matter id, number, name, status, primary client_contact_id and responsible_attorney_user_id "
-            "for a module's books reader (CORE-02). A walled matter is not_found. "
-            "Module token with books:read; service call only."
+            "Matter id, number, name, status, primary client_contact_id, and responsible_attorney_user_id for "
+            "books sync. A walled matter is not_found. Module token with books:read, called with no viewer."
         ),
         tag="Billing",
         features=["books"],
@@ -993,12 +994,11 @@ def _identity(api: Contract) -> None:
         operation_id="getBooksContact",
         summary="Get a billed contact for books sync",
         description=(
-            "Billing details of a contact the books reader may see (CORE-02): kind, display name, given and family "
-            "name, organization name, primary email, phone and billing address, and archived. "
-            "No date of birth, identifier, tags or custom fields. "
-            "Only a contact that is the client of an unwalled matter, or the contact on a payment or trust entry "
-            "the books reader can read, is returned; any other is not_found. "
-            "Module token with books:read; service call only."
+            "Billing details for books sync: kind, display name, given and family name, organization name, "
+            "primary email, phone, billing address, and archived. No date of birth, identifier, tags, or custom "
+            "fields. Only the client on an unwalled matter, or the contact on a payment or trust entry the module "
+            "can read, comes back; any other contact is not_found. Module token with books:read, called with no "
+            "viewer."
         ),
         tag="Billing",
         features=["books"],
@@ -1009,7 +1009,7 @@ def _identity(api: Contract) -> None:
         extra_access=BOOKS_SERVICE,
     )
     api.add("get", "/api/v1/modules/contact-phone-items", operation_id="listContactPhoneItems",
-        summary="List module actions for a contact phone", description="Viewer-only click-to-call items for enabled modules with approved contacts:read. Phone and contact wall access are checked before items are returned.",
+        summary="List module actions for a contact phone", description="Click-to-call items from enabled modules with approved contacts:read, for a signed-in viewer only. The core checks the phone and the contact's walls before it returns any item.",
         tag="Modules", features=["modules"], roles=STAFF, scopes=["contacts:read"], query=["phone_id"], paginate=True,
         response_schema={"type":"object","properties":{"data":{"type":"array","items":{"type":"object"}},"page":{"$ref":"#/components/schemas/Page"}},"required":["data","page"]}, writes=False, extra_access=VIEWER)
     api.add(
@@ -1018,9 +1018,10 @@ def _identity(api: Contract) -> None:
         operation_id="listUserDirectory",
         summary="List the user directory",
         description=(
-            "Cursor-paginated directory rows: id, name, roles and active. Work email is returned to staff and modules; no auth or rate fields. "
-            "Filters: ids (up to 100), role, active, matter_id (only users allowed by the matter wall). A client caller receives only id and name for active users "
-            "who hold a staff, attorney or admin role."
+            "Directory rows with id, name, roles, and active, a page at a time. Staff and modules also get the "
+            "work email; no auth or rate fields come back. Filters: ids (up to 100), role, active, and matter_id "
+            "(only users the matter's wall allows). A client gets only id and name, and only for active users "
+            "with the staff, attorney, or admin role."
         ),
         tag="Identity",
         features=["user-directory"],
@@ -1038,9 +1039,10 @@ def _identity(api: Contract) -> None:
         operation_id="getClientAccess",
         summary="Get client portal access for a contact",
         description=(
-            "Returns portal access status for the client user linked to contact_id: user_id, email, active, "
-            "must_change_password, last_sign_in_at and granted_at. 404 when no client user exists or the contact "
-            "is not a client party on a matter the caller can read. Refuses a user holding any role besides client (409)."
+            "Returns portal access for the client user linked to contact_id: user_id, email, active, "
+            "must_change_password, last_sign_in_at, and granted_at. Returns 404 when no client user exists or the "
+            "contact isn't a client party on a matter the caller can read, and 409 when the linked user holds any "
+            "role besides client."
         ),
         tag="Identity",
         features=["client-access"],
@@ -1058,10 +1060,11 @@ def _identity(api: Contract) -> None:
         operation_id="grantClientAccess",
         summary="Grant or refresh client portal access",
         description=(
-            "Creates or finds the client user linked to contact_id, sets a temporary password with "
-            "must_change_password, mails the sign-in address by system mail, and returns "
-            "{user_id, created, email, mail_status}. Never returns the password. Email defaults to the "
-            "contact's primary email (400 when there is none)."
+            "Creates or finds the client user linked to contact_id and gives it a temporary password with "
+            "must_change_password. System mail sends the client the sign-in email, that temporary password, and "
+            "the portal sign-in link when the firm domain is set. The response is {user_id, created, email, "
+            "mail_status} and never includes the password. The email defaults to the contact's primary email; "
+            "with none, the call returns 400."
         ),
         tag="Identity",
         features=["client-access"],
@@ -1079,8 +1082,8 @@ def _identity(api: Contract) -> None:
         operation_id="resetClientAccessPassword",
         summary="Set a temporary client portal password",
         description=(
-            "Sets a new temporary password with must_change_password, revokes the user's sessions, and "
-            "returns {temporary_password} once. Temporary passwords never reach logs, the audit log or events."
+            "Sets a new temporary password with must_change_password, signs the user out everywhere, and returns "
+            "{temporary_password} once. Temporary passwords never reach logs, the audit log, or events."
         ),
         tag="Identity",
         features=["client-access"],
@@ -1096,7 +1099,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/client-access/{user_id}/deactivate",
         operation_id="deactivateClientAccess",
         summary="Deactivate client portal access",
-        description="Deactivates a client-only portal user so they can no longer sign in.",
+        description="Deactivates a client-only portal user. They can't sign in until reactivated.",
         tag="Identity",
         features=["client-access"],
         roles=STAFF,
@@ -1111,7 +1114,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/client-access/{user_id}/reactivate",
         operation_id="reactivateClientAccess",
         summary="Reactivate client portal access",
-        description="Reactivates a previously deactivated client-only portal user.",
+        description="Reactivates a deactivated client-only portal user.",
         tag="Identity",
         features=["client-access"],
         roles=STAFF,
@@ -1145,10 +1148,10 @@ def _identity(api: Contract) -> None:
         operation_id="createApiToken",
         summary="Issue an API token",
         description=(
-            "An admin issues the secret once, from the admin dashboard. "
-            "The token is bound to one user or one module. "
-            "Requested scopes must already be in the issuing credential and in that owner's role or approved module permissions. "
-            "A bearer cannot obtain a scope it does not hold. Staff, accountants, and clients cannot issue tokens."
+            "An admin issues a token and sees its secret once. The token belongs to one user or one module. Each "
+            "requested scope must be held by the issuing credential and allowed by the owner's role or the "
+            "module's approved permissions, so a bearer can't mint a scope it lacks. Staff, accountants, and "
+            "clients can't issue tokens."
         ),
         tag="Identity",
         features=["api-tokens"],
@@ -1164,7 +1167,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/api-tokens/{token_id}",
         operation_id="revokeApiToken",
         summary="Revoke an API token",
-        description="The owner or an admin revokes. Another user's token is not_found. A revoked token fails closed on the next call.",
+        description="The owner or an admin revokes a token. Another user's token is not_found. The revoked token stops working on its next call.",
         tag="Identity",
         features=["api-tokens"],
         roles=ANY,
@@ -1258,26 +1261,26 @@ def _practice(api: Contract) -> None:
     )
     _project_client_matters(api)
     api.spec["paths"]["/api/v1/matters"]["get"]["description"] = (
-        "Lists matters the caller can see. A client (mode own) sees only matters where their linked contact "
-        "is a client party, newest opened_on first, projected to MatterClient. "
-        "A closed matter stays readable for client_access.days_after_close days after closed_on; then it is omitted. "
-        "Walled matters are omitted for a caller who is not on the wall."
+        "Matters the caller can see. A client gets only matters where their linked contact is a client party, "
+        "newest opened_on first, as MatterClient. A closed matter stays readable to the client for "
+        "client_access.days_after_close days after closed_on, then drops out. A walled matter is left out for "
+        "anyone off its wall."
     )
     api.spec["paths"]["/api/v1/matters/{matter_id}"]["get"]["description"] = (
-        "One matter. A client receives MatterClient fields only for a matter where their linked contact is a "
-        "client party and the access window is still open. Otherwise not_found."
+        "One matter. A client gets MatterClient fields, and only while their linked contact is a client party "
+        "and the access window is open; otherwise not_found."
     )
     api.spec["paths"]["/api/v1/matters/{matter_id}"]["patch"]["description"] = (
-        "Patches ordinary fields. status may move among prospect, open, and on_hold. "
-        "It cannot set closed and it cannot change a closed matter. "
-        "closeMatter closes a matter. reopenMatter, for an attorney or admin with a reason, restores the status from before the close and emits matter.reopened."
+        "Patches ordinary fields. status can move among prospect, open, and on_hold. It can't set closed or "
+        "change a closed matter; use closeMatter. reopenMatter, for an attorney or admin with a reason, "
+        "restores the status from before the close and emits matter.reopened."
     )
     api.add(
         "get",
         "/api/v1/matters/{matter_id}/close-preview",
         operation_id="previewMatterClose",
         summary="Preview matter close warnings",
-        description="Returns unpaid-invoice and nonzero-trust warnings and writes nothing.",
+        description="Returns warnings for unpaid invoices and nonzero trust. Writes nothing.",
         tag="Matters",
         features=["matter-close"],
         roles=STAFF,
@@ -1306,7 +1309,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/reopen",
         operation_id="reopenMatter",
         summary="Reopen a matter",
-        description="Requires a reason. Restores the status from before the close. The close date and close reason stay on the record and on the timeline.",
+        description="Needs a reason. Restores the status from before the close. The close date and close reason stay on the record and on the timeline.",
         tag="Matters",
         features=["matter-reopen"],
         roles=ATTORNEY,
@@ -1322,12 +1325,9 @@ def _practice(api: Contract) -> None:
         operation_id="mergeMatter",
         summary="Merge a matter",
         description=(
-            "Relinks module rows to the survivor in the same transaction and archives this matter. "
-            "The caller must be allowed to see both this matter and the survivor. "
-            "A missing or unresolved survivor is not treated as accessible. "
-            "An inaccessible matter is not_found. Each matter's wall state must be a resolved boolean. "
-            "Nothing is relinked, archived, or emitted unless both are allowed. "
-            "A hard delete is not available."
+            "Relinks module rows to the survivor in the same transaction and archives this matter. The caller "
+            "must be able to see both matters. A missing survivor, or a matter behind a wall the caller is off, "
+            "returns not_found, and nothing is relinked, archived, or emitted. Neither matter is hard-deleted."
         ),
         tag="Matters",
         features=["matters", "merge"],
@@ -1343,7 +1343,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/worklists/matters-missing-case-number",
         operation_id="listMattersMissingCaseNumber",
         summary="Matters missing a case number",
-        description="Open matters with no case number that have a court or a name matching a configured docket pattern. The list changes no data.",
+        description="Open matters with no case number that have a court, or a name matching a configured docket pattern. Read only.",
         tag="Matters",
         features=["missing-case-number"],
         roles=STAFF,
@@ -1359,7 +1359,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/timeline",
         operation_id="listMatterTimeline",
         summary="Case timeline",
-        description="Events for one matter, newest first. Client actions are marked client_visible. Walled matters are not_found.",
+        description="Events for one matter, newest first. Client actions are marked client_visible. A walled matter is not_found.",
         tag="Matters",
         features=["activity"],
         roles=STAFF,
@@ -1394,10 +1394,10 @@ def _practice(api: Contract) -> None:
         operation_id="putMatterWall",
         summary="Replace a matter wall",
         description=(
-            "Replaces the wall only after the caller is allowed through the current wall, the same check as reading it. "
-            "An admin who is off the wall, including a module acting for that admin, receives not_found. "
-            "The membership is not replaced and matter.wall_changed is not emitted. "
-            "An open matter can gain its first wall. A caller on the wall can replace the list or clear it."
+            "Replaces the wall's member list. The caller must first pass the current wall, the same check as "
+            "reading it. An admin off the wall, or a module acting for one, gets not_found; the wall stays as it "
+            "was and matter.wall_changed isn't emitted. An open matter with no wall can get its first one. A "
+            "caller on the wall can replace the list or clear it."
         ),
         tag="Matters",
         features=["matter-walls"],
@@ -1419,7 +1419,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/wall",
         operation_id="getMatterWall",
         summary="Read a matter wall",
-        description="The allowed user ids. A caller who is not on the wall receives not_found for the matter, including this path.",
+        description="The user ids on the wall. A caller off the wall gets not_found for the matter and for this path.",
         tag="Matters",
         features=["matter-walls"],
         roles=ADMIN,
@@ -1462,9 +1462,8 @@ def _practice(api: Contract) -> None:
         filters=["active"],
     )
     api.spec["paths"]["/api/v1/marker-definitions"]["post"]["description"] += (
-        " Admin only, with settings:write. A module cannot call this route. "
-        "An installed module registers a marker in its own namespace with markers:write. "
-        "That scope is not settings:write and it does not make the module an admin."
+        " Admin only, with settings:write. Modules can't call it: a module registers markers in its own "
+        "namespace with createModuleMarker and markers:write, and that scope doesn't make it an admin."
     )
     api.add(
         "post",
@@ -1472,14 +1471,13 @@ def _practice(api: Contract) -> None:
         operation_id="createModuleMarker",
         summary="Register a module marker",
         description=(
-            "An approved module token with markers:write registers one marker in its own namespace. "
-            "The owner is the signed module id on the token. The path module_id must be that same id. "
-            "A caller-supplied owner is ignored. The token cannot create a firm marker or a marker for another module. "
-            "settings:write and an admin role are not accepted here. A human session is forbidden. "
-            "The label is plain text. The color is a six-digit hex value. "
-            "An optional display target is a module-local page; a URL or another scheme is rejected. "
-            "A second active marker with the same label in this namespace is a conflict. "
-            "Revoke hides the definition and leaves matter pins that already use it."
+            "An approved module token with markers:write registers one marker in its own namespace. The owner is "
+            "the signed module id on the token, and the path module_id must match it; an owner in the body is "
+            "ignored. A human session is forbidden, and so is a firm marker or another module's marker. "
+            "settings:write and an admin role don't stand in for markers:write. The label is plain text and the "
+            "color a six-digit hex value. An optional display target must be a page inside the module; a URL or "
+            "any other scheme is rejected. A second active marker with the same label in this namespace is a "
+            "conflict. Revoking hides the definition and leaves existing matter pins in place."
         ),
         tag="Matters",
         features=["matter-markers"],
@@ -1498,10 +1496,9 @@ def _practice(api: Contract) -> None:
         operation_id="updateModuleMarker",
         summary="Update a module marker",
         description=(
-            "Updates the calling module's own marker. A firm marker and another module's marker are forbidden. "
-            "The signed module id is the owner. A duplicate active label in this namespace is a conflict. "
-            "A revoked marker is not edited back to active; register a new one. "
-            "Label, color, and display target use the same checks as createModuleMarker."
+            "Updates the calling module's own marker. A firm marker or another module's marker is forbidden. A "
+            "duplicate active label in this namespace is a conflict. A revoked marker stays revoked; register a "
+            "new one. Label, color, and display target get the same checks as createModuleMarker."
         ),
         tag="Matters",
         features=["matter-markers"],
@@ -1519,9 +1516,9 @@ def _practice(api: Contract) -> None:
         operation_id="revokeModuleMarker",
         summary="Revoke a module marker",
         description=(
-            "Sets the calling module's marker inactive. The row stays, and matter pins that already use it stay. "
-            "A firm marker and another module's marker are forbidden. "
-            "Revoking an inactive marker returns the original result and emits nothing."
+            "Sets the calling module's marker inactive. The row stays, and so do matter pins that use it. A firm "
+            "marker or another module's marker is forbidden. Revoking an inactive marker returns the first result "
+            "and emits nothing."
         ),
         tag="Matters",
         features=["matter-markers"],
@@ -1597,7 +1594,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/conflict-checks",
         operation_id="runConflictCheck",
         summary="Run a conflict check",
-        description="Searches contacts, matter parties, and conflict records by name, alias, and date of birth. Hits below the score floor are omitted. Additional names are bounded by live practice.conflict_additional_names_max (default 20) and practice.conflict_name_max_chars (default 200 Unicode characters per name). Exceeding either limit returns validation on names before any check is stored.",
+        description="Searches contacts, matter parties, and conflict records by name, alias, and date of birth, and drops hits below the score floor. Extra names are capped by practice.conflict_additional_names_max (20 by default) and practice.conflict_name_max_chars (200 characters per name by default). Going over either cap returns validation on names, and no check is stored.",
         tag="Conflicts",
         features=["conflicts"],
         roles=STAFF,
@@ -1631,7 +1628,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}",
         operation_id="getConflictCheck",
         summary="Get a conflict check",
-        description="One check and its hits. Reasons are redacted without attorney-only access.",
+        description="One check and its hits. Reasons are redacted for a caller without attorney-only access.",
         tag="Conflicts",
         features=["conflicts"],
         roles=STAFF,
@@ -1646,7 +1643,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/conflict-checks/{conflict_check_id}/decisions",
         operation_id="decideConflictHit",
         summary="Record a conflict decision",
-        description="An attorney records clear, escalate, or no go for one hit. Staff cannot call this.",
+        description="An attorney records clear, escalate, or no go for one hit. Staff can't call this.",
         tag="Conflicts",
         features=["conflicts"],
         roles=["attorney"],
@@ -1662,7 +1659,7 @@ def _practice(api: Contract) -> None:
         "/api/v1/matters/{matter_id}/custom-fields",
         operation_id="putMatterCustomFields",
         summary="Set matter custom fields",
-        description="Writes values for definitions that apply to the matter's practice area. A field limited to another area is validation_failed.",
+        description="Writes values for definitions that apply to the matter's practice area. A field limited to another practice area returns validation.",
         tag="Custom fields",
         features=["custom-fields"],
         roles=STAFF,
@@ -1710,13 +1707,12 @@ def _practice(api: Contract) -> None:
         operation_id="bulkCustomFieldValue",
         summary="Write custom field values in one batch",
         description=(
-            "Each item names a record. The bearer token needs that record type's write scope, not all four scopes at once. "
-            "time_entry items follow putTimeEntryCustomFields and expense items follow putExpenseCustomFields, including the time replacement domain. "
-            "matter and contact items stay on the core. "
-            "Every item is authorized and its domain is resolved before any write. "
-            "When time is replaced, the core does not write time_entry or expense values. "
-            "An unavailable replacement rejects the batch, including any core matter or contact item in the same batch. "
-            "One inaccessible matter rejects the batch with not_found and writes nothing."
+            "Each item names a record. A bearer token needs the write scope for each item's record type, not all "
+            "four. time_entry and expense items follow putTimeEntryCustomFields and putExpenseCustomFields, "
+            "including the time replacement domain; matter and contact items stay on the core. Every item is "
+            "authorized and routed before any write. When a module holds the time domain, the core writes no "
+            "time_entry or expense values, and if that module is unavailable the whole batch is rejected, core "
+            "items included. One inaccessible matter rejects the batch with not_found and writes nothing."
         ),
         tag="Custom fields",
         features=["custom-fields", "bulk"],
@@ -1830,7 +1826,7 @@ def _admin_lists(api: Contract) -> None:
         "/api/v1/custom-field-definitions/{definition_id}/retire",
         operation_id="retireCustomFieldDefinition",
         summary="Retire a custom field",
-        description="Hides the field and keeps its values. The database schema does not change.",
+        description="Hides the field and keeps its values. The database schema doesn't change.",
         tag="Admin lists",
         features=["custom-fields"],
         roles=ADMIN,
@@ -1888,7 +1884,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/reset",
         operation_id="resetTimer",
         summary="Reset a timer",
-        description="Sets the timer's counted time back to zero. A running timer keeps running from zero. The matter wall applies.",
+        description="Sets the timer's accumulated_seconds back to zero and keeps its matter and description. A running timer keeps running from zero; a paused one stays paused at zero. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1903,7 +1899,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/save",
         operation_id="saveTimer",
         summary="Save a timer as a time entry",
-        description="Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
+        description="Stops the timer and creates one finished time entry from it, with needs_review false. The body is the review. The matter, description, and activity type are required; a field the body leaves out comes from the timer. Returns 409 when the timer is already stopped. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1919,7 +1915,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/pause",
         operation_id="pauseTimer",
         summary="Pause a timer",
-        description="Pauses the caller's timer. The timer's matter wall applies; a walled matter the caller cannot see is not_found.",
+        description="Pauses the caller's timer. A timer on a walled matter the caller can't see is not_found.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1933,7 +1929,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/stop",
         operation_id="stopTimer",
         summary="Stop a timer",
-        description="Stops the timer and creates one draft time entry. The response timer status is stopped, not running or paused. The timer's matter wall applies.",
+        description="Stops the timer and creates one draft time entry. The returned timer has status stopped. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1944,10 +1940,9 @@ def _billing(api: Contract) -> None:
         extra_access=WALL,
     )
     api.spec["paths"]["/api/v1/timers"]["post"]["description"] = (
-        "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. "
-        "If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. "
-        "A second timer is not created. "
-        "Starting a timer past the firm's billing.timers_active_max setting (default 3) is a 409 conflict."
+        "Starts a timer for the caller, on a matter or with no matter yet. stopTimer refuses a timer with no matter; set one with PATCH or pass matter_id to saveTimer. "
+        "If that user already has a paused timer on the matter, that timer resumes with its accumulated_seconds, and no second timer is created. "
+        "Starting a timer past the firm's billing.timers_active_max setting (default 3) returns 409."
     )
     api.add(
         "post",
@@ -2013,13 +2008,13 @@ def _billing(api: Contract) -> None:
         operation_id="createInvoiceDrafts",
         summary="Draft invoices from unbilled time",
         description=(
-            "Pulls unbilled time and expenses for one matter, a list of matters, or a date range. "
-            "A flat-fee matter bills the fee. Exactly one selector is set: matter_id, or matter_ids, or from_date with to_date. "
-            "A date range does not require matter_id or matter_ids. from_date must be on or before to_date. "
-            "The date range drafts only matters this caller is allowed to bill, one matter id at a time. "
-            "An off-wall matter is omitted even when on_wall is true for another matter, and an admin does not bypass that wall. "
-            "Naming a matter the caller cannot see returns not_found and drafts nothing. "
-            "An empty selector, two selectors, or a reversed date range returns validation_failed and drafts nothing."
+            "Pulls unbilled time and expenses for one matter, a list of matters, or a date range; a flat-fee "
+            "matter bills its fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A "
+            "date range does not require matter_id or matter_ids, and from_date must be on or before to_date. A "
+            "date range drafts only the matters this caller may bill, one matter at a time. A walled matter is "
+            "left out for anyone off its wall, admins included. Naming a matter the caller can't see returns "
+            "not_found and drafts nothing. No selector, two selectors, or a reversed range returns validation and "
+            "drafts nothing."
         ),
         extra_access={
             **WALL,
@@ -2049,18 +2044,19 @@ def _billing(api: Contract) -> None:
         operation_id="bulkInvoice",
         summary="Create invoices in one batch",
         description=(
-            "Importer write for invoice records. A draft uses the same role and invoices:write scope as createInvoiceDrafts. "
-            "sent and viewed use sendInvoice. void uses voidInvoice. A write-off uses writeOffInvoice. "
-            "Amount paid uses createPayment. paid also uses sendInvoice, so staff cannot mark an invoice paid. "
-            "One item the caller cannot perform rejects the whole batch before any row is written. "
-            "Validates every item, reconciles integer cents, and checks each matter wall. "
-            "One validation, reconciliation, role, scope, or wall failure writes nothing. "
-            "A repeated Idempotency-Key with the same body returns the original invoices and emits nothing. "
-            "A different body with that key is idempotency_conflict and writes nothing. "
-            "A committed batch emits invoice.created once per item. HTTP and MCP use this same operation. "
-            "A client projection keeps only InvoiceClient fields, on JSON and on a later read. Staff fields are not returned. "
-            "Opening imports (source form/csv/api) also emit invoice.imported, set imported true, and may skip rows already present by external_ref. "
-            "Preview executes the commit path in a transaction and rolls it back. Both modes return every row result; one refusal rolls back the batch. A duplicate external_ref within the file is an error, even when a previous run imported that ref."
+            "The importer's invoice write. Each item needs the role and scope of the operation its status stands "
+            "for: a draft follows createInvoiceDrafts (invoices:write), sent and viewed follow sendInvoice, void "
+            "follows voidInvoice, a write-off follows writeOffInvoice, and an amount paid follows createPayment. "
+            "Paid also needs sendInvoice, so staff can't import a paid invoice. One item the caller can't perform "
+            "rejects the whole batch before any row is written. The core validates every item, reconciles the "
+            "integer cents, and checks each matter wall; any failure writes nothing. A repeated Idempotency-Key "
+            "with the same body returns the original invoices and emits nothing; the same key with a different "
+            "body is idempotency_conflict. A committed batch emits invoice.created once per item, over HTTP and "
+            "MCP alike. A client sees only InvoiceClient fields, now and on later reads. Opening imports (source "
+            "form, csv, or api) also emit invoice.imported, set imported true, and can skip rows whose "
+            "external_ref is already present. Preview runs the commit path in a transaction and rolls it back. "
+            "Both modes return a result for every row, and one refusal rolls back the batch. A duplicate "
+            "external_ref inside one file is an error, even when an earlier run imported that ref."
         ),
         tag="Billing",
         features=["invoices", "bulk"],
@@ -2078,7 +2074,7 @@ def _billing(api: Contract) -> None:
                 },
                 "preview": {
                     "type": "boolean",
-                    "description": "When true, validate only and return per-row results (CORE-37 CSV preview).",
+                    "description": "When true, run the import as a check only and return a result for each row.",
                 },
             },
         },
@@ -2092,7 +2088,7 @@ def _billing(api: Contract) -> None:
                 "skipped": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "Already-imported external_ref rows (response only).",
+                    "description": "Rows skipped because their external_ref was already imported. Response only.",
                 },
             },
         },
@@ -2102,7 +2098,7 @@ def _billing(api: Contract) -> None:
         replaceable="time",
         extra_responses={
             "422": {
-                "description": "Batch rejected; results report every row and nothing is written.",
+                "description": "Batch rejected. The results report every row, and nothing is written.",
                 "content": {"application/json": {"schema": {
                     "type": "object", "required": ["code", "message", "results"],
                     "properties": {"code": {"type": "string"}, "message": {"type": "string"},
@@ -2110,7 +2106,7 @@ def _billing(api: Contract) -> None:
                 }}},
             },
             "200": {
-                "description": "Preview only: per-row validation results; nothing written (preview=true).",
+                "description": "Preview only (preview=true): a result for each row, and nothing written.",
                 "content": {
                     "application/json": {
                         "schema": {
@@ -2147,10 +2143,10 @@ def _billing(api: Contract) -> None:
         operation_id="updateInvoiceDraft",
         summary="Edit a draft invoice",
         description=(
-            "Replaces lines on a draft, including a catalog fee item whose description and amount stay editable. "
-            "Sets adjustment_cents and adjustment_reason. "
-            "The invoice must be status draft; any other status returns conflict and writes nothing. "
-            "Approval is approveInvoice. An accountant cannot call this."
+            "Replaces lines on a draft, including a catalog fee item whose description and amount stay editable, "
+            "and sets adjustment_cents and adjustment_reason. The invoice must have status draft; any other "
+            "status returns conflict and writes nothing. Approve with approveInvoice. An accountant can't call "
+            "this."
         ),
         tag="Billing",
         features=["invoices"],
@@ -2183,9 +2179,12 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/send",
         operation_id="sendInvoice",
         summary="Send an invoice",
-        description="deliver=email sends the PDF by system mail. deliver=file marks it sent without mail. Either way the status becomes sent. If outgoing email is not configured, email delivery returns 409 mail_not_configured with: Email isn't set up yet. An administrator can set it up under Settings. The invoice stays unchanged.",
+        description="deliver=email sends the PDF by system mail. deliver=file marks the invoice sent with no "
+                    "mail. Either way the status becomes sent. With outgoing email not set up, deliver=email "
+                    "returns 409 mail_not_configured with the message \"Email isn't set up yet. An "
+                    "administrator can set it up under Settings.\" and the invoice stays unchanged.",
         error_codes=["conflict", "mail_not_configured"],
-        extra_responses={"409": {"description": "Invoice cannot be sent in its current state, or outgoing email is not configured (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
+        extra_responses={"409": {"description": "The invoice can't be sent in its current state, or outgoing email isn't set up (mail_not_configured).", "content": {"application/problem+json": {"schema": {"$ref": "#/components/schemas/Problem"}}}}},
         tag="Billing",
         features=["invoices"],
         roles=ATTORNEY,
@@ -2201,8 +2200,8 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/pdf",
         operation_id="getInvoicePdf",
         summary="Download an invoice PDF",
-        description="Renders the PDF from the firm logo and settings. Imported invoices with a document of record redirect to the pinned version (303). Accept: application/pdf streams that original version instead; MCP uses this negotiation. Does not change status.",
-        extra_responses={"303": {"description": "Imported invoice: see its immutable document of record version.",
+        description="Renders the PDF from the firm logo and settings. An imported invoice with a document of record redirects (303) to the pinned version; with Accept: application/pdf the original version streams instead, which is what MCP asks for. The invoice status doesn't change.",
+        extra_responses={"303": {"description": "Imported invoice. Follow the redirect to its document of record.",
             "headers": {"Location": {"required": True, "schema": {"type": "string"}, "description": "Download path for the file version pinned at import."}}}},
         tag="Billing",
         features=["invoices"],
@@ -2235,9 +2234,10 @@ def _billing(api: Contract) -> None:
         operation_id="applyTrustToInvoice",
         summary="Apply trust to an invoice",
         description=(
-            "Posts one trust transfer to operating and a matching payment. The amount is required in the body. An attorney or admin must call it. "
-            "The invoice update follows the time handler. The ledger row is posted once by the trust handler. "
-            "The time module does not post a second ledger row. The trust row stays append-only, and a below-zero balance still flags."
+            "Posts one trust transfer to operating and a matching payment. The amount is required in the body. "
+            "Only an attorney or admin can call it. The invoice update follows the time domain, and the trust "
+            "handler posts the one ledger row; a time module never posts a second. A below-zero balance still "
+            "posts and flags."
         ),
         tag="Billing",
         features=["collections", "trust-ledger"],
@@ -2255,7 +2255,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/write-off",
         operation_id="writeOffInvoice",
         summary="Write off an invoice balance",
-        description="Records a write-off and a reason. Zero-fee matters are already excluded from collections.",
+        description="Writes off amount_cents of a sent invoice's open balance and records the reason, which is required. An amount above the balance due returns validation on amount_cents. A draft, a void invoice, or one with no balance due returns conflict.",
         tag="Billing",
         features=["invoices", "collections"],
         roles=ATTORNEY,
@@ -2306,14 +2306,13 @@ def _billing(api: Contract) -> None:
         extra_features=["collections"],
     )
     api.spec["paths"]["/api/v1/payments"]["post"]["description"] = (
-        "Records a payment. A repeated Idempotency-Key with the same body returns the original payment. "
-        "A different body with that key returns idempotency_conflict and writes nothing. "
-        "destination operating needs payments:write. "
-        "A completed trust destination also needs trust:write, and that check runs before any payment or ledger row is written. "
-        "A registered processor records this without a viewer by presenting the grant from initiateProcessorPayment. "
-        "payments:write alone, with no viewer and no grant, is forbidden. "
-        "payment.created is emitted when the row is inserted. payment.completed is emitted only when that row's resulting status is completed. "
-        "A pending or failed create does not emit payment.completed. A replay emits nothing."
+        "Records a payment. A repeated Idempotency-Key with the same body returns the original payment; the "
+        "same key with a different body returns idempotency_conflict and writes nothing. An operating "
+        "destination needs payments:write. A completed trust destination also needs trust:write, checked "
+        "before any payment or ledger row is written. A registered processor records a payment with no viewer "
+        "by presenting the grant from initiateProcessorPayment; payments:write alone, with no viewer and no "
+        "grant, is forbidden. payment.created fires when the row is inserted, and payment.completed only when "
+        "the new row's status is completed. A replay emits nothing."
     )
     for payment_path in ("/api/v1/payments", "/api/v1/payments:bulk"):
         payment_operation = api.spec["paths"][payment_path]["post"]
@@ -2333,15 +2332,17 @@ def _billing(api: Contract) -> None:
         operation_id="initiateProcessorPayment",
         summary="Authorize a registered payment processor",
         description=(
-            "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to the client's own readable matter and linked contact and the selected processor: trust deposits use the configured trust account and deposit limits; operating consultation fees use fee_type and the current server fee. Direct client invoice payment is refused. "
-            "The core delivers processor_authorization on moduleEvent payment.processor_authorized to that module only. "
-            "This call does not create a payment and does not post trust. "
-            "The initiation response does not contain the grant. "
-            "An unregistered module, a different recipient, or a module id that is not the processor receives no grant. "
-            "A walled matter the caller cannot see is not_found and issues nothing. "
-            "Operating needs payments:write on the caller and on the module. "
-            "Trust also needs trust:write on both, checked before delivery. "
-            "The grant is not an admin or firm-wide token. The later callback does not need an iframe or a signed-in viewer."
+            "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, "
+            "amount, and destination. A client viewer is limited to their own readable matter, their linked "
+            "contact, and the selected processor: trust deposits use the configured trust account and deposit "
+            "limits, and operating consultation fees use fee_type and the current server fee. A client can't pay "
+            "an invoice directly. The core sends processor_authorization in the payment.processor_authorized "
+            "event to that module only; the grant never appears in this call's response, and the call writes no "
+            "payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A "
+            "walled matter the caller can't see is not_found and issues nothing. An operating destination needs "
+            "payments:write on the caller and on the module; a trust destination also needs trust:write on both, "
+            "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
+            "The processor's later callback needs no iframe or signed-in viewer."
         ),
         tag="Billing",
         features=["payments"],
@@ -2361,18 +2362,15 @@ def _billing(api: Contract) -> None:
         operation_id="updatePaymentStatus",
         summary="Update a payment status",
         description=(
-            "Pending may become completed or failed. The same status is idempotent and does not write. "
-            "Completed, failed, and reversed are terminal here. A late callback that would leave a terminal status is conflict and changes neither the payment nor the ledger. "
-            "A settled correction is reversePayment, not status failed. reversed cannot become completed. "
-            "The amount does not change. "
-            "A registered processor calls this with the core-issued grant and no viewer session. "
-            "The payment id, matter, and amount must be the ones bound on that grant. "
-            "The first completion of a trust destination needs trust:write before any ledger row is written. "
-            "A later completion does not post a second row. "
-            "An ambient payments:write token with no viewer and no grant is forbidden. "
-            "payment.completed is emitted when pending becomes completed. "
-            "A change to failed emits payment.updated and not payment.completed. "
-            "A same-status replay emits nothing."
+            "Pending can become completed or failed. Sending the same status again writes nothing. Completed, "
+            "failed, and reversed are final here: a late callback that would move one returns conflict and "
+            "changes neither the payment nor the ledger, and reversed never becomes completed. Correct a settled "
+            "payment with reversePayment, not status failed. The amount never changes. A registered processor "
+            "calls this with the core-issued grant and no viewer session; the payment id, matter, and amount must "
+            "match the grant. The first completion of a trust payment needs trust:write before any ledger row is "
+            "written, and a later completion posts no second row. A payments:write token with no viewer and no "
+            "grant is forbidden. payment.completed fires when pending becomes completed. A change to failed emits "
+            "payment.updated. A same-status replay emits nothing."
         ),
         tag="Billing",
         features=["payments"],
@@ -2400,15 +2398,13 @@ def _billing(api: Contract) -> None:
         operation_id="reversePayment",
         summary="Reverse a payment",
         description=(
-            "Posts a reversal. The original payment amount is not edited and the original trust row is not edited. "
-            "An operating payment, one with no trust entry, needs payments:write. "
-            "A trust-linked payment also needs trust:withdraw. "
-            "That scope check runs before any payment status change and before any ledger write. "
-            "Insufficient scopes, the wrong role, or a walled matter write nothing. "
-            "When the scopes and the wall allow it, the trust handler appends exactly one reversal. "
-            "The time module does not post another. "
-            "A reversal that leaves a negative balance still posts and raises trust.flag_raised. "
-            "A non-negative reversal does not raise the flag. Rollback, denial, and replay emit nothing."
+            "Posts a reversal and leaves the original payment and its trust row as they were. An operating "
+            "payment, one with no trust entry, needs payments:write. A trust-linked payment also needs "
+            "trust:withdraw, checked before the status changes and before any ledger write. Missing scopes, the "
+            "wrong role, or a walled matter write nothing. When the scopes and the wall allow it, the trust "
+            "handler appends exactly one reversal, and a time module never posts another. A reversal that leaves "
+            "a negative balance still posts and raises trust.flag_raised. Rollback, denial, and replay emit "
+            "nothing."
         ),
         tag="Billing",
         features=["payments"],
@@ -2435,7 +2431,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/payments/{payment_id}/refunds",
         operation_id="listPaymentRefunds",
         summary="List refunds on a payment",
-        description="Lists refunds for a payment the caller may read.",
+        description="Refunds on a payment the caller may read.",
         tag="Billing",
         features=["payments"],
         roles=BILLING,
@@ -2453,15 +2449,15 @@ def _billing(api: Contract) -> None:
         operation_id="createPaymentRefund",
         summary="Create a payment refund",
         description=(
-            "Records a refund on a completed payment. Admin and attorney only. "
-            "payments:write is required; a trust destination also needs trust:withdraw, checked before any ledger write. "
-            "Viewer call; Idempotency-Key. Built-in LawPay rows refuse generic status changes, reversals and refunds; staff use the LawPay console. "
-            "Zero or more than the payment amount minus pending and completed refunds is validation_failed with code refund_exceeds_payment. "
-            "A non-completed payment is conflict. "
-            "status may be pending or completed (default pending). "
-            "Completing a trust refund posts one trust ledger entry of type refund in the same transaction; "
-            "an operating refund applied to an invoice lowers amount paid and can move the invoice back from paid to sent. "
-            "A pending create with a module-sourced payment delivers refund_authorization on payment.refund_authorized to that module."
+            "Records a refund on a completed payment. Admin and attorney only, with payments:write; a trust "
+            "destination also needs trust:withdraw, checked before any ledger write. Called with a viewer and an "
+            "Idempotency-Key. Payments made through built-in LawPay refuse refunds, reversals, and status changes "
+            "here; staff use the LawPay console. An amount of zero, or more than the payment minus its pending "
+            "and completed refunds, returns 400 refund_exceeds_payment. A payment that isn't completed returns "
+            "conflict. status is pending (the default) or completed. Completing a trust refund posts one trust "
+            "ledger entry of type refund in the same transaction. An operating refund on an invoice lowers the "
+            "amount paid and can move the invoice from paid back to sent. A pending refund on a payment a module "
+            "recorded sends refund_authorization to that module in payment.refund_authorized."
         ),
         tag="Billing",
         features=["payments"],
@@ -2491,10 +2487,10 @@ def _billing(api: Contract) -> None:
         operation_id="updatePaymentRefundStatus",
         summary="Update a payment refund status",
         description=(
-            "Pending may become completed or failed. The same status is idempotent and does not write. "
-            "Viewer call, or a refund_authorization grant from payment.refund_authorized with no viewer. "
-            "Completing a trust refund needs trust:withdraw before the ledger write. "
-            "payment.refunded or payment.refund_failed is emitted on a real change; a replay emits nothing."
+            "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a "
+            "viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. "
+            "Completing a trust refund needs trust:withdraw before the ledger write. A real change emits "
+            "payment.refunded or payment.refund_failed; a replay emits nothing."
         ),
         tag="Billing",
         features=["payments"],
@@ -2521,7 +2517,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/billing/worklist",
         operation_id="getBillingWorklist",
         summary="Billing worklist",
-        description="Flat-fee rows with Needs fee amount, Awaiting trust funds, Ready to apply, or Collected, and hourly rows with an unbilled total.",
+        description="Flat-fee rows marked Needs fee amount, Awaiting trust funds, Ready to apply, or Collected, plus hourly rows with an unbilled total.",
         tag="Billing",
         features=["billing-worklist"],
         roles=BILLING,
@@ -2537,9 +2533,9 @@ def _billing(api: Contract) -> None:
         operation_id="applyFlatFee",
         summary="Apply a flat fee from trust",
         description=(
-            "Moves the confirmed amount from trust to operating. Only an attorney or admin can post it. The row can then show Collected. "
-            "The trust handler posts the one ledger row. A replaced time module does not post a second row. "
-            "The entry stays append-only, and a below-zero balance still flags."
+            "Moves the confirmed amount from trust to operating, and the row can then show Collected. Only an "
+            "attorney or admin can post it. The trust handler posts the one ledger row; a time module that holds "
+            "the domain never posts a second. A below-zero balance still posts and flags."
         ),
         tag="Billing",
         features=["billing-worklist", "trust-ledger"],
@@ -2576,7 +2572,7 @@ def _billing(api: Contract) -> None:
             "get",
             f"/api/v1/reports/{report_id}",
             operation_id="report" + "".join(part.title() for part in report_id.split("-")),
-            summary=f"Report {report_id}",
+            summary={"unbilled-time": "Unbilled time", "time-by-user": "Time by user", "ar-aging": "AR aging", "payments-received": "Payments received", "write-offs": "Write-offs", "trust-balances": "Trust balances", "trust-client-ledger": "Trust client ledger", "trust-account-ledger": "Trust account ledger", "reconciliations": "Trust reconciliations", "doc-tender-spend": "Doc Tender spend"}[report_id] + " report",
             description=_report_description(report_id),
             tag="Reports",
             features=[feature, "trust-reports"] if replaceable else [feature],
@@ -2637,16 +2633,14 @@ def _trust(api: Contract) -> None:
         operation_id="postTrustEntry",
         summary="Post a trust ledger entry",
         description=(
-            "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. "
-            "The bearer scope comes from entry_type_scopes: deposit needs trust:write, and a withdrawal, transfer, refund, or adjustment needs trust:withdraw. "
-            "A token that holds only trust:write is scope_denied on those four types. "
-            "A withdrawal, transfer, refund, or adjustment also requires an attorney or admin. "
-            "Staff may post a deposit. "
-            "An adjustment amount is signed: positive credits the client and negative debits the client, with adjustment_direction set to match. "
-            "An entry that leaves a negative client balance, per matter or overall, still posts. "
-            "The core raises a trust flag, trust.flag_raised, only for that committed below-zero result and emails the admins and the responsible attorney. "
-            "A non-negative post does not raise the flag. A rollback, a denial, and a replay emit nothing. "
-            "The balance is a warning. It is never a reason to reject the post."
+            "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope "
+            "depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need "
+            "trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an "
+            "attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the "
+            "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
+            "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
+            "trust.flag_raised once the row commits and emails the admins and the responsible attorney. The flag "
+            "is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing."
         ),
         tag="Trust",
         features=["trust-ledger", "trust-below-zero"],
@@ -2666,11 +2660,12 @@ def _trust(api: Contract) -> None:
         operation_id="bulkTrustEntry",
         summary="Post trust ledger entries in one batch",
         description=(
-            "One transaction. A failed item posts nothing. Items apply in order, and each item sees the balance left by the item before it. "
-            "A below-zero result still posts and raises trust.flag_raised for that item. The batch is not rejected for the balance. "
-            "A rollback, a denial, and a replay emit neither trust.entry_posted nor trust.flag_raised. "
-            "Each item uses entry_type_scopes. A trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, and nothing is posted. "
-            "There is no bulk edit and no bulk delete."
+            "Posts the batch in one transaction; a failed item posts nothing. Items apply in order, and each one "
+            "sees the balance the item before it left. A below-zero result still posts and raises "
+            "trust.flag_raised for that item; the balance never rejects the batch. Rollback, denial, and replay "
+            "emit neither trust.entry_posted nor trust.flag_raised. Each item uses entry_type_scopes, so a "
+            "trust:write token is scope_denied for a withdrawal, transfer, refund, or adjustment in the batch, "
+            "and nothing posts. There's no bulk edit or bulk delete."
         ),
         tag="Trust",
         features=["trust-ledger", "trust-below-zero", "bulk"],
@@ -2695,10 +2690,10 @@ def _trust(api: Contract) -> None:
         operation_id="reverseTrustEntry",
         summary="Reverse a trust ledger entry",
         description=(
-            "Appends a reversal entry. The original row stays. Update and delete are not operations on this ledger. "
-            "Reversing a deposit subtracts that amount and can leave a negative balance. "
-            "The reversal still posts and raises trust.flag_raised when the committed balance is below zero. "
-            "The balance does not block the reversal. A rollback, a denial, and a replay emit nothing."
+            "Appends a reversal entry and keeps the original row; this ledger has no update or delete. Reversing "
+            "a deposit subtracts its amount and can leave a negative balance. The reversal still posts, and "
+            "raises trust.flag_raised when the committed balance is below zero. Rollback, denial, and replay emit "
+            "nothing."
         ),
         tag="Trust",
         features=["trust-ledger"],
@@ -2716,7 +2711,7 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust/balances",
         operation_id="getTrustBalances",
         summary="Trust balances",
-        description="Identified rows. A matter row names client_id, matter_id, and trust_account_id. A client row names client_id. An account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, not this list.",
+        description="One row per balance. A matter row names client_id, matter_id, and trust_account_id, a client row names client_id, and an account row names trust_account_id. The three-amount snapshot on a posted entry is TrustBalances, a different shape.",
         tag="Trust",
         features=["trust-ledger"],
         roles=BILLING,
@@ -2789,7 +2784,7 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust-replenishment-requests/{replenishment_id}/cancel",
         operation_id="cancelTrustReplenishment",
         summary="Cancel a replenishment request",
-        description="Sets status cancelled. The request's matter wall applies. The event is emitted only after the status commit. A denied call writes nothing and emits nothing.",
+        description="Sets status cancelled. The request's matter wall applies. The event fires only after the status commits; a denied call writes and emits nothing.",
         tag="Trust",
         features=["trust-replenishment"],
         roles=STAFF,
@@ -2804,7 +2799,7 @@ def _trust(api: Contract) -> None:
         "/api/v1/trust-replenishment-requests/{replenishment_id}/satisfy",
         operation_id="satisfyTrustReplenishment",
         summary="Satisfy a replenishment request",
-        description="Sets status satisfied. The request's matter wall applies. The event is emitted only after the status commit. A denied call writes nothing and emits nothing.",
+        description="Sets status satisfied. The request's matter wall applies. The event fires only after the status commits; a denied call writes and emits nothing.",
         tag="Trust",
         features=["trust-replenishment"],
         roles=STAFF,
@@ -2858,10 +2853,10 @@ def _calendar(api: Contract) -> None:
     )
     for calendar_path, calendar_method in (("/api/v1/calendar-events", "post"), ("/api/v1/calendar-events/{calendar_event_id}", "get"), ("/api/v1/calendar-events/{calendar_event_id}", "patch")):
         calendar_op = api.spec["paths"][calendar_path][calendar_method]
-        calendar_op["description"] += " Optional video metadata identifies video bookings: requested (boolean, required on create), provider (manifest module id, 2 to 42 lowercase slug characters, or null), host_user_id (new or changed hosts must be active core users; null clears), provider_meeting_id (opaque string up to 200 characters or null). location carries the join link. Omitted video on PATCH is preserved; null clears it; an object merges only supplied fields against the current row, including concurrent writers. Requested is optional on PATCH. A null field clears it (requested resets to false); absent video starts with requested false and null fields. An unchanged host may remain after deactivation. Invalid video fields return validation with the affected field, like other calendar fields. Updating the meeting id does not infer requested. Existing staff/service write rules and walls apply. Calendar event notifications retain record IDs; recipients fetch video with the other event fields through getCalendarEvent."
+        calendar_op["description"] += " Optional video marks a video booking: requested (boolean, required on create), provider (a manifest module id of 2 to 42 lowercase slug characters, or null), host_user_id (a new or changed host must be an active core user; null clears it), and provider_meeting_id (an opaque string up to 200 characters, or null). location carries the join link. On PATCH, omitted video is kept, null clears it, and an object merges only the fields it carries against the current row, even with other writers at work. requested is optional on PATCH; a null field clears it, and requested resets to false. An event with no video starts with requested false and null fields. A host who is later deactivated stays on an unchanged event. A bad video field returns validation naming that field. Changing the meeting id doesn't set requested. The usual staff and service write rules and walls apply. Calendar event notifications carry record ids only; recipients read the video fields with getCalendarEvent."
         calendar_op["x-togavsu-mcp"]["description"] = calendar_op["description"]
     busy_read = api.spec["paths"]["/api/v1/calendar-events"]["get"]
-    busy_read["description"] += " view=busy requires active user_id and an ordered from_time/to_time interval within the available-dates maximum range. It returns only events where the requested active user is an attendee, across walls using only starts_at, ends_at and all_day, with normal pagination. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is service-principal only under calendar:read and returns only starts_at, ends_at and all_day for visible assigned or unassigned events. Events on walled matters are also included when they have no assigned attendee user (no active attendee users; inactive users do not count). Reactivating an attendee excludes that walled interval on the next read. all_day is the only widening of the times-only shape; no event id, title, matter, kind, attendee, video or wall metadata is disclosed. These bare intervals use the same ordering and pagination with no separate counts. Removing a wall leaves unassigned occupancy unchanged and returns assigned events on the next read. It uses the same interval bound and pagination and refuses user_id/matter_id/kind filters. Ordinary event gets/lists retain their existing walls and include optional video metadata where the event is readable."
+    busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
     api.resource(
@@ -2888,7 +2883,7 @@ def _calendar(api: Contract) -> None:
         "/api/v1/calendar/available-dates",
         operation_id="previewAvailableDates",
         summary="List available hearing dates",
-        description="Returns days with no court date, block, or all-day event, as a pleading and as a letter. It does not create, change, or delete a calendar event.",
+        description="Returns days with no court date, block, or all-day event, formatted for a pleading and for a letter. Read only.",
         tag="Calendar",
         features=["available-dates"],
         roles=STAFF,
@@ -2923,9 +2918,9 @@ def _calendar(api: Contract) -> None:
         operation_id="createIcalFeed",
         summary="Create an iCal feed",
         description=(
-            "Returns the secret URL once. A staff user can create only their own feed. "
-            "A firm feed, owner_user_id null, is admin only. "
-            "Another user's owner_user_id is not_found. The feed is empty when calendar.ical_enabled is false."
+            "Returns the secret URL once. Staff can create only their own feed; naming another user's owner_user_id "
+            "returns forbidden. An admin can create a feed for any active user, and the firm feed (owner_user_id null) "
+            "is admin only. While calendar.ical_enabled is false, the call returns validation on calendar.ical_enabled and creates no feed."
         ),
         tag="Calendar",
         features=["ical"],
@@ -2942,7 +2937,7 @@ def _calendar(api: Contract) -> None:
         "/api/v1/ical-feeds/{feed_id}/revoke",
         operation_id="revokeIcalFeed",
         summary="Revoke an iCal feed",
-        description="The owner or an admin revokes the feed. Another staff user receives not_found. The secret URL stops working.",
+        description="The owner or an admin revokes the feed, and the secret URL stops working. Another staff user gets not_found.",
         tag="Calendar",
         features=["ical"],
         roles=STAFF,
@@ -2957,9 +2952,9 @@ def _calendar(api: Contract) -> None:
         operation_id="downloadIcal",
         summary="Download an iCal feed",
         description=(
-            "The secret URL is the credential. Revocation and calendar.ical_enabled false return not_found. "
-            "Events on matters the feed owner cannot currently see are omitted, including matters walled after the feed was created. "
-            "The secret does not publish walled events."
+            "The secret URL is the credential. A revoked feed, or calendar.ical_enabled false, returns not_found. "
+            "Events on matters the feed owner can't see now are left out, including matters walled after the feed "
+            "was made."
         ),
         tag="Calendar",
         features=["ical"],
@@ -2999,13 +2994,13 @@ def _files(api: Contract) -> None:
         operation_id="bulkFile",
         summary="Publish staged uploads as files in one batch",
         description=(
-            "Each item names a staged upload. The batch has no bytes and no storage key. "
-            "Importer modules publish through this operation. "
-            "upload_id values in one batch are unique. A repeated id rejects the batch and writes nothing. "
-            "Publication is one transaction: every new file and first version is created, or none are. "
-            "After that transaction commits, each newly published version emits file.version_created. "
-            "An upload that already has a file is an atomic replay: the original file is returned and no publication event or grant is added. "
-            "A failed item returns batch_rejected, leaves every upload staged, and emits no file.created, no file.version_created, and no scan grant."
+            "Each item names a staged upload; the batch carries no bytes and no storage key. Importer modules "
+            "publish through this operation. upload_id values must be unique in the batch, and a repeat rejects "
+            "it with nothing written. Publication is one transaction: every new file and first version is "
+            "created, or none is. After the commit, each new version emits file.version_created. An upload that "
+            "already has a file replays: the original file comes back and no event or grant is added. A failed "
+            "item returns batch_rejected, leaves every upload staged, and emits no file.created and no "
+            "file.version_created."
         ),
         tag="Files",
         features=["files", "file-uploads", "bulk"],
@@ -3029,9 +3024,9 @@ def _files(api: Contract) -> None:
         operation_id="reviewUnassignedFile",
         summary="Review an unassigned ingested file",
         description=(
-            "Returns one file this module published with no matter. "
-            "The response matter_id is null. The module cannot supply a matter, browse another module's unassigned files, or reuse another module's upload. "
-            "Doc Tender matching is a later review. This call does not guess a matter."
+            "Returns one file this module published with no matter; matter_id is null. The module can't set a "
+            "matter, browse another module's unassigned files, or reuse another module's upload. Matching the "
+            "file to a matter happens later, in Doc Tender review; this call never guesses one."
         ),
         tag="Files",
         features=["files", "file-uploads", "doc-tender"],
@@ -3053,12 +3048,12 @@ def _files(api: Contract) -> None:
         operation_id="issueFilePublicationGrant",
         summary="Issue a background file publication grant",
         description=(
-            "The core issues one pre-upload grant to an installed module that already holds files:write. "
-            "The grant names that module, one matter the service principal can access, the source, the publication sequence, and an expiry. "
-            "A matter outside that access, including a walled matter the principal is not on, is not_found. "
-            "An admin role does not widen the matter. The grant is not an admin or firm-wide bypass. "
-            "file.background_authorized delivers background_file_authorization to that module. "
-            "createFileUpload through bulkFile then run with the grant and no viewer session."
+            "Issues one grant, before the upload, to an installed module that already holds files:write. The "
+            "grant names that module, one matter the module's service principal can reach, the source, the "
+            "publication sequence, and an expiry. A matter outside that reach, a walled matter included, is "
+            "not_found, and an admin role doesn't widen it. The grant gives no admin or firm-wide access. The "
+            "core delivers background_file_authorization to the module in file.background_authorized, and "
+            "createFileUpload through bulkFile then run under the grant with no viewer."
         ),
         tag="Files",
         features=["files", "file-uploads"],
@@ -3082,9 +3077,9 @@ def _files(api: Contract) -> None:
         },
     )
     for method, path, op, summary, body, event, desc in (
-        ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the only name. The extension stays, except when an editor save converts the file to DOCX. A person may rename a locked file. Doc Tender still cannot replace that name."),
-        ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. Bytes stay on the same key."),
-        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, or filed. Received is how client and outside files arrive. An approved files:write service may mark its own published files on accessible matters. CORE-25 additionally permits executed on its signed fee-agreement file."),
+        ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the name only. The extension stays unless an editor save converts the file to DOCX. A person may rename a locked file; Doc Tender still can't replace that name."),
+        ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. The bytes stay on the same storage key."),
+        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, filed, or received. A file the core takes in from a client or an outside party starts as received. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed."),
         ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable."),
         ("post", "/api/v1/files/{file_id}/restore", "restoreFile", "Restore a file from trash", None, "file.updated", "Clears trashed_at."),
     ):
@@ -3110,13 +3105,11 @@ def _files(api: Contract) -> None:
         operation_id="updateFileMetadata",
         summary="Update file metadata",
         description=(
-            "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. "
-            "A person with files:write may change a field a person previously locked. "
-            "Doc Tender and other automated actors receive field_locked and do not replace it. "
-            "Name stays on rename. Folder stays on move. "
-            "The edit is audited. Staff are not_found for an attorney-only file or a file on a walled matter. "
-            "Moving the file to another matter requires access to both the file's current matter and the destination. "
-            "A request flag does not supply that wall state."
+            "Sets attorney_only, shared_with_client, category, matter, or contact without adding a version. A "
+            "person with files:write may change a field another person locked; Doc Tender and other automated "
+            "actors get field_locked. Rename and move change the name and folder. The edit is audited. Staff get "
+            "not_found for an attorney-only file or a file on a walled matter. Moving the file to another matter "
+            "needs access to both matters, and a flag in the request can't stand in for that check."
         ),
         tag="Files",
         features=["files"],
@@ -3132,7 +3125,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/purge",
         operation_id="purgeFile",
         summary="Empty a file from the trash",
-        description="Admin only, after the caller types the file name. The audit row remains. A module foreign key blocks the purge with conflict and names the module.",
+        description="Admin only, after the caller types the file name. The audit row stays. A module row that still points at the file blocks the purge with conflict and names the module.",
         tag="Files",
         features=["files"],
         roles=ADMIN,
@@ -3149,7 +3142,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/versions",
         operation_id="listFileVersions",
         summary="List file versions",
-        description="Immutable versions, newest number last. No version is updated or deleted.",
+        description="The file's versions, highest number last. Versions are never updated or deleted.",
         tag="Files",
         features=["file-versions"],
         roles=BILLING + ["client"],
@@ -3166,9 +3159,9 @@ def _files(api: Contract) -> None:
         operation_id="addFileVersion",
         summary="Add a file version from a finished upload",
         description=(
-            "Attaches one staged upload as a new immutable version in one transaction and marks that upload published. "
-            "The upload must already be status staged. This does not create another file record. "
-            "A failed attach leaves the upload staged."
+            "Attaches one staged upload as a new version in one transaction and marks the upload published. The "
+            "upload must have status staged. No new file record is created. A failed attach leaves the upload "
+            "staged."
         ),
         tag="Files",
         features=["file-versions", "file-uploads"],
@@ -3185,7 +3178,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/history",
         operation_id="historyFile",
         summary="File edit and version history",
-        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read this. It is not the admin audit log. Attorney-only values are redacted. Staff are not_found when the file is attorney-only or behind a wall.",
+        description="Field edits and version saves for this file, newest first. Anyone who can read the file can read its history; the admin audit log is separate. Attorney-only values are redacted. Staff get not_found for an attorney-only or walled file.",
         tag="Files",
         features=["files", "edit-history"],
         roles=BILLING + ["client"],
@@ -3200,7 +3193,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/links",
         operation_id="listFileLinks",
         summary="List typed file links",
-        description="conversion_of, grouped_photo_source, and attachment links. A link is omitted unless the caller can read both files. The file wall and attorney-only flag apply.",
+        description="conversion_of, grouped_photo_source, and attachment links. A link shows only when the caller can read both files; the file wall and the attorney-only flag apply.",
         tag="Files",
         features=["files", "conversions"],
         roles=BILLING + ["client"],
@@ -3217,10 +3210,12 @@ def _files(api: Contract) -> None:
         operation_id="createFileLink",
         summary="Link an attachment",
         description=(
-            "Creates an attachment link from this file to to_file_id. "
-            "Both files are authorized. If either file is missing, unresolved, behind a wall, or attorney-only for the caller, the result is not_found. "
-            "If both files name a matter and the matters differ, the result is matter_mismatch and no link is written. "
-            "conversion_of and grouped_photo_source cannot be created or edited here. The relationship does not change after create."
+            "Creates a typed link from this file to to_file_id. The caller must be able to change this file and "
+            "read the other; a missing, walled, or attorney-only file the caller can't see is not_found. Both "
+            "files must be on the same matter, or both on none, or the call returns validation on to_file_id and "
+            "writes nothing. A link never changes after it's created. The OpenAPI document allows only attachment "
+            "here and names matter_mismatch for files on different matters; the running core also accepts "
+            "conversion_of and grouped_photo_source, and sends validation."
         ),
         tag="Files",
         features=["files"],
@@ -3253,9 +3248,9 @@ def _files(api: Contract) -> None:
         operation_id="downloadFileVersion",
         summary="Download a file version",
         description=(
-            "Checks SHA-256 before the bytes leave the core. A mismatch fails the read and emails the admins. "
-            "A quarantined version requires confirm=true. "
-            "The download is written to the audit log and the case timeline. A client download is highlighted."
+            "Checks the SHA-256 before the bytes leave the core; a mismatch fails the read and emails the admins. "
+            "A quarantined version needs confirm=true. The download is written to the audit log and the case "
+            "timeline, and a client download is highlighted."
         ),
         tag="Files",
         features=["file-versions", "quarantine"],
@@ -3289,9 +3284,10 @@ def _files(api: Contract) -> None:
         operation_id="quarantineFileVersion",
         summary="Set the quarantine flag",
         description=(
-            "A module with files:write marks a version quarantined. The version stays visible and downloads only after confirmation. "
-            "The file's matter wall applies; a walled file is not_found. "
-            "A background scan uses the core-issued task authorization for this version and the quarantined field. It does not need an iframe token and it is not an admin grant."
+            "A module with files:write marks a version quarantined. The version stays visible and downloads only "
+            "after confirmation. A file on a walled matter is not_found. The OpenAPI document also describes a "
+            "scan grant, delivered with file.version_created, that lets a scanner call this with no viewer; the "
+            "running core doesn't issue it."
         ),
         tag="Files",
         features=["quarantine"],
@@ -3325,10 +3321,10 @@ def _files(api: Contract) -> None:
         operation_id="downloadFileRendition",
         summary="Download a rendition",
         description=(
-            "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. "
-            "The Markdown copy uses the file's base name with .md. "
-            "The download is written to the audit log and the case timeline. A client download is highlighted. "
-            "The file wall and the attorney-only flag apply. A rendition of a quarantined version requires confirm=true."
+            "Returns the rendition bytes: the Markdown copy, the PDF preview, or the grouped PDF. The Markdown "
+            "copy is named after the file with .md. The download is written to the audit log and the case "
+            "timeline, and a client download is highlighted. The file wall and the attorney-only flag apply. A "
+            "rendition of a quarantined version needs confirm=true."
         ),
         tag="Files",
         features=["file-renditions"],
@@ -3346,7 +3342,7 @@ def _files(api: Contract) -> None:
         "/api/v1/file-uploads",
         operation_id="createFileUpload",
         summary="Start a chunked upload",
-        description="Returns the chunk size and the next offset. A dropped connection resumes with GET and a PUT of the next chunk.",
+        description="Returns the chunk size and the next offset. After a dropped connection, call getFileUpload and PUT the next chunk.",
         tag="Files",
         features=["file-uploads"],
         roles=STAFF + ["client"],
@@ -3370,7 +3366,7 @@ def _files(api: Contract) -> None:
         operation_id="getFileUpload",
         summary="Resume an upload",
         description=(
-            "Returns the caller's upload, including next_offset, so a dropped connection can continue. "
+            "Returns the caller's upload with next_offset, so a dropped connection can pick up where it stopped. "
             "owner_user_id is the caller. Another client's upload is not_found."
         ),
         tag="Files",
@@ -3395,8 +3391,9 @@ def _files(api: Contract) -> None:
         operation_id="putFileChunk",
         summary="Write an upload chunk",
         description=(
-            "Body is application/octet-stream. Content-Range selects the offset. Chunks are the configured size, starting at 8 MB. "
-            "A resumed chunk uses the next_offset from getFileUpload. Another client's upload is not_found."
+            "The body is application/octet-stream, and Content-Range sets the offset. Chunks are the configured "
+            "size, 8 MB by default. A resumed upload sends the next_offset from getFileUpload. Another client's "
+            "upload is not_found."
         ),
         tag="Files",
         features=["file-uploads"],
@@ -3433,10 +3430,12 @@ def _files(api: Contract) -> None:
         operation_id="completeFileUpload",
         summary="Stage a completed upload",
         description=(
-            "Checks the SHA-256 and stores the encrypted bytes with status staged. "
-            "It does not create a file, a version, or a Doc Tender job. "
-            "publishFile, addFileVersion, or bulkFile publishes the staged upload in a later transaction. "
-            "A matching hash already in the matter is reported on that later publish, not here."
+            "Checks the SHA-256 and stores the encrypted bytes with status staged. If the upload declared a "
+            "SHA-256 and the bytes hash to something else, the call returns 409 conflict and the upload resets to "
+            "byte 0; send the bytes again. No file, version, or Doc Tender job exists yet. publishFile, "
+            "addFileVersion, or bulkFile publishes the staged upload in a later transaction, and that publish "
+            "reports a matching hash already on the matter. The x-togavsu-events list names file_upload.staged "
+            "for this call; the running core doesn't emit it."
         ),
         tag="Files",
         features=["file-uploads"],
@@ -3462,9 +3461,9 @@ def _files(api: Contract) -> None:
         operation_id="publishFile",
         summary="Publish a staged upload as a file",
         description=(
-            "Creates the file and its first version from one staged upload in one transaction, then marks the upload published. "
-            "completeFileUpload must have run first. A failed publish leaves the upload staged, creates no file, and emits no file.version_created. "
-            "After the transaction commits, the new first version emits file.version_created."
+            "Creates the file and its first version from one staged upload in one transaction, then marks the "
+            "upload published. Run completeFileUpload first. A failed publish leaves the upload staged, creates "
+            "no file, and emits nothing. After the commit, the new version emits file.version_created."
         ),
         tag="Files",
         features=["files", "file-uploads"],
@@ -3492,13 +3491,13 @@ def _files(api: Contract) -> None:
         operation_id="createFileArchive",
         summary="Download a zip of files",
         description=(
-            "A folder, a file_ids selection, or entries (version or rendition plus a checked relative path). "
-            "Each included file is written to the audit log and the case timeline as file.downloaded. "
-            "A client download is highlighted. "
-            "If any selected version is quarantined and confirm_quarantine is false or omitted, the response is quarantine_confirmation_required and no zip is returned. "
-            "confirm_quarantine true includes those versions after the same confirmation a single download requires. "
-            "Every entry is checked as the viewer before the first byte; a hidden one is not_found for the whole archive. "
-            "Credentials, the context token included, are checked once when the request starts, and that one response streams to completion after the token's expiry."
+            "Zips a folder, a file_ids selection, or entries (a version or rendition with a checked relative "
+            "path). Each included file is written to the audit log and the case timeline as file.downloaded, and "
+            "a client download is highlighted. If any selected version is quarantined and confirm_quarantine "
+            "isn't true, the call returns quarantine_confirmation_required and no zip. Every entry is checked as "
+            "the viewer before the first byte, and one hidden entry makes the whole archive not_found. "
+            "Credentials, the context token included, are checked once at the start, and the response finishes "
+            "streaming even if the token expires midway."
         ),
         tag="Files",
         features=["files"],
@@ -3535,12 +3534,17 @@ def _files(api: Contract) -> None:
         include=True,
         extra_access=WALL,
     )
+    api.spec["paths"]["/api/v1/folders/{folder_id}"]["delete"]["description"] = (
+        "Deletes a folder that holds no files. A folder with any file that hasn't been purged returns conflict; "
+        "move the files out first. The deletion is audited. The OpenAPI document lists a folder.deleted event, "
+        "which the running core doesn't emit."
+    )
     api.add(
         "post",
         "/api/v1/files/{file_id}/lock",
         operation_id="acquireEditLock",
         summary="Take an edit lock",
-        description="One editor at a time. A lock held by someone else returns edit_lock_held and the holder's identity.",
+        description="One editor at a time. A lock someone else holds returns edit_lock_held with the holder.",
         tag="Editor",
         features=["edit-locks", "editor"],
         roles=STAFF,
@@ -3554,7 +3558,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/lock/renew",
         operation_id="renewEditLock",
         summary="Renew an edit lock",
-        description="Keeps the lock while the editor is open. It lapses after editor.lock_timeout_seconds, starting at 5 minutes.",
+        description="Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default. The OpenAPI settings list names it editor.lock_timeout_seconds.",
         tag="Editor",
         features=["edit-locks"],
         roles=STAFF,
@@ -3567,7 +3571,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/lock",
         operation_id="releaseEditLock",
         summary="Release an edit lock",
-        description="The holder can release the lock. An admin can release someone else's lock, and that release is audited.",
+        description="The holder releases the lock. An admin can release anyone's lock, and that release is audited.",
         tag="Editor",
         features=["edit-locks"],
         roles=STAFF,
@@ -3582,7 +3586,7 @@ def _files(api: Contract) -> None:
         "/api/v1/editor",
         operation_id="getEditor",
         summary="Pinned LawCraft commit",
-        description="Read-only commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. It is not a setting.",
+        description="The LawCraft commit this build runs, 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. Read only; no setting changes it.",
         tag="Editor",
         features=["editor"],
         roles=FIRM,
@@ -3595,7 +3599,7 @@ def _files(api: Contract) -> None:
         "/api/v1/editor/commands",
         operation_id="listEditorCommands",
         summary="List allowed editor commands",
-        description="Commands a headless run may execute. Commands that read or write the file system or the network are absent.",
+        description="Commands a headless run may execute. Nothing that touches the file system or the network is on the list.",
         tag="Editor",
         features=["editor-runs"],
         roles=STAFF,
@@ -3609,7 +3613,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/editor-runs",
         operation_id="runEditor",
         summary="Run editor commands",
-        description="Runs the command list on the current version and saves a new version or a new file. A filesystem or network command is command_refused. The run is sandboxed and audited.",
+        description="Runs the command list on the current version and saves a new version or a new file. A file system or network command returns command_refused. The run is sandboxed and audited.",
         tag="Editor",
         features=["editor-runs"],
         roles=STAFF,
@@ -3627,10 +3631,9 @@ def _files(api: Contract) -> None:
         operation_id="convertFile",
         summary="Convert a file",
         description=(
-            "Creates a new file in the requested format and a conversion_of link to the source, returned together. "
-            "The new file's first version emits file.version_created after the transaction commits. "
-            "A failed conversion writes no file, emits no file.version_created, and issues no scan grant. "
-            "Staff are not_found for an attorney-only source or a walled matter."
+            "Creates a new file in the requested format and a conversion_of link to the source, and returns both. "
+            "The new file's first version emits file.version_created after the commit. A failed conversion writes "
+            "no file and emits nothing. Staff get not_found for an attorney-only source or a walled matter."
         ),
         tag="Editor",
         features=["conversions"],
@@ -3714,8 +3717,9 @@ def _files(api: Contract) -> None:
     storage_move = api.spec["paths"]["/api/v1/storage-moves"]["post"]
     storage_move["description"] = (
         storage_move["description"].rstrip()
-        + " scope matter requires matter_id. The caller must be on that wall before any byte is copied. "
-        "An off-wall admin is not_found and the move does not start. scope all copies the firm and does not name a matter."
+        + " scope matter needs matter_id, and the caller must be on that matter's wall before any byte is "
+          "copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole "
+          "firm."
     )
     storage_move["x-togavsu-access"].update(
         {
@@ -3733,9 +3737,9 @@ def _files(api: Contract) -> None:
         operation_id="confirmStorageMove",
         summary="Confirm a storage move",
         description=(
-            "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. "
-            "A move whose scope is matter checks that wall again before any old copy is deleted. "
-            "An off-wall admin is not_found and nothing is deleted."
+            "Deletes the old copies only after the move has checked every SHA-256 and an admin confirms. A "
+            "matter-scoped move checks the wall again first; an admin off the wall gets not_found and nothing is "
+            "deleted."
         ),
         extra_access={
             "matter_wall": True,
@@ -3776,7 +3780,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/jobs/{job_id}",
         operation_id="getDocTenderJob",
         summary="Get a Doc Tender job",
-        description="Status, stage, attempts, and the last error. Labels and citations are getDocTenderResult.",
+        description="Status, stage, attempts, and the last error. Labels and citations come from getDocTenderResult.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=STAFF,
@@ -3792,10 +3796,9 @@ def _doc_tender(api: Contract) -> None:
         operation_id="retryDocTenderJob",
         summary="Retry a Doc Tender job",
         description=(
-            "Queues another attempt and emits doc_tender.retry_scheduled. "
-            "A passing step is not redone. A person-locked name, category, matter, or grouping is left alone. "
-            "doc_tender.published is emitted only by the later transaction that stores checked results. "
-            "A retry that is accepted and then fails emits no doc_tender.published."
+            "Queues another attempt and emits doc_tender.retry_scheduled. Steps that passed aren't redone, and a "
+            "person-locked name, category, matter, or grouping is left alone. doc_tender.published fires only "
+            "when a later transaction stores checked results, so a retry that fails emits none."
         ),
         tag="Doc Tender",
         features=["doc-tender"],
@@ -3836,7 +3839,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/exceptions/{exception_id}/resolve",
         operation_id="resolveDocTenderException",
         summary="Resolve a Doc Tender exception",
-        description="Accept, correct, assign matter, retry, or keep. Correct and assign lock the fields a person set. The file's matter wall applies.",
+        description="Accept, correct, assign matter, retry, or keep. Correct and assign lock the fields the person set. The file's matter wall applies.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=ATTORNEY,
@@ -3871,9 +3874,9 @@ def _doc_tender(api: Contract) -> None:
         operation_id="getDocTenderStatus",
         summary="Read a file's Doc Tender status",
         description=(
-            "The newest job's status and its label for the Files tab, with the file's open or kept review flags. "
-            "A file in a closed matter reads Not processed (matter closed). "
-            "The file's matter wall and attorney-only flag apply: a file the caller cannot read is not_found."
+            "The newest job's status and its Files-tab label, with the file's open or kept review flags. A file "
+            "in a closed matter reads Not processed (matter closed). The file's matter wall and attorney-only "
+            "flag apply, so a file the caller can't read is not_found."
         ),
         tag="Doc Tender",
         features=["doc-tender"],
@@ -3937,10 +3940,10 @@ def _doc_tender(api: Contract) -> None:
         operation_id="reprocessDocTenderFile",
         summary="Reprocess a file with Doc Tender",
         description=(
-            "A person asks Doc Tender to process the file's current version again and gets the queued job; emits doc_tender.retry_scheduled. "
-            "A person-locked name, category, matter, or grouping is left alone. "
-            "A file in a closed matter is stored as not_processed_matter_closed and makes no model call. "
-            "The file's matter wall and attorney-only flag apply: a file the caller cannot read is not_found."
+            "A person asks Doc Tender to process the file's current version again and gets the queued job; emits "
+            "doc_tender.retry_scheduled. A person-locked name, category, matter, or grouping is left alone. A "
+            "file in a closed matter is stored as not_processed_matter_closed and makes no model call. The file's "
+            "matter wall and attorney-only flag apply, so a file the caller can't read is not_found."
         ),
         tag="Doc Tender",
         features=["doc-tender"],
@@ -3979,7 +3982,7 @@ def _doc_tender(api: Contract) -> None:
         summary="Doc Tender model choices",
         description=(
             "The models the AI tab offers for each Doc Tender task, keyed by task. "
-            "Every task, labeling and categorizing included, offers a local endpoint."
+            "Every task, labeling and categorizing included, can use a local endpoint."
         ),
         tag="Doc Tender",
         features=["doc-tender"],
@@ -4010,7 +4013,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/naming",
         operation_id="getDocTenderNaming",
         summary="Get the naming pattern",
-        description="Reads doc_tender.naming_pattern.",
+        description="Reads the doctender.naming_pattern setting. The OpenAPI settings list spells it doc_tender.naming_pattern.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=STAFF,
@@ -4023,7 +4026,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/naming",
         operation_id="putDocTenderNaming",
         summary="Set the naming pattern",
-        description="Writes the same setting as doc_tender.naming_pattern. A status token returns status_token_refused. The next file uses the new pattern.",
+        description="Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays. The OpenAPI document spells the key doc_tender.naming_pattern and names the error status_token_refused; the running core uses doctender.naming_pattern and validation.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=ADMIN,
@@ -4042,13 +4045,18 @@ def _shell(api: Contract) -> None:
         operation_id="search",
         summary="Search",
         description=(
-            "Staff search across matters, people, invoices, and files, plus module scopes merged by the core. "
-            "q and scope are required by the UI once the minimum length is met; the API requires q of at least search.min_characters. "
-            "Matter walls and attorney-only fields apply in every scope. Client users receive forbidden. "
-            "Invoice hits target /billing/invoices/{invoice_id}. Files and All search file names and Markdown through the files service, offered only to staff roles. "
-            "Matter file hits target /practice/matters/{matter_id}/files?q= followed by the URL query-escaped file name. "
-            "Files without a matter target the current version's /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline. "
-            "For files without a matter, a missing or quarantined current version causes the hit to be omitted. Search continues through accessible matches until the scope hit limit is filled or matches run out. Following a file hit takes no edit lock."
+            "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. "
+            "The API needs q of at least search.min_chars characters (2 by default) and returns validation on q "
+            "otherwise; the OpenAPI settings list names that key search.min_characters. scope defaults to all. Matter walls and "
+            "attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens "
+            "/billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown "
+            "through the files service and are offered to staff roles only. A matter file hit opens "
+            "/practice/matters/{matter_id}/files?q= plus the URL query-escaped file name. A file with no "
+            "matter opens its current version at "
+            "/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline, and the hit is "
+            "omitted if that version is missing or quarantined. Search keeps reading matches the caller can "
+            "see until the scope's hit limit is full or the matches run out. Opening a file hit takes no edit "
+            "lock."
         ),
         tag="Shell",
         features=["search"],
@@ -4066,8 +4074,8 @@ def _shell(api: Contract) -> None:
         operation_id="getClientNavContext",
         summary="Client portal navigation",
         description=(
-            "Lists {module_id, tab_id, title} for every enabled module's client tabs with nav true. "
-            "Client role only; staff, attorney, accountant and admin callers are forbidden."
+            "Lists {module_id, tab_id, title} for every enabled module's client tabs with nav true. Client role "
+            "only; staff, attorney, accountant, and admin callers get forbidden."
         ),
         tag="Shell",
         features=["nav", "client-portal"],
@@ -4083,11 +4091,10 @@ def _shell(api: Contract) -> None:
         operation_id="getNavContext",
         summary="Sidebar context",
         description=(
-            "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's role can see. "
-            "Each badge count uses only records that viewer can read. "
-            "A walled matter is excluded before the count, including for an admin who is off that wall. "
-            "Attorney-only records are excluded for a role that cannot read them. "
-            "Hiding a sidebar entry is not the access check."
+            "Admin flag, firm short name and label, installed modules, badge counts, and the entries this user's "
+            "role can see. Each badge counts only records the viewer can read: a walled matter drops out before "
+            "the count, for an admin off the wall too, and attorney-only records drop out for a role that can't "
+            "read them. Hiding an entry here is display only; each route still runs its own access check."
         ),
         tag="Shell",
         features=["nav"],
@@ -4133,9 +4140,9 @@ def _shell(api: Contract) -> None:
     created["x-togavsu-access"]["recipient"] = "named_on_create"
     created["summary"] = "Create notifications for resolved recipients"
     created["description"] = (
-        "Resolves recipients from user_id, audience, or recipient_roles (service call only), drops wall-excluded "
-        "users, creates one notification per recipient, and emails when the preference has email on. "
-        "Answer: {created, notification_ids}."
+        "Resolves recipients from user_id, audience, or recipient_roles (service call only) and drops users the "
+        "matter wall excludes. Each remaining recipient gets one notification, and an email too where their "
+        "preference has email on. Returns {created, notification_ids}."
     )
     created["responses"]["201"]["content"]["application/json"]["schema"] = {"$ref": "#/components/schemas/CreateNotificationResult"}
     api.add(
@@ -4143,7 +4150,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/notifications/{notification_id}/read",
         operation_id="markNotificationRead",
         summary="Mark a notification read",
-        description="The caller can mark only their own notification.",
+        description="The caller can mark only their own notifications.",
         tag="Shell",
         features=["notifications"],
         roles=ANY,
@@ -4156,7 +4163,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/notifications:read-all",
         operation_id="markAllNotificationsRead",
         summary="Mark all notifications read",
-        description="Clears the caller's unread count. The count is the caller's own rows, filtered before the page.",
+        description="Clears the caller's unread count. The count covers only the caller's own rows, filtered before paging.",
         tag="Shell",
         features=["notifications"],
         roles=ANY,
@@ -4197,10 +4204,11 @@ def _shell(api: Contract) -> None:
             "get",
             f"/api/v1/widgets/{widget_id}",
             operation_id="widget" + "".join(part.title() for part in widget_id.split("-")),
-            summary=f"Widget {widget_id}",
+            summary={"my-time": "My time today and this week", "running-timer": "Running timer", "unbilled": "Unbilled time", "my-open-matters": "My open matters", "upcoming-deadlines": "Upcoming deadlines", "todays-calendar": "Today's calendar", "trust-alerts": "Trust alerts", "replenishment-requests": "Replenishment requests", "ar-aging": "AR aging", "recent-activity": "Recent activity", "pending-conflict-checks": "Pending conflict checks", "module-alerts": "Module alerts"}[widget_id] + " widget",
             description=(
-                "Returns the widget rows and the title target. The target query matches the filters that produced the rows. "
-                "upcoming-deadlines uses the same date range as the deadlines page. A walled matter is absent."
+                "Returns the widget rows and the title's link target. The target's query matches the filters behind "
+                "the rows. A walled matter is left out."
+                + (" The date range matches the deadlines page." if widget_id == "upcoming-deadlines" else "")
             ),
             tag="Shell",
             features=["widgets", feature],
@@ -4216,7 +4224,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layout",
         operation_id="getCurrentLayout",
         summary="Get the working layout",
-        description="The layout of a page: the home screen by default, or the page that page= names. A widget or panel the user can no longer see is dropped when this is loaded. Off home, a user with no working layout gets their default setup of the page, else its standard layout.",
+        description="The user's working layout of one page: home, or the page that page= names. Widgets and panels the user can no longer see drop out when the layout loads. Away from home, a user with no working layout gets their default setup for that page; with no default, they get the page's standard layout.",
         query=["page"],
         tag="Shell",
         features=["layouts"],
@@ -4230,7 +4238,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layout",
         operation_id="putCurrentLayout",
         summary="Save the working layout",
-        description="Saves show, hide, move, and resize. This is not one of the named layouts and does not count toward the cap.",
+        description="Saves show, hide, move, and resize. The working layout isn't a named layout and doesn't count toward the cap.",
         query=["page"],
         tag="Shell",
         features=["layouts"],
@@ -4260,14 +4268,15 @@ def _shell(api: Contract) -> None:
     api.spec["paths"]["/api/v1/me/layouts"]["get"]["description"] += " page= picks the page; home is the default."
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["x-togavsu-error-codes"] = ["layout_limit"]
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["description"] += (
-        " Saving another named layout past home.saved_layouts_per_user on that page returns layout_limit. The cap applies to each page on its own; the starting cap is 10."
+        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count. "
+        "The OpenAPI settings list names that key home.saved_layouts_per_user."
     )
     api.add(
         "post",
         "/api/v1/me/layouts/{layout_id}/default",
         operation_id="setDefaultLayout",
         summary="Mark a saved layout as the default",
-        description="One saved layout is the user's default. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
+        description="Marks the layout as the user's default for its page; each page keeps one default. With page=, a layout saved on another page returns not_found. Without page=, the layout's own page is used.",
         query=["page"],
         tag="Shell",
         features=["layouts"],
@@ -4281,7 +4290,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layouts/{layout_id}/apply",
         operation_id="applyLayout",
         summary="Apply a saved layout",
-        description="Copies the saved layout onto the working layout. Widgets the user cannot see are dropped and the rest stay. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
+        description="Copies the saved layout onto the working layout of its page. Widgets the user can't see are dropped; the rest stay. With page=, a layout saved on another page returns not_found.",
         query=["page"],
         tag="Shell",
         features=["layouts"],
@@ -4294,8 +4303,8 @@ def _shell(api: Contract) -> None:
         "get",
         "/api/v1/layout-pages",
         operation_id="listLayoutPages",
-        summary="Pages with per-user layouts",
-        description="The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Admin pages, such as admin and admin-user, are listed to admins only, and only admins keep layouts of them. Use a page's id as page= on the layout endpoints.",
+        summary="List the pages that keep layouts",
+        description="Lists every page other than home where each user keeps a working layout and named setups, with the page's tabs and core panels in their standard places. Admin pages, such as admin and file-storage, appear for admins only; only admins keep layouts of them. Pass a page's id as page= on the layout endpoints.",
         tag="Shell",
         features=["layouts"],
         roles=FIRM,
@@ -4309,7 +4318,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/me/layout-reset-options",
         operation_id="listLayoutResetOptions",
         summary="Layouts offered on reset",
-        description="The user's default saved layout first, then their other saved layouts, then the role default. A user with no saved layouts gets the role default only.",
+        description="The user's default saved layout of the page first, then their other saved layouts, then the role default on home or the page's standard layout anywhere else. A user with no saved layouts gets only that last option.",
         query=["page"],
         tag="Shell",
         features=["layouts", "role-layouts"],
@@ -4338,7 +4347,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/role-layouts/{role}",
         operation_id="putRoleLayout",
         summary="Set a role default layout",
-        description="Admin sets the default widgets for a role.",
+        description="An admin sets the default widgets for a role.",
         tag="Shell",
         features=["role-layouts"],
         roles=ADMIN,
@@ -4383,7 +4392,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/topics",
         operation_id="listHelpTopics",
         summary="List guide topics",
-        description="Topics shipped in the version's guide. screen filters to the topic a ? icon opens.",
+        description="Topics in this version's guide. screen narrows the list to the topic a ? icon opens.",
         tag="Help",
         features=["help-guide"],
         roles=FIRM,
@@ -4398,7 +4407,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/guide",
         operation_id="getHelpGuide",
         summary="User guide HTML",
-        description="The guide for this running version. Staff only. A client user receives not_found.",
+        description="The guide for the running version. Staff only; a client gets not_found.",
         tag="Help",
         features=["help-guide"],
         roles=FIRM + ["client"],
@@ -4412,7 +4421,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/guide.pdf",
         operation_id="getHelpGuidePdf",
         summary="User guide PDF",
-        description="The same guide as a PDF. A client user receives not_found.",
+        description="The same guide as a PDF. A client gets not_found.",
         tag="Help",
         features=["help-guide"],
         roles=FIRM + ["client"],
@@ -4426,7 +4435,7 @@ def _shell(api: Contract) -> None:
         "/help/guide",
         operation_id="getHelpGuideAlias",
         summary="User guide browser path",
-        description="Browser path named by the product scope. Same rules as GET /api/v1/help/guide.",
+        description="Browser path for getHelpGuide, with the same rules.",
         tag="Help",
         features=["help-guide"],
         roles=FIRM + ["client"],
@@ -4442,7 +4451,7 @@ def _shell(api: Contract) -> None:
         "/help/guide.pdf",
         operation_id="getHelpGuidePdfAlias",
         summary="User guide PDF browser path",
-        description="Browser path named by the product scope. Same rules as GET /api/v1/help/guide.pdf.",
+        description="Browser path for getHelpGuidePdf, with the same rules.",
         tag="Help",
         features=["help-guide"],
         roles=FIRM + ["client"],
@@ -4458,7 +4467,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/modules/{module_id}/pages",
         operation_id="listModuleHelpPages",
         summary="List a module's help pages",
-        description="Pages under the module heading. Staff sign-in. A client receives not_found. The core sanitizes Markdown before render. Update replaces the module's pages, disable hides them, and uninstall removes them.",
+        description="Pages under the module's heading. Needs a staff sign-in; a client gets not_found. The core sanitizes the Markdown before it renders. A module update replaces its pages, disabling hides them, and uninstalling removes them.",
         tag="Help",
         features=["module-help"],
         roles=FIRM,
@@ -4474,10 +4483,9 @@ def _shell(api: Contract) -> None:
         operation_id="createModuleHelpPage",
         summary="Register a module help page",
         description=(
-            "An approved module token with help:write may register a page under its own heading. "
-            "The path module_id must equal the token's module id. "
-            "The token is not an admin and cannot write firm help or another module's heading. "
-            "A human session, including an admin session, is forbidden here."
+            "An approved module token with help:write registers a page under its own heading, and the path "
+            "module_id must equal the token's module id. The token isn't an admin and can't write firm help or "
+            "another module's heading. A human session, an admin's included, is forbidden here."
         ),
         tag="Help",
         features=["module-help"],
@@ -4493,7 +4501,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/modules/{module_id}/pages",
         operation_id="replaceModuleHelpPages",
         summary="Replace a module's help pages",
-        description="Replaces pages under this module's heading. Same module-token rule as createModuleHelpPage. A human admin session is forbidden. Disable hides the pages. Uninstall removes them.",
+        description="Replaces the pages under this module's heading, with the same module-token rule as createModuleHelpPage. A human admin session is forbidden.",
         tag="Help",
         features=["module-help"],
         roles=[],
@@ -4512,7 +4520,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/help/modules/{module_id}/pages/{page_id}",
         operation_id="deleteModuleHelpPage",
         summary="Remove a module help page",
-        description="Removes one page under the calling module's heading. A token for another module, and any human session, is forbidden.",
+        description="Removes one page under the calling module's heading. Another module's token, or any human session, is forbidden.",
         tag="Help",
         features=["module-help"],
         roles=[],
@@ -4526,7 +4534,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events",
         operation_id="listEvents",
         summary="Activities feed",
-        description="The event stream for the firm, newest first. The default window is activity.window_days and the default page size is activity.page_size. Matter walls apply. actor_kind=module includes delegated staff/client writes with module_id; person filters keep them too.",
+        description="The firm's event stream, newest first. The default window is activity.window_days and the default page size activity.page_size. Matter walls apply. actor_kind=module also returns staff and client writes a module made on their behalf, which carry module_id; person filters keep those rows too.",
         tag="Shell",
         features=["activity", "events"],
         roles=STAFF,
@@ -4542,7 +4550,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events",
         operation_id="createEvent",
         summary="Append a module event",
-        description="A module adds a timeline and feed event. The server sets the actor from the token.",
+        description="A module adds an event to the timeline and the activity feed. The server sets the actor from the token.",
         tag="Shell",
         features=["events"],
         roles=STAFF,
@@ -4557,7 +4565,7 @@ def _shell(api: Contract) -> None:
         "/api/v1/events:bulk",
         operation_id="bulkEvent",
         summary="Append module events in one batch",
-        description="One transaction. Every item's matter is authorized first. One inaccessible matter returns not_found and writes none of the batch.",
+        description="One transaction. Every item's matter is authorized first, and one inaccessible matter returns not_found and writes none of the batch.",
         tag="Shell",
         features=["events", "bulk"],
         roles=STAFF,
@@ -4579,9 +4587,10 @@ def _shell(api: Contract) -> None:
         operation_id="listAuditLog",
         summary="Audit log",
         description=(
-            "Append-only. Every create, update, and delete is recorded with actor, role, and source. There is no write method on this path. "
-            "Each row keeps the underlying record's read scope, matter wall, and attorney-only redaction. "
-            "An admin outside a matter wall does not receive that row. Attorney-only old and new values are redacted for a caller who cannot read them."
+            "Append-only. Every create, update, and delete is recorded with actor, role, and source, and this "
+            "path has no write method. Each row keeps its record's read scope, matter wall, and attorney-only "
+            "redaction: an admin off a matter's wall doesn't get that row, and attorney-only old and new values "
+            "are redacted for a caller who can't read them."
         ),
         tag="Shell",
         features=["audit"],
@@ -4598,9 +4607,11 @@ def _shell(api: Contract) -> None:
         operation_id="listWebhookDeliveries",
         summary="Webhook deliveries",
         description=(
-            "Recent signed deliveries and their retry state. Attempts follow webhooks.retry_attempts over webhooks.retry_window_hours. "
-            "Each delivery keeps the underlying record's read scope, matter wall, and summary redaction. "
-            "An admin outside a matter wall does not receive that delivery."
+            "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on "
+            "api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery "
+            "about a matter the admin is walled from is left out, and so is a core event the module can't read "
+            "now. The OpenAPI settings list names webhooks.retry_attempts and webhooks.retry_window_hours; the "
+            "running core has no such keys."
         ),
         tag="Shell",
         features=["webhooks"],
@@ -4618,7 +4629,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings",
         operation_id="listSettings",
         summary="List settings",
-        description="Every registry setting with its key, label, type, tab, value, default, configured, locked, help, and optional allowed. Admins see every setting. A module with settings:read and approved contracts:call or contracts:provide sees only its contract runtime settings, including modules.contract_call_max_bytes. Secrets are never returned; configured is.",
+        description="Every setting with its key, label, type, tab, value, default, configured, locked, help, and, for a pick list, allowed. Admins see every setting. A module with settings:read and an approved contracts:call or contracts:provide gets one row, modules.contract_call_max_bytes. A secret's value never comes back; configured says whether it's set.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4632,7 +4643,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}",
         operation_id="getSetting",
         summary="Get one setting",
-        description="One registry row for admins; module service principals may read modules.contract_call_max_bytes only with settings:read and an approved contract permission.",
+        description="One setting, for an admin. A module may read only modules.contract_call_max_bytes, with settings:read and an approved contract permission.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4645,7 +4656,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}",
         operation_id="updateSetting",
         summary="Update a setting",
-        description="Applies on the next request. The audit log stores the old and new values. A locked setting returns setting_locked. A secret key returns use_provider_endpoint.",
+        description="Admin only. Applies on the next request, and the audit log stores the old and new values. A locked setting returns validation on value for anything but its default. The OpenAPI document names setting_locked for a locked key and use_provider_endpoint for a secret one; the running core sends validation for a locked key and neither code.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4660,7 +4671,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}/reset",
         operation_id="resetSetting",
         summary="Reset a setting to its default",
-        description="Restores the registry default and audits the change. A locked setting is refused.",
+        description="Admin only. Restores the default and audits the change. A locked setting always holds its default, so its reset succeeds without changing anything or writing an audit row.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4674,7 +4685,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/appearance",
         operation_id="getAppearance",
         summary="Get appearance",
-        description="The appearance settings as one object. Staff may read. Colors stay the firm's.",
+        description="The appearance settings as one object. Staff may read it.",
         tag="Settings",
         features=["appearance"],
         roles=FIRM,
@@ -4687,7 +4698,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/appearance",
         operation_id="putAppearance",
         summary="Update appearance",
-        description="Admin update. The next page load shows it. No restart.",
+        description="Admin only. Takes effect on the next page load, with no restart.",
         tag="Settings",
         features=["appearance"],
         roles=ADMIN,
@@ -4701,7 +4712,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/ai/providers",
         operation_id="listAiProviders",
         summary="List AI providers",
-        description="Configured flag and last four characters. Keys are not returned.",
+        description="Each provider's configured flag and the last four characters of its key. The key itself never comes back.",
         tag="AI",
         features=["ai"],
         roles=ADMIN,
@@ -4715,7 +4726,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/ai/providers/{provider}/key",
         operation_id="putAiProviderKey",
         summary="Set an AI provider key",
-        description="Stores the key encrypted. The response does not echo it.",
+        description="Stores the key encrypted. The response doesn't echo it.",
         tag="AI",
         features=["ai"],
         roles=ADMIN,
@@ -4729,7 +4740,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/ai/providers/{provider}/check",
         operation_id="checkAiProvider",
         summary="Check an AI provider key",
-        description="The Provider check button. A failed check returns ok false.",
+        description="Runs the same check as the Provider check button. A failed check returns ok false.",
         tag="AI",
         features=["ai"],
         roles=ADMIN,
@@ -4742,11 +4753,11 @@ def _admin(api: Contract) -> None:
         operation_id="createAiCall",
         summary="Run an AI call",
         description=(
-            "A module with ai:use asks the core to call a model. The key stays in the core. "
-            "A primary failure uses the secondary when one is set, and the log lists both attempts. "
-            "When matter_id is set, the caller must be on that matter wall before any provider is invoked and before the call is logged. "
-            "An off-wall caller, including an admin, is not_found. The provider is not called and no log row is written. "
-            "HTTP and MCP use this same check."
+            "A module with ai:use asks the core to call a model, and the provider key stays in the core. If the "
+            "primary model fails and a secondary is set, the core tries the secondary, and the log lists both "
+            "attempts. With matter_id set, the caller must be on that matter's wall before any provider call or "
+            "log row. A caller off the wall, admins included, gets not_found, the provider isn't called, and "
+            "nothing is logged. HTTP and MCP run the same check."
         ),
         tag="AI",
         features=["ai"],
@@ -4803,7 +4814,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/mail/test",
         operation_id="testMail",
         summary="Send a test system email",
-        description="Sends one message with the current SMTP settings, or through the email module when that route is on.",
+        description="Sends one test message with the current SMTP settings, or through the email module when that route is on.",
         tag="Mail",
         features=["mail"],
         roles=ADMIN,
@@ -4819,12 +4830,12 @@ def _admin(api: Contract) -> None:
         operation_id="sendModuleMail",
         summary="Send module mail",
         description=(
-            "A module token with mail:send sends firm mail to users or matter parties. "
-            "The core resolves addresses and never returns them. Each recipient is sent, failed, or skipped. "
-            "With matter_id and at least one sent recipient, a mail.sent timeline event is appended "
-            "(summary Email sent: {subject}, client_visible false). "
-            "Until CORE-05 routes through the email module, delivery uses the SMTP/outbox path. "
-            "A repeated Idempotency-Key with the same body returns the original result."
+            "A module token with mail:send sends firm mail to users or matter parties. The core resolves the "
+            "addresses and never returns them. Each recipient comes back sent, failed, or skipped. With matter_id "
+            "and at least one sent recipient, the core appends a mail.sent timeline event (summary \"Email sent: "
+            "{subject}\", client_visible false). Mail goes through the email module when system mail routing is "
+            "on, and by SMTP otherwise. A repeated Idempotency-Key with the same body returns the original "
+            "result."
         ),
         tag="Mail",
         features=["mail"],
@@ -4845,11 +4856,10 @@ def _admin(api: Contract) -> None:
         operation_id="matchMail",
         summary="Match mail to contacts and matters",
         description=(
-            "A module token with matters:read and contacts:read matches addresses, matter numbers, "
-            "case numbers, name tokens and known matter ids. Each list is at most 50. "
-            "Returns contacts_by_address and at most 50 matters with via. "
-            "A service call omits walled matters and returns match_token (15 minutes). "
-            "A viewer call applies that viewer's walls."
+            "A module token with matters:read and contacts:read matches addresses, matter numbers, case numbers, "
+            "name tokens, and known matter ids, at most 50 of each. Returns contacts_by_address and up to 50 "
+            "matters, each with via. A service call leaves out walled matters and returns a match_token good for "
+            "15 minutes. A viewer call applies that viewer's walls."
         ),
         tag="Mail",
         features=["mail"],
@@ -4867,9 +4877,9 @@ def _admin(api: Contract) -> None:
         operation_id="issueMailFilingGrant",
         summary="Issue a mail filing grant",
         description=(
-            "A module service principal with notes:write and files:write presents a match_token, "
-            "matter_id (must be in the token and unwalled) and message_key. "
-            "Returns a mail_filing task authorization valid 15 minutes and emits mail.filing_authorized."
+            "A module service principal with notes:write and files:write presents a match_token, a matter_id from "
+            "that token with no wall, and a message_key. Returns a mail_filing task authorization good for 15 "
+            "minutes and emits mail.filing_authorized."
         ),
         tag="Mail",
         features=["mail"],
@@ -4907,7 +4917,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/system/seats",
         operation_id="getSeatCount",
         summary="Seat count",
-        description="Active seats so a commercial host can bill. The core does not check a license key.",
+        description="Counts active seats so a commercial host can bill. The core checks no license key.",
         tag="Settings",
         features=["seats"],
         roles=ADMIN,
@@ -4937,7 +4947,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/backups",
         operation_id="createBackup",
         summary="Create a backup",
-        description="On-demand backup. The archive is encrypted with the passphrase from first-run setup.",
+        description="Makes a backup now, encrypted with the backups.passphrase setting that first-run setup stores.",
         tag="Backups",
         features=["backups"],
         roles=ADMIN,
@@ -4951,7 +4961,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/backups/{backup_id}/download",
         operation_id="downloadBackup",
         summary="Download a backup",
-        description="The encrypted archive. Admin only.",
+        description="Downloads the encrypted archive. Admin only.",
         tag="Backups",
         features=["backups"],
         roles=ADMIN,
@@ -4979,7 +4989,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/backup-destinations/{destination_id}/test",
         operation_id="testBackupDestination",
         summary="Test a backup destination",
-        description="Writes and reads a probe object. A failure is returned to the admin.",
+        description="Writes and reads back a probe object. A failure comes back to the admin as validation_failed.",
         tag="Backups",
         features=["backup-destinations"],
         roles=ADMIN,
@@ -5002,9 +5012,9 @@ def _admin(api: Contract) -> None:
         events={"created": "restore.started"},
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["description"] = (
-        "Starts a restore, which interrupts users. "
-        "The body requires passphrase and one source: backup_id for a stored backup, or upload_token from createBackupUpload. "
-        "upload_token is how an archive the admin downloaded is restored. A body with neither source is validation_failed."
+        "Starts a restore; users are interrupted while it runs. The body needs passphrase and one source: "
+        "backup_id for a stored backup, or upload_token from createBackupUpload for an archive the admin "
+        "downloaded. A body with neither source is validation_failed."
     )
     api.spec["paths"]["/api/v1/restores"]["post"]["x-togavsu-error-codes"] = ["validation_failed"]
     # Backup and restore ids are the supervisor's names, not UUIDs.
@@ -5022,8 +5032,8 @@ def _admin(api: Contract) -> None:
         operation_id="createBackupUpload",
         summary="Upload a backup archive",
         description=(
-            "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds. "
-            "Returns upload_token. This does not start a restore. createRestore consumes the token and the passphrase."
+            "Accepts the encrypted archive from downloadBackup, or another backup file the admin holds, and "
+            "returns upload_token. It doesn't start a restore; createRestore takes the token and the passphrase."
         ),
         tag="Backups",
         features=["backups", "restores"],
@@ -5043,8 +5053,9 @@ def _admin(api: Contract) -> None:
         "required": False,
         "schema": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{16}(\\.tgbk)?$"},
         "description": (
-            "The archive's file name, with or without .tgbk. Its encrypted manifest names this id. "
-            "An archive this installation still holds byte for byte is restored by its own id without it; any other needs it."
+            "The archive's file name, with or without .tgbk; its encrypted manifest names this id. An archive "
+            "this install still holds byte for byte restores by its own id without it. Any other archive needs "
+            "it."
         ),
     })
     api.add(
@@ -5066,7 +5077,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/updates",
         operation_id="startUpdate",
         summary="Update now",
-        description="Admin start. A scheduled run stays inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
+        description="An admin starts an update now. Scheduled runs stay inside the update window. A failed signature, migration, or health check aborts and keeps the running version.",
         tag="Updates",
         features=["updates"],
         roles=ADMIN,
@@ -5084,7 +5095,7 @@ def _modules(api: Contract) -> None:
         "form_field": "csrf",
         "path": "/m/{module_id}/…",
         "method": "GET",
-        "description": "Only after successful browser-session authentication: core supplies that session-bound CSRF token to the module, strips caller-supplied CSRF headers, cookies and Authorization, and marks frame responses Cache-Control: no-store. Never in a URL or shared cache; bearer-only and unauthenticated requests get no session CSRF. Render an HTML-escaped hidden csrf field for urlencoded POST. POST cookie CSRF remains strict: missing/other-session tokens are refused before proxying. This does not replace module context or public-page CSRF.",
+        "description": "Only after a browser session signs in does the core pass that session's CSRF token to the module frame. It strips CSRF headers, cookies, and Authorization the caller sent, and marks frame responses Cache-Control: no-store. The token never goes in a URL or a shared cache, and a bearer-only or anonymous request gets none. The module renders it, HTML-escaped, in a hidden csrf field for urlencoded POSTs. Cookie POSTs still need it: a missing token, or one from another session, is refused before the request reaches the module. Module context tokens and public-page CSRF work separately.",
     }
     api.add(
         "get",
@@ -5107,14 +5118,13 @@ def _modules(api: Contract) -> None:
         summary="Install a module",
         description=(
             "Installs from a marketplace listing (JSON body) or a local signed package (multipart field package). "
-            "The signature is checked before anything runs. Unsigned and tampered packages are refused. "
-            "The signed package manifest is ModuleManifest, including sidebar, matter-screen, typed help and tabs, and optional data contributions. "
-            "A widget with no click-through target is refused. "
-            "A widget target is the module's own page or an allowlisted core page. "
-            "Copying manifest help pages into the help center remains pending. "
-            "A migration that leaves the module schema, duplicates a core record, or adds a trigger, function, extension, role, or grant is refused. "
-            "A changed migration that already ran is refused. "
-            "The response waits for permission approval when the admin has not decided."
+            "The signature is checked before anything runs, and unsigned or tampered packages are refused. The "
+            "signed package manifest is ModuleManifest: sidebar, matter screen, typed help and tabs, and optional "
+            "data contributions. A widget needs a click-through target, either the module's own page or an "
+            "allowlisted core page. Install publishes the manifest's help pages. A migration that leaves the "
+            "module schema, duplicates a core record, or adds a trigger, function, extension, role, or grant is "
+            "refused, and so is a changed migration that already ran. The response waits for permission approval "
+            "when the admin hasn't decided."
         ),
         tag="Modules",
         features=["modules", "marketplace"],
@@ -5146,7 +5156,7 @@ def _modules(api: Contract) -> None:
     api.add(
         "post", "/api/v1/modules/{module_id}/report",
         operation_id="reportModule", summary="Report an installed module",
-        description="An admin reports an installed marketplace module with a required reason. Core forwards module_id, the installed version, reason and source firm to the marketplace and audits the report. Cookie writes require CSRF. Returns the marketplace's answer.",
+        description="An admin reports an installed marketplace module with a required reason. The core sends the module_id, the installed version, the reason, and the source firm to the marketplace, audits the report, and returns the marketplace's answer. Cookie writes need CSRF.",
         tag="Modules", features=["modules","marketplace"], roles=ADMIN, scopes=["modules:write"],
         body="ModuleReport",response="ModuleReportAnswer", events=["module.reported"], error_codes=["validation_failed","marketplace_unconfigured","unavailable","rate_limited"],
     )
@@ -5156,12 +5166,12 @@ def _modules(api: Contract) -> None:
         operation_id="decideModulePermissions",
         summary="Approve module permissions",
         description=(
-            "Decisions name scopes from the signed manifest. required on this body is ignored. "
-            "A declined required permission cancels the install and issues no token. "
-            "Declining an optional permission installs with a token of only the approved scopes. "
-            "New permissions on an update wait here while the old version keeps running. "
-            "Previously approved scopes stay unless this manifest drops them or the decision explicitly declines them. "
-            "Approving only a new scope does not drop the older approved scopes, and a new scope is not approved automatically."
+            "Decisions name scopes from the signed manifest; a required flag in this body is ignored. Declining a "
+            "required permission cancels the install and issues no token. Declining an optional one installs with "
+            "a token holding only the approved scopes. New permissions on an update wait here while the old "
+            "version keeps running. Scopes approved earlier stay unless the new manifest drops them or this "
+            "decision declines them. Approving one new scope leaves the earlier approvals in place, and no new "
+            "scope is ever approved automatically."
         ),
         tag="Modules",
         features=["modules"],
@@ -5190,7 +5200,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/disable",
         operation_id="disableModule",
         summary="Disable a module",
-        description="Disables the module and keeps its schema. Help pages hide. No restart.",
+        description="Disables the module and keeps its schema. Its help pages hide. No restart.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5203,7 +5213,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/uninstall",
         operation_id="uninstallModule",
         summary="Uninstall a module",
-        description="keep leaves the schema locked for a later reinstall. delete drops it only after a completed backup and the admin types the module id.",
+        description="The admin types the module id in confirmation for either choice. data=keep leaves the schema locked for a later reinstall. data=delete drops the schema only after a completed backup that holds it: the one backup_id names, or a new one the core takes when backup_id is empty.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5219,10 +5229,10 @@ def _modules(api: Contract) -> None:
         operation_id="updateModule",
         summary="Update an installed module",
         description=(
-            "Selects the next marketplace version or uploads a local signed package. "
-            "The core verifies the signature and applies the new migrations before the new version starts. "
-            "New permissions wait for decideModulePermissions, and the old version keeps running until they are approved. "
-            "A failed signature, migration, or start leaves the previous version installed."
+            "Takes the next marketplace version or a local signed package. The core verifies the signature and "
+            "applies the new migrations before the new version starts. New permissions wait for "
+            "decideModulePermissions, and the old version keeps running until they're approved. A failed "
+            "signature, migration, or start leaves the previous version installed."
         ),
         tag="Modules",
         features=["modules"],
@@ -5256,7 +5266,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/settings",
         operation_id="putModuleSettings",
         summary="Update module settings",
-        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
+        description="Validates the module's settings and applies them live. Admins use modules:write. The module itself uses module_settings:write with an admin viewer context; modules:write is forbidden to modules. A key named by a host_setting network entry is admin only: a module write to it is forbidden and audited whatever the network approval says, and a request that mixes such keys with others saves nothing.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5270,7 +5280,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/own-settings",
         operation_id="putOwnModuleSettings",
         summary="Update module settings",
-        description="Validates module settings and applies live. Admins use modules:write. The owning module uses module_settings:write plus an admin viewer context; modules:write is forbidden to modules. Any key named by a host_setting network entry is admin-only: module writes are forbidden and audited regardless of network approval, and a mixed request saves nothing.",
+        description="Validates the module's settings and applies them live. Admins use modules:write. The module itself uses module_settings:write with an admin viewer context; modules:write is forbidden to modules. A key named by a host_setting network entry is admin only: a module write to it is forbidden and audited whatever the network approval says, and a request that mixes such keys with others saves nothing.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5286,10 +5296,10 @@ def _modules(api: Contract) -> None:
         operation_id="createModuleDeviceGrant",
         summary="Connect a device to a module",
         description=(
-            "Session only. Creates a device grant for the signed-in firm staff user and the named module, "
-            "which must declare device_connect. Returns the grant including the secret once. "
-            "The device-connect page uses this after the user approves. "
-            "A bearer token is refused. Grants lapse after 90 days unused or when the user is deactivated."
+            "Session only; a bearer token is refused. Creates a device grant for the signed-in staff user and the "
+            "named module, which must declare device_connect, and returns the grant with its secret once. The "
+            "device-connect page calls this after the user approves. A grant lapses after 90 days unused, or when "
+            "the user is deactivated."
         ),
         tag="Modules",
         features=["modules", "profile"],
@@ -5308,7 +5318,7 @@ def _modules(api: Contract) -> None:
         operation_id="listModuleDeviceGrants",
         summary="List my module device grants",
         description=(
-            "Returns the caller's active device grants that have not lapsed. The secret is never included."
+            "The caller's active device grants that haven't lapsed. The secret is never included."
         ),
         tag="Modules",
         features=["modules", "profile"],
@@ -5325,8 +5335,8 @@ def _modules(api: Contract) -> None:
         operation_id="revokeModuleDeviceGrant",
         summary="Revoke a module device grant",
         description=(
-            "Revokes one device grant. The owner may revoke their own. An admin may revoke anyone's. "
-            "Emits module_device.revoked."
+            "Revokes one device grant. Owners revoke their own, and an admin can revoke anyone's. Emits "
+            "module_device.revoked."
         ),
         tag="Modules",
         features=["modules", "profile"],
@@ -5344,11 +5354,10 @@ def _modules(api: Contract) -> None:
         operation_id="exchangeModuleDeviceGrant",
         summary="Exchange a device grant for a context token",
         description=(
-            "The module's own bearer, with modules:read, presents a device secret and receives a context token "
-            "for that user, valid 10 minutes, like createModuleContextToken. "
-            "Optional matter_id is checked against the wall before the token is signed. "
-            "A context token on the request is ignored. "
-            "A revoked, unused-for-90-days, or deactivated-user grant returns unauthenticated."
+            "The module's own bearer, with modules:read, presents a device secret and gets a context token for "
+            "that user, good for 10 minutes, like createModuleContextToken. An optional matter_id is checked "
+            "against the wall before the token is signed. A context token on the request is ignored. A revoked "
+            "grant, one unused for 90 days, or one whose user is deactivated returns unauthenticated."
         ),
         tag="Modules",
         features=["modules"],
@@ -5366,12 +5375,12 @@ def _modules(api: Contract) -> None:
         operation_id="putModuleSecret",
         summary="Store a module secret",
         description=(
-            "The calling module's own bearer stores one sealed secret under name. "
-            "The path module_id must match the token's module. A context token is ignored. "
-            "At most 512 secrets per module, 16 KiB each; names match ^[a-z0-9/_-]{1,128}$. "
-            "The audit log records the name only. Uninstall with keep-data keeps secrets; delete removes them. "
-            "If-None-Match: * creates only when absent (409 conflict when the name exists) so "
-            "concurrent EnsureKey creators cannot overwrite a sealed AES key (CORE-33)."
+            "The calling module's own bearer stores one sealed secret under name; the path module_id must match "
+            "the token's module, and a context token is ignored. Limits: 512 secrets per module, 16 KiB each, "
+            "names matching ^[a-z0-9/_-]{1,128}$. The audit log records the name only. Uninstalling with "
+            "keep-data keeps secrets, and delete removes them. If-None-Match: * creates the secret only when the "
+            "name is free and returns 409 conflict otherwise, so two concurrent creators can't overwrite a sealed "
+            "key."
         ),
         tag="Modules",
         features=["modules"],
@@ -5387,7 +5396,7 @@ def _modules(api: Contract) -> None:
                 "in": "header",
                 "required": False,
                 "schema": {"type": "string", "enum": ["*"]},
-                "description": "When *, create only if the secret name is absent; existing names answer 409 conflict.",
+                "description": "With *, create only when the name is free; an existing name returns 409 conflict.",
             }
         ],
         extra_access=MODULE_SECRET,
@@ -5434,16 +5443,15 @@ def _modules(api: Contract) -> None:
         operation_id="createModuleContextToken",
         summary="Issue an iframe context token",
         description=(
-            "Short-lived signed context for the sandboxed frame: user, roles, and the matter in view. "
-            "The module does not receive the session cookie. "
-            "When matter_id is set, the viewer's matter wall is checked before the token is signed. "
-            "A walled matter the viewer cannot see returns not_found and no token. "
-            "A client can obtain a token only for their own shared matter. "
-            "The token then allows the upload sequence, including resume through getFileUpload, and every published client read: "
-            "shared files, file downloads, and the client's own invoices. "
-            "Other clients, unshared files, walled matters, and attorney-only files stay not_found. "
-            "Approved module scopes still intersect the viewer's role, walls, ownership, sharing, and field restrictions. "
-            "The token's roles are the caller's roles. A client cannot name another client or request a firm role."
+            "A short-lived signed context for the sandboxed frame: user, roles, and the matter in view. The "
+            "module never gets the session cookie. With matter_id set, the viewer's matter wall is checked before "
+            "the token is signed, and a walled matter the viewer can't see returns not_found and no token. A "
+            "client gets a token only for their own shared matter. It allows the upload sequence, including "
+            "resume through getFileUpload, and every published client read: shared files, their downloads, and "
+            "the client's own invoices. Other clients, unshared files, walled matters, and attorney-only files "
+            "stay not_found. The module's approved scopes still meet the viewer's role, walls, ownership, "
+            "sharing, and field limits. The token carries the caller's roles; a client can't name another client "
+            "or ask for a firm role."
         ),
         tag="Modules",
         features=["modules"],
@@ -5489,7 +5497,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/contract-links",
         operation_id="listModuleContractLinks",
         summary="List approved module contract links",
-        description="Admin view of consumer↔provider links for named contracts (CORE-31).",
+        description="Admin view of the approved links between consumer and provider modules, by contract.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5504,8 +5512,8 @@ def _modules(api: Contract) -> None:
         operation_id="createModuleContractLink",
         summary="Approve a module contract link",
         description=(
-            "Admin links a consumer module to a provider for one named contract. "
-            "Emits module.contract_linked. One provider per contract per firm unless the provider declares many (CORE-31)."
+            "An admin links a consumer module to a provider for one named contract. Emits module.contract_linked. "
+            "Each contract gets one provider per firm unless the provider declares many."
         ),
         tag="Modules",
         features=["modules"],
@@ -5531,7 +5539,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/contract-links/{link_id}",
         operation_id="deleteModuleContractLink",
         summary="Remove a module contract link",
-        description="Admin unlinks a contract; further calls answer contract_unlinked at once (CORE-31). Emits module.contract_unlinked.",
+        description="An admin unlinks a contract. Calls on it return contract_unlinked at once. Emits module.contract_unlinked.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5547,8 +5555,8 @@ def _modules(api: Contract) -> None:
         operation_id="listModuleContractProviders",
         summary="List linked providers for a contract",
         description=(
-            "Returns provider module ids the calling consumer is linked to for the contract. "
-            "Ids only; never addresses (CORE-31)."
+            "The provider module ids the calling consumer is linked to for this contract. Ids only, never "
+            "addresses."
         ),
         tag="Modules",
         features=["modules"],
@@ -5574,12 +5582,26 @@ def _modules(api: Contract) -> None:
         operation_id="callModuleContract",
         summary="Call a linked module contract operation",
         description=(
-            "The consumer module's bearer with contracts:call posts a body; the core proxies it to the "
-            "admin-linked provider's declared path, HMAC-signed like events, carrying the caller's "
-            "context token when present. On a many-provider contract, X-Togavsu-Contract-Provider selects "
-            "a linked provider module id (never an address); omit it to use the earliest link. "
-            "Neither module learns the other's address. Unlinked contracts answer contract_unlinked (CORE-31). "
-            "For processor.payment.v1, authorize takes ProcessorPaymentWrite and recover takes ProcessorPaymentRecover, with ProcessorPaymentResult (200 terminal; 202 pending). Both require consumer bearer payments:write and current payments:write approvals on both modules. A durable pending receipt precedes any provider attempt; replay recovers without authorizing twice. A changed authorize body for an existing intent conflicts. On this contract, intent_id owns durable idempotency; Idempotency-Key retains its length validation but does not cache HTTP responses. Every repeat rechecks current scopes and links and reads the current recovered result. Authorize/recover write no core matter/contact/payment; only approved permits intake continuation. The core-handled record operation takes ProcessorPaymentRecord and returns Payment (200). It binds the approved receipt once to a matter/contact created by this consumer after the intent, using only stored amount, operating destination, provider and reference. Current consumer bearer contracts:call and payments:write, both modules approvals and the link are required. No viewer or provider call; retries return the same payment, changed targets conflict, unknown or other-module intents are not_found, pending/declined/trust receipts are refused. Money fields cannot be supplied. Binding/payment/audit/events commit atomically. "
+            "The consumer module's bearer, with contracts:call, posts a body; the core proxies it to the linked "
+            "provider's declared path, HMAC-signed like events, with the caller's context token when there is "
+            "one. On a contract with several providers, X-Togavsu-Contract-Provider picks a linked provider by "
+            "module id; without it, the earliest link wins. Neither module learns the other's address. An "
+            "unlinked contract returns contract_unlinked. For processor.payment.v1, authorize takes "
+            "ProcessorPaymentWrite and recover takes ProcessorPaymentRecover, and both return "
+            "ProcessorPaymentResult (200 final, 202 pending). Both need the consumer bearer's payments:write and "
+            "a current payments:write approval on both modules. The core stores a pending receipt before it asks "
+            "the provider, so a replay recovers without authorizing twice, and a changed authorize body for an "
+            "existing intent is a conflict. intent_id carries the idempotency on this contract: Idempotency-Key "
+            "is still length-checked, but HTTP responses aren't cached, and every repeat rechecks scopes and "
+            "links and reads the current recovered result. Authorize and recover write no core matter, contact, "
+            "or payment; only an approved receipt lets intake continue. The core-handled record operation takes "
+            "ProcessorPaymentRecord and returns Payment (200). It binds the approved receipt once to a matter and "
+            "contact this consumer created after the intent, using only the stored amount, operating destination, "
+            "provider, and reference. It needs the consumer bearer's contracts:call and payments:write, approvals "
+            "on both modules, and the link, and makes no viewer or provider call. A retry returns the same "
+            "payment; changed targets are a conflict; an unknown intent, or another module's, is not_found; and "
+            "pending, declined, or trust receipts are refused. Money fields can't be sent. The binding, payment, "
+            "audit row, and events commit together. "
             + MODULE_SENDER_DESCRIPTION
         ),
         tag="Modules",
@@ -5599,7 +5621,7 @@ def _modules(api: Contract) -> None:
                     "maxLength": 63,
                     "pattern": "^[a-z][a-z0-9-]{0,62}$",
                 },
-                "description": "Linked provider module id on a many-provider contract (CORE-31). Module id only; never an address.",
+                "description": "The linked provider's module id, on a contract with several providers. A module id, never an address.",
             }
         ],
         error_codes=["scope_denied", "contract_unlinked", "not_found", "payload_too_large", "too_large", "forbidden"],
@@ -5611,8 +5633,17 @@ def _modules(api: Contract) -> None:
         operation_id="pushModuleContractEvent",
         summary="Push a contract event to linked consumers",
         description=(
-            "The provider module's bearer with contracts:provide queues a contract event for the named "
-            "linked consumers, delivered like core events (CORE-31). The binding batch 2 envelope is contract, event, event_id (UUID), occurred_at (RFC3339), data (object). Contract matches the route; event is nonempty and cannot use any core event namespace (file.*, matter.*, contact.*, calendar.*, payment.* or any other core-emitted namespace). Every enabled consumer declaring the contract, holding approved contracts:call and linked to this provider receives the original fields unchanged. Permanent per-recipient/event_id deduplication in a contract-only queue namespace and durable signed retries apply; a core event with the same wire ID still delivers. Duplicate top-level keys return 400. Replay audits count only newly queued recipients. Also accepted: the unchanged targeted id, contract, consumer_id, occurred_at, action, payload envelope; its action uses the contract prefix or document.generated for documents.generate.v1, stays outside core event namespaces, and goes only to the named linked consumer. "
+            "The provider module's bearer, with contracts:provide, queues a contract event for the named linked "
+            "consumers, delivered like core events. The envelope is contract, event, event_id (UUID), occurred_at "
+            "(RFC 3339), and data (object). contract must match the route, and event must be nonempty and outside "
+            "every core event namespace (file.*, matter.*, contact.*, calendar.*, payment.*, and the rest). Every "
+            "enabled consumer that declares the contract, holds approved contracts:call, and is linked to this "
+            "provider gets the fields unchanged. Each recipient and event_id pair is delivered once, from a queue "
+            "kept apart from core events, with signed retries; a core event with the same id still delivers. "
+            "Duplicate top-level keys return 400. On a replay, the audit counts only newly queued recipients. The "
+            "older targeted envelope (id, contract, consumer_id, occurred_at, action, payload) still works: its "
+            "action uses the contract prefix, or document.generated for documents.generate.v1, stays outside core "
+            "event namespaces, and goes only to the named linked consumer. "
             + MODULE_SENDER_DESCRIPTION
         ),
         tag="Modules",
@@ -5634,7 +5665,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/banners",
         operation_id="listModuleBanners",
         summary="List staff banner slots",
-        description="Enabled modules with staff_banner, in modules.staff_banner_order (CORE-34).",
+        description="Enabled modules with staff_banner, in modules.staff_banner_order.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5648,7 +5679,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/banner-order",
         operation_id="putModuleBannerOrder",
         summary="Set staff banner order",
-        description="Admin order of module ids for the staff banner slot (CORE-34).",
+        description="An admin sets the order of module ids in the staff banner slot.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5667,7 +5698,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/marketplace/listings",
         operation_id="listMarketplaceListings",
         summary="Browse the marketplace",
-        description="Proxy of the marketplace read API. Empty modules.marketplace_url returns marketplace_unconfigured. A pulled listing is absent. A flagged listing includes the operator note.",
+        description="Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured (the OpenAPI settings list calls the key modules.marketplace_url). A pulled listing is left out, and a flagged listing includes the operator's note.",
         tag="Modules",
         features=["marketplace"],
         roles=ADMIN,
@@ -5759,9 +5790,10 @@ def _modules(api: Contract) -> None:
         operation_id="putDomainHandler",
         summary="Switch a replaceable domain",
         description=(
-            "Sends that domain's API calls to the module and keeps core data readable. An empty module id restores the core. "
-            "The trust below-zero rule remains part of the contract either way. "
-            "Switching time does not let the time module post trust. A billing operation that moves trust still posts exactly one append-only row through the trust handler, whether trust is the core or a module."
+            "Sends that domain's API calls to the module and keeps core data readable; an empty module id hands "
+            "the domain back to the core. A below-zero trust entry still posts and flags either way. Switching "
+            "time doesn't let the time module post trust: a billing operation that moves trust posts exactly one "
+            "append-only row through the trust handler, whether the core or a module holds trust."
         ),
         tag="Modules",
         features=["domain-replacement"],
@@ -5785,15 +5817,15 @@ def _modules(api: Contract) -> None:
         operation_id="postInboundWebhook",
         summary="Forward an inbound provider webhook",
         description=(
-            "Public. POST only. The core forwards the raw body, query string and headers to the "
-            "module's declared inbound_webhooks path, minus Cookie, Authorization, "
-            "X-Togavsu-Context-Token and X-CSRF-Token, and adds X-Togavsu-Module and "
-            "X-Togavsu-Inbound-Hook. A module that is not installed or disabled, or a hook it "
-            "does not declare, is not_found and forwards nothing. Bodies over "
-            "modules.inbound_webhook_max_bytes (default 1048576) are payload_too_large (413). "
-            "More than modules.inbound_webhook_rate_per_minute (default 120) per hook per minute "
-            "is rate_limited (429) with Retry-After. The response is the module's status and body. "
-            "The audit log records delivery counts, not bodies."
+            "Public, POST only. The core forwards the raw body, query string, and headers to the module's "
+            "declared inbound_webhooks path and adds X-Togavsu-Module and X-Togavsu-Inbound-Hook. It drops Cookie, "
+            "X-CSRF-Token, and the X-Togavsu context, task, event, and public-step headers. Authorization goes through "
+            "only when the hook sets forward_authorization and the module holds webhooks:authorization. A module that isn't installed or "
+            "is disabled, or a hook it doesn't declare, is not_found and nothing is forwarded. A body over "
+            "modules.inbound_webhook_max_bytes (1048576 by default) returns 413 payload_too_large. More than "
+            "modules.inbound_webhook_rate_per_minute (120 by default) per hook per minute returns 429 "
+            "rate_limited with Retry-After. The response is the module's status and body. The audit log records "
+            "delivery counts, not bodies."
         ),
         tag="Modules",
         features=["modules", "inbound-webhooks"],
@@ -5955,7 +5987,7 @@ def _report_description(report_id: str) -> str:
         "reconciliations": " Reconciliation history.",
         "doc-tender-spend": " Doc Tender spend by day, matter, and file type.",
     }
-    return "Report rows. format=csv returns text/csv." + notes.get(report_id, "")
+    return "Report rows. format=csv returns text/csv with every matching row." + notes.get(report_id, "")
 
 
 def _payments(api: Contract) -> None:
@@ -5969,16 +6001,16 @@ def _payments(api: Contract) -> None:
     pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
     operations = [
         ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
-        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it atomically", CLIENT, ["payments:write","trust:write"], pay, "200"),
+        ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it", CLIENT, ["payments:write","trust:write"], pay, "200"),
         ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
-        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the server-authoritative consultation fee", DIRECTORY, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored; the current consultation fee setting supplies the charge amount."},"token_id":{**ident,"description":"Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident,"intake_reference":ident},["fee_type"]), "200"),
+        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the consultation fee set on the server", DIRECTORY, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored. The current consultation fee setting sets the amount."},"token_id":{**ident,"description":"Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident,"intake_reference":ident},["fee_type"]), "200"),
         ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
         ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="PMS LawPay flow. Portal payments take trust deposits and replenishment requests only; direct invoice payment returns 422 and deposits leave invoices unchanged until staff apply trust. Portal payments require the signed session and matching client identity, accept editable deposits within the Admin > Payments minimum and maximum settings, charge once and record payment plus trust deposit together. Operating charges use the server fee; intake conversion belongs to its module. No raw card data, retries or recovery sweeps. A post-charge write failure returns the transaction id, asks the client to contact the firm and sends system mail to admins, the responsible attorney and extra Payments-tab recipients. Pay init and operating pay name the selected enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and charge recording. Built-in LawPay charges only while selected. Client callers use their own session or a module token plus client context; generic payment and trust writes refuse them. Hosted Fields may be read by delegated viewers and module service principals with payments:read, including public steps that list getPaymentHostedFields. It returns public configuration only, never a secret key or account credentials. Hosted Fields public_key is returned by GET /api/v1/payments/hosted-fields to payments:read callers and used by the core-owned module card window after checking module approvals and its viewer context or public step. Init and ordinary pay pages do not carry it. Credentials remain sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Delegated viewers and module service principals may read this public configuration; public steps must list getPaymentHostedFields. It contains no secret key or account credentials. The core-owned module card window reads it after checking module approvals and its viewer context or public step. Init and ordinary pay pages do not carry it. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
                 tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,
@@ -5988,10 +6020,10 @@ def _payments(api: Contract) -> None:
     api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter walls and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**WALL,"module_delegation":"delegated_viewer_or_service_principal"})
     attach = api.spec["paths"]["/api/v1/operating/payments/{payment_id}/attach"]["post"]
     attach["parameters"] = [{"name":"Idempotency-Key", "in":"header", "required":True, "schema":{"type":"string"}} if parameter.get("$ref", "").endswith("/idempotencyKey") else parameter for parameter in attach["parameters"]]
-    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys receive conflict_reason; every other role receives [redacted]. Staff can read refund outcomes and errors. Sealed records cannot be changed except to append rejected logins by the deactivated No-Go Client account.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
+    api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
     for method, path, op, scopes in [
         ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
         ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),
     ]:
-        api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module can access the core receipt. Core stores a pre-matter operating payment bound to contact_id or the module's intake_reference. Reports use core's amount and transaction id, log PAY-DB-POST and send the LAW-06 missed-charge email to admins and extra Payments recipients. A failure report returns 500 with post_charge_write_failed and the contact-the-firm message and transaction id. It neither charges nor retries nor changes the durable payment receipt.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
-    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Requires the admin-entered URL token. Unset, missing or wrong tokens receive 401 with no storage or changes. Only application/json is accepted (415 otherwise); bodies over 1 MiB receive 413. Accepted deliveries return 200. Saves the raw payload first; only known pending LawPay payments can become completed or failed. Completed, failed and reversed payments remain untouched. Unknown transaction ids are logged only. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing or wrong; no storage or changes."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])
+        api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
+    api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing, or wrong. Nothing stored or changed."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])

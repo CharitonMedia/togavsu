@@ -145,11 +145,11 @@ func (h *Handler) pageError(w http.ResponseWriter, r *http.Request, err error, d
 		return
 	}
 	data.Mode = "error"
-	data.Error = "The file could not be opened."
+	data.Error = "The editor couldn't open this file. Try again from the matter's files."
 	status := Status(err)
 	switch {
 	case status == http.StatusNotFound:
-		data.Error = "That file does not exist, or you do not have access to it."
+		data.Error = "That file doesn't exist, or you don't have access to it."
 	case status == http.StatusForbidden && api != nil:
 		data.Error = api.Message
 	case status < http.StatusInternalServerError && api != nil:
@@ -194,7 +194,7 @@ func (h *Handler) editPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !Editable(f.Extension) {
-		data.Mode, data.Notice = "readonly", "The editor opens DOCX, DOC, ODT, RTF, HTML, Markdown and text files. Preview or download this one."
+		data.Mode, data.Notice = "readonly", "The editor opens DOCX, DOC, ODT, RTF, HTML, Markdown, and text files. Preview or download this one."
 		h.render(w, r, http.StatusOK, "edit.html", data)
 		return
 	}
@@ -280,7 +280,7 @@ func (h *Handler) pleadingPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		h.pageError(w, r, domain.Invalid("form", "the form could not be read"), data)
+		h.pageError(w, r, domain.Invalid("form", "the form couldn't be read; reload the page and try again"), data)
 		return
 	}
 	data.Type, data.PleadTitle = r.PostFormValue("type"), r.PostFormValue("title")

@@ -236,11 +236,11 @@ func DurationParts(stored string) (amount int64, unit string, err error) {
 func ParseDurationPlain(amountStr, unit string) (string, error) {
 	amountStr = strings.TrimSpace(amountStr)
 	if amountStr == "" {
-		return "", fmt.Errorf("%w: duration amount is required", ErrInvalid)
+		return "", fmt.Errorf("%w: enter an amount, such as 15", ErrInvalid)
 	}
 	n, err := strconv.ParseInt(amountStr, 10, 64)
 	if err != nil || n < 0 {
-		return "", fmt.Errorf("%w: duration amount must be a whole number", ErrInvalid)
+		return "", fmt.Errorf("%w: enter the amount as a whole number, such as 15", ErrInvalid)
 	}
 	var unitDur time.Duration
 	switch strings.ToLower(strings.TrimSpace(unit)) {
@@ -259,7 +259,7 @@ func ParseDurationPlain(amountStr, unit string) (string, error) {
 	case "day", "days", "d":
 		unitDur = 24 * time.Hour
 	default:
-		return "", fmt.Errorf("%w: unknown duration unit", ErrInvalid)
+		return "", fmt.Errorf("%w: use a unit such as minutes or hours", ErrInvalid)
 	}
 	d, err := scaleDuration(n, unitDur)
 	if err != nil {
@@ -271,11 +271,11 @@ func ParseDurationPlain(amountStr, unit string) (string, error) {
 // scaleDuration multiplies n by unit without wrapping int64.
 func scaleDuration(n int64, unit time.Duration) (time.Duration, error) {
 	if unit <= 0 {
-		return 0, fmt.Errorf("%w: unknown duration unit", ErrInvalid)
+		return 0, fmt.Errorf("%w: use a unit such as minutes or hours", ErrInvalid)
 	}
 	u := int64(unit)
 	if n > 0 && n > math.MaxInt64/u {
-		return 0, fmt.Errorf("%w: duration is too large", ErrInvalid)
+		return 0, fmt.Errorf("%w: that length of time is too large", ErrInvalid)
 	}
 	return time.Duration(n) * unit, nil
 }
@@ -324,7 +324,7 @@ func ParseBytesPlain(amountStr, unit string) (string, error) {
 	amountStr = strings.TrimSpace(amountStr)
 	n, err := strconv.ParseInt(amountStr, 10, 64)
 	if err != nil || n < 0 {
-		return "", fmt.Errorf("%w: byte size must be a whole number", ErrInvalid)
+		return "", fmt.Errorf("%w: enter the size as a whole number, such as 500", ErrInvalid)
 	}
 	switch strings.ToUpper(strings.TrimSpace(unit)) {
 	case "GB":
@@ -342,17 +342,17 @@ func ParseBytesPlain(amountStr, unit string) (string, error) {
 	case "BYTES", "B":
 		return strconv.FormatInt(n, 10), nil
 	default:
-		return "", fmt.Errorf("%w: byte unit is bytes, MB, or GB", ErrInvalid)
+		return "", fmt.Errorf("%w: pick bytes, MB, or GB", ErrInvalid)
 	}
 }
 
 // scaleBytes left-shifts n by shift bits without wrapping int64.
 func scaleBytes(n int64, shift uint) (int64, error) {
 	if shift >= 63 {
-		return 0, fmt.Errorf("%w: byte size is too large", ErrInvalid)
+		return 0, fmt.Errorf("%w: that size is too large", ErrInvalid)
 	}
 	if n > 0 && n > math.MaxInt64>>shift {
-		return 0, fmt.Errorf("%w: byte size is too large", ErrInvalid)
+		return 0, fmt.Errorf("%w: that size is too large", ErrInvalid)
 	}
 	return n << shift, nil
 }
@@ -415,7 +415,7 @@ func ParseRetryPlain(text string) (string, error) {
 		out = append(out, stored)
 	}
 	if len(out) == 0 {
-		return "", fmt.Errorf("%w: retry schedule needs at least one delay", ErrInvalid)
+		return "", fmt.Errorf("%w: enter at least one wait, such as 15 minutes", ErrInvalid)
 	}
 	return jsonText(out), nil
 }
@@ -427,7 +427,7 @@ func parsePlainDelay(line string) (string, error) {
 	}
 	parts := strings.Fields(lower)
 	if len(parts) != 2 {
-		return "", fmt.Errorf("%w: delay %q should look like \"15 minutes\"", ErrInvalid, line)
+		return "", fmt.Errorf("%w: write %q as an amount and a unit, such as \"15 minutes\"", ErrInvalid, line)
 	}
 	return ParseDurationPlain(parts[0], parts[1])
 }
@@ -568,7 +568,7 @@ func ParseColorsForm(form url.Values) (string, error) {
 		}
 		v := strings.TrimSpace(form.Get("color_" + f.Key))
 		if !hexColor.MatchString(v) {
-			return "", fmt.Errorf("%w: %s must be #rrggbb", ErrInvalid, f.Label)
+			return "", fmt.Errorf("%w: enter %s as a color code, such as #1f3a5f", ErrInvalid, f.Label)
 		}
 		out[f.Key] = strings.ToLower(v)
 	}

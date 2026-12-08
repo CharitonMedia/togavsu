@@ -1,7 +1,7 @@
 {{define "help.html"}}{{template "shell-top" .}}{{with .Page}}
 <div class="guide-cards">
   <a class="card guide-card" href="/help/guide" target="_blank" rel="noopener"><h2>User guide</h2><p>The Togavsu user guide for version {{.Version}}, in a new tab.</p></a>
-  <a class="card guide-card" href="/help/guide.pdf"><h2>User guide (PDF)</h2><p>The same guide as a PDF with its own table of contents, for printing or reading offline.</p></a>
+  <a class="card guide-card" href="/help/guide.pdf"><h2>User guide (PDF)</h2><p>The same guide as a PDF, with a table of contents. Print it or read it offline.</p></a>
 </div>
 <section class="card"><h2>Getting started</h2><ul class="menu-list">{{range .Tutorials}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}</ul></section>
 <section class="card"><h2>Search the guide</h2>

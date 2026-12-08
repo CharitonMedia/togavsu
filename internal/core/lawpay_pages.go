@@ -79,7 +79,7 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("matter_id") == "" || r.URL.Query().Get("contact_id") == "" {
-		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: template.HTML(`<form method="get"><label>Matter <input name="matter_id" required></label><label>Client <input name="contact_id" required></label><button>Continue to secure card fields</button></form>`)})
+		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: template.HTML(`<form method="get"><label>Matter id <input name="matter_id" required></label><label>Client's contact id <input name="contact_id" required></label><button>Continue to secure card fields</button></form>`)})
 		return
 	}
 	if err = a.Billing.ValidateConsultPayment(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")), domain.ID(r.URL.Query().Get("matter_id"))); err != nil {

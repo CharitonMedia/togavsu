@@ -448,7 +448,7 @@ func (m Manifest) validate(report func(error) bool) {
 			return
 		}
 	default:
-		if !ok(invalid("replaces", "replaces is time, trust or calendar")) {
+		if !ok(invalid("replaces", "replaces is time, trust, or calendar")) {
 			return
 		}
 	}
@@ -467,7 +467,7 @@ func (m Manifest) validate(report func(error) bool) {
 		switch s.Type {
 		case "string", "int", "bool", "enum":
 		default:
-			if !ok(invalid(fmt.Sprintf("settings[%d].type", i), "type is string, int, bool or enum")) {
+			if !ok(invalid(fmt.Sprintf("settings[%d].type", i), "type is string, int, bool, or enum")) {
 				return
 			}
 			continue
@@ -847,7 +847,7 @@ func (m Manifest) validatePages(ok func(error) bool) bool {
 		}
 		ids[t.ID] = true
 		if t.Placement != "home" && t.Placement != "matter" && t.Placement != "client" {
-			if !ok(invalid(f+".placement", "placement is home, matter or client")) {
+			if !ok(invalid(f+".placement", "placement is home, matter, or client")) {
 				return false
 			}
 			continue
@@ -954,7 +954,7 @@ func (m Manifest) validatePages(ok func(error) bool) bool {
 				}
 			}
 			if l.Section != "" && !sidebarSection(l.Section) {
-				if !ok(invalid(f+".section", "section is a PRD 8.9 sidebar section")) {
+				if !ok(invalid(f+".section", "section is top, communications, documents, litigation, money, intake, activity, or system")) {
 					return false
 				}
 			}

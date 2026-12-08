@@ -53,7 +53,7 @@ func settingMessage(key string, err error) string {
 	if errors.As(settingErr(key, err), &api) {
 		return api.Message
 	}
-	return "That value could not be saved."
+	return "Togavsu couldn't save that value. Check it, then save again."
 }
 
 // settingsSavePost saves one admin tab's settings form. Only fields whose value changed
@@ -65,7 +65,7 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		return "", "", nil, err
 	}
 	if err := r.ParseForm(); err != nil {
-		return "", "", nil, domain.Invalid("form", "The settings form could not be read.")
+		return "", "", nil, domain.Invalid("form", "Togavsu couldn't read the settings form. Reload the page and try again.")
 	}
 	ctx := r.Context()
 	back := adminBack(r)

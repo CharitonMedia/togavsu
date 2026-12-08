@@ -85,7 +85,7 @@ func (s *Service) reportGate(ctx context.Context, p domain.Principal, f ReportFi
 		}
 	}
 	if f.FromDate != "" && f.ToDate != "" && f.FromDate > f.ToDate {
-		return nil, domain.Invalid("from_date", "must be on or before to_date")
+		return nil, domain.Invalid("from_date", "The From date must be on or before the To date.")
 	}
 	if !f.MatterID.IsZero() {
 		if err := s.readBilling(ctx, p, f.MatterID); err != nil {
