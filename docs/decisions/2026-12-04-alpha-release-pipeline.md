@@ -27,7 +27,7 @@ The integration lead derived these from the approved plan and the review of pull
 
 Amended Dec 8, 2026: Patrick's Doc Tender ruling (docs/decisions/2026-12-08-doc-tender-rebuild.md) adds the category model image, togavsu-laya, as a 15th image built, signed and verified like the other 14 (REL-01, REL-02, REL-08, REL-11).
 
-Amended Dec 8, 2026: Patrick added Quick Notes, Today's Docket and Mileage Log to the alpha build list, so the release signs 15 modules: 18 images and 15 signed packages (REL-01, REL-02, REL-03, REL-04, REL-11, REL-13).
+Amended Dec 8, 2026: Patrick added Quick Notes, Today's Docket and Mileage Log to the alpha build list, so the release signs 15 modules: 18 images and 15 signed packages (REL-01, REL-02, REL-03, REL-04, REL-11, REL-13). On publish day the 18 images go public, and the CharitonMedia/togavsu-quick-notes, togavsu-todays-docket and togavsu-mileage-log repositories go public with the nine batch 2 module repositories, so every package URL in modules.json resolves. The three images were made public on Dec 8 on Patrick's word.
 
 This decision replaces the per-module-repository GitHub Actions secret signing described in initial modules PRD section 11.1 and docs/modules/CORE-CHANGES-2.md section 17.5. Core PRD sections 8.7, 9.3 and 11.1 record the admin control, accepted signers and release requirements; REL-01 through REL-14 are indexed in docs/build/acceptance-release.json.
 
@@ -39,3 +39,4 @@ This decision replaces the per-module-repository GitHub Actions secret signing d
 - Dec 4, 2026, 5:29 PM CT, question put to Patrick: "The release pipeline's rules change (PR 108) is held up on four details your plan didn't spell out. The builder would add all four: 1. A firm's admin can switch off trust in the built-in Chariton Media module key, and switch it back on. 2. Test builds update on their own channel, separate from the public one, and public updates only move forward. 3. Modules install from the store only over a secure or local connection. 4. Routine version-number and release-check details."
 - Dec 4, 2026, 5:52 PM CT: Patrick: "Yes".
 - Dec 8, 2026, 7:25 AM CT, on adding Quick Notes and the two other small modules to the alpha: Patrick: "1. Quick notes - great idea. Add the other two to the build list as well. penny for a pound."
+- Dec 8, 2026, 2:45 PM CT, on the three new modules' packages: Patrick: "make the damn things public and stop giving me your homework".
