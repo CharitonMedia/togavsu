@@ -50,6 +50,59 @@ func TestDeriveCasePatternRefuses(t *testing.T) {
 	}
 }
 
+// Lengths count characters, not bytes: an example of 40 characters or fewer with
+// non-ASCII separators is accepted, and one of 41 is refused.
+func TestDeriveCasePatternCountsCharacters(t *testing.T) {
+	cases := []struct {
+		example string
+		want    string
+	}{
+		{"2026–CV–12", "^\\d{4}–[A-Z]{2}–\\d+$"},
+		{strings.Repeat("§", 38) + "-1", "^" + strings.Repeat("§", 38) + "-\\d+$"},
+	}
+	for _, tc := range cases {
+		got, err := settings.DeriveCasePattern(tc.example)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.example, err)
+		}
+		if got != tc.want {
+			t.Fatalf("%q: got %q want %q", tc.example, got, tc.want)
+		}
+	}
+	tooLong := strings.Repeat("§", 40) + "1"
+	if _, err := settings.DeriveCasePattern(tooLong); err == nil || !strings.Contains(err.Error(), "longer than 40") {
+		t.Fatalf("41 characters: want length error, got %v", err)
+	}
+}
+
+// \d and [A-Z] match ASCII only, so an example with any other letter or digit is
+// refused rather than saved with a pattern that never matches it.
+func TestDeriveCasePatternRefusesNonASCIILettersAndDigits(t *testing.T) {
+	for _, ex := range []string{"2026-ÑÉ-12", "١٢٣-4", "23AR-CV0082٥"} {
+		_, err := settings.DeriveCasePattern(ex)
+		if err == nil || !strings.Contains(err.Error(), "other than A to Z and 0 to 9") || !strings.Contains(err.Error(), ex) {
+			t.Fatalf("%q: want refusal naming the example, got %v", ex, err)
+		}
+	}
+}
+
+// Every derived pattern matches the example it came from.
+func TestDeriveCasePatternMatchesItsExample(t *testing.T) {
+	for _, ex := range []string{
+		"23AR-CV00825", " 23AR-CV00825 ", "24JE-DR01234", "2026-CV-1", "AB12", "12",
+		"2026–CV–12", "CV.2026(1)+[2]", strings.Repeat("§", 38) + "-1",
+	} {
+		pattern, err := settings.DeriveCasePattern(ex)
+		if err != nil {
+			t.Fatalf("%q: %v", ex, err)
+		}
+		ok, err := domain.MatchCasePattern(pattern, strings.TrimSpace(ex))
+		if err != nil || !ok {
+			t.Fatalf("%q: pattern %q does not match its example: %v", ex, pattern, err)
+		}
+	}
+}
+
 func TestDefaultExamplesDeriveDefaultPatterns(t *testing.T) {
 	var examplesDefault, patternsDefault string
 	for _, d := range settings.Definitions() {

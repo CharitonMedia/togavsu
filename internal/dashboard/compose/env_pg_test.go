@@ -56,8 +56,7 @@ func appRoleDSN(t *testing.T) string {
 		`DROP DATABASE IF EXISTS ` + name,
 		`DROP ROLE IF EXISTS ` + role,
 		`CREATE ROLE ` + role + ` LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '` + password + `'`,
-		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_audit_writer') THEN
-		   CREATE ROLE togavsu_audit_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		testkit.SharedRoleSQL("togavsu_audit_writer"),
 		`GRANT togavsu_audit_writer TO ` + role + ` WITH ADMIN OPTION`,
 		`CREATE DATABASE ` + name + ` OWNER ` + role,
 	} {
