@@ -498,6 +498,38 @@ func TestRealFilesInvoiceLogoOnlyLibrary(t *testing.T) {
 	}
 }
 
+// A firm library logo whose version the virus scanner quarantined prints on no invoice,
+// so a flagged file never reaches the client's copy.
+func TestRealFilesInvoiceLogoQuarantined(t *testing.T) {
+	r := realFilesFx(t)
+	r.svc.d.Logo = r.link.Logo
+	m, contact := r.matterPG("Quarantined logo estate")
+	client := r.clientOf(contact)
+	r.logTime(r.attorney, m.ID, "2026-06-01", 4, nil)
+	inv := r.sent(m.ID)
+	logo := pngLogo(t)
+	fv, err := r.files.Create(r.ctx, r.admin, files.NewFile{Name: "logo.png", Library: true, MediaType: "image/png"}, bytes.NewReader(logo), int64(len(logo)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := overrideSettings(r.svc, settingOverride{"firm.logo_file_id": string(fv.ID)})
+	defer restore()
+	pdf, _, err := r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil || !bytes.Contains(pdf, []byte("/Im1 Do")) {
+		t.Fatalf("the clean logo does not print: %v", err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, fv.ID, *fv.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.link.Logo(r.ctx, fv.ID); err == nil {
+		t.Fatal("a quarantined version reads as the logo")
+	}
+	pdf, _, err = r.svc.InvoicePDF(r.ctx, client, inv.ID)
+	if err != nil || bytes.Contains(pdf, []byte("/Im1")) {
+		t.Fatalf("a quarantined logo printed on the client's invoice: %v", err)
+	}
+}
+
 // A voided invoice's PDF reprints from the lines it stored. Editing the time entries and the
 // expense after the void, including one whose line text was rewritten on the draft, changes
 // nothing on the PDF and stores no new version.

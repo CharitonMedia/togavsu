@@ -274,6 +274,15 @@ func (l *FileLink) Logo(ctx context.Context, fileID domain.ID) ([]byte, error) {
 	if !f.Library || f.MatterID != nil || f.ContactID != nil || f.AttorneyOnly {
 		return nil, domain.NotFound("logo file")
 	}
+	// A version the virus scanner quarantined never prints: the processing read skips the
+	// quarantine gate, and a client's PDF would carry the flagged bytes.
+	v, err := l.Svc.Version(ctx, sys, fileID, *f.CurrentVersionID)
+	if err != nil {
+		return nil, err
+	}
+	if v.Quarantined {
+		return nil, domain.NotFound("logo file")
+	}
 	d, err := l.Svc.OpenForProcessing(ctx, sys, fileID, *f.CurrentVersionID)
 	if err != nil {
 		return nil, err
