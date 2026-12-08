@@ -90,7 +90,7 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Paralegal <b>Sam Staff</b>",
 		// Actions, each to an existing page.
 		`href="/calendar?matter_id=`+id+`" id="act-event"`, `href="/practice/matters/`+id+`/files" id="act-document"`,
-		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time?matter_id=`+id+`&amp;new=1" id="act-time"`,
+		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time/log?matter_id=`+id+`" data-popout="/billing/ui/log-time?matter_id=`+id+`" id="act-time"`,
 		`href="/practice/matters/`+id+`/close" id="act-close"`,
 		// Tabs and the overview's panels.
 		">Overview<", ">People<", ">Notes<", ">Documents<", ">Time and billing<", ">Trust<", ">Calendar<", ">Conflicts<", ">Timeline<",

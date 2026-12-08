@@ -21,7 +21,7 @@
       <a class="button" href="/calendar?matter_id={{$m.ID}}" id="act-event">New event</a>
       {{if .CanFiles}}<a class="button" href="/practice/matters/{{$m.ID}}/files" id="act-document">New document</a>{{end}}
       <a class="button" href="/practice/matters/{{$m.ID}}?tab=notes#note-form" id="act-note">Add note</a>
-      <a class="button" href="/billing/time?matter_id={{$m.ID}}&amp;new=1" id="act-time">Log time</a>
+      <a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}" id="act-time">Log time</a>
       {{if ne $m.Status "closed"}}<a class="button" href="/practice/matters/{{$m.ID}}/close" id="act-close">Close matter</a>{{end}}
     </nav>
   </div>
@@ -199,7 +199,7 @@
   <p><a class="button" href="/practice/matters/{{$m.ID}}/files">Open files</a></p>
 
   {{else if eq $id "time-entries"}}
-  <p><a class="button" href="/billing/time?matter_id={{$m.ID}}&amp;new=1">Log time</a></p>
+  <p><a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}">Log time</a></p>
   {{if .M.Extras.Time}}<table><thead><tr><th>Date</th><th>Who</th><th>Description</th><th class="num">Hours</th><th class="num">Amount</th></tr></thead><tbody>
   {{range .M.Extras.Time}}<tr><td>{{day .WorkedOn}}</td><td>{{.Who}}</td><td>{{.Description}}</td><td class="num">{{.Hours}}</td><td class="num">{{if .Billable}}{{money .Amount}}{{else}}No charge{{end}}</td></tr>{{end}}
   </tbody></table>{{else}}<p class="muted">No time logged yet.</p>{{end}}

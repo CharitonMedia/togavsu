@@ -23,7 +23,7 @@ To change a field in Details, click **Edit** beside it, change it, and click **S
 - People tab. Type a name under Find a person and click **Find**. Pick the person and a role, tick Primary for the main party, and click **Add party**. If the person isn't listed, click **Not listed? Add a new person**.
 - Notes tab. Type a title and body and click **Add note**.
 - Documents tab. **Open files** opens the matter's files.
-- Time and billing tab. Lists the matter's time entries and invoices. **Log time** opens Money > Time Entries for this matter.
+- Time and billing tab. Lists the matter's time entries and invoices. **Log time** opens the Log time panel with this matter picked.
 - Trust tab. Shows the balance and the matter's trust activity. **Open trust ledger** opens the matter's trust page.
 - Calendar tab. Lists the matter's events. **New event** opens the calendar.
 - Conflicts tab. Click **Run conflict check**. Only an attorney can decide a hit: pick clear, escalate, or no-go and click **Record decision**. The reason box is optional, and only attorneys can read what goes in it.
