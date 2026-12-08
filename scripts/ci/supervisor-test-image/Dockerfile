@@ -1,12 +1,12 @@
 # Supervisor test image: everything internal/supervisor and cmd/supervisor need to run for real.
 # The SFTP tests start a real sshd through sudo and add a throwaway account; the path-permission
-# tests need a user that is not root; the compose test drives Docker through sudo. So this image has
-# sudo, openssh-server with host keys, a non-root "tester" with passwordless sudo, the Go toolchain
-# with a C compiler for -race, the Docker CLI with compose (the engine is the host's, through its
-# mounted socket) and the pinned Caddy the edge tests otherwise download. It is Ubuntu 26.04 from
-# the QA image's pin and mirror list, the release of GitHub's ubuntu-latest runner. The build
-# context is scripts/ci; scripts/ci/test-supervisor-container.sh builds and runs it. A CI image
-# only: nothing ships it.
+# tests need a user that is not root; the compose test drives Docker through sudo. So this image
+# has sudo, openssh-server with host keys, a non-root "tester" with passwordless sudo, the Go
+# toolchain with a C compiler for -race, python3 for the scripted SFTP doubles, the Docker CLI with
+# compose (the engine is the host's, through its mounted socket) and the pinned Caddy the edge
+# tests otherwise download. It is Ubuntu 26.04 from the QA image's pin and mirror list, the release
+# of GitHub's ubuntu-latest runner. The build context is scripts/ci;
+# scripts/ci/test-supervisor-container.sh builds and runs it. A CI image only: nothing ships it.
 FROM golang:1.22-bookworm AS go
 FROM docker:27.5.1-cli AS dockercli
 FROM caddy:2.10.2-alpine AS caddy
@@ -19,7 +19,7 @@ RUN printf '%s\n' 'Types: deb' 'URIs: mirror+file:/etc/apt/togavsu-mirrors.txt' 
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' > /etc/apt/sources.list.d/ubuntu.sources \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        sudo openssh-server openssh-client gcc libc6-dev git ca-certificates curl \
+        sudo openssh-server openssh-client gcc libc6-dev python3 git ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /run/sshd && chmod 0755 /run/sshd \
     && ssh-keygen -A \
