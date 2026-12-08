@@ -8,11 +8,11 @@ Every staff page gets the layout controls the Home page has. A user can arrange,
 
 The screen redesigns are approved to merge once their checks pass: contacts, the matter page, settings, the invoice PDF and time tracking, plus the arranged-panel layouts for documents, calendar, billing, admin and trust.
 
-Time tracking uses the same system as Patrick's staff portal, as he asked. In that system (nolan-pms-unified, staff_timers and /api/timers) a timer's matter is optional and one person can run at most 3 timers. This overrides the core PRD "Time and expenses" timers line ("one running timer per user per matter") and the shell Timers line: a timer may start before its matter is picked, and a firm setting caps how many timers one person runs (default 3). A time entry still needs a matter. PR 134 carries the matching PRD edits.
+Time tracking is rebuilt on Patrick's staff portal's time system, as he asked. Any change that this rebuild makes to the core PRD timer rules (one running timer per user per matter) needs its own recorded confirmation from Patrick; this record does not change them.
 
 The expense markup change in the time tracking work is not approved: no change folds a stored markup into older expenses, and existing expense records are left as they are.
 
-Expense markup is the firm's option, not a rule the software imposes. Rules differ by state, so Togavsu gives the attorney the choice: markup is off by default (0 percent), the firm can turn it on or off and set the percent, including a different percent for each expense type, and nothing in the code forbids marking up any type of expense. This adds to the core PRD expenses line and the Time and billing settings line; the expense markup PR carries those edits.
+Expense markup is the firm's option, not a rule the software imposes. Rules differ by state, so Togavsu gives the attorney the choice: markup is off by default (0 percent), the firm can turn it on or off and set the percent, and nothing in the code forbids marking up any type of expense. Letting the firm set a different percent for each expense type is how PR 147 offers that choice; it is an implementation reading of his words, not something he specified. PR 147 carries the matching edits to the core PRD expenses line and Time and billing settings line.
 
 ## Record
 
