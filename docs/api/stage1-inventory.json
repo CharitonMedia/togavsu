@@ -79,7 +79,7 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "7535990f75efffbdcbfb3ad49838fe0d04436a23fc9239d011d1cfb1bedfeb83",
+    "api/openapi/v1/openapi.json": "aa99367d03077656a6637e546f8345dbd506bf332a7704c1c41312fdfb97fd48",
     "api/openapi/marketplace/openapi.json": "59952b2a2aba4351d5bb94e7f8aa1baa0dadb791920ef9fb18cdcfb3f9e5c791",
     "api/openapi/v1/mcp-tools.json": "b22f9405f9fa994b4420c54973532a8ac4741918fd968c97926d431e5c41ea2b",
     "docs/api/coverage.md": "16467e4389f60b2dca7e87dbd0d4030f76e598e28d542c5877687dfd7f6023c5"
