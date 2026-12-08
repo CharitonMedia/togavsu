@@ -67,7 +67,7 @@ func csrfOf(r *http.Request) string {
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, data pageData) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, data); err != nil {
-		http.Error(w, "This files page couldn't be drawn. Reload it and try again.", http.StatusInternalServerError)
+		http.Error(w, "Togavsu couldn't show this files page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'")
@@ -89,7 +89,7 @@ func (h *Handler) pageError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, api.Message, http.StatusForbidden)
 		return
 	}
-	http.Error(w, "This files page hit an error. Reload it and try again. If it keeps failing, use Report a problem at the bottom of the sidebar.", http.StatusInternalServerError)
+	http.Error(w, "Togavsu hit an error on this files page. Reload it and try again. If it keeps failing, go back and use Report a problem at the bottom of the sidebar.", http.StatusInternalServerError)
 }
 
 // static serves files.js from the template tree.

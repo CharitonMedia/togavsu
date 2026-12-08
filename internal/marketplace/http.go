@@ -66,7 +66,7 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	if r.Header.Get("Cookie") != "" {
 		c, err := r.Cookie(practice.CSRFCookie)
 		if err != nil || c.Value == "" || r.Header.Get("X-CSRF-Token") != c.Value {
-			return domain.Principal{}, domain.Forbidden("reload the page and try again; a call that sends cookies also needs the X-CSRF-Token header")
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 		}
 	}
 	return p, nil

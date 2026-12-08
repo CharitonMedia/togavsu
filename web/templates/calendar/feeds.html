@@ -14,7 +14,7 @@
   <button type="submit" name="scope" value="me">New link for my calendar</button>
   {{if .IsAdmin}}<button type="submit" name="scope" value="firm">New firm-wide link</button>{{end}}
 </form>
-{{else}}<p class="error">An admin turned off iCal feeds under Administrative &gt; Calendar.</p>{{end}}
+{{else}}<p class="error">An admin turned off iCal feeds under Administrative &gt; Calendar. Ask an admin to turn them back on.</p>{{end}}
 {{if .Rows}}
 <table class="list">
   <thead><tr><th scope="col">Feed</th><th scope="col">Created</th><th scope="col">State</th><th scope="col"></th></tr></thead>
