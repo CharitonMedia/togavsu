@@ -84,7 +84,7 @@
         "db",
         "docker"
       ],
-      "about": "AC-041's reproduction check: inside the core image, the browser editor saves a DOCX the same way the Word-tested file was saved, and it must be the same package (same parts, order, zip headers and compressed bytes; only entry times and the two docProps/core.xml dates may differ)."
+      "about": "AC-041's reproduction check: inside the core image, the browser editor saves a DOCX the same way the Word-tested file was saved, and it must be the same file byte for byte (local headers, compressed data, data descriptors, layout, central directory, end record), except entry times and the two docProps/core.xml dates with what follows from them."
     },
     "module-container": {
       "command": "sh scripts/ci/test-module-container.sh",
