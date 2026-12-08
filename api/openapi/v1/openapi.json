@@ -55885,7 +55885,7 @@
       "post": {
         "operationId": "setDefaultLayout",
         "summary": "Mark a saved layout as the default",
-        "description": "One saved layout is the user's default.",
+        "description": "One saved layout is the user's default. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
         "tags": [
           "Shell"
         ],
@@ -56010,7 +56010,7 @@
       "post": {
         "operationId": "applyLayout",
         "summary": "Apply a saved layout",
-        "description": "Copies the saved layout onto the working layout. Widgets the user cannot see are dropped and the rest stay.",
+        "description": "Copies the saved layout onto the working layout. Widgets the user cannot see are dropped and the rest stay. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
         "tags": [
           "Shell"
         ],

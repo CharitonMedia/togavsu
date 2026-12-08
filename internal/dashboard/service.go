@@ -227,6 +227,9 @@ func (s *Service) validateWidgets(viewer domain.Principal, ws []LayoutWidget) er
 		if !s.d.Catalog.Visible(viewer, w.WidgetID) {
 			return domain.Invalid(field+".widget_id", "unknown widget or not available to this role: "+w.WidgetID)
 		}
+		if w.Hidden {
+			return domain.Invalid(field+".hidden", "home leaves a widget out of the layout instead of hiding it")
+		}
 		if w.X < fixed.GridOrigin || w.W < fixed.MinWidgetSize || w.X+w.W > GridColumns {
 			return domain.Invalid(field, "widget is outside the 12-column grid")
 		}
@@ -676,12 +679,17 @@ const RoleOptionID domain.ID = "00000000-0000-0000-0000-000000000000"
 // ApplyLayout copies a saved layout into its page's working layout exactly as it was
 // saved; RoleOptionID applies the home role default.
 func (s *Service) ApplyLayout(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
-	return s.ApplyLayoutOn(ctx, p, HomePage, id)
+	return s.ApplyLayoutOn(ctx, p, "", id)
 }
 
 // ApplyLayoutOn is ApplyLayout for page: RoleOptionID applies that page's standard
-// layout, and a saved layout must belong to the page.
+// layout, and a saved layout of another page is not_found. An empty page lets the id
+// decide: a saved layout applies to its own page, RoleOptionID to home.
 func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page string, id domain.ID) (Layout, error) {
+	named := page != ""
+	if !named {
+		page = HomePage
+	}
 	if err := s.pageOK(p, page); err != nil {
 		return Layout{}, err
 	}
@@ -696,11 +704,15 @@ func (s *Service) ApplyLayoutOn(ctx context.Context, p domain.Principal, page st
 		if l, err = s.raw(ctx, p, id); err != nil {
 			return Layout{}, err
 		}
-		// The home API names a layout by id alone; the id says which page it is of.
-		if page != HomePage && l.Page != page {
+		if named && l.Page != page {
 			return Layout{}, domain.NotFound("layout")
 		}
-		page = l.Page
+		if l.Page != page {
+			if err := s.pageOK(p, l.Page); err != nil {
+				return Layout{}, err
+			}
+			page = l.Page
+		}
 	}
 	if err := s.d.Store.PutWorking(ctx, p.UserID, page, l.Widgets, s.d.Now().UTC()); err != nil {
 		return Layout{}, err
