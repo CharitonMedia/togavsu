@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
@@ -80,12 +81,12 @@ func arrangeGrid(l pagelayout.Arrangement, tab, csrf string, v any) adminGrid {
 	cells := func(ps []pagelayout.Placed) []adminCell {
 		out := make([]adminCell, len(ps))
 		for i, p := range ps {
-			out[i] = adminCell{P: p, V: v, CSRF: csrf, Layout: l, Top: i == 0, End: i == len(ps)-1, Editing: l.Editing}
+			out[i] = adminCell{P: p, V: v, CSRF: csrf, Layout: l, Top: p.Order == ps[0].Order, End: p.Order == ps[len(ps)-1].Order, Editing: l.Editing}
 		}
 		return out
 	}
 	g.Main, g.Side, g.Hidden = cells(l.In(tab, false, false)), cells(l.In(tab, true, false)), cells(l.HiddenIn(tab))
-	g.Any = len(g.Main)+len(g.Side)+len(g.Hidden) > 0
+	g.Any = slices.ContainsFunc(l.Panels, func(p pagelayout.Placed) bool { return p.Tab == tab })
 	return g
 }
 
