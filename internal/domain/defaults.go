@@ -44,6 +44,17 @@ const (
 	APIMaxPageSize              = 200
 )
 
+// Time screen bounds that match the staff portal. TimersActiveMax is the default of the
+// billing.timers_active_max setting (the staff portal allows three); the others are fixed:
+// how many entries the time table shows, newest first, the most hours one entry holds, and
+// the smallest time increment (to the minute).
+const (
+	TimersActiveMax         = 3
+	TimeScreenRowsMax       = 500
+	TimeEntryHoursMax       = 24
+	TimeIncrementMinutesMin = 1
+)
+
 // Fixed API bounds, not firm settings: the contract's Idempotency-Key maxLength, and the
 // shortest provider key whose last four characters the AI tab shows.
 const (

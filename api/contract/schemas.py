@@ -810,14 +810,16 @@ SCHEMAS = _register(
         ),
         "Timer": _meta(
             {
-                "matter_id": _uuid(),
+                "matter_id": _null(_uuid("The timer's matter. Null until one is picked; saving needs a matter.")),
                 "user_id": _uuid(),
                 "started_at": _dt(),
                 "accumulated_seconds": {"type": "integer", "minimum": 0, "description": "Seconds already counted. Pause stores them. Resume does not zero them."},
                 "status": _enum(["running", "paused"]),
+                "description": {"type": "string", "description": "What the work is. Copied to the time entry when the timer is saved or stopped."},
+                "activity_type_id": _null(_uuid("Activity type chosen for the time entry, if any.")),
             },
             ["matter_id", "user_id", "started_at", "accumulated_seconds", "status"],
-            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume.",
+            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most billing.timers_active_max active timers (default 3, as in the staff portal).",
         ),
         "StoppedTimer": _obj(
             {
@@ -834,9 +836,27 @@ SCHEMAS = _register(
             "Terminal timer. status is stopped. It is not an active timer and is not returned by list or resume.",
         ),
         "TimerWrite": _obj(
-            {"matter_id": _uuid()},
-            ["matter_id"],
-            "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer.",
+            {"matter_id": _uuid("Optional. A timer may start with no matter; the matter is picked before it saves."), "description": {"type": "string"}},
+            None,
+            "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict.",
+        ),
+        "TimerPatch": _obj(
+            {"matter_id": _null(_uuid("The new matter, or null to clear it; the timer then keeps running with no matter until one is picked before it saves.")), "description": {"type": "string"}, "activity_type_id": _uuid()},
+            None,
+            "Changes the timer's matter, description or activity type. Omitted fields stay as they are; matter_id null clears the matter. Moving to a matter that already has the caller's active timer is a conflict.",
+        ),
+        "TimerSave": _obj(
+            {
+                "matter_id": _uuid("Defaults to the timer's matter. Required one way or the other."),
+                "user_id": _uuid("Defaults to the caller."),
+                "worked_on": _date("Defaults to today."),
+                "increments": {"type": "integer", "minimum": 1, "description": "Defaults to the timed seconds rounded up to the firm's increment, at least one increment."},
+                "description": {"type": "string", "description": "Defaults to the timer's description. Required one way or the other."},
+                "activity_type_id": _uuid("Defaults to the timer's activity type. Required one way or the other."),
+                "billable": {"type": "boolean"},
+            },
+            None,
+            "Stops the timer and saves one reviewed time entry from it: this body is the review (the Timers popout's save form sends it), so the entry is finished and needs_review is false. stopTimer, which stops without a review, creates a draft that needs review.",
         ),
         "TimerStopResult": _obj(
             {"timer": _ref("StoppedTimer"), "time_entry": _ref("TimeEntry")},
