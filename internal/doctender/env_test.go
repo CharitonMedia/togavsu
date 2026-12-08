@@ -76,7 +76,21 @@ func testDB(t *testing.T) *sql.DB {
 	if err := files.Migrate(ctx, plain); err != nil {
 		t.Fatalf("files migrations: %v", err)
 	}
-	if err := Migrate(ctx, plain); err != nil {
+	// Doc Tender's own migrations are split around the core ones below so
+	// schema_migrations stays ordered: its 800-range first, later ones after.
+	dtAll, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dtEarly, dtLate []db.Migration
+	for _, m := range dtAll {
+		if m.Version < 1302 {
+			dtEarly = append(dtEarly, m)
+		} else {
+			dtLate = append(dtLate, m)
+		}
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtEarly}); err != nil {
 		t.Fatalf("doc tender migrations: %v", err)
 	}
 	// CORE-17 library column (module-core 1300-1399) after Doc Tender's 800-range so
@@ -105,6 +119,9 @@ func testDB(t *testing.T) *sql.DB {
 		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtLate}); err != nil {
+		t.Fatalf("doc tender migrations: %v", err)
 	}
 
 	_ = plain.Close()
