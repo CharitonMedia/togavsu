@@ -53,9 +53,9 @@ type Notice struct {
 	// Attempts and LastError are the core's delivery record for the notice (CORE-05).
 	Attempts  int    `json:"attempts,omitempty"`
 	LastError string `json:"last_error,omitempty"`
-	// To is the recipient list of the try that left the notice held (CORE-05). A held
-	// notice goes back to the module with these addresses, not the current admins, so
-	// the request under its Idempotency-Key does not change.
+	// To is the recipient list of the notice's first try (CORE-05). Every retry goes
+	// out with these addresses, not the current admins, so the request under its
+	// Idempotency-Key does not change.
 	To []string `json:"to,omitempty"`
 }
 

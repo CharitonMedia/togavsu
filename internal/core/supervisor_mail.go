@@ -59,17 +59,15 @@ func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {
 			ID: id, Kind: kind, To: to, Subject: n.Subject, Text: n.Body,
 			Retried: true, Attempts: n.Attempts, LastError: n.LastError,
 		}
-		if held(msg) && len(n.To) > 0 {
-			// A held notice keeps the recipients of the try that left it held.
+		if len(n.To) > 0 {
+			// A notice keeps the recipients of its first try, so every resend under the
+			// same Idempotency-Key is the same request (CORE-05).
 			msg.To = n.To
 		}
 		if err := a.sysMail.deliver(ctx, msg); err != nil {
 			n.Attempts++
 			n.LastError = err.Error()
-			n.To = nil
-			if strings.HasPrefix(n.LastError, moduleUncertainPrefix) {
-				n.To = msg.To
-			}
+			n.To = msg.To
 			failed = append(failed, n)
 			continue
 		}

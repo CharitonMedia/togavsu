@@ -420,6 +420,66 @@ func TestCORE05HeldSupervisorNoticeKeepsRecipients(t *testing.T) {
 	}
 }
 
+// TestCORE05SupervisorNoticeKeepsRecipientsAfterFailureAnswer: a notice the module
+// answered with a failure goes back with the recipients of its first try, even after
+// the admin list changes, so the module never sees a changed request under the same
+// Idempotency-Key and the notice is delivered rather than held for good.
+func TestCORE05SupervisorNoticeKeepsRecipientsAfterFailureAnswer(t *testing.T) {
+	x := newExt(t)
+	var mu sync.Mutex
+	var bodies []string
+	seen := map[string]int{}
+	installMailRouter(t, x, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		key := r.Header.Get("Idempotency-Key")
+		mu.Lock()
+		seen[key]++
+		first := seen[key] == 1
+		bodies = append(bodies, string(raw))
+		prev := ""
+		if len(bodies) > 1 {
+			prev = bodies[len(bodies)-2]
+		}
+		mu.Unlock()
+		if first {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		if prev != string(raw) {
+			// What the email module answers (SPEC 8.8) when a key comes back with a
+			// different request.
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{"code":"idempotency_conflict"}`)
+			return
+		}
+		w.WriteHeader(http.StatusAccepted)
+	})
+	x.app.supervisorMailOutbox = filepath.Join(t.TempDir(), "supervisor-mail.jsonl")
+	outbox := supervisor.OpenOutbox(x.app.supervisorMailOutbox)
+	if err := outbox.Notify(context.Background(), "Module alert", "Synthetic supervisor notice"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.app.drainSupervisorMail(context.Background()); err != nil || n != 0 {
+		t.Fatalf("first drain sent=%d err=%v, want a failure answer", n, err)
+	}
+	rows, err := outbox.List()
+	if err != nil || len(rows) != 1 || strings.HasPrefix(rows[0].LastError, moduleUncertainPrefix) || len(rows[0].To) == 0 {
+		t.Fatalf("after the failure answer: %+v %v, want an unheld notice with its recipients", rows, err)
+	}
+	if _, err := x.app.Pool.ExecContext(context.Background(), `UPDATE users SET email = 'changed-admin@firm.example' WHERE email = $1`, rows[0].To[0]); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := x.app.drainSupervisorMail(context.Background()); err != nil || n != 1 {
+		t.Fatalf("second drain sent=%d err=%v", n, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || bodies[0] != bodies[1] {
+		t.Fatalf("notice changed between tries:\n%v", bodies)
+	}
+}
+
 // heldAlerts counts the admin notices about held mail id. A notice names only the mail
 // id: the held mail's subject and recipient stay out, since it may be a walled matter's.
 func heldAlerts(t *testing.T, x *ext, id, to string) int {

@@ -26,12 +26,13 @@ func TestPGEgressMailAfterSentIncludesOnlyNewHosts(t *testing.T) {
 	notify("first.example")
 	var bodies []string
 	sender := egressMailSender(func(_ context.Context, to, subject, body string) error { bodies = append(bodies, body); return nil })
-	deliver := func() {
+	deliverN := func(want int) {
 		t.Helper()
-		if n, err := e.app.Trust.DeliverMail(e.ctx, sender); err != nil || n != 1 {
-			t.Fatalf("sent=%d err=%v", n, err)
+		if n, err := e.app.Trust.DeliverMail(e.ctx, sender); err != nil || n != want {
+			t.Fatalf("sent=%d err=%v, want %d", n, err, want)
 		}
 	}
+	deliver := func() { t.Helper(); deliverN(1) }
 	deliver()
 	notify("first.example")
 	if n := e.count(`SELECT COUNT(*) FROM mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`); n != 0 {
@@ -44,31 +45,40 @@ func TestPGEgressMailAfterSentIncludesOnlyNewHosts(t *testing.T) {
 	if n := e.count(`SELECT COUNT(*) FROM mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`); n != 1 {
 		t.Fatalf("pending=%d", n)
 	}
-	// A failed send retains the same batch, and another host joins that retry.
+	// A failed send keeps its batch as it was tried (CORE-05: a retry under the same
+	// Idempotency-Key must be the same request), so a host blocked afterwards starts a
+	// new batch.
 	if n, err := e.app.Trust.DeliverMail(e.ctx, egressMailSender(func(context.Context, string, string, string) error { return errors.New("SMTP unavailable") })); err != nil || n != 0 {
 		t.Fatalf("failed send=%d err=%v", n, err)
 	}
 	notify("fourth.example")
-	deliver()
-	if len(bodies) != 2 || !strings.Contains(bodies[0], "first.example") {
+	deliverN(2)
+	if len(bodies) != 3 || !strings.Contains(bodies[0], "first.example") {
 		t.Fatal(bodies)
 	}
-	for _, h := range []string{"second.example", "third.example", "fourth.example"} {
-		if !strings.Contains(bodies[1], h) {
-			t.Fatalf("missing %s in %s", h, bodies[1])
+	retried, fresh := bodies[1], bodies[2]
+	if strings.Contains(retried, "fourth.example") {
+		retried, fresh = fresh, retried
+	}
+	for _, h := range []string{"second.example", "third.example"} {
+		if !strings.Contains(retried, h) {
+			t.Fatalf("missing %s in %s", h, retried)
 		}
 	}
-	if strings.Contains(bodies[1], "first.example") {
-		t.Fatal("resent first host", bodies[1])
+	if strings.Contains(retried, "first.example") || strings.Contains(retried, "fourth.example") {
+		t.Fatal("retried batch changed", retried)
+	}
+	if !strings.Contains(fresh, "fourth.example") || strings.Contains(fresh, "second.example") {
+		t.Fatal("new batch", fresh)
 	}
 	notify("fifth.example")
 	deliver()
 	for _, h := range []string{"first.example", "second.example", "third.example", "fourth.example"} {
-		if strings.Contains(bodies[2], h) {
-			t.Fatalf("resent %s in %s", h, bodies[2])
+		if strings.Contains(bodies[3], h) {
+			t.Fatalf("resent %s in %s", h, bodies[3])
 		}
 	}
-	if !strings.Contains(bodies[2], "fifth.example") {
+	if !strings.Contains(bodies[3], "fifth.example") {
 		t.Fatal(bodies)
 	}
 	if n := e.count(`SELECT COUNT(*) FROM mail_outbox WHERE kind='module_egress_denied' AND sent_at=0`); n != 0 {
@@ -162,42 +172,51 @@ func TestPGEgressMailAcceptedBeforeCancellationStaysSent(t *testing.T) {
 	}
 }
 
-// TestPGEgressMailHeldBatchKeepsItsBody: once a digest is held (the email module may
-// already have it, CORE-05), a new host starts a new batch and the held body stays as
-// it was, so a resend under the same Idempotency-Key is the same request.
-func TestPGEgressMailHeldBatchKeepsItsBody(t *testing.T) {
-	e := newEnv(t)
-	notify := func(host string) {
-		t.Helper()
-		if err := e.app.Market.NotifyEgressDenied(e.ctx, "heldmail", "Held Module", host); err != nil {
-			t.Fatal(err)
-		}
-	}
-	notify("first.example")
-	held := egressMailSender(func(context.Context, string, string, string) error {
-		return errors.New(domain.HeldMailPrefix + ": dropped connection")
-	})
-	if n, err := e.app.Trust.DeliverMail(e.ctx, held); err != nil || n != 0 {
-		t.Fatalf("held send=%d err=%v", n, err)
-	}
-	var heldID, before string
-	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT id, body FROM mail_outbox WHERE kind='module_egress_denied'`).Scan(&heldID, &before); err != nil {
-		t.Fatal(err)
-	}
-	notify("second.example")
-	notify("first.example")
-	var after string
-	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE id=$1`, heldID).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
-	if after != before || strings.Contains(after, "second.example") {
-		t.Fatalf("held body changed:\nbefore %q\nafter  %q", before, after)
-	}
-	var next string
-	if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE kind='module_egress_denied' AND id<>$1 AND sent_at=0`, heldID).Scan(&next); err != nil {
-		t.Fatal("no new batch for the new host:", err)
-	}
-	if !strings.Contains(next, "second.example") || strings.Contains(next, "first.example") {
-		t.Fatalf("new batch = %q, want only the new host", next)
+// TestPGEgressMailTriedBatchKeepsItsBody: once a digest has been tried, held (the
+// email module may already have it) or answered with a failure, a new host starts a
+// new batch and the tried body stays as it was (CORE-05). A resend under the same
+// Idempotency-Key is then the same request, so the module never answers
+// idempotency_conflict to a digest it never sent.
+func TestPGEgressMailTriedBatchKeepsItsBody(t *testing.T) {
+	for _, tc := range []struct{ name, err string }{
+		{"held", domain.HeldMailPrefix + ": dropped connection"},
+		{"failure answer", "module answered 502 Bad Gateway"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			notify := func(host string) {
+				t.Helper()
+				if err := e.app.Market.NotifyEgressDenied(e.ctx, "heldmail", "Held Module", host); err != nil {
+					t.Fatal(err)
+				}
+			}
+			notify("first.example")
+			tried := egressMailSender(func(context.Context, string, string, string) error {
+				return errors.New(tc.err)
+			})
+			if n, err := e.app.Trust.DeliverMail(e.ctx, tried); err != nil || n != 0 {
+				t.Fatalf("tried send=%d err=%v", n, err)
+			}
+			var triedID, before string
+			if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT id, body FROM mail_outbox WHERE kind='module_egress_denied'`).Scan(&triedID, &before); err != nil {
+				t.Fatal(err)
+			}
+			notify("second.example")
+			notify("first.example")
+			var after string
+			if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE id=$1`, triedID).Scan(&after); err != nil {
+				t.Fatal(err)
+			}
+			if after != before || strings.Contains(after, "second.example") {
+				t.Fatalf("tried body changed:\nbefore %q\nafter  %q", before, after)
+			}
+			var next string
+			if err := e.app.Pool.QueryRowContext(e.ctx, `SELECT body FROM mail_outbox WHERE kind='module_egress_denied' AND id<>$1 AND sent_at=0`, triedID).Scan(&next); err != nil {
+				t.Fatal("no new batch for the new host:", err)
+			}
+			if !strings.Contains(next, "second.example") || strings.Contains(next, "first.example") {
+				t.Fatalf("new batch = %q, want only the new host", next)
+			}
+		})
 	}
 }

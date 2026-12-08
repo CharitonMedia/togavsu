@@ -396,7 +396,7 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 		return moduleUncertain{err: fmt.Errorf("module answered %s: the first request with this key is still in progress", resp.Status)}
 	case resp.StatusCode == http.StatusConflict && problemCode(body) == "idempotency_conflict":
 		// The module already has a request with this key, so it may have sent the mail.
-		// Core keeps a held mail's body and recipients fixed, so this should not happen;
+		// Core fixes a mail's body and recipients at its first try, so this should not happen;
 		// if it does, the mail stays held and the admins are told rather than risk a
 		// second copy by SMTP. A bare 409 is a failure answer like any other.
 		return moduleUncertain{err: fmt.Errorf("module answered %s: it already has a different request with this key", resp.Status)}
