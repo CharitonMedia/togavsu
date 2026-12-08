@@ -132,7 +132,7 @@ func (s *Server) pageFee(w http.ResponseWriter, r *http.Request) {
 func (s *Server) formFee(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxJSON)
 	if r.ParseForm() != nil || !hmac.Equal([]byte(r.PostForm.Get("csrf")), []byte(r.PathValue("id"))) {
-		writeErr(w, ErrForbidden)
+		writeErr(w, ErrTokenMismatch)
 		return
 	}
 	err := s.M.PayDummy(r.PathValue("id"), r.PostForm.Get("card"))
@@ -194,7 +194,7 @@ func (s *Server) formReport(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, s.maxJSON)
 	c, err := r.Cookie(reportCookie)
 	if err != nil || c.Value == "" || !hmac.Equal([]byte(c.Value), []byte(r.PostFormValue("csrf"))) {
-		writeErr(w, ErrForbidden)
+		writeErr(w, ErrTokenMismatch)
 		return
 	}
 	if err = s.M.Report(s.clientIP(r), Report{ModuleID: r.PathValue("listing_id"), Reason: r.PostFormValue("reason"), ContactEmail: r.PostFormValue("contact_email"), Source: "web"}); err != nil {

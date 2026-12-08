@@ -96,13 +96,26 @@ The Reports tab sits above every billing screen, Money > Invoices included. It o
 
 For AR aging, pick an As of date. For the others, pick From and To dates. Click **Run**. The screen shows the first 50 rows by default. **Export CSV** downloads every row.
 
+## Billing on the Administrative page {#billing-admin}
+<!-- where: System > Administrative > Time and billing, Payments, and Migration import | keywords: opening invoices, balance forward, csv upload, commit after preview, starting invoice number, lawpay webhook -->
+Only admins open the Administrative page. Three of its tabs hold the firm's billing setup.
+
+[Time and billing](/help/topics/admin-time_billing) sets the time increment, the default hourly rate, expense markup, invoice numbering, payment terms, and late interest. [Payments](/help/topics/admin-payments) holds the LawPay settings, shows the webhook URL to paste into LawPay once a webhook token is set, and links to Take consultation payment.
+
+[Migration import](/help/topics/admin-migration) has two panels for bringing open balances over from an old system:
+
+- **Opening invoices** enters one client's open balance as a sent invoice with a Balance forward line. Fill in the matter id (the last part of the matter's page address), the old invoice number, the invoice date, and the amount due. The due date, amount paid to date, message, the old invoice's file, a contact email, and a reference from the old system are optional. Click **Import opening invoice**.
+- **CSV upload** takes one opening invoice per row, with the columns the panel lists. The first upload shows a preview and writes nothing. Tick **Commit after preview** and upload the same file again to write it. The whole file goes in or none of it does. A row whose reference was imported before is skipped.
+
+Set **Starting invoice number** on the Time and billing tab before you import. Imported invoices keep their old numbers, and an old number at or above the starting number is refused.
+
 ## Trust overview {#trust-ledger}
 <!-- template: trust/ledger.html | path: /trust, /trust/ledger | where: Money > Trust > Trust Ledger | keywords: deposit, withdrawal, transfer, refund, adjustment, reversal, customize, panels, page setups -->
 The trust ledger lists every trust entry, newest first. No entry is ever edited or deleted. An attorney or admin fixes one by reversing it: type a reason next to the entry and click **Reverse**. That posts a new entry that cancels the old one.
 
 To post, open **New entry**. Pick the account, matter, and type. Type the amount and a description, and pick the method. Click **Post entry**. Staff can post deposits. Withdrawals, transfers to operating, refunds, and adjustments take an attorney or admin. An adjustment also needs a direction, credit or debit.
 
-An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney.
+An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
 
 The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
 
@@ -114,7 +127,7 @@ Trust Balances lists each client's balance on each matter, worked out from the l
 
 ## Trust flags {#trust-flags}
 <!-- template: trust/flags.html | path: /trust/flags | where: Home > Trust alerts | keywords: below zero, resolve -->
-Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the responsible attorney and stays open until an attorney or admin resolves it with a note.
+Togavsu raises a flag when an entry takes a balance below zero. The entry still posts. The flag emails the admins and the lead attorney and stays open until an attorney or admin resolves it with a note.
 
 The links at the top show Open, Resolved, or All flags. Each row shows when it was raised, the matter, the scope, the balance, and the status. Click a flag to open it.
 
@@ -123,7 +136,7 @@ The links at the top show Open, Resolved, or All flags. Each row shows when it w
 This page shows one flag and the entry that raised it. To close an open flag, type a resolution note and click **Resolve flag**. The form shows for attorneys and admins.
 
 ## Matter trust {#trust-matter}
-<!-- template: trust/matter.html | path: /trust/matters/{matter_id} | where: Matter screen > Trust | keywords: evergreen, flat fee, matter ledger -->
+<!-- template: trust/matter.html | path: /trust/matters/{matter_id} | where: Matter screen > Trust > Open trust ledger | keywords: evergreen, flat fee, matter ledger -->
 A matter's trust page shows the client, the balance, the evergreen minimum, and, on a flat-fee matter, the fee and its status.
 
 When the flat fee reads Ready to apply, attorneys and admins get an Apply flat fee box filled in with the fee. Change the amount if you need to, then click **Apply flat fee** to move it from trust to operating.
@@ -134,7 +147,7 @@ Post to this matter takes a deposit, withdrawal, transfer to operating, or refun
 
 ## Trust Replenishment {#trust-replenishment}
 <!-- template: trust/replenishment.html | path: /trust/replenishment | where: Money > Trust > Trust Replenishment | keywords: evergreen, request, satisfy, cancel -->
-A replenishment request asks a client to add money to trust. Togavsu opens one when a matter's balance drops below its evergreen minimum and the matter has no active request, and it tells the responsible attorney. You can also request one from an invoice.
+A replenishment request asks a client to add money to trust. Togavsu opens one when a matter's balance drops below its evergreen minimum and the matter has no active request, and it tells the lead attorney. You can also request one from an invoice.
 
 The list shows the date requested, matter, client, amount, minimum, message, and status. Use Active or All at the top. A request stays active until someone clicks **Satisfied** or **Cancel**. When the balance gets back to the minimum or above, Togavsu marks active evergreen requests satisfied on its own.
 

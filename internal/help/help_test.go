@@ -290,3 +290,40 @@ func TestMarkdownFencedBlock(t *testing.T) {
 		t.Fatalf("plain text: %q", p)
 	}
 }
+
+// The guides name the matter's attorney the way the matter screen does, and their
+// screen paths match the screens as they are now.
+func TestGuideTermsAndScreenPaths(t *testing.T) {
+	g, err := LoadGuide()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, topic := range g.Topics() {
+		if strings.Contains(strings.ToLower(topic.Markdown), "responsible attorney") {
+			t.Errorf("topic %s says responsible attorney; the matter screen says Lead attorney", topic.ID)
+		}
+		for _, stale := range []string{"Matter screen > Files", "Matter screen > Close"} {
+			if strings.HasPrefix(topic.Where, stale) && !strings.HasPrefix(topic.Where, "Matter screen > Close matter") {
+				t.Errorf("topic %s still says where: %s", topic.ID, topic.Where)
+			}
+		}
+	}
+	for id, want := range map[string]string{
+		"files-matter": "Matter screen > Documents > Open files", "practice-close": "Matter screen > Close matter",
+		"trust-matter": "Matter screen > Trust > Open trust ledger",
+	} {
+		if topic, _ := g.Topic(id); topic.Where != want {
+			t.Errorf("topic %s where: %q, want %q", id, topic.Where, want)
+		}
+	}
+	topic, ok := g.Topic("billing-admin")
+	if !ok {
+		t.Fatal("no topic for the billing parts of the Administrative page")
+	}
+	text := PlainText(topic.Markdown)
+	for _, must := range []string{"Time and billing", "Payments", "Migration import", "Opening invoices", "CSV upload", "Commit after preview", "Starting invoice number"} {
+		if !strings.Contains(text, must) {
+			t.Errorf("billing-admin topic does not cover %q", must)
+		}
+	}
+}

@@ -322,7 +322,13 @@ func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string
 	if a.sysMail == nil {
 		return "skipped"
 	}
-	text := "You now have access to the firm's client portal.\n\n" +
+	firm, _ := a.Settings.Get(ctx, "firm.name")
+	firm = strings.TrimSpace(firm)
+	portal, subject := "the firm's client portal", "Your client portal sign-in details"
+	if firm != "" {
+		portal, subject = "the "+firm+" client portal", "Your "+firm+" client portal sign-in details"
+	}
+	text := "You now have access to " + portal + ".\n\n" +
 		"Sign-in email: " + to + "\n" +
 		"Temporary password: " + temporaryPassword + "\n"
 	if url := a.clientAccessSignInURL(); url != "" {
@@ -331,7 +337,7 @@ func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string
 	text += "\nSign in with this temporary password, then change it before you use the portal."
 	err := a.sysMail.deliver(ctx, systemMail{
 		Kind: "client_access", To: []string{to},
-		Subject: "Your client portal sign-in details", Text: text,
+		Subject: subject, Text: text,
 	})
 	if err == nil {
 		return "sent"

@@ -69,6 +69,9 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 		!bytes.Contains(msg.Attachments[0].Data, []byte(inv.Number)) {
 		t.Fatalf("mail: %+v", msg.To)
 	}
+	if want := "invoice " + inv.Number + " for $" + sent.TotalCents.String(); !strings.HasSuffix(msg.Subject, want) {
+		t.Fatalf("subject %q, want suffix %q", msg.Subject, want)
+	}
 
 	// Partial payment, then the rest: paid. Overpayment is refused.
 	total := sent.TotalCents

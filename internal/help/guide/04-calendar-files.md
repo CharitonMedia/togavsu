@@ -35,7 +35,7 @@ Click **New link for my calendar** to get a read-only iCal link for Google or Ou
 Anyone holding the link can read the feed. Click **Revoke** on any link you've stopped using. Two-way sync takes a module. If an admin turned iCal feeds off, this page says so and won't make links.
 
 ## Matter files {#files-matter}
-<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status, customize, page setups -->
+<!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Documents > Open files | keywords: upload, folders, versions, download, zip, status, customize, page setups -->
 Drag files onto the upload box, or click it to pick them. Files go up in pieces, 8 MB each by default, and a dropped connection picks up where it stopped. The largest file you can upload is 2 GB by default.
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
@@ -47,7 +47,7 @@ This screen can't move a file to another folder or set its status (draft, final,
 Click **Customize** to move or hide the Upload, Folders, and Files panels. **Save as** keeps an arrangement as a setup; the [Matter screen](/help/topics/practice-matter) topic covers the rest.
 
 ## A file {#files-file}
-<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
+<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Documents > Open files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
 One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
 
 ## Storage {#files-storage}
@@ -59,11 +59,11 @@ To move everything to another backend, pick **From** and **To** under Move files
 **Customize** moves or hides the Storage backends, Move files, and Storage alerts panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## Document editor {#editor-edit}
-<!-- template: editor/edit.html | path: /files/{file_id}/edit | where: Matter screen > Files > Edit | keywords: lawcraft, edit lock, save version -->
+<!-- template: editor/edit.html | path: /files/{file_id}/edit | where: Matter screen > Documents > Open files > a file > Edit | keywords: lawcraft, edit lock, save version -->
 Opens DOCX, DOC, ODT, RTF, HTML, Markdown, and text files in LawCraft. Any other file opens read only, with **Download**, and with **Preview** once a PDF preview has been made.
 
 Opening a file locks it to you. Anyone else who opens it sees who has it and since when, and can still download the current version, or preview it when it has a preview. Click **Close editor** when you're done; that frees the lock at once. If you just close the tab, the file stays locked to you for up to 5 minutes by default. Each save adds a new version.
 
 ## New pleading {#editor-pleading}
-<!-- template: editor/pleading.html | path: /matters/{matter_id}/pleadings/new | where: Matter screen > Files > New pleading | keywords: court profile, caption -->
+<!-- template: editor/pleading.html | path: /matters/{matter_id}/pleadings/new | where: Document editor > New pleading from this matter | keywords: court profile, caption -->
 Pick the document type and give it a title. Then click **Create and edit**. LawCraft writes the caption, the body, the signature block, and the certificate of service. The court, county, case number, and parties come from the matter, and the firm's details come from the Firm profile tab. The new file is saved in the matter's Pleadings folder and opens in the editor.

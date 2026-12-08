@@ -149,8 +149,8 @@ var firmRequired = []struct{ key, from string }{
 	{"zip", "firm address ZIP"},
 	{"phone", "firm phone (Administrative > Firm profile)"},
 	{"email", "firm email (Administrative > Firm profile)"},
-	{"attorneyName", "the matter's responsible attorney"},
-	{"barNumber", "the responsible attorney's bar number"},
+	{"attorneyName", "the matter's lead attorney"},
+	{"barNumber", "the lead attorney's bar number"},
 }
 
 // captionSides are the caption's two sides from the matter, in law.pleadings.new's shape

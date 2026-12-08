@@ -64,7 +64,7 @@ The Activity types and Expense types boxes on this tab don't change anything. A 
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
-Trust flag emails always go to the admins and the matter's responsible attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
+Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
@@ -225,7 +225,7 @@ The token stays sealed; settings, the audit log, and API reads all show it redac
 ### Client trust deposits run $1 to $50,000 by default
 Clients make trust deposits in the portal through a LawPay Hosted Fields dialog. A pay session lasts 30 minutes by default. The card number and security code go in LawPay's secure fields; name, email, billing address, ZIP, and expiry go in plain fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
 
-If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the responsible attorney, plus any extra missed-charge addresses on this tab. It names the client and matter, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
+If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the lead attorney, plus any extra missed-charge addresses on this tab. It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
 
 ### Staff take a $175 or $500 consultation fee by card
 Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Both amounts are defaults you can change on this tab. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.

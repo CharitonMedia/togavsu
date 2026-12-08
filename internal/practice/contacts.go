@@ -349,10 +349,14 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		kind = prev.Kind
 	}
 	if kind != KindPerson && kind != KindOrganization {
-		return domain.Contact{}, domain.Invalid("kind", "kind must be person or organization")
+		return domain.Contact{}, domain.Invalid("kind", "choose person or organization")
 	}
-	if !validDate(in.DateOfBirth) || !validDate(in.DateOfDeath) || !validDate(in.FormationDate) {
-		return domain.Contact{}, domain.Invalid("date", "use YYYY-MM-DD")
+	for _, d := range []struct{ value, name string }{
+		{in.DateOfBirth, "date of birth"}, {in.DateOfDeath, "date of death"}, {in.FormationDate, "formation date"},
+	} {
+		if !validDate(d.value) {
+			return domain.Contact{}, domain.Invalid("date", "enter the "+d.name+" as YYYY-MM-DD, like 2026-03-14")
+		}
 	}
 	full := strings.TrimSpace(in.FullName)
 	if kind == KindPerson && full == "" {
@@ -360,7 +364,10 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 		full = strings.Join(strings.Fields(full), " ")
 	}
 	if full == "" {
-		return domain.Contact{}, domain.Invalid("name", "name is required")
+		if kind == KindOrganization {
+			return domain.Contact{}, domain.Invalid("name", "enter the organization's name")
+		}
+		return domain.Contact{}, domain.Invalid("name", "enter the person's name")
 	}
 	ssn := prev.SSNEINCiphertext
 	if in.SSNEIN != "" {
@@ -391,14 +398,14 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 
 func (s *Service) sealSSN(plain string) (string, error) {
 	if len(s.key) != 32 {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	sealed, err := sealIdentifier(s.key, plain)
 	if err != nil {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	if !strings.HasPrefix(plain, sealPrefix) && strings.Contains(sealed, plain) {
-		return "", domain.Invalid("ssn_ein", "identifier must already be encrypted")
+		return "", domain.Invalid("ssn_ein", "the SSN or EIN couldn't be stored; check it and enter it again")
 	}
 	return sealed, nil
 }

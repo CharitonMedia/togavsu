@@ -18,6 +18,7 @@ func TestCORE14ClientAccess(t *testing.T) {
 		t.Fatalf("missing access: %d %s", r.code, r.body)
 	}
 
+	f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.name", map[string]any{"value": "Example Law LLC"})
 	grant := f.staff.must(http.StatusOK, "POST", "/api/v1/client-access", map[string]any{
 		"contact_id": contact,
 	})
@@ -40,6 +41,9 @@ func TestCORE14ClientAccess(t *testing.T) {
 	mailBody := msgs[len(msgs)-1].Data
 	if !strings.Contains(mailBody, signInURL) {
 		t.Fatalf("client-access mail missing sign-in URL %q: %s", signInURL, mailBody)
+	}
+	if !strings.Contains(mailBody, "Example Law LLC client portal") {
+		t.Fatalf("client-access mail doesn't name the firm: %s", mailBody)
 	}
 	if !strings.Contains(mailBody, "Temporary password:") {
 		t.Fatalf("client-access mail missing temporary password line: %s", mailBody)

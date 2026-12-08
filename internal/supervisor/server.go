@@ -506,7 +506,7 @@ func writeAPI(w http.ResponseWriter, err error, extra any, _ *int) {
 func publicMessage(err error) string {
 	code, status := PublicCode(err)
 	if status >= 500 && code == "internal" {
-		return "internal error"
+		return "The supervisor couldn't finish that. Try again. If it keeps failing, check the supervisor's log on the server."
 	}
 	return Scrub(err.Error())
 }
@@ -514,7 +514,7 @@ func publicMessage(err error) string {
 func writeJSON(w http.ResponseWriter, status int, body any) {
 	raw, err := json.Marshal(body)
 	if err != nil {
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		http.Error(w, "The supervisor couldn't finish that. Try again. If it keeps failing, check the supervisor's log on the server.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
