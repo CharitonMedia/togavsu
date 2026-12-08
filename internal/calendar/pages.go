@@ -16,6 +16,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 var funcs = template.FuncMap{
@@ -52,6 +53,9 @@ type view struct {
 	OverdueMore int
 	Remind      []Notice
 	Data        any
+	// Page is the layout page id; Layout is the viewer's arrangement of its panels.
+	Page   string
+	Layout pagelayout.Arrangement
 }
 
 type eventRow struct {
@@ -379,6 +383,10 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Calendar", Data: data}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageCalendar); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "calendar.html", v)
 }
 
@@ -455,6 +463,10 @@ func (h *Handler) eventPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: e.Title, Data: h.eventRow(r, e)}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageEvent); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "event.html", v)
 }
 
@@ -499,6 +511,10 @@ func (h *Handler) deadlinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Deadlines", Data: data}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageDeadlines); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "deadlines.html", v)
 }
 
@@ -543,6 +559,10 @@ func (h *Handler) deadlinePage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: d.Title, Data: h.deadlineRow(r, d)}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageDeadline); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "deadline.html", v)
 }
 
@@ -624,6 +644,10 @@ func (h *Handler) availablePage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Available dates", Data: data}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageAvailable); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "available.html", v)
 }
 
@@ -672,6 +696,10 @@ func (h *Handler) availablePost(w http.ResponseWriter, r *http.Request) {
 	h.pickers(r, p, &data)
 	v.Data = data
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageAvailable); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, status, "available.html", v)
 }
 
@@ -741,6 +769,10 @@ func (h *Handler) renderFeeds(w http.ResponseWriter, r *http.Request, newURL str
 		w.Header().Set("Cache-Control", "no-store")
 	}
 	h.chrome(r, p, &v)
+	if err := h.arrange(r, p, &v, PageFeeds); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
 	h.render(w, r, http.StatusOK, "feeds.html", v)
 }
 

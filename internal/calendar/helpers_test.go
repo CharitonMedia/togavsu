@@ -13,6 +13,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -213,6 +214,12 @@ func code(err error) string {
 // principal comes from X-Test-User; no header is signed out.
 func (f *fixture) server() *httptest.Server {
 	f.t.Helper()
+	return f.serverWith(nil)
+}
+
+// serverWith is server with a layout store for the pages' panels.
+func (f *fixture) serverWith(layouts pagelayout.Layouts) *httptest.Server {
+	f.t.Helper()
 	users := map[string]domain.Principal{}
 	for _, p := range []domain.Principal{f.admin, f.attorney, f.other, f.staff, f.accountant, f.client} {
 		users[string(p.UserID)] = p
@@ -227,6 +234,7 @@ func (f *fixture) server() *httptest.Server {
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	h.Layouts = layouts
 	srv := httptest.NewServer(h.Routes())
 	f.t.Cleanup(srv.Close)
 	return srv

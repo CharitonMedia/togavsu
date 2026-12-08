@@ -26,13 +26,13 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
-func sampleApp(t *testing.T) *App {
+func sampleApp(t *testing.T, opts ...func(*Config)) *App {
 	t.Helper()
-	return sampleAppAt(t, time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC))
+	return sampleAppAt(t, time.Date(2026, 12, 4, 18, 0, 0, 0, time.UTC), opts...)
 }
 
 // sampleAppAt is sampleApp with its clock fixed at now.
-func sampleAppAt(t *testing.T, now time.Time) *App {
+func sampleAppAt(t *testing.T, now time.Time, opts ...func(*Config)) *App {
 	t.Helper()
 	ctx := context.Background()
 	dsn := testDSN(t)
@@ -40,7 +40,11 @@ func sampleAppAt(t *testing.T, now time.Time) *App {
 	if _, err := MigrateSealed(ctx, role, dsn); err != nil {
 		t.Fatal(err)
 	}
-	app, err := Open(ctx, Config{SetupLog: testkit.SetupLog(t), DatabaseURL: role, Key: testKey, Domain: "fictional.example.test", DataDir: t.TempDir(), NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase"), Now: func() time.Time { return now }})
+	cfg := Config{SetupLog: testkit.SetupLog(t), DatabaseURL: role, Key: testKey, Domain: "fictional.example.test", DataDir: t.TempDir(), NoBackground: true, MailEvery: -1, RequireSealed: true, BackupPassphraseFile: filepath.Join(t.TempDir(), "backup_passphrase"), Now: func() time.Time { return now }}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	app, err := Open(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +282,7 @@ func TestLocalTestInstallTransportAuthorizationAndHold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{LocalTestSetupPath, LocalSampleFirmPath} {
+	for _, path := range []string{LocalTestSetupPath, LocalSampleFirmPath, LocalDemoModulePath} {
 		for _, tc := range []struct{ remote, token string }{
 			{"127.0.0.1:1234", ""}, {"127.0.0.1:1234", "wrong-secret"}, {"172.20.0.5:1234", supSecret}, {"invalid-address", supSecret},
 		} {

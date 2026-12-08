@@ -19,6 +19,7 @@ type fakeTestInstall struct {
 	err    error
 	closed bool
 	input  identity.TestInstallInput
+	file   []byte
 }
 
 func (a *fakeTestInstall) SetupTestInstall(_ context.Context, in identity.TestInstallInput) error {
@@ -27,6 +28,10 @@ func (a *fakeTestInstall) SetupTestInstall(_ context.Context, in identity.TestIn
 }
 func (a *fakeTestInstall) LoadSampleFirm(context.Context) (core.SampleSummary, error) {
 	return core.SampleSummary{Users: 8, Clients: 8, Matters: 10, AttorneyEmails: []string{"avery.quill@example.test"}, StaffEmails: []string{"casey.paper@example.test"}}, a.err
+}
+func (a *fakeTestInstall) LoadDemoModule(_ context.Context, file []byte) (core.DemoModuleResult, error) {
+	a.file = file
+	return core.DemoModuleResult{ID: "client-portal", Version: "1.0.0", Status: "installed", Enabled: true}, a.err
 }
 func (a *fakeTestInstall) Close() error { a.closed = true; return nil }
 func setupArgs() []string {
@@ -124,5 +129,35 @@ func TestLocalCommandClientRefusesRedirectAndTransportErrors(t *testing.T) {
 			t.Fatal("unreachable core accepted")
 		}
 		client.Close()
+	}
+}
+
+func TestTestInstallDemoModuleCommand(t *testing.T) {
+	for _, args := range [][]string{nil, {"--package"}, {"--package", "-", "extra"}, {"--force"}} {
+		var out, errout bytes.Buffer
+		status := demoModuleCommand(context.Background(), args, strings.NewReader("{}"), &out, &errout, func(context.Context) (testInstallApp, error) {
+			t.Fatal("opened with bad arguments", args)
+			return nil, nil
+		})
+		if status != 2 || out.Len() != 0 {
+			t.Fatal(args, status, out.String(), errout.String())
+		}
+	}
+	a := &fakeTestInstall{}
+	var out, errout bytes.Buffer
+	if status := demoModuleCommand(context.Background(), []string{"--package", "-"}, strings.NewReader(`{"listing_id":"client-portal"}`), &out, &errout, func(context.Context) (testInstallApp, error) { return a, nil }); status != 0 {
+		t.Fatal(status, errout.String())
+	}
+	if string(a.file) != `{"listing_id":"client-portal"}` || !a.closed || !strings.Contains(out.String(), "client-portal 1.0.0") {
+		t.Fatal(string(a.file), a.closed, out.String())
+	}
+	a = &fakeTestInstall{err: errors.New("module discovery isn't one the public demo runs")}
+	out.Reset()
+	errout.Reset()
+	if status := demoModuleCommand(context.Background(), []string{"--package", "-"}, strings.NewReader("{}"), &out, &errout, func(context.Context) (testInstallApp, error) { return a, nil }); status != 1 || !strings.Contains(errout.String(), "public demo runs") {
+		t.Fatal(status, errout.String())
+	}
+	if _, err := newLocalTestClient("http://127.0.0.1:1", "synthetic-host-secret").LoadDemoModule(context.Background(), []byte("not json")); err == nil || !strings.Contains(err.Error(), "signed package file") {
+		t.Fatal(err)
 	}
 }

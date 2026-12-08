@@ -190,7 +190,7 @@ func TestRestoreOfKeylessArchiveNamesSecretsToReenter(t *testing.T) {
 	}
 	// The restore API shows each setting with its label.
 	shown := strings.Join(restoreJSON(supRestore{ID: "r", Reenter: got}, "")["reenter"].([]string), "\n")
-	for _, want := range []string{"Setting: Mail Password (mail.smtp_password)", "Setting: OpenAI API Key (ai.openai_api_key)"} {
+	for _, want := range []string{"Setting: Mail password (mail.smtp_password)", "Setting: OpenAI API key (ai.openai_api_key)"} {
 		if !strings.Contains(shown, want) {
 			t.Fatalf("restore API list %q lacks %q", shown, want)
 		}

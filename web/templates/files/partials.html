@@ -1,0 +1,35 @@
+{{/* The document pages' panels, arranged the way the matter page arranges its own (internal/pagelayout). */}}
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "doc-grid"}}{{$d := .}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{$main := .Main}}{{$side := .Side}}
+<div class="matter-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "doc-panel" ($d.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $d.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "doc-panel" ($d.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+{{if .Layout.Editing}}{{$hidden := .Hidden}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($d.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+</section>
+{{end}}{{end}}
+
+{{define "doc-panel"}}{{$d := .D}}{{$id := .P.ID}}
+<section class="card panel" id="{{$id}}" data-panel="{{$id}}"{{if eq $id "upload"}} data-matter="{{$d.MatterID}}" data-folder="{{$d.FolderID}}"{{end}}>
+  <div class="panel-head">
+    <h2>{{if eq $id "files"}}{{if $d.Trashed}}Trash{{else}}Files{{end}} <span class="count">{{len $d.Files}}</span>{{else}}{{.P.Title}}{{end}}</h2>
+    {{if $d.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>{{end}}
+  </div>
+  {{if eq $id "upload"}}{{template "files-upload" $d}}
+  {{else if eq $id "folders"}}{{template "files-folders" $d}}
+  {{else if eq $id "files"}}{{template "files-list" $d}}
+  {{else if eq $id "backends"}}{{template "storage-backends" $d}}
+  {{else if eq $id "moves"}}{{template "storage-moves" $d}}
+  {{else if eq $id "alerts"}}{{template "storage-alerts" $d}}
+  {{end}}
+</section>{{end}}

@@ -141,7 +141,7 @@ func TestRestoreRecordListsSecretsToReenter(t *testing.T) {
 	store := testStore(t)
 	dir := t.TempDir()
 	var order []string
-	reenter := []string{"Setting: Mail Password (mail.smtp_password)", "Storage backend connection settings: Office NAS"}
+	reenter := []string{"Setting: Mail password (mail.smtp_password)", "Storage backend connection settings: Office NAS"}
 	ops := &Operations{
 		Store:      store,
 		Gate:       &Gate{},
@@ -204,7 +204,7 @@ func TestFailedRestoreDropsReenterList(t *testing.T) {
 		Ledger:     OpenLedger(filepath.Join(dir, "ledger.jsonl")),
 		Passphrase: func() (string, error) { return store.Passphrase, nil },
 		ApplyRestore: func(ctx context.Context, payload RestorePayload) error {
-			if err := reportFieldKey(ctx, []string{"Setting: Mail Password (mail.smtp_password)"}); err != nil {
+			if err := reportFieldKey(ctx, []string{"Setting: Mail password (mail.smtp_password)"}); err != nil {
 				return err
 			}
 			return errors.New("synthetic swap failure")

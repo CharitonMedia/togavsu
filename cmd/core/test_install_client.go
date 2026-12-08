@@ -68,4 +68,12 @@ func (c *localTestClient) LoadSampleFirm(ctx context.Context) (core.SampleSummar
 	err := c.call(ctx, core.LocalSampleFirmPath, struct{}{}, &summary)
 	return summary, err
 }
+func (c *localTestClient) LoadDemoModule(ctx context.Context, file []byte) (core.DemoModuleResult, error) {
+	var out core.DemoModuleResult
+	if !json.Valid(file) {
+		return out, errors.New("load-demo-module: the package file isn't JSON; use the signed package file (.signed.json)")
+	}
+	err := c.call(ctx, core.LocalDemoModulePath, core.DemoModuleInput{Package: json.RawMessage(file)}, &out)
+	return out, err
+}
 func (c *localTestClient) Close() error { c.client.CloseIdleConnections(); return nil }

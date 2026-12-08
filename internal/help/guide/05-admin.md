@@ -1,6 +1,13 @@
 # Administrative
 
-Admins open this page from System > Administrative, or at /admin. Each setting shows its current value next to its default, and every setting you can change has a **Reset to default** button. A change takes effect on the next request, with no restart. The audit log records it with the old and new value; secrets such as API keys and passwords are left out.
+Admins open this page from System > Administrative, or at /admin. A list on the left groups the tabs under Firm, Practice, Documents, Look and screens, and System. On a phone, the list sits above the page.
+
+Each setting shows its name, its value, and a short line on what it does. Money settings take dollars and show a $ sign. Percent and day settings show % or days beside the box. Where a setting needs more explanation, click **Advanced** under it.
+
+1. Change as many settings on a tab as you like.
+2. Click **Save changes** at the bottom of the tab. Only the settings you changed are saved.
+
+If a value isn't allowed, nothing on the tab is saved. The page keeps what you typed and shows the reason next to that setting. Once a setting differs from its default, it shows the default and a **Reset to default** button, which restores that one setting at once. A change takes effect on the next request, with no restart. The audit log records it with the old and new value; secrets such as API keys and passwords are left out.
 
 ## Firm profile {#admin-firm_profile}
 <!-- tab: firm_profile | path: /admin?tab=firm_profile | where: Administrative > Firm profile | keywords: firm name, short name, logo, time zone, matter number format -->
@@ -20,6 +27,8 @@ Change the user's name, email, phone, roles, and default hourly rate here, plus 
 
 **Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
 
+The Account, Matter walls, and Deactivate panels can be arranged and kept as named setups, the same as on the [Administrative page](/help/topics/admin).
+
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
 By default, two-factor sign-in is optional. Require it for any role, admin included, and everyone holding that role has to use it. The other defaults:
@@ -28,11 +37,11 @@ By default, two-factor sign-in is optional. Require it for any role, admin inclu
 - Lockout length: 15 minutes.
 - API rate limit: 600 requests a minute per token.
 
-**Sign In Without a Password** lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
+**Sign in without a password** lets anyone who knows an account's email sign in with no password. Leave it off, the default, unless the install is a test or a demo.
 
 ## Practice {#admin-practice}
 <!-- tab: practice | path: /admin?tab=practice | where: Administrative > Practice | keywords: practice areas, stages, case number patterns, conflict score -->
-Under **Case Number Formats**, type one real case number per line for each format your courts use. Togavsu learns the format from the example. The default example is a Missouri docket number, 23AR-CV00825. If you need a custom pattern, it's under Advanced.
+Under **Case number formats**, type one real case number per line for each format your courts use. Togavsu learns the format from the example. The default example is a Missouri docket number, 23AR-CV00825. If you need a custom pattern, it's under Advanced.
 
 Conflict checks show matches that score 60 out of 100 or higher. A check takes up to 20 extra names of up to 200 characters each. All three numbers are defaults you can change here. This tab also holds the party roles and matter markers offered on a matter. Practice areas are set through the API (`/api/v1/practice-areas`).
 
@@ -40,11 +49,11 @@ Conflict checks show matches that score 60 out of 100 or higher. A check takes u
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
-- Timers per Person: 3 running or paused at once. You can set 1 to 20.
+- Timers per person: 3 running or paused at once. You can set 1 to 20.
 - Default hourly rate for new users.
-- Mark Up Expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
-- Expense Markup: 0 percent. A new expense gets this markup while Mark Up Expenses is on, unless its expense type has its own.
-- Show Expense Markup on Invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
+- Mark up expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
+- Expense markup: 0 percent. A new expense gets this markup while Mark up expenses is on, unless its expense type has its own.
+- Show expense markup on invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
 - Invoice number format and the starting invoice number.
 - Payment terms: 30 days.
 - Grace period before late interest: 15 days.
@@ -137,7 +146,7 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Set the window here, in firm time. Turn on **Pause Automatic Updates** to hold updates.
+A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Set the window here, in firm time. Turn on **Pause automatic updates** to hold updates.
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
@@ -169,7 +178,7 @@ Webhook deliveries get 8 tries over 24 hours by default. For llms.txt, choose wh
 <!-- tab: migration | path: /admin?tab=migration | where: Administrative > Migration import | keywords: opening invoices, balance forward, CSV import, external_ref -->
 Use this to bring open balances over from your old system. Enter one client's open balance as a sent invoice with a Balance forward line, or upload a CSV. The first upload shows every row in a preview and writes nothing. To write it, tick **Commit after preview** and upload the same file again. The whole file goes in at once or not at all.
 
-Imported invoices keep their old numbers, outside the normal invoice sequence. Set **Starting Invoice Number** on the Time and billing tab before you import; an imported number at or above it is refused. While that setting is 0, the cutoff is the lowest normal invoice number already in Togavsu. With no normal invoices yet, every import is refused until you set it.
+Imported invoices keep their old numbers, outside the normal invoice sequence. Set **Starting invoice number** on the Time and billing tab before you import; an imported number at or above it is refused. While that setting is 0, the cutoff is the lowest normal invoice number already in Togavsu. With no normal invoices yet, every import is refused until you set it.
 
 ## System {#admin-system}
 <!-- tab: system | path: /admin?tab=system | where: Administrative > System | keywords: seat count, audit log, problem reports -->
@@ -186,8 +195,10 @@ Open the user guide as a web page in a new tab, or as a PDF. Each role has its o
 One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**.
 
 ## Administrative page {#admin}
-<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default -->
+<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
 Pick a tab across the top. Each tab's topic above says what it holds.
+
+Tabs that hold more than settings show their parts as panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** to hide a panel, move it up or down, or move it to the side column. Each change is kept as you make it. **Save as** keeps the arrangement as a named setup, and **Reset**, **Manage setups**, and the **Page setup** picker sit above the panels, the same as on the [Matter screen](/help/topics/practice-matter). Your setups are yours alone: one set for the whole Administrative page and one for the Edit a user page. The settings on a tab stay where they are.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->
