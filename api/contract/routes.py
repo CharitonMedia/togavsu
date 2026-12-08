@@ -1854,7 +1854,8 @@ def _billing(api: Contract) -> None:
         include=True,
         csv=True,
         filters=["matter_id", "user_id", "from_date", "to_date", "billable", "invoice_id", "custom"],
-        events={"created": "time_entry.created", "updated": "time_entry.updated"},
+        delete=True,
+        events={"created": "time_entry.created", "updated": "time_entry.updated", "deleted": "time_entry.deleted"},
         replaceable="time",
         extra_access=WALL,
     )
@@ -1870,9 +1871,41 @@ def _billing(api: Contract) -> None:
         write_roles=STAFF,
         read_scope="time:read",
         write_scope="time:write",
-        update=False,
+        patch_schema="TimerPatch",
+        delete=True,
         include=True,
-        events={"created": "timer.started"},
+        events={"created": "timer.started", "updated": "timer.updated", "deleted": "timer.discarded"},
+        replaceable="time",
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        "/api/v1/timers/{timer_id}/reset",
+        operation_id="resetTimer",
+        summary="Reset a timer",
+        description="Sets the timer's counted time back to zero. A running timer keeps running from zero. The matter wall applies.",
+        tag="Billing",
+        features=["timers"],
+        roles=STAFF,
+        scopes=["time:write"],
+        response="Timer",
+        events=["timer.reset"],
+        replaceable="time",
+        extra_access=WALL,
+    )
+    api.add(
+        "post",
+        "/api/v1/timers/{timer_id}/save",
+        operation_id="saveTimer",
+        summary="Save a timer as a time entry",
+        description="Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
+        tag="Billing",
+        features=["timers"],
+        roles=STAFF,
+        scopes=["time:write"],
+        body="TimerSave",
+        response="TimerStopResult",
+        events=["time_entry.created"],
         replaceable="time",
         extra_access=WALL,
     )
@@ -1906,8 +1939,9 @@ def _billing(api: Contract) -> None:
         extra_access=WALL,
     )
     api.spec["paths"]["/api/v1/timers"]["post"]["description"] = (
-        "Starts a timer for the caller on this matter. If that user already has a paused timer on the matter, "
-        "that timer resumes with its accumulated_seconds, and no second timer is created."
+        "Starts a timer for the caller, on a matter or with no matter yet. A timer with no matter can't be stopped until a matter is picked. "
+        "If that user already has a paused timer on the matter, that timer resumes with its accumulated_seconds, and no second timer is created. "
+        "Starting a timer past the firm's billing.timers_active_max setting (default 3) returns 409."
     )
     api.add(
         "post",

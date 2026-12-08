@@ -3,9 +3,11 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // TimeInput creates or patches a time entry. Nil fields stay as they are on a patch.
@@ -30,6 +32,8 @@ type TimeFilter struct {
 	Billable  *bool
 	InvoiceID domain.ID
 	Unbilled  bool
+	// Billed keeps only entries an invoice bills (the time screen's Billed status filter).
+	Billed bool
 	// Max stops the list after that many visible entries; zero lists every one.
 	Max int
 	// Newest lists by worked_on then id, newest first, instead of id order.
@@ -108,7 +112,8 @@ func (f TimeFilter) match(r TimeEntry) bool {
 		f.ToDate != "" && r.WorkedOn > f.ToDate,
 		f.Billable != nil && r.Billable != *f.Billable,
 		!f.InvoiceID.IsZero() && r.InvoiceID != f.InvoiceID,
-		f.Unbilled && !r.InvoiceID.IsZero():
+		f.Unbilled && !r.InvoiceID.IsZero(),
+		f.Billed && r.InvoiceID.IsZero():
 		return false
 	}
 	return true
@@ -341,14 +346,37 @@ func (s *Service) Timer(ctx context.Context, p domain.Principal, id domain.ID) (
 	return row, nil
 }
 
-// StartTimer starts the caller's timer on a matter. A paused timer on the same matter resumes
-// and keeps its seconds; a running one is a conflict. One active timer per user per matter.
+// timersMax is how many active timers one person holds at once: the firm setting
+// billing.timers_active_max, three by default as in the staff portal.
+func (s *Service) timersMax(ctx context.Context) int {
+	return s.settingInt(ctx, "billing.timers_active_max")
+}
+
+// TimerInput changes what an active timer is for. Nil fields stay as they are.
+type TimerInput struct {
+	MatterID       *domain.ID
+	Description    *string
+	ActivityTypeID *domain.ID
+}
+
+// StartTimer starts the caller's timer, on a matter or, as in the staff portal, with no matter
+// yet (the matter is picked before the timer saves as a time entry). A paused timer on the same
+// matter resumes and keeps its seconds; a running one is a conflict. One active timer per user
+// per matter, and at most billing.timers_active_max active timers per user. Timers with no matter are separate.
 func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter domain.ID) (Timer, bool, error) {
+	return s.StartTimerWith(ctx, p, matter, "")
+}
+
+// StartTimerWith is StartTimer with a description typed when it starts.
+func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter domain.ID, description string) (Timer, bool, error) {
+	description = strings.TrimSpace(description)
 	if err := s.allow(ctx, p, domain.ResTime, domain.ActionWrite, matter); err != nil {
 		return Timer{}, false, err
 	}
-	if _, err := s.matter(ctx, matter); err != nil {
-		return Timer{}, false, err
+	if !matter.IsZero() {
+		if _, err := s.matter(ctx, matter); err != nil {
+			return Timer{}, false, err
+		}
 	}
 	var out Timer
 	created := false
@@ -358,14 +386,25 @@ func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter dom
 			return err
 		}
 		now := s.now()
+		// The cap counts the timers the caller can see and act on, as Timers lists them: a
+		// timer on a matter later walled from the caller is hidden, so it does not count.
+		var active int
 		for _, r := range rows {
-			if r.UserID != p.UserID || r.MatterID != matter || r.StoppedAt != nil {
+			if r.UserID == p.UserID && r.StoppedAt == nil && s.allow(t.ctx, p, domain.ResTime, domain.ActionRead, r.MatterID) == nil {
+				active++
+			}
+		}
+		for _, r := range rows {
+			if matter.IsZero() || r.UserID != p.UserID || r.MatterID != matter || r.StoppedAt != nil {
 				continue
 			}
 			if r.RunningSince != nil {
 				return domain.Conflict("A timer is already running on this matter.")
 			}
 			before := r
+			if description != "" {
+				r.Description = description
+			}
 			r.RunningSince = &now
 			r.UpdatedAt = now
 			out = r
@@ -377,11 +416,14 @@ func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter dom
 			}
 			return t.event("timer.resumed", "timer", r.ID, matter, "Timer resumed", false)
 		}
+		if limit := s.timersMax(t.ctx); active >= limit {
+			return domain.Conflict(fmt.Sprintf("you have %d timers, the most you can run at once; save or discard one before adding another", limit))
+		}
 		meta, err := s.meta(p)
 		if err != nil {
 			return err
 		}
-		out = Timer{Meta: meta, MatterID: matter, UserID: p.UserID, StartedAt: now, RunningSince: &now}
+		out = Timer{Meta: meta, MatterID: matter, UserID: p.UserID, StartedAt: now, RunningSince: &now, Description: description}
 		created = true
 		if err := t.put(kindTimer, out.ID, out); err != nil {
 			return err
@@ -467,6 +509,9 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 		if before.StoppedAt != nil {
 			return domain.Conflict("This timer is already stopped.")
 		}
+		if before.MatterID.IsZero() {
+			return domain.Invalid("matter_id", "pick a matter before stopping the timer; the timer keeps its time")
+		}
 		m, err := s.matter(t.ctx, before.MatterID)
 		if err != nil {
 			return err
@@ -483,7 +528,10 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 		if err != nil {
 			return err
 		}
-		activity := s.firstActiveType(t.ctx)
+		activity := domain.ID(after.ActivityType)
+		if activity.IsZero() || s.activeType(t.ctx, false, activity, "activity_type_id") != nil {
+			activity = s.firstActiveType(t.ctx)
+		}
 		if activity.IsZero() {
 			return domain.Conflict("An admin has to add an active activity type before a timer can stop. The timer keeps running.")
 		}
@@ -493,7 +541,7 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 			Meta: meta, MatterID: m.ID, UserID: p.UserID, WorkedOn: s.today(t.ctx),
 			Increments: incrementsFor(after.AccumulatedSeconds, inc), Billable: true,
 			RateCents: s.defaultRate(t.ctx, m, p.UserID), Source: "timer",
-			ActivityType: string(activity),
+			ActivityType: string(activity), Description: after.Description,
 		}
 		after.TimeEntryID = entry.ID
 		timer = after
@@ -525,4 +573,249 @@ func (s *Service) firstActiveType(ctx context.Context) domain.ID {
 		}
 	}
 	return ""
+}
+
+// UpdateTimer changes an active timer's matter, description or activity type without
+// touching its clock (the timers panel saves these as the person types). Moving it to a
+// matter needs write access on both matters, and the new matter must not already hold
+// another of the caller's active timers.
+func (s *Service) UpdateTimer(ctx context.Context, p domain.Principal, id domain.ID, in TimerInput) (Timer, error) {
+	var out Timer
+	err := s.write(ctx, p, func(t *txn) error {
+		before, err := s.Timer(t.ctx, p, id)
+		if err != nil {
+			return err
+		}
+		if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, before.MatterID); err != nil {
+			return err
+		}
+		if before.StoppedAt != nil {
+			return domain.Conflict("timer is stopped")
+		}
+		after := before
+		if in.MatterID != nil && *in.MatterID != before.MatterID && !in.MatterID.IsZero() {
+			if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, *in.MatterID); err != nil {
+				return err
+			}
+			if _, err := s.matter(t.ctx, *in.MatterID); err != nil {
+				return err
+			}
+			rows, err := listOf[Timer](t.ctx, s.d.Store, kindTimer)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if r.ID != id && r.UserID == p.UserID && r.MatterID == *in.MatterID && r.StoppedAt == nil {
+					return domain.Conflict("you already have a timer on that matter")
+				}
+			}
+			after.MatterID = *in.MatterID
+		}
+		if in.MatterID != nil && in.MatterID.IsZero() {
+			after.MatterID = ""
+		}
+		if in.Description != nil {
+			after.Description = strings.TrimSpace(*in.Description)
+		}
+		if in.ActivityTypeID != nil {
+			if !in.ActivityTypeID.IsZero() {
+				if err := s.activeType(t.ctx, false, *in.ActivityTypeID, "activity_type_id"); err != nil {
+					return err
+				}
+			}
+			after.ActivityType = string(*in.ActivityTypeID)
+		}
+		out = after
+		if after == before {
+			return nil
+		}
+		after.UpdatedAt = s.now()
+		out = after
+		if err := t.put(kindTimer, id, after); err != nil {
+			return err
+		}
+		if err := t.diff("timer", id, before, after, ""); err != nil {
+			return err
+		}
+		return t.event("timer.updated", "timer", id, after.MatterID, "Timer updated", false)
+	})
+	return out, err
+}
+
+// ResetTimer sets the clock back to zero and keeps the timer, its matter and its description.
+// A running timer keeps running from zero; a paused one sits at zero.
+func (s *Service) ResetTimer(ctx context.Context, p domain.Principal, id domain.ID) (Timer, error) {
+	return s.moveTimer(ctx, p, id, func(r *Timer) (string, error) {
+		r.AccumulatedSeconds = int64(0)
+		if r.RunningSince != nil {
+			now := s.now()
+			r.RunningSince = &now
+		}
+		return "timer.reset", nil
+	})
+}
+
+// DiscardTimer throws an active timer away without logging any time. The audit log keeps
+// what it held.
+func (s *Service) DiscardTimer(ctx context.Context, p domain.Principal, id domain.ID) error {
+	return s.write(ctx, p, func(t *txn) error {
+		before, err := s.Timer(t.ctx, p, id)
+		if err != nil {
+			return err
+		}
+		if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, before.MatterID); err != nil {
+			return err
+		}
+		if before.StoppedAt != nil {
+			return domain.NotFound("timer")
+		}
+		if err := s.d.Store.Delete(t.ctx, kindTimer, string(id)); err != nil {
+			return err
+		}
+		if err := t.deleted("timer", id, before, "discarded"); err != nil {
+			return err
+		}
+		return t.event("timer.discarded", "timer", id, before.MatterID, "Timer discarded", false)
+	})
+}
+
+// SaveTimer stops the caller's timer and saves it as one finished time entry in the same
+// step, as the staff portal's Stop and save does. A matter, a description and an activity
+// type are required, from in or the timer. The matter defaults to the timer's, the date to today and the duration to the
+// timed seconds rounded up to the firm increment; in may change any of them, and UserID
+// logs the time for another person.
+func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.ID, in TimeInput) (Timer, TimeEntry, error) {
+	var timer Timer
+	var entry TimeEntry
+	err := s.write(ctx, p, func(t *txn) error {
+		before, err := s.Timer(t.ctx, p, id)
+		if err != nil {
+			return err
+		}
+		if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, before.MatterID); err != nil {
+			return err
+		}
+		if before.StoppedAt != nil {
+			return domain.Conflict("timer is already stopped")
+		}
+		if in.Description == nil {
+			in.Description = &before.Description
+		}
+		if in.ActivityTypeID == nil && before.ActivityType != "" {
+			act := domain.ID(before.ActivityType)
+			in.ActivityTypeID = &act
+		}
+		if strings.TrimSpace(*in.Description) == "" {
+			return domain.Invalid("description", "describe the work before saving the timer")
+		}
+		if in.ActivityTypeID == nil || in.ActivityTypeID.IsZero() {
+			return domain.Invalid("activity_type_id", "pick an activity type")
+		}
+		now := s.now()
+		after := before
+		after.AccumulatedSeconds = before.Seconds(now)
+		after.RunningSince = nil
+		after.StoppedAt = &now
+		after.UpdatedAt = now
+		if in.MatterID == nil || in.MatterID.IsZero() {
+			in.MatterID = &before.MatterID
+		}
+		if in.MatterID.IsZero() {
+			return domain.Invalid("matter_id", "pick a matter before saving the timer")
+		}
+		if in.WorkedOn == nil || *in.WorkedOn == "" {
+			today := s.today(t.ctx)
+			in.WorkedOn = &today
+		}
+		if in.Increments == nil {
+			n := incrementsFor(after.AccumulatedSeconds, s.incrementMinutes(t.ctx))
+			in.Increments = &n
+		}
+		if in.UserID == nil || in.UserID.IsZero() {
+			in.UserID = &p.UserID
+		}
+		source := "timer"
+		in.Source = &source
+		row, err := s.buildTime(t.ctx, p, TimeEntry{}, in, true)
+		if err != nil {
+			return err
+		}
+		if row.Meta, err = s.meta(p); err != nil {
+			return err
+		}
+		// The timer keeps the matter its entry was saved on, so a timer started with no
+		// matter, or saved on another one, points at the same matter as its entry.
+		after.MatterID = row.MatterID
+		after.TimeEntryID = row.ID
+		entry, timer = row, after
+		if err := t.put(kindTimer, id, after); err != nil {
+			return err
+		}
+		if err := t.put(kindTime, row.ID, row); err != nil {
+			return err
+		}
+		if err := t.diff("timer", id, before, after, ""); err != nil {
+			return err
+		}
+		if err := t.created("time_entry", row.ID, row, "timer saved"); err != nil {
+			return err
+		}
+		return t.event("time_entry.created", "time_entry", row.ID, row.MatterID, "Time logged from a timer: "+row.Description, false)
+	})
+	return timer, entry, err
+}
+
+// DeleteTime removes an unbilled time entry. A billed entry stays until its invoice is
+// voided. The audit log keeps the deleted entry and an event records the delete.
+func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.ID) error {
+	return s.write(ctx, p, func(t *txn) error {
+		before, err := s.timeEntry(t.ctx, id)
+		if err != nil {
+			return err
+		}
+		if err := s.readBilling(t.ctx, p, before.MatterID); err != nil {
+			return err
+		}
+		if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, before.MatterID); err != nil {
+			return err
+		}
+		if !before.InvoiceID.IsZero() {
+			return domain.Conflict("a billed time entry changes only after its invoice is voided")
+		}
+		if err := s.d.Store.Delete(t.ctx, kindTime, string(id)); err != nil {
+			return err
+		}
+		// A stopped timer that wrote this entry no longer points at it.
+		timers, err := listOf[Timer](t.ctx, s.d.Store, kindTimer)
+		if err != nil {
+			return err
+		}
+		for _, r := range timers {
+			if r.TimeEntryID != id {
+				continue
+			}
+			after := r
+			after.TimeEntryID = ""
+			after.UpdatedAt = s.now()
+			if err := t.put(kindTimer, r.ID, after); err != nil {
+				return err
+			}
+			if err := t.diff("timer", r.ID, r, after, ""); err != nil {
+				return err
+			}
+		}
+		if err := t.deleted("time_entry", id, before, ""); err != nil {
+			return err
+		}
+		// The entry's custom field values go with it, in the same Postgres transaction. If
+		// that transaction fails later, practice reloads Memory so the values show again.
+		if s.d.Custom != nil {
+			target := practice.CustomTarget{RecordType: practice.RecordTimeEntry, RecordID: id, MatterID: before.MatterID, Action: "time_entry.deleted"}
+			t.rollback = append(t.rollback, s.d.Custom.RestoreCustom)
+			if err := s.d.Custom.ClearRecordCustom(t.ctx, p, target); err != nil {
+				return err
+			}
+		}
+		return t.event("time_entry.deleted", "time_entry", id, before.MatterID, "Time entry deleted: "+before.Description, false)
+	})
 }

@@ -86,6 +86,8 @@ type Store interface {
 	Fields() []FieldDef
 	PutValue(ctx context.Context, row FieldValue) error
 	Values(record domain.ID) []FieldValue
+	// DeleteValues removes every custom field value on a record, when its owner deletes it.
+	DeleteValues(ctx context.Context, record domain.ID) error
 	EnsureMarkers(ctx context.Context, labels []string, at time.Time, actor domain.ID, ids func() (domain.ID, error)) error
 	Marker(id domain.ID) (MarkerDef, bool)
 	MarkerByLabel(label string) (MarkerDef, bool)

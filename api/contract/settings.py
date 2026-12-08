@@ -103,6 +103,7 @@ SETTINGS: list[dict] = [
         minimum=0,
     ),
     _s("billing.default_expense_markup_percent", "integer", "time_and_billing", 0, "The markup percent each new expense starts with.", minimum=0),
+    _s("billing.timers_active_max", "integer", "time_and_billing", 3, "How many timers one person can have running or paused at once. Default 3.", minimum=1, maximum=20),
     _s(
         "billing.invoice_number_format",
         "string",
