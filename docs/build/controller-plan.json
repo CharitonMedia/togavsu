@@ -2473,6 +2473,7 @@
         "docs/release/",
         "internal/core/documents.go",
         "internal/core/documents_pg_test.go",
+        "internal/core/dtcontract_pg_test.go",
         "internal/core/dtcorpus_test.go",
         "internal/core/search_files_pg_test.go",
         "internal/core/ui.go",
