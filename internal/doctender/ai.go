@@ -41,8 +41,6 @@ const (
 var (
 	// ErrNoAI means no provider key is set yet. Jobs hold until one is.
 	ErrNoAI = errors.New("doctender: no AI provider is set up")
-	// ErrLocalRefused means a labeling or categorizing route resolved to a local endpoint.
-	ErrLocalRefused = errors.New("doctender: labeling and categorizing never run on a local endpoint")
 	// ErrNoCheckModel means the task has no check model configured.
 	ErrNoCheckModel = errors.New("doctender: no check model is set for this task")
 )
@@ -229,8 +227,8 @@ func (r *Router) baseURL(ctx context.Context, provider string) (string, error) {
 	return "", fmt.Errorf("doctender: unknown provider %q", provider)
 }
 
-// Ready implements Models: a provider key (or a local endpoint for the tasks that may
-// use one) is set.
+// Ready implements Models: a provider key is set, or a local endpoint's address, which
+// may need no key. The firm picks which model runs each task, local ones included.
 func (r *Router) Ready(ctx context.Context) (bool, error) {
 	if demo.Enabled {
 		return false, nil
@@ -244,7 +242,20 @@ func (r *Router) Ready(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 	}
-	return false, nil
+	// A local model's address starts Doc Tender only when the local model is the
+	// primary provider; otherwise jobs would route to a provider with no key.
+	primary, err := r.get(ctx, "ai.primary_provider")
+	if err != nil {
+		return false, err
+	}
+	if primary != ProviderLocal {
+		return false, nil
+	}
+	u, err := r.get(ctx, "ai.local_base_url")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(u) != "", nil
 }
 
 func (r *Router) overrides(ctx context.Context) (map[string]override, error) {
@@ -262,8 +273,8 @@ func (r *Router) overrides(ctx context.Context) (map[string]override, error) {
 	return out, nil
 }
 
-// cloudOnly is a task that never runs on a local endpoint (PRD 8.7, 8.21).
-func cloudOnly(task string) bool { return task == TaskLabeling || task == TaskCategorizing }
+// namedModelTask is a task whose model has its own setting (labeling, categorizing).
+func namedModelTask(task string) bool { return task == TaskLabeling || task == TaskCategorizing }
 
 // Route implements Models (PRD 8.7): labeling and categorizing default to gpt-6.1-sol
 // on OpenAI once an OpenAI key is set, otherwise the primary provider's strong model;
@@ -296,7 +307,7 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 		switch {
 		case o.Provider != "" && o.Model != "":
 			rt = Route{o.Provider, o.Model}
-		case cloudOnly(task):
+		case namedModelTask(task):
 			key := "ai.labeling_model"
 			if task == TaskCategorizing {
 				key = "ai.categorizing_model"
@@ -337,9 +348,6 @@ func (r *Router) Route(ctx context.Context, task string, check bool) (Route, err
 		}
 		return Route{}, fmt.Errorf("doctender: no model is set for %s on the AI tab", task)
 	}
-	if cloudOnly(task) && rt.Provider == ProviderLocal {
-		return Route{}, ErrLocalRefused
-	}
 	return rt, nil
 }
 
@@ -354,20 +362,13 @@ func (r *Router) fallbackRoute(ctx context.Context, task string, rt Route) (Rout
 	if secondary == "" || model == "" || secondary == rt.Provider {
 		return Route{}, false
 	}
-	if cloudOnly(task) && secondary == ProviderLocal {
-		return Route{}, false
-	}
 	return Route{secondary, model}, true
 }
 
-// ChoicesForTask lists the providers the AI tab may offer for a task. Labeling and
-// categorizing never list a local endpoint (AC-052).
+// ChoicesForTask lists the providers the AI tab may offer for a task. Every task,
+// labeling and categorizing included, may run on a local endpoint (AC-052).
 func ChoicesForTask(task string) []string {
-	out := []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible}
-	if !cloudOnly(task) {
-		out = append(out, ProviderLocal)
-	}
-	return out
+	return []string{ProviderOpenAI, ProviderAnthropic, ProviderCompatible, ProviderLocal}
 }
 
 // Health implements Models with each provider's model list.

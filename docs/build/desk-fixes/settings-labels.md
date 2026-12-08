@@ -76,6 +76,7 @@ Use these labels exactly, in Title Case as written.
 | doctender.naming_pattern | File Naming Pattern |
 | doctender.review_confidence | Category Model Confidence |
 | doctender.laya_url | Category Model Address |
+| doctender.court_email_domains | Court Email Domains |
 | doctender.photo_quiet | Photo Grouping Wait |
 | doctender.retry_schedule | Retry Schedule |
 | doctender.review_recipients | Review Queue Recipients |
@@ -133,8 +134,6 @@ Use these labels exactly, in Title Case as written.
 | ai.speech_to_text_model | Speech-to-Text Model |
 | ai.labeling_model | Labeling Model |
 | ai.categorizing_model | Categorizing Model |
-| ai.labeling_allow_local | Allow Local Labeling |
-| ai.categorizing_allow_local | Allow Local Categorizing |
 | ai.model_prices | Model Prices |
 | ai.task_overrides | Per-Task Model Overrides |
 | modules.marketplace_address | Marketplace Address |

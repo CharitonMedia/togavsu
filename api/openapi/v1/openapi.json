@@ -51702,7 +51702,7 @@
       "get": {
         "operationId": "getDocTenderModelChoices",
         "summary": "Doc Tender model choices",
-        "description": "The models the AI tab offers for each Doc Tender task, keyed by task. Labeling and categorizing never offer a local endpoint.",
+        "description": "The models the AI tab offers for each Doc Tender task, keyed by task. Every task, labeling and categorizing included, offers a local endpoint.",
         "tags": [
           "Doc Tender"
         ],
@@ -96014,7 +96014,7 @@
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
-      "help": "Labeling model. With an OpenAI key this starts as gpt-6.1-sol. With no OpenAI key the server uses the primary strong model. A local endpoint is refused."
+      "help": "Labeling model. With an OpenAI key this starts as gpt-6.1-sol. With no OpenAI key the server uses the primary strong model. A local endpoint may be used."
     },
     {
       "key": "ai.doc_tender.labeling_check_model",
@@ -96023,7 +96023,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "Labeling check model. A local endpoint is refused."
+      "help": "Labeling check model. A local endpoint may be used."
     },
     {
       "key": "ai.doc_tender.categorizing_model",
@@ -96032,7 +96032,7 @@
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
-      "help": "Categorizing model. Same default rule as labeling. A local endpoint is refused."
+      "help": "Categorizing model. Same default rule as labeling. A local endpoint may be used."
     },
     {
       "key": "ai.doc_tender.categorizing_check_model",
@@ -96041,7 +96041,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "Categorizing check model. A local endpoint is refused."
+      "help": "Categorizing check model. A local endpoint may be used."
     },
     {
       "key": "updates.window_start_local",
@@ -96913,7 +96913,7 @@
         "key": "court_notice",
         "tier": "high",
         "folder_name": "Pleadings",
-        "description": "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link."
+        "description": "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link."
       },
       {
         "key": "discovery",
