@@ -33,7 +33,7 @@ var movedMigrations = knownMovedMigrations()
 
 func knownMovedMigrations() []movedMigration {
 	return []movedMigration{
-		{owner: CoreOwner, from: 201, to: 1801}, // matter intake, moved to the LawPay range
+		{owner: CoreOwner, from: 201, to: 1801},  // matter intake, moved to the LawPay range
 		{owner: CoreOwner, from: 1991, to: 1950}, // Doc Tender labels, moved out of the field-key range
 	}
 }
