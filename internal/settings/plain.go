@@ -251,7 +251,7 @@ func ParseDurationPlain(amountStr, unit string) (string, error) {
 	case "day", "days", "d":
 		unitDur = 24 * time.Hour
 	default:
-		return "", fmt.Errorf("%w: pick seconds, minutes, hours, or days", ErrInvalid)
+		return "", fmt.Errorf("%w: use a unit such as minutes or hours", ErrInvalid)
 	}
 	d, err := scaleDuration(n, unitDur)
 	if err != nil {
@@ -263,7 +263,7 @@ func ParseDurationPlain(amountStr, unit string) (string, error) {
 // scaleDuration multiplies n by unit without wrapping int64.
 func scaleDuration(n int64, unit time.Duration) (time.Duration, error) {
 	if unit <= 0 {
-		return 0, fmt.Errorf("%w: pick seconds, minutes, hours, or days", ErrInvalid)
+		return 0, fmt.Errorf("%w: use a unit such as minutes or hours", ErrInvalid)
 	}
 	u := int64(unit)
 	if n > 0 && n > math.MaxInt64/u {

@@ -485,7 +485,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && n < def.Min || def.HasMax && n > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindCents:
 		if def.Optional && value == "" {
@@ -496,7 +496,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && int64(n) < def.Min || def.HasMax && int64(n) > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindDuration:
 		d, err := time.ParseDuration(value)
@@ -504,7 +504,7 @@ func validate(def Definition, value string) error {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && int64(d) < def.Min || def.HasMax && int64(d) > def.Max {
-			return fmt.Errorf("%w: %s out of range", ErrInvalid, def.Key)
+			return fmt.Errorf("%w: %s is outside the range this setting allows; try a value closer to the default", ErrInvalid, def.Key)
 		}
 	case KindEnum:
 		if !contains(def.Allowed, value) {
