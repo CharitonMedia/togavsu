@@ -476,6 +476,9 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 			return fail(err)
 		}
 		ph.Layouts = ui.dashH
+		if err := wireCalendarLayouts(ui, docs.calH); err != nil {
+			return fail(err)
+		}
 	}
 	ph.Relink = ModuleRelinker(ext.Modules.Schemas(), pool)
 	app.Files.PurgeHolders = func(ctx context.Context, id domain.ID) ([]string, error) {

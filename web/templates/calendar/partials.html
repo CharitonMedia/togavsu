@@ -4,17 +4,63 @@
   <a href="/calendar/available-dates"{{if on .Path "/calendar/available-dates"}} class="active" aria-current="page"{{end}}>Available dates</a>
   <a href="/calendar/feeds"{{if on .Path "/calendar/feeds"}} class="active" aria-current="page"{{end}}>Calendar feeds</a>
 </nav>
-{{if .Overdue}}
-<section class="overdue" aria-labelledby="overdue-h">
-  <h2 id="overdue-h">Overdue deadlines</h2>
-  <ul>{{range .Overdue}}<li><a href="/calendar/deadlines/{{.ID}}">{{.Title}}</a> — due {{.DueOn}}</li>{{end}}</ul>
-  {{if .OverdueMore}}<p><a href="/calendar/deadlines?status=open&amp;include_overdue=true">{{.OverdueMore}} more overdue</a></p>{{end}}
+{{end}}
+
+{{/* cal-panels draws a calendar page's panels as the viewer arranged them, the same
+way the matter page does: a main column, a side column when a panel sits there, and in
+Customize mode each panel's buttons and the hidden panels. */}}
+{{define "cal-panels"}}{{$v := .}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{$main := .Layout.In "" false false}}{{$side := .Layout.In "" true false}}
+<div class="matter-grid cal-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i (len $main))}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "cal-panel" ($v.Cell $p $i (len $side))}}{{end}}
+  </aside>{{end}}
+</div>
+{{if .Layout.Editing}}{{$hidden := .Layout.HiddenIn ""}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $hidden}}<li>{{.Title}} {{template "panel-op" ($v.Cell . 0 1).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
 </section>
 {{end}}
-{{if .Remind}}
+{{end}}
+
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{/* cal-panel is one panel. Outside Customize it draws only its content, so the default
+arrangement looks as the page did before it had panels; a panel with nothing to show
+then is left out. In Customize it is a card with its title and buttons. */}}
+{{define "cal-panel"}}{{$id := .P.ID}}{{if or .Editing (not .Empty)}}
+<div class="cal-panel{{if .Editing}} card panel{{end}}" id="panel-{{$id}}" data-panel="{{$id}}">
+  {{if .Editing}}<div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    <div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>
+  </div>{{end}}
+  {{if eq $id "overdue"}}{{template "overdue-body" .}}
+  {{else if eq $id "reminders"}}{{template "reminders-body" .}}
+  {{else if eq .V.Page "calendar"}}{{template "calendar-panel" .}}
+  {{else if eq .V.Page "calendar-deadlines"}}{{template "deadlines-panel" .}}
+  {{else if eq .V.Page "calendar-deadline"}}{{template "deadline-panel" .}}
+  {{else if eq .V.Page "calendar-event"}}{{template "event-panel" .}}
+  {{else if eq .V.Page "calendar-available-dates"}}{{template "available-panel" .}}
+  {{else if eq .V.Page "calendar-feeds"}}{{template "feeds-panel" .}}
+  {{end}}
+</div>{{end}}{{end}}
+
+{{define "overdue-body"}}{{with .V}}{{if .Overdue}}
+<section class="overdue" aria-labelledby="overdue-h">
+  <h2 id="overdue-h">Overdue deadlines</h2>
+  <ul>{{range .Overdue}}<li><a href="/calendar/deadlines/{{.ID}}">{{.Title}}</a>, due {{.DueOn}}</li>{{end}}</ul>
+  {{if .OverdueMore}}<p><a href="/calendar/deadlines?status=open&amp;include_overdue=true">{{.OverdueMore}} more overdue</a></p>{{end}}
+</section>
+{{else}}<p class="muted">No overdue deadlines. This panel shows when one is overdue.</p>{{end}}{{end}}{{end}}
+
+{{define "reminders-body"}}{{with .V}}{{if .Remind}}
 <section class="reminders" aria-labelledby="remind-h">
   <h2 id="remind-h">Reminders</h2>
   <ul>{{range .Remind}}<li><a href="{{.Path}}">{{.Title}}</a> <span class="muted">{{.Body}}</span></li>{{end}}</ul>
 </section>
-{{end}}
-{{end}}
+{{else}}<p class="muted">No reminders. This panel shows when one is due.</p>{{end}}{{end}}{{end}}

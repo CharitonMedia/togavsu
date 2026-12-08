@@ -50,6 +50,7 @@ type documents struct {
 	Editor    *editor.Service
 	DocTender *doctender.Service
 	editorH   *editor.Handler
+	calH      *calendar.Handler
 	handlers  []http.Handler
 	mail      adminMail
 	// bg is work started by a request that outlives it (a storage move); Close cancels
@@ -287,6 +288,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	if err != nil {
 		return err
 	}
+	d.calH = ch
 	if d.editorH, err = editor.NewHandler(ed, editorpages.FS, editor.DistDir(cfg.EditorDist), p); err != nil {
 		return err
 	}
