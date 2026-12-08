@@ -101,7 +101,7 @@ fee\_agreements: matter, fee type, amount, services description, status (draft, 
 
 - time\_entries: matter, user, date worked, increments, description, activity type, billable flag, rate, invoice (once billed), source (manual, timer, API, module id).
 - Increment defaults to 6 minutes (0.1 hour). The admin can set 1, 6, 10 or 15 minutes.
-- timers: one running timer per user per matter; stopping a timer creates a draft time entry.
+- timers: one running timer per user per matter, up to the firm's timers-per-person setting (default 3, as in the staff portal); a timer may start before its matter is picked. A timer stopped without review saves as a draft time entry; a timer saved through the review form saves as a reviewed entry.
 - expenses: matter, date incurred, description, amount, expense type, billable flag, markup percent, receipt (a file record), invoice once billed.
 
 **Invoices and payments**
@@ -327,7 +327,7 @@ Every staff screen uses one shell, carried over from Nolan PMS Unified: a sideba
 
 - A bar across the top of every staff page holding, left to right: the sidebar button, the search box (section 8.10), Timers, Notifications, Help, Quick create and the user chip.
 - Sidebar button: collapses the sidebar to icons and back; saved per user.
-- Timers: opens the running-timers panel to start, pause and stop timers. A stopped timer opens for review and saves as a draft time entry.
+- Timers: opens the running-timers panel to start, pause and stop timers. Stop and save opens the review form; a timer saved there saves as a reviewed time entry. A timer stopped without review saves as a draft time entry.
 - Notifications: a bell with the user's unread count. It opens the recent notifications; clicking one marks it read and opens its item; "Mark all read" clears the count. Each user sees only their own. Core events that notify: trust flags, deadline reminders, replenishment requests, matter assignment, and update failures and module alerts for admins. Modules send notifications through the API. Records: notifications (user, kind, title, link, read at).
 - Help: opens /help (section 8.11).
 - Quick create: New matter, New person, Log time. Modules add items; Unified's New message and New email come from the portal and email modules.

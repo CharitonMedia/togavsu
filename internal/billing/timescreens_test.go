@@ -664,3 +664,47 @@ func TestTimerReviewKeepsDurationAndPopout(t *testing.T) {
 		restore()
 	}
 }
+
+// The timer cap is the firm setting billing.timers_active_max (default 3, as in the staff
+// portal), and the 409 names the firm's number. A timer stopped without review is a draft;
+// a timer saved through the review form is a reviewed entry.
+func TestTimerCapSettingAndReviewPaths(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	restore := overrideSettings(f.svc, settingOverride{"billing.timers_active_max": "2"})
+	ms := make([]domain.ID, 3)
+	for i := range ms {
+		m, _ := f.matter("Cap estate "+strconv.Itoa(i), "hourly", 0, 0)
+		ms[i] = m.ID
+	}
+	for _, m := range ms[:2] {
+		if code, body, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"matter_id": m}); code != 201 {
+			t.Fatalf("start %d %s", code, body)
+		}
+	}
+	code, body, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"matter_id": ms[2]})
+	if code != 409 || !strings.Contains(string(body), "you have 2 timers") {
+		t.Fatalf("third timer past a cap of 2: %d %s", code, body)
+	}
+	if _, page := a.page(f.staff, "/billing/ui/timers"); !strings.Contains(page, "Add timer (2 of 2 used)") {
+		t.Fatalf("panel must show the firm's cap:\n%s", page)
+	}
+	restore()
+	if code, body, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"matter_id": ms[2]}); code != 201 {
+		t.Fatalf("default cap of 3 allows a third: %d %s", code, body)
+	}
+
+	timers, _ := f.svc.Timers(f.ctx, f.staff)
+	f.now = f.now.Add(15 * time.Minute)
+	// Stopped without review: a draft that needs review.
+	_, draft, err := f.svc.StopTimer(f.ctx, f.staff, timers[0].ID)
+	if err != nil || !draft.NeedsReview {
+		t.Fatalf("stop without review must be a draft: %+v %v", draft, err)
+	}
+	// Saved through the review form: a reviewed entry.
+	desc, act := "Reviewed work", f.activity
+	_, done, err := f.svc.SaveTimer(f.ctx, f.staff, timers[1].ID, TimeInput{Description: &desc, ActivityTypeID: &act})
+	if err != nil || done.NeedsReview {
+		t.Fatalf("save through review must be reviewed: %+v %v", done, err)
+	}
+}

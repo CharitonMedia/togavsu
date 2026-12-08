@@ -1902,7 +1902,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/save",
         operation_id="saveTimer",
         summary="Save a timer as a time entry",
-        description="Stops the timer and creates one reviewed time entry in a single step. Description and activity type are required, from the body or the timer. The matter wall applies.",
+        description="Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1945,7 +1945,8 @@ def _billing(api: Contract) -> None:
     api.spec["paths"]["/api/v1/timers"]["post"]["description"] = (
         "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. "
         "If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. "
-        "A second timer is not created."
+        "A second timer is not created. "
+        "Starting a timer past the firm's billing.timers_active_max setting (default 3) is a 409 conflict."
     )
     api.add(
         "post",

@@ -25745,7 +25745,7 @@
       "post": {
         "operationId": "createTimer",
         "summary": "Create a timer",
-        "description": "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. A second timer is not created.",
+        "description": "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. A second timer is not created. Starting a timer past the firm's billing.timers_active_max setting (default 3) is a 409 conflict.",
         "tags": [
           "Billing"
         ],
@@ -26414,7 +26414,7 @@
       "post": {
         "operationId": "saveTimer",
         "summary": "Save a timer as a time entry",
-        "description": "Stops the timer and creates one reviewed time entry in a single step. Description and activity type are required, from the body or the timer. The matter wall applies.",
+        "description": "Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
         "tags": [
           "Billing"
         ],
@@ -75058,7 +75058,7 @@
           "accumulated_seconds",
           "status"
         ],
-        "description": "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most 3 active timers."
+        "description": "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most billing.timers_active_max active timers (default 3, as in the staff portal)."
       },
       "StoppedTimer": {
         "type": "object",
@@ -75127,7 +75127,7 @@
             "type": "string"
           }
         },
-        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict."
       },
       "TimerPatch": {
         "type": "object",
@@ -75186,7 +75186,7 @@
             "type": "boolean"
           }
         },
-        "description": "Stops the timer and saves one reviewed time entry from it. The entry does not need review."
+        "description": "Stops the timer and saves one reviewed time entry from it: this body is the review (the Timers popout's save form sends it), so the entry is finished and needs_review is false. stopTimer, which stops without a review, creates a draft that needs review."
       },
       "TimerStopResult": {
         "type": "object",
@@ -82519,6 +82519,7 @@
           "billing.time_increment_minutes",
           "billing.default_hourly_rate_cents",
           "billing.default_expense_markup_percent",
+          "billing.timers_active_max",
           "billing.invoice_number_format",
           "billing.invoice_number_next",
           "billing.payment_terms_days",
@@ -90622,7 +90623,7 @@
             "type": "string"
           }
         },
-        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict. Patch: every field is optional."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict. Patch: every field is optional."
       },
       "ExpenseWritePatch": {
         "type": "object",
@@ -94349,6 +94350,17 @@
       "locked": false,
       "minimum": 0,
       "help": "Default expense markup percent."
+    },
+    {
+      "key": "billing.timers_active_max",
+      "type": "integer",
+      "tab": "time_and_billing",
+      "default": 3,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 20,
+      "help": "How many timers one person can run at once. Default 3, as in the staff portal."
     },
     {
       "key": "billing.invoice_number_format",

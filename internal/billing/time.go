@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -344,8 +345,11 @@ func (s *Service) Timer(ctx context.Context, p domain.Principal, id domain.ID) (
 	return row, nil
 }
 
-// MaxTimers is how many active timers one person holds at once, as the staff portal allows.
-const MaxTimers = domain.TimersActiveMax
+// timersMax is how many active timers one person holds at once: the firm setting
+// billing.timers_active_max, three by default as in the staff portal.
+func (s *Service) timersMax(ctx context.Context) int {
+	return s.settingInt(ctx, "billing.timers_active_max")
+}
 
 // TimerInput changes what an active timer is for. Nil fields stay as they are.
 type TimerInput struct {
@@ -357,7 +361,7 @@ type TimerInput struct {
 // StartTimer starts the caller's timer, on a matter or, as in the staff portal, with no matter
 // yet (the matter is picked before the timer saves as a time entry). A paused timer on the same
 // matter resumes and keeps its seconds; a running one is a conflict. One active timer per user
-// per matter, and at most MaxTimers active timers per user. Timers with no matter are separate.
+// per matter, and at most billing.timers_active_max active timers per user. Timers with no matter are separate.
 func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter domain.ID) (Timer, bool, error) {
 	return s.StartTimerWith(ctx, p, matter, "")
 }
@@ -409,8 +413,8 @@ func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter
 			}
 			return t.event("timer.resumed", "timer", r.ID, matter, "Timer resumed", false)
 		}
-		if active >= MaxTimers {
-			return domain.Conflict("you have 3 timers; save or discard one before adding another")
+		if limit := s.timersMax(t.ctx); active >= limit {
+			return domain.Conflict(fmt.Sprintf("you have %d timers, the most you can run at once; save or discard one before adding another", limit))
 		}
 		meta, err := s.meta(p)
 		if err != nil {

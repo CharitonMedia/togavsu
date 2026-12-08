@@ -817,7 +817,7 @@ SCHEMAS = _register(
                 "activity_type_id": _null(_uuid("Activity type chosen for the time entry, if any.")),
             },
             ["matter_id", "user_id", "started_at", "accumulated_seconds", "status"],
-            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most 3 active timers.",
+            "An active timer: running or paused. List and resume return only these. stopTimer returns StoppedTimer instead. accumulated_seconds survives pause and resume. A user has at most billing.timers_active_max active timers (default 3, as in the staff portal).",
         ),
         "StoppedTimer": _obj(
             {
@@ -836,7 +836,7 @@ SCHEMAS = _register(
         "TimerWrite": _obj(
             {"matter_id": _uuid("Optional. A timer may start with no matter; the matter is picked before it saves."), "description": {"type": "string"}},
             None,
-            "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict.",
+            "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict.",
         ),
         "TimerPatch": _obj(
             {"matter_id": _uuid(), "description": {"type": "string"}, "activity_type_id": _uuid()},
@@ -854,7 +854,7 @@ SCHEMAS = _register(
                 "billable": {"type": "boolean"},
             },
             None,
-            "Stops the timer and saves one reviewed time entry from it. The entry does not need review.",
+            "Stops the timer and saves one reviewed time entry from it: this body is the review (the Timers popout's save form sends it), so the entry is finished and needs_review is false. stopTimer, which stops without a review, creates a draft that needs review.",
         ),
         "TimerStopResult": _obj(
             {"timer": _ref("StoppedTimer"), "time_entry": _ref("TimeEntry")},

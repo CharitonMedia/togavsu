@@ -16,7 +16,7 @@ import (
 )
 
 // The time screens follow the staff portal: the Time entries table with its filters and
-// totals, the Timers popout (up to MaxTimers timers, pause, reset, discard, then a save
+// totals, the Timers popout (up to billing.timers_active_max timers, pause, reset, discard, then a save
 // review) and the Log time popout. The popouts are fragments the shell loads into its
 // slide-in panel; each also has a full page for a browser without scripts.
 //
@@ -465,7 +465,8 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 	if err != nil {
 		return err
 	}
-	tp := timersPanel{Max: MaxTimers, Used: len(timers), Full: len(timers) >= MaxTimers,
+	limit := h.Svc.timersMax(ctx)
+	tp := timersPanel{Max: limit, Used: len(timers), Full: len(timers) >= limit,
 		CanWrite: h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, "") == nil, Notice: pg.Notice, Error: pg.Error}
 	pg.Activities = h.typeNames(ctx, p, false, pg)
 	if tp.CanWrite {

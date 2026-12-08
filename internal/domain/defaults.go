@@ -34,9 +34,10 @@ const (
 	NotesPageSize               = 25
 )
 
-// Time screen bounds that match the staff portal, not firm settings: how many timers one
-// person runs at once, how many entries the time table shows, newest first, the most hours
-// one entry holds, and the smallest time increment (to the minute).
+// Time screen bounds that match the staff portal. TimersActiveMax is the default of the
+// billing.timers_active_max setting (the staff portal allows three); the others are fixed:
+// how many entries the time table shows, newest first, the most hours one entry holds, and
+// the smallest time increment (to the minute).
 const (
 	TimersActiveMax         = 3
 	TimeScreenRowsMax       = 500

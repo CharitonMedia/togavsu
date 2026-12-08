@@ -113,6 +113,7 @@ var expectedLabels = map[string]string{
 	"billing.time_increment_minutes":           "Time Increment",
 	"billing.default_hourly_rate_cents":        "Default Hourly Rate",
 	"billing.expense_markup_percent":           "Expense Markup",
+	"billing.timers_active_max":                "Timers per Person",
 	"billing.payment_terms_days":               "Payment Terms",
 	"billing.processor_authorization_lifetime": "Payment Authorization Lifetime",
 	"billing.grace_period_days":                "Grace Period",
