@@ -213,11 +213,14 @@ func TestPGPagesAndForms(t *testing.T) {
 	if code != 200 || !strings.Contains(string(body), ">Ready to apply<") || !strings.Contains(string(body), "Apply flat fee") || !strings.Contains(string(body), `value="900.00"`) {
 		t.Fatalf("matter page %d %s", code, body)
 	}
+	if !strings.Contains(string(body), "The one holding the client's funds") {
+		t.Fatal("Apply flat fee must offer a trust account picker")
+	}
 	code, _, h = staff.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}})
 	if code != http.StatusSeeOther || !strings.Contains(h.Get("Location"), "error=") {
 		t.Fatalf("staff flat fee %d %v", code, h)
 	}
-	code, _, h = attorney.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}})
+	code, _, h = attorney.do("POST", "/trust/matters/"+string(fee.ID)+"/flat-fee", url.Values{"amount": {"900.00"}, "trust_account_id": {string(e.account)}})
 	if code != http.StatusSeeOther || strings.Contains(h.Get("Location"), "error=") {
 		t.Fatalf("attorney flat fee %d %v", code, h)
 	}

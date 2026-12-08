@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -221,6 +222,8 @@ type DetailField struct {
 	Display string
 	Options []FieldOption
 	Open    bool
+	// Error is why the last save of this field was refused, shown beside it.
+	Error string
 }
 
 // MatterScreen is the matter page's arranged view.
@@ -242,6 +245,8 @@ type MatterScreen struct {
 	Modules   map[string]ModulePanel
 	Self      string
 	Edit      string
+	// EditError is why the last save of the Edit field was refused.
+	EditError string
 }
 
 // AreaLabel is a practice area's name, for a marker that names one.
@@ -453,6 +458,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.Edit = r.URL.Query().Get("field")
+	m.EditError = r.URL.Query().Get("field_error")
 	m.Areas, _ = h.Svc.ListAreas(ctx, p)
 	for _, a := range m.Areas {
 		if a.ID == view.Matter.PracticeAreaID {
@@ -667,6 +673,9 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 	}
 	f := func(section, key, lbl, kind, value string, opts []FieldOption) DetailField {
 		d := DetailField{Section: section, Key: key, Label: lbl, Kind: kind, Value: value, Display: value, Open: m.Edit == key}
+		if d.Open {
+			d.Error = m.EditError
+		}
 		switch kind {
 		case "select":
 			d.Options = pick(value, opts)
@@ -781,14 +790,32 @@ func (h *Handler) matterFieldPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.ID(r.PathValue("matter_id"))
-	patch, label, err := fieldPatch(r.FormValue("field"), r.FormValue("value"))
-	if err != nil {
-		writeErr(w, err)
-		return
+	key := r.FormValue("field")
+	patch, label, err := fieldPatch(key, r.FormValue("value"))
+	if err == nil {
+		_, err = h.Svc.PatchMatter(r.Context(), p, id, patch)
 	}
-	if _, err := h.Svc.PatchMatter(r.Context(), p, id, patch); err != nil {
-		writeErr(w, err)
+	if err != nil {
+		h.fieldRefused(w, r, id, key, err)
 		return
 	}
 	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+url.Values{"tab": {TabOverview}, "notice": {"Saved " + strings.ToLower(label) + "."}}.Encode()+"#details", http.StatusSeeOther)
+}
+
+// fieldRefused answers a Details field save that failed. A refusal the person can fix goes
+// back to the matter page with the field open and its plain message beside it. A role
+// refusal gets the not-allowed page; a missing or walled matter, a post that names no
+// Details field and a server error keep their plain answers.
+func (h *Handler) fieldRefused(w http.ResponseWriter, r *http.Request, id domain.ID, key string, err error) {
+	var api *domain.APIError
+	if !errors.As(err, &api) || api.Code == domain.CodeNotFound || api.Field == "field" {
+		writeErr(w, err)
+		return
+	}
+	if api.Code == domain.CodeForbidden {
+		h.notAllowed(w, r, "You don't have permission to change this matter.", "/practice/matters/"+string(id), "Back to the matter")
+		return
+	}
+	q := url.Values{"tab": {TabOverview}, "field": {key}, "field_error": {sentence(api.Message)}}
+	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+q.Encode()+"#details", http.StatusSeeOther)
 }

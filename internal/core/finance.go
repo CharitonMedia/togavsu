@@ -119,6 +119,10 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	if err := bs.Resync(ctx); err != nil {
 		return nil, fmt.Errorf("core: billing resync: %w", err)
 	}
+	// A new install gets the starter activity and expense types once.
+	if err := bs.SeedStarterTypes(ctx); err != nil {
+		return nil, fmt.Errorf("core: starter billing types: %w", err)
+	}
 	f := &finance{Trust: tr, Billing: bs}
 	sub, err := fs.Sub(web.Trust, "templates/trust")
 	if err != nil {

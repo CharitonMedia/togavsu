@@ -164,6 +164,7 @@ func TestEveryStaffScreenDrawsInTheShell(t *testing.T) {
 		"/billing/time/log":                   "/billing/time/log",
 		"/billing/timers":                     "/billing/timers",
 		"/billing/expenses":                   "/billing/expenses",
+		"/billing/types":                      "/billing/types",
 		"/billing/expenses/{expense_id}":      "/billing/expenses/" + expense,
 		"/billing/invoices":                   "/billing/invoices",
 		"/billing/invoices/{invoice_id}":      "/billing/invoices/" + invoice,

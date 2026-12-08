@@ -139,6 +139,12 @@ type page struct {
 	MarkupColumn bool
 	// MarkupTypes is every expense type, for an admin to set each type's own markup.
 	MarkupTypes []NamedType
+	// TypeLists are the activity and expense type lists on the admin types screen, and
+	// CanTypes shows the links to it.
+	TypeLists []typeList
+	CanTypes  bool
+	// TrustAccounts are the firm's active trust accounts, for Apply flat fee's picker.
+	TrustAccounts []TrustAccount
 	// The time screens (timescreens.go): the entries table, the timers popout and the
 	// Log time popout.
 	TimeView   timeScreen
@@ -237,6 +243,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	screen("GET /billing/expenses/{expense_id}", h.expensePage)
 	screen("GET /billing/payments", h.paymentsPage)
 	screen("GET /billing/reports/{report}", h.reportPage)
+	screen("GET /billing/types", h.typesPage)
 	mux.HandleFunc("GET /billing/invoices/{invoice_id}/pdf", func(w http.ResponseWriter, r *http.Request) {
 		p, err := h.principal(r)
 		if err != nil {
@@ -278,6 +285,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 	})
 	post("POST /billing/invoices/{invoice_id}/{action}", h.invoiceAction)
 	h.recordRoutes(post)
+	h.typeRoutes(post)
 	h.timeRoutes(mux, screen, post)
 }
 
@@ -389,6 +397,11 @@ func (h *Handler) worklistPage(_ http.ResponseWriter, r *http.Request, p domain.
 		return "", err
 	}
 	pg.Title, pg.Worklist = "Billing / Generate", wl
+	if ta, ok := h.Svc.d.Trust.(TrustAccounts); ok && pg.CanTrust {
+		if pg.TrustAccounts, err = ta.Accounts(r.Context(), p); err != nil {
+			return "", err
+		}
+	}
 	return "worklist.html", nil
 }
 

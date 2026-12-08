@@ -594,7 +594,9 @@ func (h *Handler) flatFeePost(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r, "matter_id")
 	amount, err := cents(r, "amount")
 	if err == nil {
-		_, err = h.Svc.ApplyFlatFee(r.Context(), p, ApplyFlatFeeInput{MatterID: id, AmountCents: &amount}, r.FormValue("idempotency_key"))
+		// A blank account lets ApplyFlatFee use the one account holding the client's funds.
+		in := ApplyFlatFeeInput{MatterID: id, TrustAccountID: domain.ID(r.FormValue("trust_account_id")), AmountCents: &amount}
+		_, err = h.Svc.ApplyFlatFee(r.Context(), p, in, r.FormValue("idempotency_key"))
 	}
 	back(w, r, "/trust/matters/"+string(id), err, "Flat fee moved from trust to operating.")
 }

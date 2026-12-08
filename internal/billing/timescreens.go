@@ -629,7 +629,7 @@ func (h *Handler) saveForm(r *http.Request) (TimeInput, error) {
 
 // editRow builds the inline edit row for one entry.
 func (h *Handler) editRow(ctx context.Context, p domain.Principal, pg *page, e TimeEntry) timeEdit {
-	acts := h.typeNames(ctx, p, false, pg)
+	acts := h.typeNames(ctx, p, false, pg, e.ActivityType)
 	row := h.namer(ctx, p, pg).row(e)
 	return timeEdit{timeRow: row, Options: matterOptions(h.editMatters(ctx, p, domain.ResTime, e.MatterID), e.MatterID), Activities: acts}
 }

@@ -215,6 +215,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 <form method="post" action="/trust/matters/{{.Matter.ID}}/flat-fee" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Amount to move from trust to operating <input name="amount" inputmode="decimal" required value="{{money .Fee.FlatFeeCents}}"></label>
+  <label>Trust account <select name="trust_account_id"><option value="">The one holding the client's funds</option>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
   <button type="submit">Apply flat fee</button>
 </form>
 {{end}}
