@@ -73052,6 +73052,9 @@
               "organization"
             ]
           },
+          "prefix": {
+            "type": "string"
+          },
           "given_name": {
             "type": "string"
           },
@@ -73215,6 +73218,9 @@
               "person",
               "organization"
             ]
+          },
+          "prefix": {
+            "type": "string"
           },
           "given_name": {
             "type": "string"
@@ -90445,6 +90451,9 @@
               "organization"
             ]
           },
+          "prefix": {
+            "type": "string"
+          },
           "given_name": {
             "type": "string"
           },
@@ -94663,10 +94672,16 @@
     "contact.address_added": [
       "contacts:read"
     ],
+    "contact.address_removed": [
+      "contacts:read"
+    ],
     "contact.address_updated": [
       "contacts:read"
     ],
     "contact.email_added": [
+      "contacts:read"
+    ],
+    "contact.email_removed": [
       "contacts:read"
     ],
     "contact.email_updated": [
@@ -94676,6 +94691,9 @@
       "contacts:read"
     ],
     "contact.phone_changed": [
+      "contacts:read"
+    ],
+    "contact.phone_removed": [
       "contacts:read"
     ],
     "contact.phone_updated": [
@@ -96089,7 +96107,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 10000,
-      "help": "Maximum rows per API page for lists using general pagination. Default 200. A change applies on the next read and is audited."
+      "help": "Maximum rows per API page for lists using general pagination, and the most matters the contact matter picker suggests. Default 200. A change applies on the next read and is audited."
     },
     {
       "key": "api.idempotency_retention_hours",
@@ -97296,14 +97314,17 @@
     "conflict_record.created",
     "conflict_record.updated",
     "contact.address_added",
+    "contact.address_removed",
     "contact.address_updated",
     "contact.archived",
     "contact.created",
     "contact.email_added",
+    "contact.email_removed",
     "contact.email_updated",
     "contact.merged",
     "contact.phone_added",
     "contact.phone_changed",
+    "contact.phone_removed",
     "contact.phone_updated",
     "contact.tag_added",
     "contact.tag_updated",

@@ -262,6 +262,11 @@ func (s *Service) AddEmail(ctx context.Context, p domain.Principal, contact doma
 	if err != nil {
 		return domain.ContactEmail{}, err
 	}
+	if primary {
+		if err := s.clearPrimaryEmail(ctx, p, contact); err != nil {
+			return domain.ContactEmail{}, err
+		}
+	}
 	row := domain.ContactEmail{Meta: meta, ContactID: contact, Label: label, Primary: primary, Email: email, EffectiveFrom: from}
 	if err := s.db.InsertEmail(ctx, row); err != nil {
 		return domain.ContactEmail{}, err
@@ -288,6 +293,11 @@ func (s *Service) AddAddress(ctx context.Context, p domain.Principal, row domain
 	meta, err := s.meta(p)
 	if err != nil {
 		return domain.ContactAddress{}, err
+	}
+	if row.Primary {
+		if err := s.clearPrimaryAddress(ctx, p, row.ContactID); err != nil {
+			return domain.ContactAddress{}, err
+		}
 	}
 	row.Meta = meta
 	if err := s.db.InsertAddress(ctx, row); err != nil {

@@ -41,6 +41,7 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	APIMaxPageSize              = 200
 )
 
 // Matter page panels: how many rows each area panel shows, and the calendar window it
