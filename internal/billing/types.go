@@ -241,9 +241,11 @@ type FeeItem struct {
 	Active             bool         `json:"active"`
 }
 
-// NamedType is an activity type or an expense type.
+// NamedType is an activity type or an expense type. MarkupPercent is an expense type's own
+// default markup; nil means the firm default (billing.expense_markup_percent).
 type NamedType struct {
 	domain.Meta
-	Name   string `json:"name"`
-	Active bool   `json:"active"`
+	Name          string `json:"name"`
+	Active        bool   `json:"active"`
+	MarkupPercent *int   `json:"markup_percent,omitempty"`
 }

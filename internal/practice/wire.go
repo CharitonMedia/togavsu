@@ -132,6 +132,7 @@ func (w matterWrite) patch() MatterPatch {
 
 type contactWrite struct {
 	Kind             *string  `json:"kind"`
+	Prefix           *string  `json:"prefix"`
 	GivenName        *string  `json:"given_name"`
 	MiddleName       *string  `json:"middle_name"`
 	FamilyName       *string  `json:"family_name"`
@@ -195,12 +196,15 @@ func (w contactWrite) input() ContactInput {
 	if w.Source != nil {
 		in.Source = *w.Source
 	}
+	if w.Prefix != nil {
+		in.Prefix = *w.Prefix
+	}
 	return in
 }
 
 func (w contactWrite) patch() ContactPatch {
 	patch := ContactPatch{
-		Kind: w.Kind, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
+		Kind: w.Kind, Prefix: w.Prefix, GivenName: w.GivenName, MiddleName: w.MiddleName, FamilyName: w.FamilyName,
 		Suffix: w.Suffix, FullName: w.OrganizationName, PreferredName: w.PreferredName,
 		DateOfBirth: w.DateOfBirth, DateOfDeath: w.DateOfDeath, SSNEIN: w.Identifier,
 		EntityType: w.EntityType, FormationState: w.FormationState, FormationDate: w.FormationDate, Source: w.Source,
@@ -370,7 +374,7 @@ func contactDoc(row domain.Contact, fields []ShownField) map[string]any {
 	}
 	return map[string]any{
 		"id": row.ID, "created_at": when(row.CreatedAt), "created_by": row.CreatedBy, "updated_at": when(row.UpdatedAt),
-		"kind": row.Kind, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
+		"kind": row.Kind, "prefix": row.Prefix, "given_name": row.GivenName, "middle_name": row.MiddleName, "family_name": row.FamilyName,
 		"suffix": row.Suffix, "organization_name": org, "full_name": row.FullName, "preferred_name": row.PreferredName,
 		"also_known_as": splitAKA(row.AlsoKnownAs), "date_of_birth": row.DateOfBirth, "date_of_death": row.DateOfDeath,
 		"identifier": identifier, "entity_type": row.EntityType, "formation_state": row.FormationState,

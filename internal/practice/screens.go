@@ -132,40 +132,6 @@ func (h *Handler) decisionPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/practice/matters/"+string(run.MatterID), http.StatusSeeOther)
 }
 
-func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.form(w, r)
-	if !ok {
-		return
-	}
-	row, err := h.Svc.CreateContact(r.Context(), p, ContactInput{
-		Kind: r.FormValue("kind"), GivenName: r.FormValue("given_name"), FamilyName: r.FormValue("family_name"),
-		FullName: r.FormValue("organization_name"),
-	})
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/contacts/"+string(row.ID), http.StatusSeeOther)
-}
-
-func (h *Handler) editContactPost(w http.ResponseWriter, r *http.Request) {
-	p, ok := h.form(w, r)
-	if !ok {
-		return
-	}
-	id := domain.ID(r.PathValue("contact_id"))
-	given := r.FormValue("given_name")
-	family := r.FormValue("family_name")
-	preferred := r.FormValue("preferred_name")
-	if _, err := h.Svc.PatchContact(r.Context(), p, id, ContactPatch{
-		GivenName: &given, FamilyName: &family, PreferredName: &preferred,
-	}); err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/contacts/"+string(id), http.StatusSeeOther)
-}
-
 func (h *Handler) archiveContactPost(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.form(w, r)
 	if !ok {
@@ -179,22 +145,19 @@ func (h *Handler) archiveContactPost(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/practice/contacts/"+string(id), http.StatusSeeOther)
 }
 
+// contactCustomPost saves the contact custom field values a form sent: the custom field
+// card's form, or one field's inline edit in the Identity panel (panel=identity), which
+// it sends back to.
 func (h *Handler) contactCustomPost(w http.ResponseWriter, r *http.Request) {
 	p, ok := h.form(w, r)
 	if !ok {
 		return
 	}
 	id := domain.ID(r.PathValue("contact_id"))
-	var values []CustomInput
-	for key, vals := range r.Form {
-		if len(key) < 4 || key[:3] != "cf_" || len(vals) == 0 {
-			continue
-		}
-		values = append(values, CustomInput{DefinitionID: domain.ID(key[3:]), Value: vals[0]})
+	panel := "custom-fields"
+	if r.PostForm.Get("panel") == "identity" {
+		panel = "identity"
 	}
-	if err := h.Svc.SetCustomFields(r.Context(), p, RecordContact, id, domain.ID(""), values); err != nil {
-		writeErr(w, err)
-		return
-	}
-	http.Redirect(w, r, "/practice/contacts/"+string(id), http.StatusSeeOther)
+	err := h.Svc.SetCustomFields(r.Context(), p, RecordContact, id, domain.ID(""), customInputs(r.PostForm, false))
+	h.contactBack(w, r, id, panel, "", err)
 }

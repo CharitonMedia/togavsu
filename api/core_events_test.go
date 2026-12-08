@@ -146,6 +146,24 @@ func TestCoreEventReadScopes(t *testing.T) {
 			t.Errorf("%s: scopes=%v known=%v err=%v, want %s", action, scopes, known, err, want)
 		}
 	}
+	// Removing a phone, email or address needs the same read scope as adding or updating
+	// one, and each removal is a registered core action, so it never goes out unscoped.
+	for _, kind := range []string{"phone", "email", "address"} {
+		removed := "contact." + kind + "_removed"
+		scopes, known, err := CoreEventReadScopes(removed)
+		if err != nil || !known || len(scopes) == 0 {
+			t.Errorf("%s: scopes=%v known=%v err=%v, want registered", removed, scopes, known, err)
+		}
+		if !CoreEventAction(removed) {
+			t.Errorf("%s is not in the core event registry", removed)
+		}
+		for _, sibling := range []string{"contact." + kind + "_added", "contact." + kind + "_updated"} {
+			want, ok, err := CoreEventReadScopes(sibling)
+			if err != nil || !ok || strings.Join(scopes, ",") != strings.Join(want, ",") {
+				t.Errorf("%s scopes %v, %s scopes %v (known=%v err=%v): want the same", removed, scopes, sibling, want, ok, err)
+			}
+		}
+	}
 	// Unregistered actions, core or not, take no scopes from their root.
 	for _, action := range []string{"trust.entry_reversed", "conflict.checked", "conflict.no_go", "county.created", "calendar.synced", "nobody.knows"} {
 		if scopes, known, err := CoreEventReadScopes(action); err != nil || known || len(scopes) != 0 {

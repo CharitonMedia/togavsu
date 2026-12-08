@@ -41,6 +41,7 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	APIMaxPageSize              = 200
 )
 
 // Time screen bounds that match the staff portal. TimersActiveMax is the default of the

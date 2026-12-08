@@ -328,13 +328,16 @@ func (s *Service) timeLine(ctx context.Context, e TimeEntry) (Line, error) {
 	return Line{Kind: LineTime, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
 }
 
-func expenseLine(e Expense) (Line, error) {
+// expenseLine bills an expense at its cost plus its stored markup. The line shows only the
+// billed amount unless showMarkup (billing.expense_markup_show_on_invoice) adds the cost and
+// percent of a marked-up expense.
+func expenseLine(e Expense, showMarkup bool) (Line, error) {
 	amount, err := expenseAmount(e.AmountCents, e.MarkupPercent)
 	if err != nil {
 		return Line{}, err
 	}
 	desc := e.IncurredOn + " " + e.Description
-	if !isZero(int64(e.MarkupPercent)) {
+	if showMarkup && !isZero(int64(e.MarkupPercent)) {
 		desc += fmt.Sprintf(" (%s plus %d%%)", money(e.AmountCents), e.MarkupPercent)
 	}
 	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
@@ -407,11 +410,12 @@ func (s *Service) pending(ctx context.Context, m domain.Matter, from, to string)
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	shown := s.markupShown(ctx)
 	for _, e := range rows {
 		if !f.match(e) || !e.Billable {
 			continue
 		}
-		line, err := expenseLine(e)
+		line, err := expenseLine(e, shown)
 		if err != nil {
 			return nil, nil, nil, err
 		}
@@ -679,7 +683,7 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 			if !e.Billable {
 				return Line{}, domain.Invalid(field+"/source_id", "expense is not billable; mark it billable first")
 			}
-			if computed, err = expenseLine(e); err != nil {
+			if computed, err = expenseLine(e, s.markupShown(t.ctx)); err != nil {
 				return Line{}, err
 			}
 			matter, billedOn = e.MatterID, e.InvoiceID
