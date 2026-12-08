@@ -66,7 +66,7 @@ func (h *Handler) historyRows(ctx context.Context, p domain.Principal, entity st
 			}
 			who = name
 		}
-		out = append(out, historyRow{When: a.CreatedAt.Format("2006-01-02 15:04"), Who: who, Role: a.Role, Field: a.Field,
+		out = append(out, historyRow{When: h.Svc.firmTime(ctx, a.CreatedAt).Format("2006-01-02 15:04"), Who: who, Role: a.Role, Field: a.Field,
 			Old: a.OldValue, New: a.NewValue, Kind: v.Kind, Note: a.Reason})
 	}
 	return out, nil

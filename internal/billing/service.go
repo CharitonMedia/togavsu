@@ -247,12 +247,17 @@ func (s *Service) today(ctx context.Context) string { return s.firmDate(ctx, s.n
 // firmDate is t's calendar date in the firm's time zone, so a timestamp compares with
 // report dates (which are firm dates) on the day the firm saw it happen.
 func (s *Service) firmDate(ctx context.Context, t time.Time) string {
+	return s.firmTime(ctx, t).Format(dateLayout)
+}
+
+// firmTime is t in the firm's time zone, unchanged when none is set or it doesn't load.
+func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
 	if zone := s.setting(ctx, "firm.time_zone"); zone != "" {
 		if in, err := domain.InZone(t, zone); err == nil {
-			t = in
+			return in
 		}
 	}
-	return t.Format(dateLayout)
+	return t
 }
 
 const dateLayout = "2006-01-02"

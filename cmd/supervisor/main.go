@@ -46,7 +46,7 @@ func serve() error {
 		return err
 	}
 	log := slog.New(supervisor.ScrubHandler{Next: slog.NewJSONHandler(os.Stdout, nil)})
-	ops, err := wire(cfg)
+	ops, live, err := wire(cfg)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func serve() error {
 			errc <- err
 		}
 	}()
-	go schedule(ctx, cfg, ops)
+	go schedule(ctx, cfg, ops, live)
 	select {
 	case <-ctx.Done():
 		return ops.Drain(srv)
@@ -81,7 +81,7 @@ func backupOnce() error {
 	if err != nil {
 		return err
 	}
-	ops, err := wire(cfg)
+	ops, _, err := wire(cfg)
 	if err != nil {
 		return err
 	}
@@ -114,23 +114,23 @@ func healthcheck() error {
 	return nil
 }
 
-func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
+func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettings, error) {
 	if err := os.MkdirAll(cfg.BackupDir, 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Shared with the core (CoreUID/CoreGID, mode 0770). PrepareMailOutboxDir
 	// Chmods/Chowns even when the named volume already exists as root:root 0755,
 	// which MkdirAll alone would leave undrainable (CORE-05).
 	if err := supervisor.PrepareMailOutboxDir(cfg.MailOutboxDir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Notices queued under the old supervisor data path before the dedicated mail
 	// volume must move with the upgrade, or update-failure mail is silently orphaned.
 	if err := supervisor.MigrateLegacyMailOutbox(cfg.DataDir, cfg.MailOutboxDir); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ledger := supervisor.OpenLedger(filepath.Join(cfg.DataDir, "ledger.jsonl"))
 	journal := supervisor.OpenJournal(filepath.Join(cfg.DataDir, "restore-journal.jsonl"))
@@ -147,7 +147,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		MaxImportBytes: cfg.RestoreMaxBytes,
 	}
 	if err := store.RecoverPlaintext(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	docker := &supervisor.DockerRuntime{
 		Client:        supervisor.DockerSocketClient(cfg.DockerSocket),
@@ -157,15 +157,19 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		Volumes: supervisor.CoreVolumes{AppSecrets: cfg.AppSecretsVolume, AdminSecrets: cfg.AdminSecretsVolume,
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}
-	sched, err := cfg.Schedule()
+	// The admin page settings, reread before each scheduling decision. The
+	// environment values apply only until the first read works.
+	fallback, err := cfg.ScheduleSettings()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	live := supervisor.NewLiveSettings(fallback, supervisor.DatabaseSettings("psql", cfg.DatabaseURL))
 	demoCheck := func(ctx context.Context) (bool, error) { return supervisor.PublicDemoCore(ctx, docker) }
 	updater := &supervisor.Updater{
 		PublicDemo: demoCheck,
-		Window:     sched.Window,
-		Paused:     cfg.UpdatesPaused,
+		Window:     fallback.Schedule.Window,
+		Paused:     fallback.Paused,
+		Live:       live.Settings,
 		Registry:   supervisor.IndexRegistry{URL: cfg.ReleaseIndexURL, HTTP: &http.Client{Timeout: 30 * time.Second}},
 		Verifier:   supervisor.CLIVerifier{Cosign: cfg.CosignBin, KeyPath: cfg.CosignKey, Flags: cfg.CosignFlags},
 		Runtime:    docker,
@@ -208,18 +212,13 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, error) {
 		},
 		Measure: supervisor.MeasureCommand("psql", cfg.AdminDatabaseURL),
 	}
-	return ops, nil
+	return ops, live, nil
 }
 
-func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operations) {
+func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operations, live *supervisor.LiveSettings) {
 	// Scheduled work yields the operation gate to admin requests.
 	ctx = supervisor.Scheduled(ctx)
-	sched, err := cfg.Schedule()
-	if err != nil {
-		slog.Error("scheduled tasks are off because the schedule settings are invalid", "err", err)
-		return
-	}
-	runner := &supervisor.Scheduler{Ops: ops, Schedule: sched, Paused: cfg.UpdatesPaused}
+	runner := &supervisor.Scheduler{Ops: ops, Settings: live.Current, Log: slog.Default()}
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
 	for {
@@ -231,8 +230,9 @@ func schedule(ctx context.Context, cfg supervisor.Config, ops *supervisor.Operat
 				slog.Error("scheduled tasks were not run because the ledger could not be read", "err", err)
 				continue
 			}
-			_, _ = supervisor.PruneLogFiles(cfg.LogDir, now, time.Duration(cfg.LogRetentionDays)*24*time.Hour)
-			_ = ops.Prune(ctx, time.Duration(cfg.LocalRetentionDays)*24*time.Hour)
+			cur := runner.Current()
+			_, _ = supervisor.PruneLogFiles(cfg.LogDir, now, cur.LogRetention)
+			_ = ops.Prune(ctx, cur.LocalRetention)
 		}
 	}
 }

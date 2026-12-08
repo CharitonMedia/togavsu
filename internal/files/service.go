@@ -196,6 +196,18 @@ func clientOnly(p domain.Principal) bool {
 	return p.HasRole(domain.RoleClient) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff)
 }
 
+// firmTime is t in the firm's time zone, or UTC when none is set or it can't be read.
+func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
+	if s.settings != nil {
+		if zone, err := s.settings.Get(ctx, "firm.time_zone"); err == nil {
+			if in, err := domain.InZone(t, zone); err == nil {
+				return in
+			}
+		}
+	}
+	return t.UTC()
+}
+
 func (s *Service) intSetting(ctx context.Context, key string) (int64, error) {
 	raw, err := s.settings.Get(ctx, key)
 	if err != nil {

@@ -10,8 +10,8 @@ Core owns the public admin API (`/api/v1/backups`, `/api/v1/backup-destinations`
 
 Order when a newer release exists:
 
-1. Refuse outside 02:00–04:00 firm time unless `force` is true. Default zone is `FIRM_TIMEZONE` (UTC until the settings registry is the source).
-2. Refuse when `UPDATES_PAUSED` is set, unless `force` is true.
+1. Refuse outside the update window unless `force` is true. The window is `updates.window_start` to `updates.window_end` (default 02:00 to 04:00) in the zone in `firm.time_zone`, or UTC when that's blank or not a zone name.
+2. Refuse when `updates.paused` is `true`, unless `force` is true.
 3. Read `TOGAVSU_RELEASE_INDEX`, a JSON document `{"image":"ghcr.io/charitonmedia/togavsu-core@sha256:<64 hex>","version":"1.2.3"}`. A tag without a digest is refused.
 4. Verify that digest with `cosign verify --key $COSIGN_KEY` (plus `COSIGN_VERIFY_FLAGS`, limited to `--insecure-ignore-tlog=true`, `--allow-http-registry=true` and `--allow-insecure-registry=true`; any other flag stops the supervisor at start), pull that same digest, and migrate and start only that digest. A missing key, a failed verify, or a failed pull leaves the running core in place. A missing key is recorded as a refusal with reason `not_configured` and sends no admin notice; a failed verify or pull does.
 5. Take a `pre-update` backup.
@@ -51,7 +51,7 @@ A missing passphrase returns `409 passphrase_required`. Copy failures keep the l
 
 Upload and destination restores import the archive before admission finishes, under the same gate. The import writes `{id}.tgbk` to the backup volume under a publication intent, stops at `RESTORE_MAX_BYTES` (default 64 GiB; an upload body may carry 64 KiB more for multipart framing) with `413 too_large`, compares the SHA-256 of the received bytes with the sidecar (`422 invalid_backup` on a mismatch or a sidecar that is not a digest), and decrypts it through the same manifest, id, and dump checksum checks a local restore runs (`400 decrypt_failed` on a wrong passphrase). Only then are the sidecar and the `.json` record published, with `source` set. Any failure, and a crash on the next recovery pass, removes the partial archive; writers are not stopped. A name that is not a canonical backup id, or an upload file name with a directory part or `..`, is `422 invalid_backup` and, for a destination, is refused before any remote call. A missing remote archive or sidecar, or an unknown destination, is `404 not_found`. An id already on the local volume is `409 backup_exists` and is not overwritten; restore it by `backup_id`. An imported archive stays on the local volume and follows local retention by its original creation time. It is not copied to destinations and no destination receipt is created for it. For disaster recovery on a new installation, add the destination with the old installation's `namespace` so its archives are visible. S3 and SFTP fetches must finish within the 2 minute destination I/O timeout (`PONYTAIL-DEBT.md` platform ceiling 15).
 
-Schedule: the nightly backup is due once per firm-local day at `BACKUP_TIME`. Only a ledger `backup` event with reason `nightly` marks that day done; a manual, pre-update, or safety backup does not. The update check is due once per day inside the window; an applied or refused update, or a check that finds nothing newer, marks it done. A failed nightly backup or update check appends a `scheduled` ledger event (`task`, `status` `failed`, `attempt`, `retry_after`, scrubbed `error`) and is retried after 15 minutes, then 30, 60, 120, and every 4 hours, counted per firm-local day. The first failure of a day appends an admin notice (`Nightly backup failed` or `Scheduled update check failed`) to the outbox; later retries that day are in the ledger only. A failed nightly backup is always notified. An update check that fails only because updates are not configured (no `TOGAVSU_RELEASE_INDEX`, or no `COSIGN_KEY`) is recorded and backed off the same way and sends no notice, because signed releases are pending under AC-016. A busy gate or shutdown is not counted as an attempt.
+Schedule: the nightly backup is due once per firm-local day at `backups.nightly_time`. Only a ledger `backup` event with reason `nightly` marks that day done; a manual, pre-update, or safety backup does not. The update check is due once per day inside the window; an applied or refused update, or a check that finds nothing newer, marks it done. A failed nightly backup or update check appends a `scheduled` ledger event (`task`, `status` `failed`, `attempt`, `retry_after`, scrubbed `error`) and is retried after 15 minutes, then 30, 60, 120, and every 4 hours, counted per firm-local day. The first failure of a day appends an admin notice (`Nightly backup failed` or `Scheduled update check failed`) to the outbox; later retries that day are in the ledger only. A failed nightly backup is always notified. An update check that fails only because updates are not configured (no `TOGAVSU_RELEASE_INDEX`, or no `COSIGN_KEY`) is recorded and backed off the same way and sends no notice, because signed releases are pending under AC-016. A busy gate or shutdown is not counted as an attempt.
 
 Destination kinds:
 
@@ -61,20 +61,21 @@ Destination kinds:
 
 Retention deletes only names in this installation's receipt file. Archives already stored in the shared directory, bucket prefix, or remote directory stay there.
 
-## Settings the registry must take over
+## Schedule settings
 
-Until the settings table exists, these environment values carry the PRD defaults:
+Before each scheduling decision, the supervisor reads these keys from `core.settings` with `psql` over `DATABASE_URL`. A key the admin never saved takes the admin page default. Times of day are in `firm.time_zone`; a blank or unknown zone is UTC. If the read fails, the supervisor keeps the last values it read. Before any read works, it uses the environment values below.
 
-| Env | Default | PRD setting |
+| Setting | Env before the first read | Default |
 | --- | --- | --- |
-| `FIRM_TIMEZONE` | `UTC` | Firm profile time zone |
-| `UPDATE_WINDOW_START` / `UPDATE_WINDOW_END` | `02:00` / `04:00` | Update window |
-| `UPDATES_PAUSED` | unset | Pause updates |
-| `BACKUP_TIME` | `01:00` | Nightly backup time |
-| `BACKUP_RETENTION_DAYS` | `30` | Local backup retention |
-| `TEST_RESTORE_DAY` | `1` | Monthly test-restore day |
-| `LOG_RETENTION_DAYS` | `400` | Application and access log retention |
-| `RESTORE_MAX_BYTES` | `68719476736` (64 GiB) | Not a PRD setting: the size bound for an uploaded or destination-fetched restore archive |
+| `firm.time_zone` | `FIRM_TIMEZONE` | UTC |
+| `updates.window_start` / `updates.window_end` | `UPDATE_WINDOW_START` / `UPDATE_WINDOW_END` | `02:00` / `04:00` |
+| `updates.paused` | `UPDATES_PAUSED` | `false` |
+| `backups.nightly_time` | `BACKUP_TIME` | `01:00` |
+| `backups.local_retention_days` | `BACKUP_RETENTION_DAYS` | `30` |
+| `backups.test_restore_day` | `TEST_RESTORE_DAY` | `1` |
+| `backups.log_retention_days` | `LOG_RETENTION_DAYS` | `400`; removes files in `LOG_DIR` only |
+
+`RESTORE_MAX_BYTES` (default `68719476736`, 64 GiB) isn't a setting. It bounds an uploaded or destination-fetched restore archive.
 
 Database URL, admin URL, field key, domain, and the supervisor token stay in Docker secrets. They are not settings. The supervisor reads the field key from `FIELD_KEY` or `FIELD_KEY_FILE`. It uses it to seal destination credentials and, on backup and restore, to read and write the firm's field key in `core.core_field_key` ([backup format](backup-format.md#field-key)). The core reads `core.core_field_key` at startup and uses the key there when the row exists. A 64-character hex field key and standard base64 of the same 32 bytes are both accepted. The secret file is not rewritten.
 

@@ -83145,13 +83145,13 @@
           "ai.doc_tender.labeling_check_model",
           "ai.doc_tender.categorizing_model",
           "ai.doc_tender.categorizing_check_model",
-          "updates.window_start_local",
-          "updates.window_end_local",
+          "updates.window_start",
+          "updates.window_end",
           "updates.paused",
-          "backups.nightly_local_time",
+          "backups.nightly_time",
           "backups.local_retention_days",
           "backups.test_restore_day",
-          "logs.retention_days",
+          "backups.log_retention_days",
           "webhooks.retry_attempts",
           "webhooks.retry_window_hours",
           "llms.show_firm_name",
@@ -96047,22 +96047,22 @@
       "help": "Model that checks Doc Tender's categories."
     },
     {
-      "key": "updates.window_start_local",
+      "key": "updates.window_start",
       "type": "string",
       "tab": "updates",
       "default": "02:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window starts at 2:00 a.m. UTC, and there's no tested way to change it. In Central time that's 8 p.m. in winter and 9 p.m. in summer."
+      "help": "When automatic updates may start, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. Togavsu checks this before each scheduled update. An update an admin starts through POST /api/v1/updates doesn't wait for the window."
     },
     {
-      "key": "updates.window_end_local",
+      "key": "updates.window_end",
       "type": "string",
       "tab": "updates",
       "default": "04:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window ends at 4:00 a.m. UTC, and there's no tested way to change it. In Central time that's 10 p.m. in winter and 11 p.m. in summer."
+      "help": "When automatic updates may no longer start, in the firm's time zone. An update that started inside the window finishes even if it runs past this time. An end earlier than the start makes the window run past midnight."
     },
     {
       "key": "updates.paused",
@@ -96071,16 +96071,16 @@
       "default": false,
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. There's no tested way to pause updates."
+      "help": "Turn on to stop automatic updates. Togavsu checks this before each scheduled update. Nothing installs on its own until you turn it off. An admin can still start an update through POST /api/v1/updates."
     },
     {
-      "key": "backups.nightly_local_time",
+      "key": "backups.nightly_time",
       "type": "string",
       "tab": "backups_and_logs",
       "default": "01:00",
       "secret": false,
       "locked": false,
-      "help": "Backups don't read this setting. The nightly backup runs at 1:00 a.m. UTC, and there's no tested way to change it. In Central time that's 7 p.m. in winter and 8 p.m. in summer."
+      "help": "When the nightly backup runs, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. On the night clocks spring forward, a time that's skipped runs at the first minute after it."
     },
     {
       "key": "backups.local_retention_days",
@@ -96090,7 +96090,8 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Backups don't read this setting. Local backups are kept 30 days, and there's no tested way to change that."
+      "maximum": 36500,
+      "help": "Days Togavsu keeps backups on this server before deleting them. Older local backups are deleted at the supervisor's next check. Copies at a backup destination follow that destination's own retention."
     },
     {
       "key": "backups.test_restore_day",
@@ -96101,17 +96102,18 @@
       "locked": false,
       "minimum": 1,
       "maximum": 28,
-      "help": "Backups don't read this setting. The test restore runs on the 1st of the month, and there's no tested way to change it."
+      "help": "Day of the month the test restore runs, after the nightly backup time. The test restore opens the newest backup and checks its row counts against the ones recorded when it was made. It doesn't touch the live database."
     },
     {
-      "key": "logs.retention_days",
+      "key": "backups.log_retention_days",
       "type": "integer",
       "tab": "backups_and_logs",
       "default": 400,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Togavsu doesn't read this setting. Logs are kept 400 days, and there's no tested way to change that."
+      "maximum": 36500,
+      "help": "Days the supervisor keeps files in its log folder. Togavsu's services log to Docker, and Docker's own settings decide how long those logs last. Togavsu writes no files to the supervisor's log folder today."
     },
     {
       "key": "webhooks.retry_attempts",

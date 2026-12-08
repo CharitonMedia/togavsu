@@ -28,15 +28,15 @@ An agent connects at `/mcp` with a token an admin issues for one user. Each call
 
 The setting is under Administrative > Security. By default, no role needs it.
 
-## Updates install between 2 and 4 a.m. UTC
+## Updates install between 2 and 4 a.m. firm time
 
-A release install updates its core each night between 2 and 4 a.m. UTC by default; a source build never updates itself. In Central time that's 8 to 10 p.m. in winter and 9 to 11 p.m. in summer. Staff don't restart anything. Before an update, the supervisor backs up the database and refuses any core image that lacks a valid Togavsu release signature. There's no tested way to update a source build yet.
+A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone; a source build never updates itself. An admin can move the window or pause updates on the admin page. Staff don't restart anything. Before an update, the supervisor backs up the database and refuses any core image that lacks a valid Togavsu release signature. There's no tested way to update a source build yet.
 
 ## Early alpha: back up before every update
 
 Expect bugs and missing features. An update can break an install. Test it with invented clients before a real client's file goes in.
 
-By default, Togavsu backs itself up every night at 1 a.m. UTC, which is 7 p.m. Central in winter and 8 p.m. in summer. Keep a copy of those backups, plus a written copy of the passphrase you set at first-run setup, somewhere other than the Togavsu computer. A restore won't run without that passphrase.
+By default, Togavsu backs itself up every night at 1 a.m. in the firm's time zone. An admin can change the time on the admin page. Keep a copy of those backups, plus a written copy of the passphrase you set at first-run setup, somewhere other than the Togavsu computer. A restore won't run without that passphrase.
 
 Restoring a backup and adding backup destinations have no screens yet; the install guide gives the API calls. Backups skip any Docker volume a module keeps for its own data.
 
