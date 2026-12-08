@@ -67,7 +67,7 @@ func TestPRDDefaults(t *testing.T) {
 		"files.upload_chunk_bytes":                             "8388608",
 		"files.default_folders":                                string(folders),
 		"files.drop_steady_seconds":                            "30",
-		"editor.lawcraft_commit":                               "e5cfaee610ec1baccc364cb785574402dc5a7996",
+		"editor.lawcraft_commit":                               "726f9d586ce5481ebfa25d6261ec45880f139e6f",
 		"editor.lock_timeout":                                  "5m0s",
 		"editor.max_runs":                                      "2",
 		"editor.run_timeout":                                   "1m0s",

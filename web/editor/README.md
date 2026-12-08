@@ -1,7 +1,7 @@
 # LawCraft for Togavsu (PRD 8.20)
 
 The core's document editor is LawCraft at commit
-`e5cfaee610ec1baccc364cb785574402dc5a7996` (`internal/domain.LawCraftCommit`), from
+`726f9d586ce5481ebfa25d6261ec45880f139e6f` (`internal/domain.LawCraftCommit`), from
 `CharitonMedia/LawCraft`. This folder is Togavsu's small wrapper crate for the browser
 build; `internal/editor` is everything the core does with it.
 
@@ -42,7 +42,7 @@ build; `internal/editor` is everything the core does with it.
 
 ```sh
 git clone https://github.com/CharitonMedia/LawCraft /tmp/lawcraft
-git -C /tmp/lawcraft checkout e5cfaee610ec1baccc364cb785574402dc5a7996
+git -C /tmp/lawcraft checkout 726f9d586ce5481ebfa25d6261ec45880f139e6f
 rustup target add wasm32-unknown-unknown    # and trunk 0.21 on PATH
 web/editor/build.sh /tmp/lawcraft /tmp/lawcraft-out
 web/editor/test.sh /tmp/lawcraft

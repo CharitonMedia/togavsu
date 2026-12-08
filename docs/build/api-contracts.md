@@ -26,7 +26,7 @@ These stay proposals until that agent adopts them. This branch does not edit `in
 - Background file publication for email, Zoom, drop folder, and importers is a core-issued `files:write` grant for one matter. It expires and does not grant admin.
 - Settings registry keys and starting values: `x-togavsu-settings` on the core document. 133 keys. `security.totp_required.<role>` is false for every role by default and none of them is locked.
 
-Seeds the data layer should load are `x-togavsu-seeds`: 17 Doc Tender categories, the party-role keys, the naming tokens, the default folder names, and LawCraft commit `e5cfaee610ec1baccc364cb785574402dc5a7996`.
+Seeds the data layer should load are `x-togavsu-seeds`: 17 Doc Tender categories, the party-role keys, the naming tokens, the default folder names, and LawCraft commit `726f9d586ce5481ebfa25d6261ec45880f139e6f`.
 
 ## Supervisor calls
 

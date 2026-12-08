@@ -46914,7 +46914,7 @@
       "get": {
         "operationId": "getEditor",
         "summary": "Pinned LawCraft commit",
-        "description": "Read-only commit e5cfaee610ec1baccc364cb785574402dc5a7996. It is not a setting.",
+        "description": "Read-only commit 726f9d586ce5481ebfa25d6261ec45880f139e6f. It is not a setting.",
         "tags": [
           "Editor"
         ],
@@ -80299,7 +80299,7 @@
         "properties": {
           "commit": {
             "type": "string",
-            "const": "e5cfaee610ec1baccc364cb785574402dc5a7996"
+            "const": "726f9d586ce5481ebfa25d6261ec45880f139e6f"
           },
           "source": {
             "type": "string",
@@ -95524,7 +95524,7 @@
       "received-date",
       "category"
     ],
-    "lawcraft_commit": "e5cfaee610ec1baccc364cb785574402dc5a7996",
+    "lawcraft_commit": "726f9d586ce5481ebfa25d6261ec45880f139e6f",
     "default_folders": [
       "Correspondence",
       "Pleadings",

@@ -8,7 +8,7 @@ import (
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"
-	LawCraftCommit        = "e5cfaee610ec1baccc364cb785574402dc5a7996"
+	LawCraftCommit        = "726f9d586ce5481ebfa25d6261ec45880f139e6f"
 	AvailableDatesTitle   = "AVAILABLE DATES FOR HEARING"
 	AvailableDatesPurpose = "one day trial"
 	LabelingModel         = "gpt-6.1-sol"

@@ -43,8 +43,8 @@ func TestScanSource(t *testing.T) {
 		{"internal/domain/notdefault.go", "package domain\nimport \"time\"\nfunc f() time.Duration { return time.Hour }\n", true},
 		{"internal/domain/defaults.go", "package domain\nconst title = \"AVAILABLE DATES FOR HEARING\"\n", false},
 		{"internal/billing/wait.go", "package billing\nimport \"time\"\nfunc f() { time.ParseDuration(\"15m\") }\n", true},
-		{"cmd/core/pin.go", "package main\nvar c = \"e5cfaee610ec1baccc364cb785574402dc5a7996\"\n", true},
-		{"internal/domain/defaults.go", "package domain\nvar c = \"e5cfaee610ec1baccc364cb785574402dc5a7996\"\n", false},
+		{"cmd/core/pin.go", "package main\nvar c = \"726f9d586ce5481ebfa25d6261ec45880f139e6f\"\n", true},
+		{"internal/domain/defaults.go", "package domain\nvar c = \"726f9d586ce5481ebfa25d6261ec45880f139e6f\"\n", false},
 		{"cmd/core/main.go", "package main\nimport \"os\"\nfunc f(){ _ = os.Stdout }\n", false},
 	}
 	for _, tc := range cases {

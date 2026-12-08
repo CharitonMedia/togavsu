@@ -2057,7 +2057,7 @@ SCHEMAS = _register(
         ),
         "EditorInfo": _obj(
             {
-                "commit": {"type": "string", "const": "e5cfaee610ec1baccc364cb785574402dc5a7996"},
+                "commit": {"type": "string", "const": "726f9d586ce5481ebfa25d6261ec45880f139e6f"},
                 "source": {"type": "string", "const": "CharitonMedia/LawCraft"},
                 "read_only": {"type": "boolean", "const": True},
             },
