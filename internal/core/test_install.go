@@ -73,6 +73,9 @@ func (a *App) LoadDemoModule(ctx context.Context, file []byte) (DemoModuleResult
 	if err != nil {
 		return DemoModuleResult{}, err
 	}
+	// The admin decides the permissions as on the Modules tab, so the module's token is
+	// held to what an admin may grant.
+	admin.Source = domain.SourceUI
 	v, err := a.ext.Modules.PreloadDemo(ctx, admin, file)
 	if err != nil {
 		return DemoModuleResult{}, err
