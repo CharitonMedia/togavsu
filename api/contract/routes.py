@@ -3547,7 +3547,7 @@ def _files(api: Contract) -> None:
         "/api/v1/editor",
         operation_id="getEditor",
         summary="Pinned LawCraft commit",
-        description="Read-only commit 770a8fab12392485c0c2789fb254da7d9296df4d. It is not a setting.",
+        description="Read-only commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. It is not a setting.",
         tag="Editor",
         features=["editor"],
         roles=FIRM,
