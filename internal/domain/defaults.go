@@ -8,7 +8,7 @@ import (
 // Named product defaults. Settings and seed read these so the literal lives in one place.
 const (
 	MatterNumberFormat    = "YYYY-NNNN"
-	LawCraftCommit        = "770a8fab12392485c0c2789fb254da7d9296df4d"
+	LawCraftCommit        = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
 	AvailableDatesTitle   = "AVAILABLE DATES FOR HEARING"
 	AvailableDatesPurpose = "one day trial"
 	LabelingModel         = "gpt-6.1-sol"
@@ -22,6 +22,15 @@ const (
 // Registry fallbacks. Practice uses these only when the settings registry is absent.
 // The catalog defaults in the settings package are these same values.
 const (
+	// DocTenderSummaryChars is the most characters a Doc Tender summary may have; it is
+	// read on hover (the staff portal's label_acceptable).
+	DocTenderSummaryChars = 600
+	// DocTenderRuleHeadChars is how much of a document's start the category rules read
+	// (the staff portal reads the first 300 characters).
+	DocTenderRuleHeadChars = 300
+	// DocTenderLayaTextChars is how much of a document the category model reads: it was
+	// trained on the file name and the first 6,000 characters.
+	DocTenderLayaTextChars      = 6000
 	ConflictScoreMinimum        = 60
 	ConflictAdditionalNamesMax  = 20
 	ConflictNameMaxChars        = 200
@@ -124,8 +133,10 @@ func DefaultMarkers() []string {
 	return []string{"Pro bono", "Zero fee", "Also asked about"}
 }
 
-// DefaultRetrySchedule is six attempts: two immediately, then 15 minutes, 2 hours, 12 hours, and 24 hours.
-const DefaultRetrySchedule = `["0s","0s","15m0s","2h0m0s","12h0m0s","24h0m0s"]`
+// DefaultRetrySchedule is the wait before each attempt of one Doc Tender unit: the
+// first try at once, the second after 1 minute, the third after 10 minutes, and the
+// last, on the fallback model, after 1 hour.
+const DefaultRetrySchedule = `["0s","1m0s","10m0s","1h0m0s"]`
 
 // DefaultNotificationPrefs is the firm channel grid: every kind in-app, and email for the named kinds.
 // The trust-flag email cannot be turned off.

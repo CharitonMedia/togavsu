@@ -4,7 +4,8 @@
 # release key, which is kept off GitHub). It must refuse a digest the tag did not record,
 # a payload naming another digest, and a signature the release key did not make, attach
 # nothing when it refuses, and attach a good signature that cosign verify --key then
-# accepts. Synthetic images only; everything is removed on exit.
+# accepts, for core and for the Laya category model (togavsu-laya), which the default
+# allowlist names. Synthetic images only; everything is removed on exit.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -66,15 +67,17 @@ push() { # image name, content -> prints the pushed digest
 }
 core=$(push togavsu-core "synthetic core $$")
 sup=$(push togavsu-supervisor "synthetic supervisor $$")
+laya=$(push togavsu-laya "synthetic laya $$")
 stray=$(push togavsu-core-stray "not a recorded image $$")
 module=$(push togavsu-documents "synthetic module $$")
 # push runs in command substitutions, so collect cleanup names in this shell too.
-images="$reg/togavsu-core:$tag $reg/togavsu-supervisor:$tag $reg/togavsu-core-stray:$tag $reg/togavsu-documents:$tag"
-for d in "$core" "$sup" "$stray" "$module"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
-jq -n --arg tag "$tag" --arg reg "$reg" --arg core "$core" --arg sup "$sup" \
+images="$reg/togavsu-core:$tag $reg/togavsu-supervisor:$tag $reg/togavsu-laya:$tag $reg/togavsu-core-stray:$tag $reg/togavsu-documents:$tag"
+for d in "$core" "$sup" "$laya" "$stray" "$module"; do printf '%s' "$d" | grep -Eq '^sha256:[0-9a-f]{64}$' || fail "push printed no digest"; done
+jq -n --arg tag "$tag" --arg reg "$reg" --arg core "$core" --arg sup "$sup" --arg laya "$laya" \
   '{tag: $tag, signed: false, transparency_log: false,
     images: [{name: "togavsu-core", ref: ($reg + "/togavsu-core@" + $core), digest: $core},
-             {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup}]}' > "$work/digests.json"
+             {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup},
+             {name: "togavsu-laya", ref: ($reg + "/togavsu-laya@" + $laya), digest: $laya}]}' > "$work/digests.json"
 jq -n --arg tag "$tag" --arg reg "$reg" --arg digest "$module" \
   '{tag: $tag, module: "documents", version: "0.0.1", signed: false, transparency_log: false,
     images: [{name: "togavsu-documents", ref: ($reg + "/togavsu-documents@" + $digest), digest: $digest}]}' > "$work/module.json"
@@ -90,10 +93,12 @@ sign_blob() { # key, payload file -> base64 signature, made the way the release 
   COSIGN_PASSWORD=$pass "$cosign" sign-blob --yes --key "$1" --tlog-upload=false "$2" 2>/dev/null
 }
 payload_for "$reg/togavsu-core@$core" > "$work/core.payload"
+payload_for "$reg/togavsu-laya@$laya" > "$work/laya.payload"
 payload_for "$reg/togavsu-core@$stray" > "$work/stray.payload"
 payload_for "$reg/togavsu-documents@$module" > "$work/module.payload"
 payload_for "$reg/togavsu-core-stray@$stray" > "$work/refused-name.payload"
 good_sig=$(sign_blob "$work/release.key" "$work/core.payload")
+laya_sig=$(sign_blob "$work/release.key" "$work/laya.payload")
 other_sig=$(sign_blob "$work/other.key" "$work/core.payload")
 stray_sig=$(sign_blob "$work/release.key" "$work/stray.payload")
 module_sig=$(sign_blob "$work/release.key" "$work/module.payload")
@@ -140,6 +145,10 @@ echo "module allowed explicitly; recorded disallowed image names refused"
 verified "$reg/togavsu-core@$core" "$work/release.pub" || fail "cosign verify --key rejects the attached signature"
 if verified "$reg/togavsu-core@$core" "$work/other.pub"; then fail "another key verifies the release image"; fi
 if verified "$reg/togavsu-supervisor@$sup" "$work/release.pub"; then fail "the unsigned supervisor image verifies"; fi
+if verified "$reg/togavsu-laya@$laya" "$work/release.pub"; then fail "the unsigned togavsu-laya image verifies"; fi
+[ "$(attach "$laya" "$laya_sig" "$work/laya.payload")" = 0 ] || fail "good togavsu-laya signature refused: $(cat "$work/attach.log")"
+verified "$reg/togavsu-laya@$laya" "$work/release.pub" || fail "cosign verify --key rejects the attached togavsu-laya signature"
+if verified "$reg/togavsu-laya@$laya" "$work/other.pub"; then fail "another key verifies the togavsu-laya image"; fi
 # The committed release key did not make the throwaway signature.
 if verified "$reg/togavsu-core@$core" "$root/deploy/release/cosign.pub"; then fail "the release key verifies a throwaway signature"; fi
-echo "release attach test passed: the attached signature verifies with the key that made it, and only that key"
+echo "release attach test passed: the attached core and togavsu-laya signatures verify with the key that made them, and only that key"

@@ -8,7 +8,7 @@
 #   - SIGNATURE (base64) verifies over that payload with the release public key.
 # Then it runs cosign attach signature and cosign verify --key on the image.
 # Env: TAG DIGEST SIGNATURE PAYLOAD DIGESTS_FILE; optional REGISTRY, COSIGN_BIN,
-# RELEASE_KEY, ALLOWED_IMAGES (space-separated, default core and supervisor),
+# RELEASE_KEY, ALLOWED_IMAGES (space-separated, default core, supervisor and laya),
 # COSIGN_REGISTRY_FLAGS (tests: --allow-http-registry=true).
 # Preserve callers that explicitly invoke this formerly POSIX script with sh.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
@@ -34,7 +34,7 @@ printf '%s' "${PAYLOAD:-}" | base64 -d > "$work/payload.json" 2>/dev/null && [ -
 ref=$(jq -r --arg d "$DIGEST" --arg t "$TAG" 'select(.tag == $t) | .images[] | select(.digest == $d) | .ref' "$DIGESTS_FILE") \
   || refuse "digests.json does not parse"
 [ -n "$ref" ] && [ "$(printf '%s\n' "$ref" | wc -l)" -eq 1 ] || refuse "$DIGEST is not one of release $TAG's recorded images"
-read -r -a allowed_images <<< "${ALLOWED_IMAGES-togavsu-core togavsu-supervisor}"
+read -r -a allowed_images <<< "${ALLOWED_IMAGES-togavsu-core togavsu-supervisor togavsu-laya}"
 allowed=false
 for name in "${allowed_images[@]}"; do
   if [ "$ref" = "$registry/$name@$DIGEST" ]; then

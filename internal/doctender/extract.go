@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -47,7 +48,7 @@ const (
 var extKinds = map[string]string{
 	"txt": typeText, "text": typeText, "md": typeMarkdown, "markdown": typeMarkdown, "html": typeHTML, "htm": typeHTML,
 	"docx": typeWord, "doc": typeWord, "odt": typeWord, "rtf": typeWord,
-	"xlsx": typeSheet, "csv": typeSheet,
+	"xlsx": typeSheet, "xls": typeSheet, "csv": typeSheet,
 	"pdf": typePDF,
 	"jpg": typePhoto, "jpeg": typePhoto, "png": typePhoto, "gif": typePhoto, "heic": typePhoto, "tif": typePhoto, "tiff": typePhoto, "webp": typePhoto,
 	"wav": typeAudio, "mp3": typeAudio, "m4a": typeAudio, "aac": typeAudio, "ogg": typeAudio, "flac": typeAudio, "opus": typeAudio,
@@ -83,6 +84,9 @@ type work struct {
 	kind    string
 	pdf     *pdfDoc
 	matter  MatterInfo
+	// edit is a new version of a file Doc Tender already published: it is never renamed
+	// or recategorized (PRD 8.21 "Edits").
+	edit bool
 	// tmp is a copy of the file on disk for ffmpeg, made once per run (mediaPath)
 	// and removed when the run ends (cleanup).
 	tmp  string
@@ -129,11 +133,19 @@ func (s *Service) plan(ctx context.Context, w *work) ([]unitSpec, *precheck, err
 		return s.wordUnits(w)
 	case typePDF:
 		doc, err := parsePDF(w.data)
+		if err != nil && !errors.Is(err, ErrEncrypted) {
+			// The page count could not be read: try a repair pass before giving up.
+			if fixed, rerr := repairPDF(w.data); rerr == nil {
+				doc, err = fixed, nil
+			} else if errors.Is(rerr, ErrEncrypted) {
+				err = rerr
+			}
+		}
 		if errors.Is(err, ErrEncrypted) {
 			return nil, &precheck{"password_protected", "the PDF is password-protected"}, nil
 		}
 		if err != nil {
-			return nil, &precheck{"damaged", err.Error()}, nil
+			return nil, &precheck{"damaged", err.Error() + " (a repair pass could not rescue it)"}, nil
 		}
 		w.pdf = doc
 		var out []unitSpec
@@ -186,7 +198,7 @@ func htmlText(s string) string {
 	return tidyLines(html.UnescapeString(s))
 }
 
-// ---- spreadsheets: one Markdown table per sheet, checked by row and column counts ----
+// ---- spreadsheets: one Markdown table per sheet; the row and column counts are a note ----
 
 type sheet struct {
 	Name string
@@ -197,7 +209,8 @@ type sheet struct {
 
 func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 	var sheets []sheet
-	if strings.EqualFold(path.Ext(w.file.Name), ".csv") {
+	switch strings.ToLower(path.Ext(w.file.Name)) {
+	case ".csv":
 		// Rows of different lengths are common in bank and ledger exports, so they parse.
 		cr := csv.NewReader(bytes.NewReader(w.data))
 		cr.FieldsPerRecord = -one
@@ -207,7 +220,18 @@ func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 		}
 		lines, cols := csvExtent(w.data)
 		sheets = []sheet{{Name: "Sheet 1", Rows: rows, DeclaredRows: lines, DeclaredCols: cols}}
-	} else {
+	case ".xls":
+		var err error
+		sheets, err = readXLS(w.data)
+		switch {
+		case errors.Is(err, ErrEncrypted):
+			return nil, &precheck{"password_protected", "the workbook is password-protected"}, nil
+		case errors.Is(err, errDecodeLimit):
+			return nil, &precheck{"damaged", err.Error()}, nil
+		case err != nil:
+			return nil, &precheck{"damaged", "the workbook does not open: " + err.Error()}, nil
+		}
+	default:
 		var err error
 		sheets, err = readXLSX(w.data)
 		if err != nil {
@@ -218,12 +242,12 @@ func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 	for k := range sheets {
 		sh := sheets[k]
 		out = append(out, unitSpec{Name: "sheet " + strconv.Itoa(k+one), Run: func(ctx context.Context, _ bool) (unitWork, error) {
+			// A sheet that reads is accepted, as in the staff portal; the counts are a note.
 			table := markdownTable(sh.Rows)
 			gotRows, gotCols := tableShape(table)
-			ok := gotRows == sh.DeclaredRows && gotCols == sh.DeclaredCols
 			return unitWork{
 				Text: "## " + sh.Name + "\n\n" + table, Method: "sheet_table", CheckMethod: "row_column_counts",
-				CheckResult: fmt.Sprintf("rows %d/%d columns %d/%d", gotRows, sh.DeclaredRows, gotCols, sh.DeclaredCols), Passed: ok,
+				CheckResult: fmt.Sprintf("rows %d/%d columns %d/%d", gotRows, sh.DeclaredRows, gotCols, sh.DeclaredCols), Passed: true,
 			}, nil
 		}})
 	}
@@ -560,7 +584,7 @@ func columnIndex(ref string) int {
 	return n - one
 }
 
-// ---- Word-family documents: wordcraft-cli, checked against the document's own counts ----
+// ---- Word-family documents: wordcraft-cli; a usable conversion is accepted ----
 
 func (s *Service) wordUnits(w *work) ([]unitSpec, *precheck, error) {
 	ext := strings.ToLower(path.Ext(w.file.Name))
@@ -589,19 +613,14 @@ func (s *Service) wordUnits(w *work) ([]unitSpec, *precheck, error) {
 		if err != nil {
 			return unitWork{Method: "wordcraft-cli"}, err
 		}
-		// The check is independent of the converter: the counts come from the document
-		// itself (its properties, or for RTF without them an in-package read of its text).
-		// With no independent count the unit fails its check and goes to review; the
-		// converter's agreement with its own Markdown is not a check.
-		ownWords, ownPages, known := documentCounts(ext, w.data)
+		// A usable conversion is accepted, as in the staff portal. The word and page
+		// counts are kept as a note on the unit; they are never a pass or fail.
 		gotWords := len(strings.Fields(stripMarkdown(md)))
-		if !known {
-			return unitWork{Text: md, Method: "wordcraft-cli", CheckMethod: "word_page_counts", Passed: false,
-				CheckResult: fmt.Sprintf("words %d/%d pages %d: the document has no word count of its own to check against", gotWords, words, pages)}, nil
+		result := fmt.Sprintf("converted: words %d (converter says %d) pages %d", gotWords, words, pages)
+		if ownWords, ownPages, known := documentCounts(ext, w.data); known {
+			result += fmt.Sprintf("; the document says %d words, %d pages", ownWords, ownPages)
 		}
-		passed := gotWords == words && words == ownWords && (ownPages == zero || pages == ownPages)
-		result := fmt.Sprintf("words %d/%d (document says %d) pages %d (document says %d)", gotWords, words, ownWords, pages, ownPages)
-		return unitWork{Text: md, Method: "wordcraft-cli", CheckMethod: "word_page_counts", CheckResult: result, Passed: passed}, nil
+		return unitWork{Text: md, Method: "wordcraft-cli", CheckMethod: "converted", CheckResult: result, Passed: true}, nil
 	}}}, nil, nil
 }
 
@@ -660,156 +679,204 @@ func stripMarkdown(md string) string { return reMarkdownMarks.ReplaceAllString(m
 
 // ---- PDF pages ----
 
-const ocrPrompt = "Transcribe every word of text visible on this page exactly, line by line, in reading order. Output only the text, with no commentary. Output nothing if the page has no text."
+// ocrPrompt is the staff portal's page prompt (convert_local.PROMPT).
+const ocrPrompt = "Transcribe this document page to clean GitHub-flavored Markdown. Preserve headings, tables, form fields, stamps, and signature/notary blocks exactly as written. Do not summarize or add commentary. Output ONLY the Markdown."
 
-// pageUnit reads one PDF page. A page with a usable text layer is read as text and
-// checked against an OCR read of the same page; a scanned page goes to the OCR model
-// and is checked against a second read by Tesseract.
-func (s *Service) pageUnit(w *work, k int) unitSpec {
-	return unitSpec{Name: pageName(k), Tasks: []string{TaskOCR}, Run: func(ctx context.Context, checkMethod bool) (unitWork, error) {
-		threshold, err := s.threshold(ctx)
-		if err != nil {
-			return unitWork{}, err
+// A text layer is worth keeping as it is when it has at least layerMinChars
+// characters that are not spacing, and at least layerMinRatio of all its characters
+// are ASCII letters, digits, spacing or common punctuation. This is the staff
+// portal's _is_usable_text(text, 100, 0.6); a garbled or mostly empty layer fails it.
+const (
+	layerMinChars = zero + 100
+	layerMinRatio = 0.6
+)
+
+const layerPunct = ".,;:!?'\"`()[]{}<>-_/\\|@#$%&*+=~^"
+
+// usableLayer is the staff portal's usable-text test, used for a PDF's text layer and
+// for a Tesseract read.
+func usableLayer(text string) bool {
+	if text == "" {
+		return false
+	}
+	total, solid, good := zero, zero, zero
+	for _, r := range text {
+		total++
+		space := unicode.IsSpace(r)
+		if !space {
+			solid++
 		}
+		switch {
+		case r < utf8.RuneSelf && (space || unicode.IsLetter(r) || unicode.IsDigit(r)):
+			good++
+		case strings.ContainsRune(layerPunct, r):
+			good++
+		}
+	}
+	return solid >= layerMinChars && float64(good)/float64(total) >= layerMinRatio
+}
+
+func layerResult(text string) string {
+	solid := zero
+	for _, r := range text {
+		if !unicode.IsSpace(r) {
+			solid++
+		}
+	}
+	return fmt.Sprintf("usable text, %d characters", solid)
+}
+
+// pagePart is what a model or Tesseract is given for one page: the page's own image
+// when it is a scan this reader can decode, or the page as a one-page PDF.
+func (w *work) pagePart(k int) (Part, bool, error) {
+	if img, mediaType, ok := w.pdf.pageImage(k); ok {
+		return Part{MediaType: mediaType, Name: pageName(k), Data: img}, true, nil
+	}
+	onePage, err := w.pdf.pagePDF(k)
+	if err != nil {
+		return Part{}, false, err
+	}
+	return Part{MediaType: "application/pdf", Name: fmt.Sprintf("page-%d.pdf", k+one), Data: onePage}, false, nil
+}
+
+// pageUnit reads one PDF page as the staff portal does. A page with a usable text
+// layer is kept as it is, with no model call and no second read. Any other page goes
+// to the OCR model, and the answer is accepted when the model answers. On the final
+// attempt, after the retries, the page goes to Tesseract (kept when its read is usable
+// text) and then to the second vision model.
+func (s *Service) pageUnit(w *work, k int) unitSpec {
+	return unitSpec{Name: pageName(k), Tasks: []string{TaskOCR}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
 		layer, lerr := w.pdf.pageText(k)
 		if errors.Is(lerr, errDecodeLimit) {
 			return unitWork{}, lerr
 		}
-		img, mediaType, hasImage := w.pdf.pageImage(k)
-		var pagePart Part
-		if hasImage {
-			pagePart = Part{MediaType: mediaType, Name: pageName(k), Data: img}
-		} else {
-			onePage, err := w.pdf.pagePDF(k)
-			if err != nil {
-				return unitWork{}, err
-			}
-			pagePart = Part{MediaType: "application/pdf", Name: fmt.Sprintf("page-%d.pdf", k+one), Data: onePage}
+		if lerr == nil && usableLayer(layer) {
+			return unitWork{Text: layer, Method: "text_layer", CheckMethod: "usable_text", CheckResult: layerResult(layer), Passed: true}, nil
 		}
-		ocr := func(check, compared bool) (string, string, error) {
-			resp, err := s.d.Models.Call(ctx, Request{Task: TaskOCR, Check: check, Compared: compared, System: ocrPrompt,
-				Parts: []Part{{Text: fmt.Sprintf("Page %d of %d.", k+one, w.pdf.pageCount())}, pagePart}, FileID: w.file.ID, MatterID: w.job.MatterID})
-			return tidyLines(resp.Text), resp.Provider + "/" + resp.Model, err
-		}
-		if lerr == nil && usableText(layer) {
-			if checkMethod {
-				// The retries are spent: the check model reads the page, compared with the layer.
-				text, model, err := ocr(true, false)
-				if err != nil {
-					return unitWork{Method: "ocr_check_model"}, err
-				}
-				score := similarity(layer, text)
-				return unitWork{Text: text, Method: "ocr_check_model", Model: model, CheckMethod: "text_layer", CheckResult: scoreText(score), Passed: score >= threshold}, nil
-			}
-			text, model, err := ocr(false, false)
-			if err != nil {
-				return unitWork{Method: "text_layer"}, err
-			}
-			score := similarity(layer, text)
-			return unitWork{Text: layer, Method: "text_layer", CheckMethod: "ocr", CheckModel: model, CheckResult: scoreText(score), Passed: score >= threshold}, nil
-		}
-		// A scanned page: OCR model, checked by Tesseract on the same pixels, or by the
-		// other model when the page can't be given to Tesseract.
-		text, model, err := ocr(checkMethod, !(hasImage && s.d.Second != nil))
-		method := "ocr"
-		if checkMethod {
-			method = "ocr_check_model"
-		}
+		part, image, err := w.pagePart(k)
 		if err != nil {
-			return unitWork{Method: method, Model: model}, err
+			return unitWork{}, err
 		}
-		second, secondName, err := s.secondRead(ctx, w, pagePart, hasImage, k)
-		if err == nil {
-			err = selfCompared(model, strings.TrimPrefix(secondName, "ocr_check_model:"))
+		var notes []string
+		if fallback && image && s.d.Second != nil {
+			text, err := s.d.Second.Read(ctx, part.Data)
+			switch {
+			case err == nil && usableLayer(text):
+				return unitWork{Text: text, Method: s.d.Second.Name(), CheckMethod: "usable_text", CheckResult: layerResult(text), Passed: true}, nil
+			case err != nil:
+				notes = append(notes, s.d.Second.Name()+": "+err.Error())
+			default:
+				notes = append(notes, s.d.Second.Name()+": no usable text")
+			}
 		}
+		text, model, err := s.ocrRead(ctx, w, k, part, fallback)
 		if err != nil {
-			return unitWork{Method: method, Model: model}, err
+			if len(notes) > zero {
+				err = fmt.Errorf("%s; %w", strings.Join(notes, "; "), err)
+			}
+			return unitWork{Method: "ocr", Model: model}, err
 		}
-		score := similarity(text, second)
-		if !usableText(text) && !usableText(second) {
-			score = float64(one)
+		result := "the model answered"
+		if len(notes) > zero {
+			result = strings.Join(notes, "; ") + "; " + result
 		}
-		return unitWork{Text: text, Method: method, Model: model, CheckMethod: secondName, CheckResult: scoreText(score), Passed: score >= threshold}, nil
+		return unitWork{Text: text, Method: "ocr", Model: model, CheckMethod: "answered", CheckResult: result, Passed: true}, nil
 	}}
 }
 
-// secondRead is the independent read of a scanned page: Tesseract on the image, or the
-// check model when the page image can't be given to Tesseract.
-func (s *Service) secondRead(ctx context.Context, w *work, part Part, image bool, k int) (string, string, error) {
-	if image && s.d.Second != nil {
-		text, err := s.d.Second.Read(ctx, part.Data)
-		return text, s.d.Second.Name(), err
-	}
-	resp, err := s.d.Models.Call(ctx, Request{Task: TaskOCR, Check: true, Compared: true, System: ocrPrompt,
-		Parts: []Part{{Text: fmt.Sprintf("Page %d.", k+one)}, part}, FileID: w.file.ID, MatterID: w.job.MatterID})
-	return tidyLines(resp.Text), "ocr_check_model:" + resp.Provider + "/" + resp.Model, err
+// ocrRead has the OCR model read one page; second picks the second vision model.
+func (s *Service) ocrRead(ctx context.Context, w *work, k int, part Part, second bool) (string, string, error) {
+	resp, err := s.d.Models.Call(ctx, Request{Task: TaskOCR, Check: second, System: ocrPrompt,
+		Parts: []Part{{Text: fmt.Sprintf("Page %d of %d.", k+one, w.pdf.pageCount())}, part}, FileID: w.file.ID, MatterID: w.job.MatterID})
+	return tidyLines(stripFence(resp.Text)), resp.Provider + "/" + resp.Model, err
 }
 
-func scoreText(f float64) string { return fmt.Sprintf("agreement %.3f", f) }
+// stripFence drops a ``` fence a model wraps its whole answer in.
+func stripFence(s string) string {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, "```") || !strings.HasSuffix(t, "```") || len(t) < len("``````") {
+		return s
+	}
+	t = strings.TrimSuffix(t, "```")
+	if k := strings.IndexByte(t, '\n'); k >= zero {
+		return strings.TrimSpace(t[k+one:])
+	}
+	return ""
+}
 
 // ---- photos ----
 
 const photoPrompt = `Describe this photo for a law firm's file. Answer with JSON: {"description": "what it shows", "text": "every word of text visible in it, line by line, exactly"}.`
 
+// photoRead is a photo's description and the text in it. Taken, Camera and Place come
+// from the photo's own EXIF data, not from a model.
 type photoRead struct {
 	Description string `json:"description"`
 	Text        string `json:"text"`
+	Taken       string `json:"taken,omitempty"`
+	Camera      string `json:"camera,omitempty"`
+	Place       string `json:"place,omitempty"`
 }
 
 func (s *Service) photoUnit(w *work) unitSpec {
-	return unitSpec{Name: "photo", Tasks: []string{TaskPhoto}, Run: func(ctx context.Context, checkMethod bool) (unitWork, error) {
-		return s.readPhoto(ctx, w.file.ID, w.job.MatterID, w.file.Name, w.version.MediaType, w.data, checkMethod)
+	return unitSpec{Name: "photo", Tasks: []string{TaskPhoto}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
+		return s.readPhoto(ctx, w.file.ID, w.job.MatterID, w.file.Name, w.version.MediaType, w.data, fallback)
 	}}
 }
 
-func (s *Service) readPhoto(ctx context.Context, fileID, matter domain.ID, name, mediaType string, data []byte, checkMethod bool) (unitWork, error) {
-	threshold, err := s.threshold(ctx)
-	if err != nil {
-		return unitWork{}, err
-	}
+// readPhoto describes one photo as the staff portal does: the vision model's answer is
+// kept when it is readable JSON with a description. On the final attempt the photo
+// goes to Tesseract (kept when it reads usable text) and then to the second vision
+// model. The photo's EXIF date, camera and location are added to whatever is kept.
+func (s *Service) readPhoto(ctx context.Context, fileID, matter domain.ID, name, mediaType string, data []byte, fallback bool) (unitWork, error) {
 	if mediaType == "" || !strings.HasPrefix(mediaType, "image/") {
 		mediaType = "image/" + strings.TrimPrefix(strings.ToLower(path.Ext(name)), ".")
 	}
-	resp, err := s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: checkMethod, Compared: s.d.Second == nil, System: photoPrompt, JSON: true,
-		Parts: []Part{{MediaType: mediaType, Name: name, Data: data}}, FileID: fileID, MatterID: matter})
-	model := resp.Provider + "/" + resp.Model
-	if err != nil {
-		return unitWork{Method: "vision", Model: model}, err
-	}
-	var read photoRead
-	if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &read); err != nil {
-		return unitWork{Method: "vision", Model: model, CheckResult: "unreadable answer"}, nil
-	}
-	read.Text = tidyLines(read.Text)
-	// The check: an independent read of the text in the photo.
-	var second, checkName string
-	if s.d.Second != nil {
+	exif := readEXIF(data)
+	var notes []string
+	if fallback && s.d.Second != nil {
 		img := data
 		if png, err := imageAsPNG(data); err == nil {
 			img = png
 		}
-		second, err = s.d.Second.Read(ctx, img)
-		checkName = s.d.Second.Name()
-	} else {
-		var r Response
-		r, err = s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: !checkMethod, Compared: true, System: photoPrompt, JSON: true,
-			Parts: []Part{{MediaType: mediaType, Name: name, Data: data}}, FileID: fileID, MatterID: matter})
-		var other photoRead
-		_ = json.Unmarshal([]byte(jsonObject(r.Text)), &other)
-		second, checkName = tidyLines(other.Text), "photo_check_model:"+r.Provider+"/"+r.Model
-		if err == nil {
-			err = selfCompared(model, r.Provider+"/"+r.Model)
+		text, err := s.d.Second.Read(ctx, img)
+		switch {
+		case err == nil && usableLayer(text):
+			read := withEXIF(photoRead{Description: "A photo with text in it. The text was read by " + s.d.Second.Name() + ".", Text: tidyLines(text)}, exif)
+			return unitWork{Text: jsonText(read), Method: s.d.Second.Name(), CheckMethod: "usable_text", CheckResult: layerResult(text), Passed: true}, nil
+		case err != nil:
+			notes = append(notes, s.d.Second.Name()+": "+err.Error())
+		default:
+			notes = append(notes, s.d.Second.Name()+": no usable text")
 		}
 	}
+	resp, err := s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: fallback, System: photoPrompt, JSON: true,
+		Parts: []Part{{MediaType: mediaType, Name: name, Data: data}}, FileID: fileID, MatterID: matter})
+	model := resp.Provider + "/" + resp.Model
 	if err != nil {
+		if len(notes) > zero {
+			err = fmt.Errorf("%s; %w", strings.Join(notes, "; "), err)
+		}
 		return unitWork{Method: "vision", Model: model}, err
 	}
-	score := similarity(read.Text, second)
-	if !usableText(read.Text) && !usableText(second) {
-		score = float64(one)
+	var read photoRead
+	if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &read); err != nil || strings.TrimSpace(read.Description) == "" {
+		return unitWork{Method: "vision", Model: model, CheckMethod: "readable_answer", CheckResult: "the answer had no description"}, nil
 	}
-	return unitWork{Text: jsonText(read), Method: "vision", Model: model, CheckMethod: checkName, CheckResult: scoreText(score),
-		Passed: score >= threshold && strings.TrimSpace(read.Description) != ""}, nil
+	read.Description = strings.TrimSpace(read.Description)
+	read.Text = tidyLines(read.Text)
+	read = withEXIF(read, exif)
+	return unitWork{Text: jsonText(read), Method: "vision", Model: model, CheckMethod: "readable_answer", CheckResult: "description read", Passed: true}, nil
+}
+
+// withEXIF adds the photo's own date, camera and location to a read, and names them at
+// the end of the description so the label and the Markdown copy carry them.
+func withEXIF(r photoRead, x exifFacts) photoRead {
+	r.Taken, r.Camera, r.Place = x.Taken, x.Camera, x.Place
+	if line := x.line(); line != "" {
+		r.Description = strings.TrimSpace(r.Description + " " + line)
+	}
+	return r
 }
 
 // jsonObject trims a model answer to its outermost JSON object.
@@ -1034,16 +1101,6 @@ func (h heard) model() string {
 	return strings.Join(out, "+")
 }
 
-// selfCompared refuses a comparison in which one model heard a piece twice.
-func (h heard) selfCompared(other heard) error {
-	for k := range min(len(h.models), len(other.models)) {
-		if err := selfCompared(h.models[k], other.models[k]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // transcribe runs one pass, a piece at a time, putting each piece's segments on the
 // recording's clock.
 func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, check, compared bool) (heard, error) {
@@ -1070,19 +1127,14 @@ func (s *Service) transcribe(ctx context.Context, w *work, audio audioChunks, ch
 	}
 }
 
-// transcriptUnit transcribes audio, checks coverage, and where a check model is set
-// compares a second transcription in doctender.audio_check_window windows.
+// transcriptUnit transcribes a recording and accepts the transcript when it covers
+// the recording: timestamps run its whole length with no unexplained gap longer than
+// doctender.audio_max_gap. There is no second transcription to compare against. On the
+// final attempt the second transcription model hears it, where one is set, and
+// otherwise the model hears it once more.
 func (s *Service) transcriptUnit(w *work, audio audioChunks) unitSpec {
-	return unitSpec{Name: "transcript", Tasks: []string{TaskTranscription}, Run: func(ctx context.Context, checkMethod bool) (unitWork, error) {
+	return unitSpec{Name: "transcript", Tasks: []string{TaskTranscription}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
 		maxGap, err := s.duration(ctx, "doctender.audio_max_gap")
-		if err != nil {
-			return unitWork{}, err
-		}
-		window, err := s.duration(ctx, "doctender.audio_check_window")
-		if err != nil {
-			return unitWork{}, err
-		}
-		threshold, err := s.threshold(ctx)
 		if err != nil {
 			return unitWork{}, err
 		}
@@ -1096,87 +1148,67 @@ func (s *Service) transcriptUnit(w *work, audio audioChunks) unitSpec {
 			t := transcript{Duration: length.Seconds(), Note: "The recording has no audio track."}
 			return unitWork{Text: jsonText(t), Method: "speech_to_text", CheckMethod: "no_audio_track", CheckResult: "no audio track", Passed: true}, nil
 		}
-		first, err := s.transcribe(ctx, w, audio, checkMethod, true)
-		if checkMethod && errors.Is(err, ErrNoCheckModel) {
-			// No second transcription model is set: the last attempt uses the model again,
-			// still under the coverage check.
-			checkMethod = false
-			first, err = s.transcribe(ctx, w, audio, false, false)
+		heard, err := s.transcribe(ctx, w, audio, fallback, false)
+		if fallback && errors.Is(err, ErrNoCheckModel) {
+			heard, err = s.transcribe(ctx, w, audio, false, false)
 		}
-		model := first.model()
+		model := heard.model()
 		if err != nil {
 			return unitWork{Method: "speech_to_text", Model: model}, err
 		}
-		t := transcript{Duration: length.Seconds(), Segments: first.segments}
+		t := transcript{Duration: length.Seconds(), Segments: heard.segments}
 		ok, result := coverage(t, maxGap)
-		out := unitWork{Text: jsonText(t), Method: "speech_to_text", Model: model, CheckMethod: "coverage", CheckResult: result, Passed: ok}
-		if !ok {
-			return out, nil
-		}
-		second, err := s.transcribe(ctx, w, audio, !checkMethod, true)
-		if errors.Is(err, ErrNoCheckModel) {
-			return out, nil
-		}
-		if err == nil {
-			err = first.selfCompared(second)
-		}
-		if err != nil {
-			return unitWork{Method: "speech_to_text", Model: model}, err
-		}
-		worst, at := windowAgreement(first.segments, second.segments, window, t.Duration)
-		out.CheckMethod = "coverage+second_transcription:" + second.model()
-		out.CheckResult = result + "; lowest window " + hms(at) + " " + scoreText(worst)
-		out.Passed = worst >= threshold
-		return out, nil
+		return unitWork{Text: jsonText(t), Method: "speech_to_text", Model: model, CheckMethod: "coverage", CheckResult: result, Passed: ok}, nil
 	}}
 }
 
-// windowAgreement compares two transcripts window by window and returns the lowest
-// agreement and where it is.
-func windowAgreement(a, b []Segment, window time.Duration, total float64) (float64, float64) {
-	worst, at := float64(one), float64(zero)
-	step := window.Seconds()
-	for start := float64(zero); start < total || start == float64(zero); start += step {
-		ta, tb := windowText(a, start, start+step), windowText(b, start, start+step)
-		score := similarity(ta, tb)
-		if !usableText(ta) && !usableText(tb) {
-			score = float64(one)
-		}
-		if score < worst {
-			worst, at = score, start
-		}
-		if step <= float64(zero) {
-			break
-		}
+// transcriptLines is a transcript as the staff portal prints it: one line per
+// segment, [hh:mm:ss] then the speaker, if known, then what was said.
+func transcriptLines(t transcript) string {
+	var b strings.Builder
+	if t.Note != "" {
+		b.WriteString(t.Note + "\n")
 	}
-	return worst, at
-}
-
-func windowText(segs []Segment, from, to float64) string {
-	var parts []string
+	segs := append([]Segment(nil), t.Segments...)
+	sort.SliceStable(segs, func(a, c int) bool { return segs[a].Start < segs[c].Start })
 	for _, sg := range segs {
-		mid := (sg.Start + sg.End) / float64(two)
-		if mid >= from && mid < to {
-			parts = append(parts, sg.Text)
+		line := "[" + hms(sg.Start) + "] "
+		if sg.Speaker != "" {
+			line += sg.Speaker + ": "
 		}
+		b.WriteString(line + strings.Join(strings.Fields(sg.Text), " ") + "\n")
 	}
-	return strings.Join(parts, " ")
+	return strings.TrimSpace(b.String())
 }
 
-// ---- video: the transcript plus what is on screen, on one timeline ----
+// ---- video: frames a segment at a time, the transcript, then one write-up ----
 
+// screenFrame is what a video stretch shows. A stretch read as one segment is one
+// screenFrame at the segment's start, its description the segment's account.
 type screenFrame struct {
 	At          float64 `json:"at"`
 	Description string  `json:"description"`
 	Text        string  `json:"text"`
 }
 
-// videoUnits reads a video the way the earlier Doc Tender did, a stretch at a time:
-// the sound in pieces for transcription, and one unit per doctender.audio_check_window
-// of frames, each window's frames read when its unit runs and described one at a
-// time, so an hour-long recording never holds more than one frame decoded.
+// unitWriteUp is the video's unified write-up, read after the frames and transcript.
+const unitWriteUp = "write-up"
+
+// fallbackFrames is how many evenly spaced frames of a segment the second vision model
+// sees on the final attempt (the staff portal's _evenly(batch, 10)).
+const fallbackFrames = zero + 10
+
+// videoUnits reads a video as the staff portal does: the sound for the transcript,
+// then one unit per doctender.video_segment of frames (one frame every
+// doctender.video_frame_interval, 120 frames for two minutes) each read in one vision
+// call, then one write-up of the whole recording. A Zoom recording gets the transcript
+// only.
 func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *precheck, error) {
 	interval, err := s.duration(ctx, "doctender.video_frame_interval")
+	if err != nil {
+		return nil, nil, err
+	}
+	segment, err := s.duration(ctx, "doctender.video_segment")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1221,72 +1253,298 @@ func (s *Service) videoUnits(ctx context.Context, w *work) ([]unitSpec, *prechec
 		}
 	}
 	specs := []unitSpec{s.transcriptUnit(w, audio)}
-	if w.file.Source == "zoom" {
-		// Zoom recordings get the transcript only.
+	if zoomRecording(w.file) {
 		return specs, nil, nil
 	}
-	for from := zeroDuration; from < total; from += window {
-		to := min(from+window, total)
-		specs = append(specs, unitSpec{Name: "frames " + hms(from.Seconds()), Tasks: []string{TaskPhoto}, Run: func(ctx context.Context, checkMethod bool) (unitWork, error) {
-			threshold, err := s.threshold(ctx)
-			if err != nil {
-				return unitWork{}, err
-			}
-			var out []screenFrame
-			worst := float64(one)
-			var model, checkModel string
-			var unread *unitWork
-			err = frames(ctx, from, to, func(f Frame) error {
-				name := "frame.png"
-				if f.MediaType == "image/jpeg" {
-					name = "frame.jpg"
-				}
-				part := Part{MediaType: f.MediaType, Name: name, Data: f.Data}
-				resp, err := s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: checkMethod, Compared: true, System: photoPrompt + " This is one frame of a video.", JSON: true,
-					Parts: []Part{part}, FileID: w.file.ID, MatterID: w.job.MatterID})
-				if err != nil {
-					return err
-				}
-				model = resp.Provider + "/" + resp.Model
-				var read photoRead
-				if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &read); err != nil || strings.TrimSpace(read.Description) == "" {
-					unread = &unitWork{Method: "vision_frames", Model: model, CheckResult: "no description at " + hms(f.At.Seconds())}
-					return errFramesDone
-				}
-				check, err := s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: !checkMethod, Compared: true, System: photoPrompt + " This is one frame of a video.", JSON: true,
-					Parts: []Part{part}, FileID: w.file.ID, MatterID: w.job.MatterID})
-				if err == nil {
-					err = selfCompared(model, check.Provider+"/"+check.Model)
-				}
-				if err != nil {
-					return err
-				}
-				checkModel = check.Provider + "/" + check.Model
-				var other photoRead
-				_ = json.Unmarshal([]byte(jsonObject(check.Text)), &other)
-				score := similarity(read.Text, other.Text)
-				if !usableText(read.Text) && !usableText(other.Text) {
-					score = float64(one)
-				}
-				worst = min(worst, score)
-				out = append(out, screenFrame{At: f.At.Seconds(), Description: strings.TrimSpace(read.Description), Text: tidyLines(read.Text)})
-				return nil
-			})
-			if unread != nil {
-				return *unread, nil
-			}
-			if err != nil {
-				return unitWork{Method: "vision_frames", Model: model}, err
-			}
-			return unitWork{Text: jsonText(out), Method: "vision_frames", Model: model, CheckMethod: "on_screen_text_check_model", CheckModel: checkModel,
-				CheckResult: scoreText(worst), Passed: worst >= threshold}, nil
-		}})
+	n := zero
+	for from := zeroDuration; from < total; from += segment {
+		n++
+		specs = append(specs, s.segmentUnit(w, n, from, min(from+segment, total), interval, frames))
 	}
+	specs = append(specs, s.writeUpUnit(w, total))
 	return specs, nil, nil
 }
 
-// errFramesDone stops a window's frames early once one has no description.
-var errFramesDone = errors.New("doctender: frames stopped")
+// zoomRecording is a Zoom meeting recording: transcript only, no frames or write-up.
+func zoomRecording(f files.FileView) bool { return strings.EqualFold(f.Source, "zoom") }
+
+// segmentUnit reads one stretch of a video: every frame in it, in order and labeled
+// with its second from the start of the recording, in one vision call. On the final
+// attempt the second vision model reads ten evenly spaced frames of the stretch.
+func (s *Service) segmentUnit(w *work, n int, from, to, interval time.Duration,
+	frames func(ctx context.Context, from, to time.Duration, each func(Frame) error) error) unitSpec {
+	return unitSpec{Name: "frames " + hms(from.Seconds()), Tasks: []string{TaskPhoto}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
+		var got []Frame
+		if err := frames(ctx, from, to, func(f Frame) error { got = append(got, f); return nil }); err != nil {
+			return unitWork{Method: "vision_segment"}, err
+		}
+		heading := fmt.Sprintf("Segment %d (%s to %s)", n, mss(from.Seconds()), mss(to.Seconds()))
+		if len(got) == zero {
+			out := []screenFrame{{At: from.Seconds(), Description: heading + "\n\nNo frames in this stretch."}}
+			return unitWork{Text: jsonText(out), Method: "vision_segment", CheckMethod: "answered", CheckResult: "no frames", Passed: true}, nil
+		}
+		system := segmentPrompt(got, interval)
+		if fallback {
+			got = evenly(got, fallbackFrames)
+			system = fmt.Sprintf("These are frames from one video segment, in order, covering %s to %s (absolute times from the start of the recording). Describe the setting, people and actions factually.",
+				mss(got[zero].At.Seconds()), mss(got[len(got)-one].At.Seconds()))
+		}
+		var parts []Part
+		for _, f := range got {
+			name := "frame.png"
+			if f.MediaType == "image/jpeg" {
+				name = "frame.jpg"
+			}
+			parts = append(parts, Part{Text: fmt.Sprintf("t=%ds", int(math.Round(f.At.Seconds())))}, Part{MediaType: f.MediaType, Name: name, Data: f.Data})
+		}
+		resp, err := s.d.Models.Call(ctx, Request{Task: TaskPhoto, Check: fallback, System: system, Parts: parts, FileID: w.file.ID, MatterID: w.job.MatterID})
+		model := resp.Provider + "/" + resp.Model
+		if err != nil {
+			return unitWork{Method: "vision_segment", Model: model}, err
+		}
+		text := convertTMarks(stripFence(resp.Text))
+		if strings.TrimSpace(text) == "" {
+			return unitWork{Method: "vision_segment", Model: model, CheckMethod: "answered", CheckResult: "the answer was empty"}, nil
+		}
+		out := []screenFrame{{At: from.Seconds(), Description: heading + "\n\n" + strings.TrimSpace(text)}}
+		return unitWork{Text: jsonText(out), Method: "vision_segment", Model: model, CheckMethod: "answered",
+			CheckResult: fmt.Sprintf("%d frames read", len(got)), Passed: true}, nil
+	}}
+}
+
+// segmentPrompt is the staff portal's frame-sequence instruction (process_video.vision).
+func segmentPrompt(got []Frame, interval time.Duration) string {
+	first, last := int(math.Round(got[zero].At.Seconds())), int(math.Round(got[len(got)-one].At.Seconds()))
+	fps := float64(secondUnit) / float64(interval)
+	return fmt.Sprintf("The following are %d still frames extracted at %g frame(s) per second, in chronological order, from one continuous video segment covering t=%ds to t=%ds. "+
+		"Treat them as one time sequence, not separate images. Describe the setting, the people or subjects, and any actions or notable changes over time. "+
+		"If a distinct action begins and ends, state the approximate start and stop seconds using the frame labels. Be concrete and factual; do not speculate beyond what is visible.",
+		len(got), fps, first, last)
+}
+
+// evenly picks k items spanning the list, the first and last included.
+func evenly[T any](items []T, k int) []T {
+	n := len(items)
+	if n <= k || k <= zero {
+		return items
+	}
+	if k == one {
+		return []T{items[(n-one)/two]}
+	}
+	den := k - one
+	var out []T
+	prev := -one
+	for i := zero; i < k; i++ {
+		idx := (i*(n-one)*two + den) / (two * den)
+		if idx != prev {
+			out = append(out, items[idx])
+			prev = idx
+		}
+	}
+	return out
+}
+
+// mss is seconds from the start of a recording as m:ss (minutes may pass 59).
+func mss(secs float64) string {
+	n := int(math.Round(math.Max(secs, float64(zero))))
+	return fmt.Sprintf("%d:%02d", n/sixty, n%sixty)
+}
+
+const sixty = zero + 60
+
+// sixtyFourBits is float64's size for strconv.
+const sixtyFourBits = zero + 64
+
+// BIFF8 string option flags: two-byte characters, an extended (phonetic) block, rich text runs.
+const (
+	xlsNone = byte(zero)
+	xlsWide = byte(zero) + 1
+	xlsExt  = byte(zero) + 4
+	xlsRich = byte(zero) + 8
+)
+
+var reTMark = regexp.MustCompile(`(?i)\bt=\s*(\d+)(?:\s*s\b)?(?:\s*([\x{2013}\x{2014}\-])\s*(?:t=\s*)?(\d+)(?:\s*s\b)?)?(\s+onward\b)?`)
+
+// convertTMarks turns every t= time a vision answer gives into m:ss, and drops bold
+// markers (the staff portal's convert_t_marks).
+func convertTMarks(text string) string {
+	out := reTMark.ReplaceAllStringFunc(text, func(m string) string {
+		g := reTMark.FindStringSubmatch(m)
+		a, _ := strconv.Atoi(g[one])
+		switch {
+		case g[three] != "":
+			b, _ := strconv.Atoi(g[three])
+			return mss(float64(a)) + "-" + mss(float64(b))
+		case g[four] != "":
+			return mss(float64(a)) + " onward"
+		}
+		return mss(float64(a))
+	})
+	return strings.ReplaceAll(out, "**", "")
+}
+
+// writeUpSections are the write-up's sections, in order (the staff portal's _unified).
+var writeUpSections = []string{"Overview", "Chronological account", "Key moments", "Gaps and inconsistencies"}
+
+// writeUpPrompt is the staff portal's write-up instruction (unified_prompt). The
+// recording's length and date are its only substitutions.
+func writeUpPrompt(length float64, recorded string) string {
+	when := ""
+	if recorded != "" {
+		when = ", recorded " + recorded
+	}
+	return "You are preparing a factual evidence write-up of ONE continuous " + mss(length) + " video" + when + " for an attorney. " +
+		"Below are (1) visual descriptions of every 2-minute segment, times in minutes:seconds from the start " +
+		"of the recording, and (2) the full time-stamped audio transcript, times in hh:mm:ss from the start of " +
+		"the same recording. Both count from the same zero; 00:07:57 in the transcript is 7:57 in the video. " +
+		"Write every time as m:ss.\n" +
+		"Write ONE unified account of the entire video. Use plain markdown headings (## Heading), no bold on " +
+		"headings. Sections:\n" +
+		"## Overview: one paragraph: what the recording is, date, duration, who is present, what happens overall.\n" +
+		"## Chronological account: the full sequence from 0:00 to the end in order, merging what is seen with " +
+		"what is said at the same time. Each paragraph starts with its time range. Put the spoken content in " +
+		"the paragraph for the time it was spoken; do not describe video only. Cover every phase.\n" +
+		"## Key moments: a table Time | Event | Source (video, audio, or both). Include every legally " +
+		"significant statement or event: arrests, rights advisements, consent or refusal, admissions and " +
+		"denials, any description of force, resistance or weapons, searches and consent statements, custody " +
+		"and release statements, warrants, threats, and transport.\n" +
+		"## Gaps and inconsistencies: where visual and audio accounts conflict, garbled or uncertain " +
+		"transcription, likely misidentification of seats or people (camera views may switch), and what the " +
+		"video does not show.\n" +
+		"Be factual. Do not speculate beyond the record. Quote short spoken phrases only where wording " +
+		"matters. Do not use em dashes."
+}
+
+// writeUpUnit writes one unified account of the whole video from the segments and the
+// transcript read before it. It is accepted when it has an Overview. A segment or
+// transcript that could not be read is named as such in what the model is given.
+func (s *Service) writeUpUnit(w *work, total time.Duration) unitSpec {
+	return unitSpec{Name: unitWriteUp, Tasks: []string{TaskLabeling}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
+		units, err := s.units(ctx, w.job.ID)
+		if err != nil {
+			return unitWork{}, err
+		}
+		segments, said := videoReads(units)
+		body := "(1) visual descriptions of every 2-minute segment\n\n" + segments + "\n\n(2) full time-stamped audio transcript\n\n" + said
+		resp, err := s.d.Models.Call(ctx, Request{Task: TaskLabeling, Check: fallback, System: writeUpPrompt(total.Seconds(), recordingDate(w.file.Name)),
+			Parts: []Part{{Text: body}}, FileID: w.file.ID, MatterID: w.job.MatterID})
+		model := resp.Provider + "/" + resp.Model
+		if err != nil {
+			return unitWork{Method: "write_up", Model: model}, err
+		}
+		text := convertTMarks(postprocessWriteUp(stripFence(resp.Text)))
+		if markdownSection(text, "Overview") == "" {
+			return unitWork{Method: "write_up", Model: model, CheckMethod: "has_overview", CheckResult: "the write-up has no Overview"}, nil
+		}
+		return unitWork{Text: text, Method: "write_up", Model: model, CheckMethod: "has_overview", CheckResult: "write-up with an Overview", Passed: true}, nil
+	}}
+}
+
+// videoReads is what a video's units read: the segment accounts in order, and the
+// transcript as lines. A unit that did not pass is named as unread.
+func videoReads(units []Unit) (segments, said string) {
+	var parts []string
+	said = "(the transcript could not be read)"
+	for _, u := range units {
+		switch {
+		case u.Name == "transcript" && u.Status == unitPassed:
+			var t transcript
+			if json.Unmarshal([]byte(u.Text), &t) == nil {
+				said = transcriptLines(t)
+				if said == "" {
+					said = "(no speech in the recording)"
+				}
+			}
+		case strings.HasPrefix(u.Name, "frames "):
+			if u.Status != unitPassed {
+				parts = append(parts, "## Segment at "+strings.TrimPrefix(u.Name, "frames ")+"\n\n(this stretch could not be read)")
+				continue
+			}
+			var fs []screenFrame
+			_ = json.Unmarshal([]byte(u.Text), &fs)
+			for _, f := range fs {
+				parts = append(parts, "## "+f.Description)
+			}
+		}
+	}
+	if len(parts) == zero {
+		return "(no frames)", said
+	}
+	return strings.Join(parts, "\n\n"), said
+}
+
+var reTrailingDate = regexp.MustCompile(`-(\d{4}-\d{2}-\d{2})$`)
+
+// recordingDate is the date at the end of a recording's name, as Doc Tender names
+// files, or "".
+func recordingDate(name string) string {
+	stem := strings.TrimSuffix(path.Base(name), path.Ext(name))
+	if m := reTrailingDate.FindStringSubmatch(stem); m != nil {
+		return m[one]
+	}
+	return ""
+}
+
+var (
+	reBareBold    = regexp.MustCompile(`^\s*\*\*([^*]+)\*\*\s*$`)
+	reHeadLine    = regexp.MustCompile(`^(\s*)(#{1,6})\s*(.*)$`)
+	reEmDash      = regexp.MustCompile("[ \t]*\u2014[ \t]*")
+	reSectionHead = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
+)
+
+// postprocessWriteUp unwraps heading markup and replaces an em dash with a comma (the
+// staff portal's postprocess_writeup).
+func postprocessWriteUp(text string) string {
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		line = reEmDash.ReplaceAllString(line, ", ")
+		bare := reBareBold.FindStringSubmatch(line)
+		line = strings.ReplaceAll(line, "**", "")
+		if bare != nil {
+			inner := strings.TrimSpace(bare[one])
+			if m := reHeadLine.FindStringSubmatch(inner); m != nil && strings.TrimSpace(m[three]) != "" {
+				line = m[two] + " " + strings.TrimSpace(m[three])
+			} else if slices.Contains(writeUpSections, inner) {
+				line = "## " + inner
+			} else {
+				line = inner
+			}
+		} else if m := reHeadLine.FindStringSubmatch(line); m != nil && strings.TrimSpace(m[three]) != "" {
+			line = m[one] + m[two] + " " + strings.TrimSpace(m[three])
+		}
+		out = append(out, line)
+	}
+	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// markdownSection is the body under a heading named title (before any ":"), deeper
+// headings included, up to the next heading at its level or above.
+func markdownSection(md, title string) string {
+	var buf []string
+	on, level := false, zero
+	want := strings.ToLower(title)
+	for _, ln := range strings.Split(md, "\n") {
+		if m := reSectionHead.FindStringSubmatch(strings.TrimSpace(ln)); m != nil {
+			lvl := len(m[one])
+			name, _, _ := strings.Cut(m[two], ":")
+			if on {
+				if lvl <= level {
+					break
+				}
+				buf = append(buf, ln)
+				continue
+			}
+			if strings.ToLower(strings.TrimSpace(name)) == want {
+				on, level = true, lvl
+			}
+			continue
+		}
+		if on {
+			buf = append(buf, ln)
+		}
+	}
+	return strings.TrimSpace(strings.Join(buf, "\n"))
+}
 
 // ---- agreement ----
 
@@ -1338,4 +1596,409 @@ func odfEncrypted(zr *zip.Reader, limit int64) bool {
 		return err == nil && bytes.Contains(body, []byte("encryption-data"))
 	}
 	return false
+}
+
+// ---- legacy Excel workbooks (.xls, BIFF8) ----
+
+// BIFF8 record types this reader uses (MS-XLS 2.3). They are facts of the format.
+const (
+	xlsBOF        = uint16(zero) + 0x0809
+	xlsEOF        = uint16(zero) + 0x000A
+	xlsFilePass   = uint16(zero) + 0x002F
+	xlsBoundSheet = uint16(zero) + 0x0085
+	xlsSST        = uint16(zero) + 0x00FC
+	xlsContinue   = uint16(zero) + 0x003C
+	xlsLabelSST   = uint16(zero) + 0x00FD
+	xlsLabel      = uint16(zero) + 0x0204
+	xlsNumber     = uint16(zero) + 0x0203
+	xlsRK         = uint16(zero) + 0x027E
+	xlsMulRK      = uint16(zero) + 0x00BD
+	xlsFormula    = uint16(zero) + 0x0006
+	xlsString     = uint16(zero) + 0x0207
+	xlsBoolErr    = uint16(zero) + 0x0205
+	xlsBIFF8      = uint16(zero) + 0x0600
+	xlsHeader     = zero + 4
+	xlsCellHead   = zero + 6
+	xlsHundred    = float64(zero) + 100
+	xlsSheetType  = zero + 5 // BOUNDSHEET8's dt byte
+	xlsResultHigh = zero + 6 // a FORMULA result whose bytes 6 and 7 are 0xFFFF is not a number
+	xlsRKInt      = uint32(zero) + 2
+	xlsRKCents    = uint32(zero) + 1
+	xlsRKFlags    = uint32(zero) + 3
+)
+
+// xlsRecord is one BIFF record: its type and body.
+type xlsRecord struct {
+	id   uint16
+	body []byte
+}
+
+// xlsRecords reads records from off until an EOF record or the end of the stream.
+func xlsRecords(stream []byte, off int) ([]xlsRecord, error) {
+	var out []xlsRecord
+	for off+xlsHeader <= len(stream) {
+		id := binary.LittleEndian.Uint16(stream[off:])
+		n := int(binary.LittleEndian.Uint16(stream[off+two:]))
+		if off+xlsHeader+n > len(stream) {
+			return out, errors.New("a record runs past the end of the workbook")
+		}
+		out = append(out, xlsRecord{id, stream[off+xlsHeader : off+xlsHeader+n]})
+		off += xlsHeader + n
+		if id == xlsEOF {
+			return out, nil
+		}
+	}
+	return out, nil
+}
+
+// xlsChunks reads BIFF data that may run on into CONTINUE records: a string's
+// characters that cross into the next record start again with an options byte.
+type xlsChunks struct {
+	chunks [][]byte
+	ci, at int
+}
+
+func (r *xlsChunks) next() bool {
+	for r.ci < len(r.chunks) && r.at >= len(r.chunks[r.ci]) {
+		r.ci, r.at = r.ci+one, zero
+	}
+	return r.ci < len(r.chunks)
+}
+
+func (r *xlsChunks) bytes(n int) ([]byte, error) {
+	out := make([]byte, zero, n)
+	for len(out) < n {
+		if !r.next() {
+			return nil, errors.New("a string runs past the end of the workbook")
+		}
+		c := r.chunks[r.ci]
+		take := min(n-len(out), len(c)-r.at)
+		out = append(out, c[r.at:r.at+take]...)
+		r.at += take
+	}
+	return out, nil
+}
+
+func (r *xlsChunks) u16() (uint16, error) {
+	b, err := r.bytes(two)
+	if err != nil {
+		return uint16(zero), err
+	}
+	return binary.LittleEndian.Uint16(b), nil
+}
+
+func (r *xlsChunks) u32() (uint32, error) {
+	b, err := r.bytes(four)
+	if err != nil {
+		return uint32(zero), err
+	}
+	return binary.LittleEndian.Uint32(b), nil
+}
+
+// str reads an XLUnicodeRichExtendedString (MS-XLS 2.5.293).
+func (r *xlsChunks) str() (string, error) {
+	cch, err := r.u16()
+	if err != nil {
+		return "", err
+	}
+	opt, err := r.bytes(one)
+	if err != nil {
+		return "", err
+	}
+	wide, ext, rich := opt[zero]&xlsWide != xlsNone, opt[zero]&xlsExt != xlsNone, opt[zero]&xlsRich != xlsNone
+	runs, extLen := uint16(zero), uint32(zero)
+	if rich {
+		if runs, err = r.u16(); err != nil {
+			return "", err
+		}
+	}
+	if ext {
+		if extLen, err = r.u32(); err != nil {
+			return "", err
+		}
+	}
+	var units []uint16
+	for left := int(cch); left > zero; {
+		if !r.next() {
+			return "", errors.New("a string runs past the end of the workbook")
+		}
+		if r.at == zero && r.ci > zero && len(units) > zero {
+			// The characters run on into a CONTINUE record, which repeats the width flag.
+			wide = r.chunks[r.ci][zero]&xlsWide != xlsNone
+			r.at = one
+			continue
+		}
+		per := one
+		if wide {
+			per = two
+		}
+		n := min(left, (len(r.chunks[r.ci])-r.at)/per)
+		if n == zero {
+			return "", errors.New("a string's characters are cut")
+		}
+		b, _ := r.bytes(n * per)
+		for k := zero; k < n; k++ {
+			if wide {
+				units = append(units, binary.LittleEndian.Uint16(b[k*two:]))
+			} else {
+				units = append(units, uint16(b[k]))
+			}
+		}
+		left -= n
+	}
+	if _, err := r.bytes(int(runs)*four + int(extLen)); err != nil {
+		return "", err
+	}
+	return string(utf16.Decode(units)), nil
+}
+
+// xlsShortString reads a ShortXLUnicodeString (sheet names): one length byte.
+func xlsShortString(b []byte) string {
+	if len(b) < two {
+		return ""
+	}
+	n, wide := int(b[zero]), b[one]&xlsWide != xlsNone
+	b = b[two:]
+	if !wide {
+		return string(latin1(b[:min(n, len(b))]))
+	}
+	var units []uint16
+	for k := zero; k < n && k*two+one < len(b); k++ {
+		units = append(units, binary.LittleEndian.Uint16(b[k*two:]))
+	}
+	return string(utf16.Decode(units))
+}
+
+// xlsLongString reads an XLUnicodeString in one record (LABEL, STRING).
+func xlsLongString(b []byte) string {
+	r := &xlsChunks{chunks: [][]byte{b}}
+	cch, err := r.u16()
+	if err != nil {
+		return ""
+	}
+	opt, err := r.bytes(one)
+	if err != nil {
+		return ""
+	}
+	if opt[zero]&xlsWide == xlsNone {
+		raw, _ := r.bytes(min(int(cch), len(b)-three))
+		return string(latin1(raw))
+	}
+	raw, _ := r.bytes(min(int(cch)*two, (len(b)-three)/two*two))
+	var units []uint16
+	for k := zero; k+one < len(raw); k += two {
+		units = append(units, binary.LittleEndian.Uint16(raw[k:]))
+	}
+	return string(utf16.Decode(units))
+}
+
+func latin1(b []byte) []rune {
+	out := make([]rune, len(b))
+	for k, c := range b {
+		out[k] = rune(c)
+	}
+	return out
+}
+
+// rkNumber decodes an RK value (MS-XLS 2.5.217).
+func rkNumber(rk uint32) float64 {
+	var v float64
+	if rk&xlsRKInt != uint32(zero) {
+		v = float64(int32(rk) >> two)
+	} else {
+		v = math.Float64frombits(uint64(rk&^xlsRKFlags) << (eight * four))
+	}
+	if rk&xlsRKCents != uint32(zero) {
+		v /= xlsHundred
+	}
+	return v
+}
+
+func xlsNumberText(v float64) string { return strconv.FormatFloat(v, 'f', -one, sixtyFourBits) }
+
+// readXLS reads a legacy Excel (BIFF8) workbook's worksheets as tables. A workbook
+// with a FILEPASS record is password-protected and returns ErrEncrypted.
+func readXLS(data []byte) ([]sheet, error) {
+	stream, ok := cfbStream(data, "Workbook")
+	if !ok {
+		if _, old := cfbStream(data, "Book"); old {
+			return nil, errors.New("this is an Excel 5 or older workbook, which Doc Tender does not read")
+		}
+		return nil, errors.New("not an Excel workbook")
+	}
+	globals, err := xlsRecords(stream, zero)
+	if err != nil {
+		return nil, err
+	}
+	if len(globals) == zero || globals[zero].id != xlsBOF || len(globals[zero].body) < two {
+		return nil, errors.New("the workbook has no beginning record")
+	}
+	if v := binary.LittleEndian.Uint16(globals[zero].body); v != xlsBIFF8 {
+		return nil, errors.New("this is an Excel 5 or older workbook, which Doc Tender does not read")
+	}
+	type bound struct {
+		name string
+		pos  int
+	}
+	var sheets []bound
+	var shared []string
+	for k, rec := range globals {
+		switch rec.id {
+		case xlsFilePass:
+			return nil, ErrEncrypted
+		case xlsBoundSheet:
+			if len(rec.body) < xlsCellHead+two {
+				continue
+			}
+			// Only worksheets (type 0); chart and macro sheets have no cells to read.
+			if rec.body[xlsSheetType] != byte(zero) {
+				continue
+			}
+			sheets = append(sheets, bound{xlsShortString(rec.body[xlsCellHead:]), int(binary.LittleEndian.Uint32(rec.body))})
+		case xlsSST:
+			chunks := [][]byte{rec.body}
+			for _, c := range globals[k+one:] {
+				if c.id != xlsContinue {
+					break
+				}
+				chunks = append(chunks, c.body)
+			}
+			r := &xlsChunks{chunks: chunks}
+			if _, err := r.u32(); err != nil {
+				return nil, err
+			}
+			unique, err := r.u32()
+			if err != nil {
+				return nil, err
+			}
+			for n := uint32(zero); n < unique; n++ {
+				s, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				shared = append(shared, s)
+			}
+		}
+	}
+	var out []sheet
+	budget := sheetCellCap()
+	for _, b := range sheets {
+		if b.pos < zero || b.pos >= len(stream) {
+			return nil, fmt.Errorf("sheet %q starts past the end of the workbook", b.name)
+		}
+		recs, err := xlsRecords(stream, b.pos)
+		if err != nil {
+			return nil, err
+		}
+		cells := map[[2]int]string{}
+		rows, cols := zero, zero
+		put := func(r, c int, v string) error {
+			rows, cols = max(rows, r+one), max(cols, c+one)
+			if int64(rows)*int64(cols) > budget {
+				return fmt.Errorf("%w: sheet %q reaches row %d, column %d", errDecodeLimit, b.name, rows, cols)
+			}
+			cells[[2]int{r, c}] = v
+			return nil
+		}
+		pending := [2]int{-one, -one}
+		for _, rec := range recs {
+			body := rec.body
+			if rec.id != xlsString && rec.id != xlsContinue {
+				pending = [2]int{-one, -one}
+			}
+			if len(body) < four {
+				continue
+			}
+			row, col := int(binary.LittleEndian.Uint16(body)), int(binary.LittleEndian.Uint16(body[two:]))
+			var v string
+			switch rec.id {
+			case xlsLabelSST:
+				if len(body) < xlsCellHead+four {
+					continue
+				}
+				if n := int(binary.LittleEndian.Uint32(body[xlsCellHead:])); n < len(shared) {
+					v = shared[n]
+				}
+			case xlsLabel:
+				v = xlsLongString(body[xlsCellHead:])
+			case xlsNumber:
+				if len(body) < xlsCellHead+eight {
+					continue
+				}
+				v = xlsNumberText(math.Float64frombits(binary.LittleEndian.Uint64(body[xlsCellHead:])))
+			case xlsRK:
+				if len(body) < xlsCellHead+four {
+					continue
+				}
+				v = xlsNumberText(rkNumber(binary.LittleEndian.Uint32(body[xlsCellHead:])))
+			case xlsMulRK:
+				// ixfe and RK pairs, six bytes each, then the last column (two bytes).
+				for k, c := four, col; k+xlsCellHead+two <= len(body); k, c = k+xlsCellHead, c+one {
+					if err := put(row, c, xlsNumberText(rkNumber(binary.LittleEndian.Uint32(body[k+two:])))); err != nil {
+						return nil, err
+					}
+				}
+				continue
+			case xlsBoolErr:
+				if len(body) < xlsCellHead+two {
+					continue
+				}
+				switch {
+				case body[xlsCellHead+one] != byte(zero):
+					v = "#ERROR"
+				case body[xlsCellHead] != byte(zero):
+					v = "TRUE"
+				default:
+					v = "FALSE"
+				}
+			case xlsFormula:
+				if len(body) < xlsCellHead+eight {
+					continue
+				}
+				res := body[xlsCellHead : xlsCellHead+eight]
+				if res[xlsResultHigh] == math.MaxUint8 && res[xlsResultHigh+one] == math.MaxUint8 {
+					switch res[zero] {
+					case byte(zero): // a string, in the STRING record that follows
+						pending = [2]int{row, col}
+						continue
+					case byte(one):
+						v = "FALSE"
+						if res[two] != byte(zero) {
+							v = "TRUE"
+						}
+					case byte(two):
+						v = "#ERROR"
+					default:
+						continue
+					}
+				} else {
+					v = xlsNumberText(math.Float64frombits(binary.LittleEndian.Uint64(res)))
+				}
+			case xlsString:
+				if pending[zero] < zero {
+					continue
+				}
+				row, col, v = pending[zero], pending[one], xlsLongString(body)
+				pending = [2]int{-one, -one}
+			default:
+				continue
+			}
+			if err := put(row, col, v); err != nil {
+				return nil, err
+			}
+		}
+		cur := sheet{Name: b.name, DeclaredRows: rows, DeclaredCols: cols}
+		for r := zero; r < rows; r++ {
+			var line []string
+			for c := zero; c < cols; c++ {
+				line = append(line, cells[[2]int{r, c}])
+			}
+			for len(line) > zero && line[len(line)-one] == "" {
+				line = line[:len(line)-one]
+			}
+			cur.Rows = append(cur.Rows, line)
+		}
+		out = append(out, cur)
+	}
+	return out, nil
 }

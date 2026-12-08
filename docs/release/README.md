@@ -49,7 +49,7 @@ The gates are decided only by the full run (release-final and main). The first t
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
-| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 14 release images and 12 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
+| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 15 release images (core, supervisor, the Laya category model `togavsu-laya` and the 12 modules) and 12 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
 | docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
@@ -62,7 +62,7 @@ Patrick decided on 2026-11-12:
 - The release private key is kept off GitHub, on the integration lead's machine. No repository secret holds it, ever, and no workflow signs.
 - The release public key is committed at [deploy/release/cosign.pub](../../deploy/release/cosign.pub). The supervisor image copies it to `/usr/share/togavsu/cosign.pub`, and compose.yaml points `COSIGN_KEY` there, so no install creates or edits a key file.
 - Release signatures are not written to the public transparency log. compose.yaml therefore defaults `COSIGN_VERIFY_FLAGS` to `--insecure-ignore-tlog=true`. The supervisor still runs `cosign verify --key` against the release key before every update; nothing skips the signature check (`TestUpdate*` in internal/supervisor, `tests/update/load.sh`).
-- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile` and `Dockerfile` at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>` and `togavsu-supervisor:<tag>`, and records both digests in the job summary and in a `digests.json` asset on a draft release for the tag. The same draft gets the pinned `compose.yaml`, `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`, and its notes open with the alpha notice, say which key signs the images (the release key) and which signs the module packages (the module key), and name the install zip. It never signs and holds no private key.
+- The release workflow, [.github/workflows/release.yml](../../.github/workflows/release.yml) (control PR #61), passes actionlint 1.7.7. On a `v*` tag, or a manual run with `operation=publish`, it builds `deploy/core.Dockerfile`, `Dockerfile` and `deploy/laya` (Doc Tender's Laya category model, for the processor) at the tag, pushes `ghcr.io/charitonmedia/togavsu-core:<tag>`, `togavsu-supervisor:<tag>` and `togavsu-laya:<tag>`, and records all three digests in the job summary and in a `digests.json` asset on a draft release for the tag. Before any image is pushed, [scripts/release/fetch-laya-model.sh](../../scripts/release/fetch-laya-model.sh) downloads the Laya model files from the `laya-model-v4` draft release into `deploy/laya/model/`, checks each against `deploy/release/laya-model.sha256` and copies those hashes to `deploy/laya/model.sha256` for the Dockerfile's own check; a missing or changed file, or a listed file the image may not ship, stops the release there. The same draft gets the pinned `compose.yaml`, `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`, and its notes open with the alpha notice, say which key signs the images (the release key) and which signs the module packages (the module key), and name the install zip. It never signs and holds no private key.
 - Its second job runs only when dispatched by hand with `operation=attach-signature`. It takes one image digest plus a base64 signature and a base64 payload made off GitHub. It runs [scripts/release/attach-signature.sh](../../scripts/release/attach-signature.sh), which refuses unless the digest is one of that tag's recorded images, the payload names that digest, and the signature verifies over the payload with `deploy/release/cosign.pub`. Only then does it run `cosign attach signature` with `GITHUB_TOKEN` (`packages: write`) and verify the image. `scripts/ci/test-release-attach.sh` checks every refusal and the good path against a local registry with throwaway keys; `scripts/ci/update-load.sh` runs it.
 
 ## Cutting the alpha release
@@ -73,11 +73,20 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
 `jq`, `tar`, `gh`, cosign v2.4.1, Docker and `togavsu-module` on PATH (build with
 `go build -o /path/on/PATH/togavsu-module ./cmd/togavsu-module`). Private keys stay off GitHub.
 
-1. Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
+1. Confirm the `laya-model-v4` draft release on CharitonMedia/togavsu holds the Laya model
+   files and that `deploy/release/laya-model.sha256` at the tag lists their hashes. The
+   hashes file is `sha256sum` output with paths relative to the model folder, one
+   `<sha256>  ./<path>` line per file: `./model.safetensors`, `./rl_agent_config.json`,
+   `./checkpoint_meta.json`, `./encoder/config.json`, `./tokenizer/tokenizer.json`,
+   `./tokenizer/tokenizer_config.json` and, if it ships, `./question.json`; no other file
+   is accepted. Each release asset is named for its path with `/` written as `__`
+   (`./encoder/config.json` is the asset `encoder__config.json`).
+   Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
    as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
    one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
 2. Wait for all 13 repositories' `release.yml` publish runs. Each draft release must
-   have `digests.json`; core also has pinned `compose.yaml`, `togavsu-setup-skill.zip`
+   have `digests.json` (core's records `togavsu-core`, `togavsu-supervisor` and
+   `togavsu-laya`); core also has pinned `compose.yaml`, `togavsu-setup-skill.zip`
    and `togavsu-install-<tag>.zip`.
    Core, migrate and supervisor images in the release compose use
    `ghcr.io/charitonmedia/togavsu-<image>:<tag>@sha256:<digest>`; the tag stays visible
@@ -96,7 +105,8 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    bash scripts/release/sign-release.sh "$core_tag" /path/to/module-tags.txt
    ```
 
-   The script watches every attach-signature run. Reruns skip verified images and
+   It signs all 15 image digests (the three core release images and the 12 modules)
+   and watches every attach-signature run. Reruns skip verified images and
    byte-identical assets; different existing package or index bytes are refused.
    Each module release receives `<id>.signed.json` (for example,
    `documents.signed.json`). Core's `modules.json` records that filename as `package`
@@ -113,7 +123,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    For public alpha, repeat tag/publish/sign with its final core tag and use
    `channel=public`. An older index version is refused unless its digest is unchanged.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
-   all 14 images, 12 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
+   all 15 images, 12 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
@@ -145,11 +155,15 @@ supports `TOGAVSU_RELEASE_REGISTRY` and defaults to the exact HEAD tag.
 
 Offline tests: `sh scripts/ci/test-sign-release.sh` and
 `sh scripts/ci/test-release-workflows.sh` (synthetic in-repo sources in
-`scripts/ci/testdata/release-modules`; set `MODULES_DIR` to override) and `sh scripts/ci/test-package-skill.sh` (a temporary
+`scripts/ci/testdata/release-modules`; set `MODULES_DIR` to override; the signing test also
+covers the Laya model fetch with synthetic model files) and `sh scripts/ci/test-package-skill.sh` (a temporary
 Git repository with a synthetic skill tree). Bash release entry points and release
 tests re-exec Bash when invoked through `sh`. On a Docker machine:
-`MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh` (or pass
-the directory as its sole argument). It builds all 14 images, signs/verifies and reruns
+`LAYA_MODEL_DIR=/path/to/laya-model MODULES_DIR=/path/to/module-repositories bash scripts/release/local-dry-run.sh`
+(or pass the module directory as its sole argument). `LAYA_MODEL_DIR` holds the Laya model
+files laid out as `deploy/release/laya-model.sha256` lists them; the dry run serves them as
+local `laya-model-v4` assets and fetches and checks them the way the release workflow does.
+It builds all 15 images, signs/verifies and reruns
 using a temporary loopback registry, throwaway keys and local release directories;
 GitHub release calls are replaced with local file operations. Containers use the
 `zz-alpha-dry` prefix; the registry and temporary directory are removed on exit. Without

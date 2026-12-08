@@ -91,7 +91,7 @@ import json
 import sys
 
 images = []
-for name, digit in (('togavsu-core', 'a'), ('togavsu-supervisor', 'b')):
+for name, digit in (('togavsu-core', 'a'), ('togavsu-supervisor', 'b'), ('togavsu-laya', 'c')):
     digest = 'sha256:' + digit * 64
     images.append({'name': name, 'digest': digest, 'ref': 'ghcr.io/charitonmedia/' + name + '@' + digest})
 json.dump({'tag': 'v1.0.0-alpha.1', 'images': images}, open(sys.argv[1], 'w'))

@@ -769,7 +769,7 @@ func docText(t *testing.T, cli, ext string, b []byte) string {
 // version that passes the Word package check; a second user sees who holds the edit
 // lock and can only preview or download, until 5 minutes after the last renewal; New
 // Pleading fills its caption from the matter; the Document editor tab and the editor API
-// show commit 770a8fab12392485c0c2789fb254da7d9296df4d; an editor run fills merge fields
+// show commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94; an editor run fills merge fields
 // as a new version, a run that reads a local file is refused, and a conversion to PDF is
 // a new file linked to its source, over the API and /mcp, with walls applied.
 func TestDocumentsLawCraftEditor(t *testing.T) {
@@ -798,7 +798,7 @@ func TestDocumentsLawCraftEditor(t *testing.T) {
 	d.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+walled+"/wall", map[string]any{"user_ids": []string{d.adminID, d.attyID}})
 
 	// The pinned commit, on the editor API and the Document editor tab.
-	const pin = "770a8fab12392485c0c2789fb254da7d9296df4d"
+	const pin = "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94"
 	if r := d.staff.must(http.StatusOK, "GET", "/api/v1/editor", nil); !strings.Contains(r.body, pin) {
 		t.Fatalf("editor info: %s", r.body)
 	}
@@ -1181,7 +1181,9 @@ func testDocTenderArrival(t *testing.T) {
 		if f["name"] != want || f["source"] != wantSource[k] || f["arrived_as"] == f["name"] || f["origin"] != wantOrigin[k] {
 			t.Fatalf("%s file: name %v (want %s), source %v, arrived as %v, origin %v", wantSource[k], f["name"], want, f["source"], f["arrived_as"], f["origin"])
 		}
-		if f["category_id"] != "court_filing" || f["folder_id"] == nil || d.folderName(d.atty, matter, f["folder_id"].(string)) != "Pleadings" {
+		// Doc Tender renames in place: the category is set and the file is not moved
+		// into the category's folder.
+		if f["category_id"] != "court_filing" || (f["folder_id"] != nil && d.folderName(d.atty, matter, f["folder_id"].(string)) == "Pleadings") {
 			t.Fatalf("%s file: category %v, folder %v", wantSource[k], f["category_id"], f["folder_id"])
 		}
 		if wantBy[k] != "" {
@@ -1251,7 +1253,7 @@ func (d *docs) adminCaller() identity.Caller {
 // unitRows are a job's units (name, status, attempts) in order, read from Postgres.
 func (d *docs) unitRows(file string) []map[string]any {
 	d.t.Helper()
-	rows, err := d.app.Pool.Query(`SELECT u.unit, u.status, u.attempts, u.text, u.check_method, u.check_result FROM doc_tender_units u
+	rows, err := d.app.Pool.Query(`SELECT u.unit, u.status, u.attempts, u.text, u.check_method, u.check_result, u.last_error FROM doc_tender_units u
 JOIN doc_tender_jobs j ON j.id = u.job_id WHERE j.file_id = $1 AND j.kind = 'file' ORDER BY j.created_at DESC, u.ordinal`, file)
 	if err != nil {
 		d.t.Fatal(err)
@@ -1259,12 +1261,12 @@ JOIN doc_tender_jobs j ON j.id = u.job_id WHERE j.file_id = $1 AND j.kind = 'fil
 	defer rows.Close()
 	var out []map[string]any
 	for rows.Next() {
-		var name, status, text, method, result string
+		var name, status, text, method, result, lastErr string
 		var attempts int
-		if err := rows.Scan(&name, &status, &attempts, &text, &method, &result); err != nil {
+		if err := rows.Scan(&name, &status, &attempts, &text, &method, &result, &lastErr); err != nil {
 			d.t.Fatal(err)
 		}
-		out = append(out, map[string]any{"unit": name, "status": status, "attempts": attempts, "text": text, "check_method": method, "check_result": result})
+		out = append(out, map[string]any{"unit": name, "status": status, "attempts": attempts, "text": text, "check_method": method, "check_result": result, "last_error": lastErr})
 	}
 	return out
 }
@@ -1408,8 +1410,8 @@ func testDocTenderCorpus(t *testing.T) {
 			t.Fatalf("%v before the failure", u)
 		}
 	}
-	if pages[48]["status"] != "pending" || pages[48]["attempts"] != 2 {
-		t.Fatalf("page 49 after the injected failures: %v", pages[48])
+	if pages[48]["status"] != "pending" || pages[48]["attempts"] != 1 {
+		t.Fatalf("page 49 after the first injected failure: %v", pages[48])
 	}
 	for _, u := range pages[49:] {
 		if u["attempts"] != 0 {
@@ -1417,6 +1419,13 @@ func testDocTenderCorpus(t *testing.T) {
 		}
 	}
 	readsBefore := len(prov.OCRReads())
+	// The retry schedule waits 1 minute, then 10: the second try fails as injected and
+	// the third reads page 49.
+	clk.advance(2 * time.Minute)
+	d.drain()
+	if u := d.unitRows(scan)[48]; u["status"] != "pending" || u["attempts"] != 2 {
+		t.Fatalf("page 49 after the injected failures: %v", u)
+	}
 	clk.advance(15 * time.Minute)
 	d.drain()
 	after := prov.OCRReads()[readsBefore:]
@@ -1433,19 +1442,16 @@ func testDocTenderCorpus(t *testing.T) {
 	if st := d.dtStatus(d.atty, scan); st["status"] != "published" {
 		t.Fatalf("scan job %v", st)
 	}
-	// With DOCTENDER_REQUIRE_TESSERACT (the core image's run, scripts/ci/test-core-image-cases.sh)
-	// every page's second read is that Tesseract's, not the check model's.
-	_, tessErr := exec.LookPath("tesseract")
-	requireTess := os.Getenv("DOCTENDER_REQUIRE_TESSERACT") != ""
-	if requireTess && tessErr != nil {
+	// The core image's run (scripts/ci/test-core-image-cases.sh) sets
+	// DOCTENDER_REQUIRE_TESSERACT: the image must carry Tesseract. A scanned page is kept
+	// when the OCR model answers; Tesseract reads a page only on its final attempt, which
+	// internal/doctender's extraction tests cover with the image's own binary.
+	if _, err := exec.LookPath("tesseract"); err != nil && os.Getenv("DOCTENDER_REQUIRE_TESSERACT") != "" {
 		t.Fatal("tesseract is required (DOCTENDER_REQUIRE_TESSERACT is set) and is not on PATH")
 	}
 	for k, u := range d.unitRows(scan)[:120] {
-		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF 120", k+1)) || u["check_method"] == "" {
+		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF 120", k+1)) || u["check_method"] != "answered" {
 			t.Fatalf("page %d: %v", k+1, u)
-		}
-		if requireTess && u["check_method"] != "tesseract" {
-			t.Fatalf("page %d was cross-checked by %v, want tesseract", k+1, u["check_method"])
 		}
 	}
 	_, scanMD := d.markdown(d.atty, scan)
@@ -1585,18 +1591,32 @@ func testDocTenderCorpus(t *testing.T) {
 		t.Fatalf("after reopening: %v", st)
 	}
 
-	// --- AC-048: password-protected, damaged and low-confidence files ---
+	// --- AC-048: password-protected and damaged files; a low-confidence answer is published ---
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_from", map[string]any{"value": "doctender@firm.example"})
 	mailBefore := len(d.smtp.to(adminEmail))
 	prov.Label("UNCERTAIN SCRIBBLE", "maybe a note", 0.42, "")
 	bad := map[string]string{
 		"password_protected": str(t, d.upload(d.staff, matter, "settlement.pdf", "application/pdf", EncryptedPDF("open-sesame"), nil), "id"),
 		"damaged":            str(t, d.upload(d.staff, matter, "cut-off.pdf", "application/pdf", DamagedPDF(), nil), "id"),
-		"low_confidence":     str(t, d.upload(d.staff, matter, "scribble.txt", "text/plain", []byte("UNCERTAIN SCRIBBLE\nsomething about the case\n"), nil), "id"),
 	}
+	scribble := str(t, d.upload(d.staff, matter, "scribble.txt", "text/plain", []byte("UNCERTAIN SCRIBBLE\nsomething about the case\n"), nil), "id")
 	d.drain()
-	clk.advance(16 * time.Minute) // past the 15-minute bundle window
-	d.drain()
+	// A usable answer is published whatever confidence the model gave it (PRD 8.21).
+	if st := d.dtStatus(d.atty, scribble); st["status"] != "published" {
+		t.Fatalf("low-confidence file: %v", st)
+	}
+	// One needs-attention notice a day, at doctender.daily_notice_time, in place of the
+	// old 15-minute bundles. Clearing today's mark stands in for the next day (moving the
+	// clock a day would end every session); with the time at midnight the worker's next
+	// pass (FlushExceptionMail, as after each job) sends it.
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/doctender.daily_notice_time", map[string]any{"value": "00:00"})
+	if _, err := d.app.Pool.Exec(`DELETE FROM doc_tender_mail WHERE kind LIKE 'notice%'`); err != nil {
+		t.Fatal(err)
+	}
+	clk.advance(time.Minute)
+	if err := d.app.DocTender.FlushExceptionMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	queue := d.atty.must(http.StatusOK, "GET", "/api/v1/doc-tender/exceptions?status=open", nil)
 	for kind, id := range bad {
 		found := false
@@ -1614,10 +1634,10 @@ func testDocTenderCorpus(t *testing.T) {
 		}
 		// The flag is on the screen too: the matter's Files tab names what failed beside
 		// the file, for the attorney and for staff, and the row keeps Open and Download.
-		label := map[string]string{"password_protected": "Password-protected", "damaged": "Damaged file", "low_confidence": "Low confidence"}[kind]
+		label := map[string]string{"password_protected": "Password-protected", "damaged": "Damaged file"}[kind]
 		for _, c := range []*client{d.atty, d.staff} {
 			row := d.filesTabRow(c, matter, id)
-			for _, want := range []string{"Needs review", `flag-` + kind + `">` + label + `<`, "disposition=inline", "/download"} {
+			for _, want := range []string{"Needs attention", `flag-` + kind + `"`, ">Needs attention: " + label + "<", "disposition=inline", "/download"} {
 				if !strings.Contains(row, want) {
 					t.Fatalf("%s file's Files tab row lacks %q:\n%s", kind, want, row)
 				}
@@ -1631,8 +1651,14 @@ func testDocTenderCorpus(t *testing.T) {
 			t.Fatalf("%s file is not listed", kind)
 		}
 	}
-	if len(d.smtp.to(adminEmail)) <= mailBefore {
-		t.Fatal("the admin was not mailed about the new exceptions")
+	notices := 0
+	for _, m := range d.smtp.to(adminEmail)[mailBefore:] {
+		if strings.Contains(m.Data, "files need attention") && strings.Contains(m.Data, "cut-off.pdf") {
+			notices++
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("the admin got %d needs-attention notices, want 1", notices)
 	}
 	if r := d.staff.do("GET", "/api/v1/doc-tender/exceptions", nil); r.code != http.StatusForbidden {
 		t.Fatalf("staff read the review queue: %d", r.code)
@@ -1769,7 +1795,7 @@ func TestDocumentsScreens(t *testing.T) {
 		docx = b
 	}
 	// The Files tab screenshot must show the damaged file's flag (AC-048).
-	if body := d.atty.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil).body; !strings.Contains(body, `flag-damaged">Damaged file<`) {
+	if body := d.atty.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil).body; !strings.Contains(body, `flag-damaged"`) || !strings.Contains(body, `>Needs attention: Damaged file<`) {
 		t.Fatalf("the Files tab shows no flag on cut-off.pdf:\n%s", body)
 	}
 	letter := str(t, d.upload(d.staff, matter, "Engagement letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx, nil), "id")

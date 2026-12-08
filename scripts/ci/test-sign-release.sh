@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Offline signer/verifier coverage, then a real modulekit round trip. No Docker.
+# Offline signer/verifier and Laya model fetch coverage, then a real modulekit round trip.
+# No Docker.
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -140,7 +141,7 @@ def write(repo, tag, images, extra):
     directory.mkdir(parents=True)
     record = dict(tag=tag, revision='a' * 40, signed=False, transparency_log=False, images=images, **extra)
     (directory / 'digests.json').write_text(json.dumps(record))
-write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor')], {})
+write(org + '/togavsu', tag, [image('togavsu-core'), image('togavsu-supervisor'), image('togavsu-laya')], {})
 with zipfile.ZipFile(work / 'releases/assets' / org / 'togavsu' / tag / 'togavsu-setup-skill.zip', 'w') as archive:
     archive.writestr('togavsu-setup/SKILL.md', '# Setup fixture\n')
 install_compose = 'services:\n  caddy:\n    volumes:\n      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro\n      - caddy-data:/data\n'
@@ -219,8 +220,95 @@ shutil.copyfile(next(source.iterdir()), source / 'v999.0.0.tar.gz')
 PY
 expect_refusal 'tag/version mismatch' bash "$signer" "$tag" "$test_work/bad-tags"
 [[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating all tags'
+# The core release must record exactly core, supervisor and togavsu-laya (REL-01, REL-02).
+core_digests=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/digests.json
+cp "$core_digests" "$test_work/core-digests.good"
+jq '.images |= map(select(.name != "togavsu-laya"))' "$test_work/core-digests.good" > "$core_digests"
+expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tags"
+jq '.images += [.images[0] | .name = "togavsu-extra" | .ref = ("ghcr.io/charitonmedia/togavsu-extra@" + .digest)]' \
+  "$test_work/core-digests.good" > "$core_digests"
+expect_refusal 'unexpected release images' bash "$signer" "$tag" "$test_work/tags"
+cp "$test_work/core-digests.good" "$core_digests"
+[[ ! -f $FAKE_STATE/cosign.log ]] || fail 'signed before validating the core image record'
+echo "PASS core digest record must name togavsu-core, togavsu-supervisor and togavsu-laya, refused before signing"
 
-# Full offline signing run: 14 dispatches, 12 packages on module releases, the same 12 and one index on the core release.
+# REL-01: the release workflow fetches the Laya model files from the laya-model-v4 draft
+# release (asset names are model-folder paths with / written as __) and checks each
+# against deploy/release/laya-model.sha256 before any image is built or pushed.
+fetcher=$root/scripts/release/fetch-laya-model.sh
+laya_assets=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/laya-model-v4
+laya_files='model.safetensors rl_agent_config.json checkpoint_meta.json encoder/config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json question.json'
+mkdir -p "$laya_assets" "$test_work/laya-source/encoder" "$test_work/laya-source/tokenizer"
+for path in $laya_files; do
+  printf 'laya fixture %s\n' "$path" > "$test_work/laya-source/$path"
+  cp "$test_work/laya-source/$path" "$laya_assets/${path//\//__}"
+done
+# shellcheck disable=SC2086 # one path per word
+(cd "$test_work/laya-source" && for path in $laya_files; do sha256sum "./$path"; done) > "$test_work/laya.sha256"
+grep -v '  ./question.json$' "$test_work/laya.sha256" > "$test_work/laya-required.sha256"
+export LAYA_MODEL_SHA256=$test_work/laya.sha256
+laya_fetch() { # build context directory
+  bash "$fetcher" "$1" > "$test_work/laya-fetch.log" 2>&1 || { cat "$test_work/laya-fetch.log" >&2; return 1; }
+}
+laya_listed() { # build context directory, hashes file: the model folder holds exactly the listed files
+  diff <(cd "$1/model" && find . -type f | sort) <(sed 's/^[0-9a-f]*  //' "$2" | sort) >/dev/null
+}
+mkdir "$test_work/laya-ok"
+laya_fetch "$test_work/laya-ok" || fail 'Laya model fetch'
+laya_listed "$test_work/laya-ok" "$LAYA_MODEL_SHA256" || fail 'Laya model folder does not hold exactly the listed files'
+cmp -s "$test_work/laya-ok/model.sha256" "$LAYA_MODEL_SHA256" || fail 'model.sha256 is not the committed hashes'
+cmp -s "$test_work/laya-ok/model/encoder/config.json" "$test_work/laya-source/encoder/config.json" || fail 'encoder__config.json not placed at encoder/config.json'
+(cd "$test_work/laya-ok/model" && sha256sum --strict --quiet -c ../model.sha256) || fail 'Dockerfile check of model.sha256'
+mkdir -p "$test_work/laya-rerun/model"
+cp "$LAYA_MODEL_SHA256" "$test_work/laya-rerun/model.sha256"
+laya_fetch "$test_work/laya-rerun" || fail 'Laya fetch into an empty model folder with the same model.sha256'
+mkdir -p "$test_work/laya-readme/model"
+printf 'The category model files go here.\n' > "$test_work/laya-readme/model/README.md"
+laya_fetch "$test_work/laya-readme" || fail 'Laya fetch into a model folder holding only the committed README.md'
+cmp -s "$test_work/laya-readme/model/model.safetensors" "$test_work/laya-source/model.safetensors" || fail 'Laya fetch beside README.md'
+[[ $(find "$test_work/laya-readme/model" -type f ! -perm -o=r | wc -l) == 0 ]] || fail 'a fetched Laya model file is not readable by the service user'
+mkdir "$test_work/laya-required"
+LAYA_MODEL_SHA256=$test_work/laya-required.sha256 laya_fetch "$test_work/laya-required" || fail 'Laya fetch without question.json'
+laya_listed "$test_work/laya-required" "$test_work/laya-required.sha256" || fail 'unlisted question.json was fetched'
+laya_refusal() { # expected message, hashes file
+  rm -rf -- "$test_work/laya-refused"
+  mkdir "$test_work/laya-refused"
+  expect_refusal "$1" env LAYA_MODEL_SHA256="$2" bash "$fetcher" "$test_work/laya-refused"
+  [[ ! -e $test_work/laya-refused/model && ! -e $test_work/laya-refused/model.sha256 ]] || fail "refused Laya fetch left model files: $1"
+}
+mv "$laya_assets/tokenizer__tokenizer.json" "$test_work/tokenizer.good"
+laya_refusal 'local gh:' "$LAYA_MODEL_SHA256"
+mv "$test_work/tokenizer.good" "$laya_assets/tokenizer__tokenizer.json"
+cp "$laya_assets/model.safetensors" "$test_work/weights.good"
+printf 'changed weights\n' > "$laya_assets/model.safetensors"
+laya_refusal 'does not match' "$LAYA_MODEL_SHA256"
+mv "$test_work/weights.good" "$laya_assets/model.safetensors"
+laya_refusal 'Laya model hashes are missing' "$test_work/no-such.sha256"
+grep -v 'encoder/config.json$' "$LAYA_MODEL_SHA256" > "$test_work/laya-case.sha256"
+laya_refusal 'laya-model.sha256 is missing encoder/config.json' "$test_work/laya-case.sha256"
+{ cat "$LAYA_MODEL_SHA256"; printf '%064d  ./training/train.jsonl\n' 0; } > "$test_work/laya-case.sha256"
+laya_refusal 'may not ship: training/train.jsonl' "$test_work/laya-case.sha256"
+{ cat "$LAYA_MODEL_SHA256"; printf '%064d  ./checkpoint.pt\n' 0; } > "$test_work/laya-case.sha256"
+laya_refusal 'may not ship: checkpoint.pt' "$test_work/laya-case.sha256"
+{ cat "$LAYA_MODEL_SHA256"; head -n 1 "$LAYA_MODEL_SHA256"; } > "$test_work/laya-case.sha256"
+laya_refusal 'twice' "$test_work/laya-case.sha256"
+sed '1s|  ./|  |' "$LAYA_MODEL_SHA256" > "$test_work/laya-case.sha256"
+laya_refusal 'lines must read' "$test_work/laya-case.sha256"
+sed 's/$/\r/' "$LAYA_MODEL_SHA256" > "$test_work/laya-case.sha256"
+laya_refusal 'plain newlines' "$test_work/laya-case.sha256"
+mkdir -p "$test_work/laya-stale/model"
+printf 'stale\n' > "$test_work/laya-stale/model/extra.bin"
+expect_refusal 'already holds files' bash "$fetcher" "$test_work/laya-stale"
+mkdir "$test_work/laya-other-hashes"
+cp "$test_work/laya-required.sha256" "$test_work/laya-other-hashes/model.sha256"
+expect_refusal 'model.sha256 differs from' bash "$fetcher" "$test_work/laya-other-hashes"
+expect_refusal 'Laya build context is missing' bash "$fetcher" "$test_work/no-such-context"
+[[ ! -e $test_work/laya-other-hashes/model ]] || fail 'refused Laya fetch created a model folder'
+unset LAYA_MODEL_SHA256
+echo "PASS Laya model fetch: asset mapping, exact file set, model.sha256 copy, optional question.json, committed README.md, readable files, missing/changed file, hashes-file and stale-folder refusals"
+
+# Full offline signing run: 15 dispatches (core, supervisor, togavsu-laya and 12 modules), 12 packages on
+# module releases, the same 12 and one index on the core release.
 WORKDIR=$test_work/requested-work bash "$signer" "$tag" "$test_work/tags" > "$test_work/sign.log" 2>&1 || { cat "$test_work/sign.log" >&2; fail 'full signing run'; }
 [[ ! -e $test_work/requested-work ]] || fail 'WORKDIR was not removed'
 index=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/modules.json
@@ -231,8 +319,12 @@ root, index = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 calls = [json.loads(line) for line in (root / 'gh.log').read_text().splitlines()]
 dispatches = [row for row in calls if row[:2] == ['workflow', 'run']]
 uploads = [row for row in calls if row[:2] == ['release', 'upload']]
-if len(dispatches) != 14 or len(uploads) != 25:
-    sys.exit('expected exactly 14 image dispatches and 25 asset uploads')
+if len(dispatches) != 15 or len(uploads) != 25:
+    sys.exit('expected exactly 15 image dispatches and 25 asset uploads')
+core = json.loads((index.parent / 'digests.json').read_text())
+signed = {arg for row in dispatches if row[row.index('--repo') + 1] == 'CharitonMedia/togavsu' for arg in row if arg.startswith('digest=')}
+if signed != {'digest=' + image['digest'] for image in core['images']} or len(core['images']) != 3:
+    sys.exit('core release dispatches must sign togavsu-core, togavsu-supervisor and togavsu-laya')
 for row in calls:
     if row[0] not in ['api', 'release', 'workflow', 'run'] or '--clobber' in row:
         sys.exit('unexpected GitHub mutation')
@@ -311,13 +403,13 @@ printf 'not a zip\n' > "$install"
 expect_refusal 'is not a readable zip' env TOGAVSU_RELEASE_TAG="$tag" sh "$verifier"
 mv "$test_work/install.good.zip" "$install"
 echo "PASS install zip required, missing compose/mount/key, builds, outside-deploy and bad ZIP refusals"
-for name in togavsu-core togavsu-supervisor; do
+for name in togavsu-core togavsu-supervisor togavsu-laya; do
   expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$REGISTRY/$name:$tag" sh "$verifier"
 done
 expect_refusal 'supervisor image ships a different cosign.pub' env TOGAVSU_RELEASE_TAG="$tag" FAKE_SHIPPED_KEY="$MODULE_PUBLIC_KEY" sh "$verifier"
 first_ref=$(jq -r '.modules[0].image' "$index")
 expect_refusal 'unsigned image:' env TOGAVSU_RELEASE_TAG="$tag" FAKE_FAIL_REF="$first_ref" sh "$verifier"
-echo "PASS sh entrypoint, unsigned core/supervisor/module and shipped-key refusals"
+echo "PASS sh entrypoint, unsigned core/supervisor/laya/module and shipped-key refusals"
 pending=$(env GH=gh GITHUB_ACTIONS=true GH_TOKEN= GITHUB_TOKEN= TOGAVSU_RELEASE_TAG="$tag" sh "$verifier" 2>&1) && status=0 || status=$?
 [[ $status == 3 && $pending == *'PENDING signed release: this job has no GitHub token'* ]] || fail "tokenless Actions job must stay pending, got $status: $pending"
 echo "PASS tokenless Actions job stays pending"

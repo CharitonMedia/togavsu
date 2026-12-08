@@ -8,11 +8,15 @@
 # --insecure-ignore-tlog=true only because the signatures are not in that log).
 #
 # publish (a v* tag push, or a manual run with operation=publish and the tag): builds
-# deploy/core.Dockerfile and Dockerfile at the tag, pushes them to ghcr.io/charitonmedia
-# as togavsu-core:<tag> and togavsu-supervisor:<tag>, and records each image digest in
+# deploy/core.Dockerfile, Dockerfile and deploy/laya (Laya, the category model, for the
+# processor) at the tag, pushes them to ghcr.io/charitonmedia as togavsu-core:<tag>,
+# togavsu-supervisor:<tag> and togavsu-laya:<tag>, and records each image digest in
 # the job summary and in the tag's GitHub release as digests.json, next to compose.yaml,
 # the setup skill zip and togavsu-install-<tag>.zip (compose.yaml plus the deploy files it
-# mounts). It refuses to replace a digests.json the tag already has.
+# mounts). It refuses to replace a digests.json the tag already has. Before any image is
+# pushed it fetches the Laya model files from the laya-model-v4 draft release and checks
+# each against deploy/release/laya-model.sha256 (scripts/release/fetch-laya-model.sh); a
+# missing or changed file stops the release there.
 #
 # attach-signature (manual only): takes one image digest and a base64 signature and
 # base64 payload made off GitHub with the release key. It refuses unless the digest is
@@ -112,6 +116,9 @@ jobs:
             echo "could not look up release $TAG; refusing to push images" >&2
             exit 1
           fi
+      - name: Fetch and check the Laya model files
+        # REL-01: a missing or changed model file stops here, before any image is pushed.
+        run: bash scripts/release/fetch-laya-model.sh deploy/laya
       - name: Package setup skill from the tag
         run: bash scripts/release/package-skill.sh "$TAG" "$RUNNER_TEMP/togavsu-setup-skill.zip"
       - name: Log in to ghcr.io
@@ -123,24 +130,28 @@ jobs:
           # The checked-out tag, not GITHUB_SHA: a manual run's GITHUB_SHA is the ref it was dispatched from.
           rev=$(git rev-parse HEAD)
           docker buildx create --use --name release >/dev/null
-          build() { # image, dockerfile
+          build() { # image, dockerfile, build context (default the repository root)
             docker buildx build --platform linux/amd64 --push --provenance=false \
               --build-arg "TOGAVSU_VERSION=$version" \
               --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
               --label "org.opencontainers.image.revision=$rev" \
-              -f "$2" -t "$REGISTRY/$1:$TAG" --metadata-file "$RUNNER_TEMP/$1.json" .
+              -f "$2" -t "$REGISTRY/$1:$TAG" --metadata-file "$RUNNER_TEMP/$1.json" "${3:-.}"
             digest=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/$1.json")
             printf '%s' "$digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "no digest for $1" >&2; exit 1; }
             printf '%s' "$digest" > "$RUNNER_TEMP/$1.digest"
           }
           build togavsu-core deploy/core.Dockerfile
           build togavsu-supervisor Dockerfile
+          # Laya runs on the processor: the Dockerfile's default build arguments, no TORCH_INDEX.
+          build togavsu-laya deploy/laya/Dockerfile deploy/laya
           jq -n --arg tag "$TAG" --arg rev "$rev" --arg reg "$REGISTRY" \
             --arg core "$(cat "$RUNNER_TEMP/togavsu-core.digest")" \
             --arg sup "$(cat "$RUNNER_TEMP/togavsu-supervisor.digest")" \
+            --arg laya "$(cat "$RUNNER_TEMP/togavsu-laya.digest")" \
             '{tag: $tag, revision: $rev, signed: false, transparency_log: false,
               images: [{name: "togavsu-core", ref: ($reg + "/togavsu-core@" + $core), digest: $core},
-                       {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup}]}' \
+                       {name: "togavsu-supervisor", ref: ($reg + "/togavsu-supervisor@" + $sup), digest: $sup},
+                       {name: "togavsu-laya", ref: ($reg + "/togavsu-laya@" + $laya), digest: $laya}]}' \
             > "$RUNNER_TEMP/digests.json"
       - name: Render release compose
         run: bash scripts/release/render-compose.sh "$RUNNER_TEMP/digests.json" > "$RUNNER_TEMP/compose.yaml"
@@ -160,7 +171,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"
-            { cat docs/release/alpha-notice.md; echo; echo "Before this release is published, the core and supervisor images are signed with the Togavsu release key (deploy/release/cosign.pub), and every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). Each signature verifies against its key. digests.json records each image digest."; echo; echo "To install, download togavsu-install-$TAG.zip, unzip it, and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
+            { cat docs/release/alpha-notice.md; echo; echo "The core, supervisor and Laya category model (togavsu-laya) images are signed with the Togavsu release key (deploy/release/cosign.pub); check them with the three cosign verify commands in the install guide. A second key covers modules: every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). digests.json lists each image digest as built, before signing."; echo; echo "To install, unzip togavsu-install-$TAG.zip and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes-file "$notes"
           fi
