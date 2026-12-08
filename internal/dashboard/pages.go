@@ -1078,6 +1078,22 @@ func tabLabel(id string) string {
 
 type PaymentProcessorChoice struct{ ID, Label string }
 
+// withStoredProcessor keeps the stored processor in the dropdown when it is no
+// longer offered (its module was disabled or lost payments:write). Without it the
+// browser would post the first choice, and saving any other field on the tab would
+// quietly move the firm to that processor.
+func withStoredProcessor(choices []PaymentProcessorChoice, stored string) []PaymentProcessorChoice {
+	if stored == "" {
+		return choices
+	}
+	for _, c := range choices {
+		if c.ID == stored {
+			return choices
+		}
+	}
+	return append([]PaymentProcessorChoice{{ID: stored, Label: stored + " (not enabled)"}}, choices...)
+}
+
 type settingRow struct {
 	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
@@ -1208,6 +1224,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			if err != nil {
 				return "", "", nil, err
 			}
+			row.ProcessorChoices = withStoredProcessor(row.ProcessorChoices, e.Value)
 		}
 		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
 			adv := row
