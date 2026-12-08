@@ -4,11 +4,13 @@ Decision owner: Patrick Nolan, product owner.
 
 ## Decision
 
-The firm picks the model for each Doc Tender step on the AI tab, and a local model may do any of them, labeling and categorizing included. A local model's address alone is enough to start Doc Tender; no cloud key is needed.
+The firm picks the model for each Doc Tender step on the AI tab, and a local model may do any of them, labeling and categorizing included. A local model's address, with local picked as the primary provider, is enough to start Doc Tender; no cloud key is needed.
 
 This supersedes the core PRD rule that labeling and categorizing never run on a local endpoint and that the AI tab doesn't offer one for them (sections 8.7 and 8.21, and acceptance case AC-052), and the setup skill and install guide lines that a local model alone never starts Doc Tender. Defaults are unchanged: labeling and categorizing still start on gpt-6.1-sol once an OpenAI key is set, and on the primary provider's strong model otherwise.
 
 The court-notice rule is no longer tied to Missouri. Mail from a court email domain the firm lists on the Doc Tender tab (setting doctender.court_email_domains, empty by default) is filed as a court notice; nothing names courts.mo.gov or any other state's courts in the code. This follows his standing rule that Togavsu gives the attorney options and never hard-codes a legal rule. The court_notice category's description says "online case record page" in place of Case.net for the same reason.
+
+This amends the alpha-doc-tender assignment in docs/build/tasks.json and docs/build/controller-plan.json to match, and adds the shared help Markdown renderer (internal/help/markdown.go and its test) to that task's paths so the agent prompt below can render as one block to copy.
 
 The retraining help gains a prompt the firm can hand to its own AI agent, with a short guide to choosing or building the training set.
 
