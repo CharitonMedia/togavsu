@@ -31,6 +31,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/doctender"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/editor"
+	"github.com/CharitonMedia/togavsu/internal/fieldkey"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/help"
 	"github.com/CharitonMedia/togavsu/internal/identity"
@@ -276,6 +277,13 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err := pool.PingContext(ctx); err != nil {
 		return fail(fmt.Errorf("core: database: %w", err))
 	}
+	// A firm restored from another computer keeps its own field key, sealed in the
+	// database with this installation's key. Every seal below uses that key.
+	key, err := fieldkey.Resolve(ctx, pool, cfg.Key)
+	if err != nil {
+		return fail(fmt.Errorf("core: field key: %w", err))
+	}
+	cfg.Key = key
 	if err := audit.InstallPrivileges(ctx, pool); err != nil {
 		return fail(fmt.Errorf("core: audit privileges: %w", err))
 	}
@@ -325,6 +333,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.sysMail = sysMail
+	sysMail.admins = func(ctx context.Context) ([]string, error) {
+		admins, err := usersWithRole(ctx, pool, domain.RoleAdmin)
+		var to []string
+		for _, u := range admins {
+			if u.Email != "" {
+				to = append(to, u.Email)
+			}
+		}
+		return to, err
+	}
 	app.supervisorMailOutbox = cfg.SupervisorMailOutbox
 	if app.supervisorMailOutbox == "" {
 		app.supervisorMailOutbox = SupervisorMailOutboxPath

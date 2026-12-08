@@ -115,6 +115,10 @@ type RestoreRecord struct {
 	Cleanup  string    `json:"cleanup,omitempty"`
 	Started  time.Time `json:"started"`
 	Finished time.Time `json:"finished,omitempty"`
+	// Reenter lists the secrets the admin must enter again: the archive came
+	// from another computer without its field key, so what was sealed with that
+	// key does not open here. Empty when nothing was lost.
+	Reenter []string `json:"reenter,omitempty"`
 }
 
 // Catalog reads live database names. An error means the catalog was not
@@ -507,6 +511,9 @@ func recordFromEvent(ev Event) RestoreRecord {
 		Cleanup:  ev.Fields["cleanup"],
 		Source:   ev.Fields["source"],
 	}
+	if v := ev.Fields["reenter"]; v != "" {
+		rec.Reenter = strings.Split(v, "\n")
+	}
 	if rec.BackupID == "" {
 		rec.BackupID = ev.Fields["backup"]
 	}
@@ -672,6 +679,11 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	if err != nil {
 		return o.closeStopped(rec, stopped, err, "")
 	}
+	// The secrets to re-enter describe the loaded copy, so they are kept in memory
+	// until the swap commits and are saved with that outcome. A path that leaves the
+	// previous database live (a rollback, an unobserved swap, a crash before the
+	// commit) never records them.
+	var reenter []string
 	apply := func(ctx context.Context, payload RestorePayload) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -717,8 +729,14 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			})
 			return herr
 		})
+		ctx = WithFieldKeyReport(ctx, func(list []string) error {
+			reenter = append([]string(nil), list...)
+			return nil
+		})
 		ctx = WithSwapCommitted(ctx, func(configured, fresh, replaced string) error {
-			_, herr := o.persist(o.current(rec.ID, rec), phaseApplied, func(cur *journalRecord) {
+			cur := o.current(rec.ID, rec)
+			cur.Reenter = reenter
+			_, herr := o.persist(cur, phaseApplied, func(cur *journalRecord) {
 				if cur.Database == nil {
 					cur.Database = &databaseIntent{Configured: configured, Fresh: fresh, Replaced: replaced}
 				}
@@ -763,6 +781,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 	err = o.Store.Restore(opCtx, rec.BackupID, "", apply)
 	rec = o.current(rec.ID, rec)
 	if errors.Is(err, errCommitUnjournaled) {
+		rec.Reenter = reenter // the loaded copy is live; its record was not saved
 		return o.finishCommittedUnjournaled(rec, stopped, err)
 	}
 	if errors.Is(err, errRollbackUnjournaled) {
@@ -781,6 +800,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 		if o.Outbox != nil {
 			_ = o.Outbox.Notify(context.Background(), "Restore failed", "The archive was not applied. Existing data was left in place. "+Scrub(err.Error()))
 		}
+		rec.Reenter = nil // the existing database stayed live
 		return o.closeStopped(rec, stopped, err, "")
 	}
 	if _, err := o.persist(rec, phaseApplied, nil); err != nil {
@@ -807,6 +827,10 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	saved, perr := o.persist(rec, phaseCompleted, nil)
 	if perr != nil {
 		return o.keepPending(rec, phaseApplied, "journal_unpersisted", errors.Join(persistErr, perr))
+	}
+	if len(saved.Reenter) > 0 && o.Outbox != nil {
+		_ = o.Outbox.Notify(context.Background(), "Restore finished: enter these secrets again",
+			"The backup came from another computer and does not carry its field encryption key, so what that key sealed cannot be opened here. Enter these again:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
 }
@@ -2160,6 +2184,9 @@ func (o *Operations) recordRestore(rec RestoreRecord) {
 	if rec.Source != "" {
 		fields["source"] = rec.Source
 	}
+	if len(rec.Reenter) > 0 {
+		fields["reenter"] = strings.Join(rec.Reenter, "\n")
+	}
 	if !rec.Started.IsZero() {
 		fields["started"] = rec.Started.UTC().Format(time.RFC3339Nano)
 	}
@@ -2224,6 +2251,7 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		return saved, errors.Join(ferr, rerr)
 	}
 	saved.Error = "files_rolled_back"
+	saved.Reenter = nil // the previous database is live again
 	if again, err := o.persist(saved, phaseFailed, nil); err == nil {
 		saved = again
 	}

@@ -2,7 +2,7 @@
 
 A backup archive is a tar file encrypted with AES-256-GCM under the firm's backup passphrase. A wrong passphrase or a single flipped ciphertext byte makes decryption fail.
 
-The archive doesn't hold the field encryption key from the `appsecrets` volume. If the computer is lost, a restore on another computer can't open the encrypted fields (such as SSN and EIN numbers, two-factor secrets, LawPay keys, the mail server password, AI keys, storage logins, module secrets, and the stored backup passphrase). Moving to a new computer by backup and restore is untested.
+Each archive carries the firm's field key, sealed with the backup passphrase, so a restore on another computer can open the encrypted fields: the mail server password, AI provider keys, storage backend credentials, module secrets, two-factor secrets, and the sealed identifiers in client records. See [Field key](#field-key).
 
 ## Encryption
 
@@ -46,6 +46,7 @@ Retention deletes a receipt's archive and its sidecar together, and counts the d
 - `db/dump.sql`: plain `pg_dump` output.
 - `files/bytes.tar`: the core's file export (`file_bytes` in the manifest: name, SHA-256, size). See below.
 - `files/{sha256}`: content-addressed blobs (`files` in the manifest). Current backups don't write them, and restore refuses an archive that lists them (see Restore).
+- `field_key` in the manifest (optional): the firm's field key, sealed. See [Field key](#field-key).
 
 Module data volumes aren't in the archive.
 
@@ -59,6 +60,28 @@ The supervisor reads `files/bytes.tar` from the core's `GET /internal/v1/file-by
 Each version or rendition is copied once per archive; they never change. The core sends an `X-Togavsu-Export: complete` trailer after the last byte. The backup fails on a stream without that trailer, on a redirect, or on a body that isn't `application/x-tar`.
 
 The safety backup a restore takes while the core is stopped has no `file_bytes`. It doesn't need them: a restore never deletes stored file bytes, and the files that rollback point names are still in storage.
+
+### Field key
+
+The field key is the 32-byte key that seals the SMTP password, AI provider keys, storage backend credentials, module secrets, two-factor secrets, and sealed client identifiers. Install generates it into `/appsecrets/field_key`. It isn't in the database, so a dump alone can't open what it sealed on another computer.
+
+Every backup carries the key as `field_key` in the manifest, never in plain form. It's sealed with AES-256-GCM under a key stretched from the backup passphrase with PBKDF2-HMAC-SHA256: `kdf` is `pbkdf2-sha256`, with `iterations` and its own random 16-byte `salt` (base64). The archive id is the additional data, and `sealed` holds base64 of the nonce and ciphertext. The key opens only with the passphrase and only for the archive it was written into, and it sits sealed inside the encrypted tar.
+
+The supervisor reads the key from the core's database (`core.core_field_key`, below) or, when that row is absent, from its own `FIELD_KEY_FILE`. A backup fails when the key can't be read, instead of going out without it. A supervisor started without a field key writes archives without `field_key`.
+
+On restore, the supervisor opens `field_key` with the passphrase at decrypt, before writers stop. A `field_key` that won't open fails the restore with `invalid_backup`. After the dump loads into the new database and before the swap, the supervisor makes the archive's key the restored firm's key on this installation:
+
+- If the archive's key differs from this installation's key, the supervisor seals it with this installation's key (AES-256-GCM, additional data `togavsu/field-key/v1`, stored as `fieldkey:v1:` plus base64) into the one row of `core.core_field_key`, owned by the core's role. The installation key itself never changes.
+- If the archive's key is this installation's own, the row is removed.
+- If the archive has no `field_key`, a row from the dump that opens with this installation's key stays, and any other is removed.
+
+At startup the core uses the key in `core.core_field_key` when the row exists, and this installation's key otherwise. A row that won't open with this installation's key stops the core with an error, so the core never seals new secrets with the wrong key. The row goes into the loaded database before the swap, so the key moves with the data it opens: a rollback to the safety backup brings back the previous row with the previous database. The supervisor's own destination credentials stay sealed with the installation key and aren't in the archive.
+
+Archives written before this change, and archives from a supervisor without a field key, have no `field_key` and restore as before. After loading one, and after adopting a key, the supervisor tries every sealed value in the loaded copy with the key the core will use. It checks each store on its own, because an older install may keep its secret settings in plain text while its other stores are sealed: secret settings, storage backend connection settings, module secrets, two-factor secrets, and the sealed identifiers in client records.
+
+The restore record's `reenter` list names each secret setting that won't open (`Setting: <key>`; the core's restore API shows it as `Setting: <label> (<key>)`), each such storage backend and module by name, and the count of two-factor enrollments and client records that won't open. The list is saved with the swap's commit, so a restore that leaves the previous database live (failed, rolled back, or not confirmed) never shows one. The admin gets the same list in the restore notice, "Restore finished: enter these secrets again". The restore itself completes. Those secrets have to be entered again, and users counted under two-factor set it up again.
+
+The format string stays `togavsu-backup-v1`. `field_key` is optional: an older supervisor ignores it and restores the archive as before, and this supervisor restores archives without it.
 
 ## Uploaded and fetched archives
 

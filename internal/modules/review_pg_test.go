@@ -39,7 +39,7 @@ VALUES ($1,$2,$2,$3,'staff',$3,'matter.created','matter',$4,$4,'synthetic',0)`
 		t.Fatal(err)
 	}
 	firstCommittedID, _ := domain.NewID()
-	if _, err := e.app.Pool.ExecContext(e.ctx, insert, string(firstCommittedID), lateAt+1000, string(e.staff.UserID), string(e.walled.ID)); err != nil {
+	if _, err := e.app.Pool.ExecContext(e.ctx, insert, string(firstCommittedID), lateAt+1000, string(e.staff.UserID), string(e.open.ID)); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := ahead.Pump(e.ctx); err != nil || n != 1 {

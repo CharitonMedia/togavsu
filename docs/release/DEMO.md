@@ -47,9 +47,11 @@ docker compose exec core /usr/local/bin/core load-sample-firm
 
 The sample load runs once per stack. The audit log marks the **start** of each load. A second run is refused, even after an interrupted first one. To load again, reset the stack first.
 
-## Sign-in buttons
+## Signing in
 
-The demo sign-in screen has buttons for Admin, Attorney, Staff, Accountant, and Client. Visitors from the internet can use them. Each button opens a normal audited session and refuses any account outside `@example.test`. Nobody can type an email and get in without a password.
+The demo sign-in screen prints one login above the normal form: username `Demo`, password `Demo`, in any letter case. It signs the visitor in as the sample firm's admin. The login is a fixed value in the demo build's code, not an account in the database, so every hourly reset keeps it. A normal build refuses it and runs the usual email and password check.
+
+Under the form are buttons for Admin, Attorney, Staff, Accountant, and Client. Demo/Demo and the buttons take the same path: visitors from the internet can use them, a post from another site is refused, each opens a normal audited session, and any account outside `@example.test` is refused. Demo/Demo skips the admin account's own password and the failed-sign-in lockout, as the Admin button does.
 
 Two-factor can't be set up on the accounts behind the buttons, which keeps one visitor from locking the next one out. The buttons never stand in for a second factor either: an account that has one is refused.
 

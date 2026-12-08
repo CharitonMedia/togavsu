@@ -42,6 +42,9 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 
 // ApplyProductRestore is the callback cmd/supervisor ships. A database-only
 // archive is loaded into a clean database and swapped in one transaction.
+// installed is this installation's field key: before the swap the archive's field
+// key is kept in the loaded copy under it (adoptFieldKey), and anything still sealed
+// with a key the archive did not carry goes to WithFieldKeyReport.
 // File bytes, module volumes, and remote storage objects are not written
 // back. An archive that carries file bytes is refused before that swap.
 //
@@ -49,11 +52,21 @@ func DumpCommand(bin, databaseURL string) func(context.Context, io.Writer) error
 // upgrade: a storage-backend adapter that writes each verified RestoredFile,
 // trigger: the files task registers that adapter and a restore test reads the
 // bytes back from the backend.
-func ApplyProductRestore(ctx context.Context, bin, adminURL, databaseURL string, payload RestorePayload) error {
+func ApplyProductRestore(ctx context.Context, bin, adminURL, databaseURL string, installed []byte, payload RestorePayload) error {
 	if len(payload.Files) > 0 || len(payload.Manifest.Files) > 0 {
 		return ErrFileRestoreUnsupported
 	}
-	return RestoreIntoCleanDatabase(ctx, bin, adminURL, databaseURL, payload.Dump, payload.Manifest.RecordCounts)
+	if bin == "" {
+		bin = "psql"
+	}
+	prepare := func(ctx context.Context, target, owner string) error {
+		reenter, err := adoptFieldKey(ctx, bin, target, owner, installed, payload.FieldKey)
+		if err != nil {
+			return err
+		}
+		return reportFieldKey(ctx, reenter)
+	}
+	return restoreIntoClean(ctx, bin, adminURL, databaseURL, payload.Dump, payload.Manifest.RecordCounts, prepare)
 }
 
 // RestoreIntoCleanDatabase loads dump into a new database, checks expect, and
@@ -61,6 +74,13 @@ func ApplyProductRestore(ctx context.Context, bin, adminURL, databaseURL string,
 // together. An error before that commit leaves the original database in place,
 // including tables and schemas that appeared after the backup.
 func RestoreIntoCleanDatabase(ctx context.Context, bin, adminURL, databaseURL string, dump io.Reader, expect map[string]int64) error {
+	return restoreIntoClean(ctx, bin, adminURL, databaseURL, dump, expect, nil)
+}
+
+// restoreIntoClean is RestoreIntoCleanDatabase with prepare, which runs on the loaded
+// and sealed copy (its admin URL, and the core role or "") just before the swap. An
+// error from it leaves the original database in place.
+func restoreIntoClean(ctx context.Context, bin, adminURL, databaseURL string, dump io.Reader, expect map[string]int64, prepare func(ctx context.Context, target, owner string) error) error {
 	if bin == "" {
 		bin = "psql"
 	}
@@ -115,6 +135,11 @@ func RestoreIntoCleanDatabase(ctx context.Context, bin, adminURL, databaseURL st
 	}
 	if err := sealRestored(ctx, bin, target, owner); err != nil {
 		return err
+	}
+	if prepare != nil {
+		if err := prepare(ctx, target, owner); err != nil {
+			return err
+		}
 	}
 	if err := swapDatabase(ctx, bin, adminURL, orig, fresh, suffix); err != nil {
 		// The fresh name still holds the loaded copy when the swap did not

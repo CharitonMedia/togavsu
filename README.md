@@ -1,5 +1,7 @@
 # Togavsu
 
+Togavsu is source-available practice management software for solo and small law firms. Your firm runs its own copy with Docker, and the data stays in your own Postgres database. The website is [togavsu.com](https://togavsu.com).
+
 A file that lands in an open Togavsu matter gets a name like `jones-2026-0117-engagement-letter-2026-11-03.docx` and is filed in the folder for its category, with a Markdown copy beside it for search.
 
 Togavsu is the from-scratch successor to the practice software Patrick Nolan built for his own law firm in Kirksville, Missouri. Chariton Media owns it. A firm pays nothing to run it on its own clients' matters.
@@ -38,7 +40,7 @@ By default, Togavsu backs itself up every night at 1 a.m. Keep a copy of those b
 
 Restoring a backup and adding backup destinations have no screens yet; the install guide gives the API calls. Backups skip any Docker volume a module keeps for its own data.
 
-The field encryption key isn't in any backup either; it sits only in the `appsecrets` volume. That key protects secret fields such as SSNs and EINs, LawPay keys, and the backup passphrase Togavsu stores. If the machine running Togavsu dies or is stolen, a restore onto new hardware leaves those fields unreadable. Moving an install by restoring its backup elsewhere is untested.
+Each backup carries the field encryption key, sealed with that passphrase. The key locks saved secrets such as the mail server password, AI provider keys, and module secrets, so a backup restored onto new hardware opens them. Anyone holding a backup and its passphrase can read them too.
 
 ## A firm's install needs Docker on Windows or Linux and ports 80 and 443
 

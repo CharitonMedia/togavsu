@@ -214,7 +214,8 @@ func TestCORE02BooksContactUpdatedPump(t *testing.T) {
 		m = strings.Replace(m, "name: Matter Clock", "name: Books Sync", 1)
 		m = strings.Replace(m, "permissions:\n",
 			"permissions:\n  - scope: books:read\n    reason: Filter books contact events.\n"+
-				"  - scope: payments:read\n    reason: See payer contacts.\n", 1)
+				"  - scope: payments:read\n    reason: See payer contacts.\n"+
+				"  - scope: contacts:read\n    reason: Receive contact updates.\n", 1)
 		m = strings.Replace(m, "events:\n  - time_entry.*\n  - matter.created\n",
 			"events:\n  - contact.updated\n  - matter.created\n", 1)
 		f[modules.ManifestFile] = []byte(m)

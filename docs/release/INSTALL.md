@@ -57,7 +57,7 @@ Setup asks for:
 - the first admin's name, email, and a password of 12 characters or more;
 - the backup passphrase, also 12 characters or more.
 
-**Write the backup passphrase down and keep it somewhere other than this computer.** No backup can be restored without it. Each archive is encrypted with AES-256 using that passphrase.
+**Write the backup passphrase down and keep it somewhere other than this computer.** No backup can be restored without it. Each archive is encrypted with AES-256 using that passphrase. The passphrase also guards the key to the firm's saved passwords and API keys inside each backup, so anyone holding a backup and its passphrase can read them.
 
 Setup then offers two-factor sign-in. Skip it, or scan the QR code with an authenticator app and type the six-digit code. If you turn it on, save the recovery codes; you see them once. Two-factor stays optional for every role until an admin requires it under Administrative > Security.
 
@@ -139,10 +139,9 @@ The backup API calls are in [Six jobs that run only through the API](#six-jobs-t
 
 **Keep at least one copy off this computer.** A dead disk takes every backup stored on it.
 
-Two things aren't in any backup yet:
+Module data volumes aren't in any backup yet.
 
-- Module data volumes.
-- The field encryption key. It lives only in the `appsecrets` volume on this computer. Togavsu encrypts some fields with it, such as Social Security and EIN numbers, LawPay keys, and the stored backup passphrase. **If this computer is lost, a restore on another computer can't open those fields.** There's no tested way to move the key to a new computer yet.
+Each backup carries the field encryption key, sealed with the backup passphrase. That key locks the firm's saved secrets, such as the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in, so a restore on another computer opens them with no extra step.
 
 ## Six jobs that run only through the API
 
@@ -167,13 +166,15 @@ A restore interrupts everyone. Tell staff before you start. It runs only through
 
 The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes are not restored yet (pending).
 
-Moving Togavsu to a new computer by backup and restore is untested. A new install writes its own field encryption key, which can't open the old install's encrypted fields.
+To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
+
+The backup carries the key to the firm's saved secrets (the mail server password, AI provider keys, storage backend credentials, module secrets, and two-factor sign-in), so they keep working on the new computer. A backup made before Togavsu started carrying that key still restores there, but those secrets won't open. The restore's status (`reenter` in `GET /api/v1/restores/{restore_id}`) and the restore notice list each one to enter again under Administrative, and users listed under two-factor sign-in set it up again. Make a fresh backup on the old computer right before you move and none of this comes up.
 
 ## Removing Togavsu
 
 `docker compose down` stops the stack and keeps every volume. `docker compose up -d --wait` brings the same firm back.
 
-**`docker compose down -v` deletes the firm for good.** It removes the database, the files, the backups on the local backup volume, and the generated keys in the `appsecrets`, `adminsecrets`, and `backupkey` volumes. Download a backup first and keep the backup passphrase. The field encryption key goes with `appsecrets` either way.
+**`docker compose down -v` deletes the firm for good.** It removes the database, the files, the backups on the local backup volume, and the generated keys in the `appsecrets`, `adminsecrets`, and `backupkey` volumes. Download a backup first and keep the backup passphrase.
 
 ## Troubleshooting
 

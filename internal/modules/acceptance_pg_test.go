@@ -273,7 +273,7 @@ VALUES ($1,$2,$2,$3,'staff',$3,'matter.created','matter',$4,$4,'synthetic',0)`, 
 	if err := mdb.QueryRowContext(e.ctx, `SELECT COUNT(*) FROM received_events WHERE event_id = $1 AND action = 'matter.created'`, string(evID)).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("module didn't receive the matter event: %d %v", n, err)
 	}
-	ds, _ := e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ := e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	for _, d := range ds {
 		if d.Status != "delivered" {
 			t.Fatalf("delivery: %+v", d)

@@ -251,7 +251,7 @@ Correct a settled payment with `reversePayment`; setting status `failed` isn't a
 
 ### Below-zero flag
 
-A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Someone walled off from the matter gets no in-app notice, and their email doesn't say which matter or how much. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) like any other event, with no `trust:read` check; the body names the flag and its matter. The OpenAPI document says delivery needs `trust:read` and carries the client, trust account, balance, ledger row, and which balance went negative; the running core does neither.
+A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Someone walled off from the matter gets no in-app notice, and their email doesn't say which matter or how much. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A client or account balance there counts only matters outside every wall at send time, so a matter walled after the event was queued drops out of the total. A flag a trust module raised has no core row and goes out without those fields.
 
 ### Replaceable domains
 
@@ -286,15 +286,25 @@ Search keeps reading matches until the scope's hit limit is full or the matches 
 
 Each record write lists the events it emits in `x-togavsu-events`. Events go out only after the transaction commits; a refused or rolled-back call emits nothing. Sixteen writes list none, among them `putFileChunk`, `putModuleSecret`, `callModuleContract`, and `postInboundWebhook`.
 
-Modules subscribe in their manifest, by exact name or a `prefix.*` pattern, and the core delivers through the `moduleEvent` webhook. The running core queues an event for every enabled, subscribed module that holds approved `events:read`, with these exceptions:
+Modules subscribe in their manifest, by exact name or a `prefix.*` pattern, and the core delivers through the `moduleEvent` webhook. A core event is queued for each enabled, subscribed module that holds approved `events:read` plus the read scope `x-togavsu-event-scopes` lists for that action in the OpenAPI document. `calendar_event.created` also needs `calendar:read`, for example; `events:read` doesn't stand in for it. The core holds an event back in these cases:
 
+- An action whose entry lists no scope (`auth.*`, `mail.sent`) goes to no module. Neither does a core action with no entry, meaning an emitted core action or anything under `core.` or `calendar.`; no other action's or root's scope stands in for it.
+- A `custom_field.*` event takes the read scope of the record the value is on: `contacts:read`, `matters:read`, `time:read`, or `expenses:read`. A definition event, or a value on any other record type, goes to no module.
+- A module's service principal sits outside every matter wall, so an event about a walled matter goes to no module.
+- A contact event (the contact, its address, email, phone, or tag, or any `contact.*` action) goes only to a module whose own `getContact` or child read would return that record. A contact who's a party only to walled matters reaches no module.
 - A `file.*` event also needs approved `files:read` and the module's service read access to the file where it sits now.
-- A payment, refund, or processor-initialization event is held back from a module the payment's matter wall shuts out. A payment with no matter follows the walls on its contact's matters. The module doesn't need `payments:read` to get these events.
+- A payment, refund, or processor-initialization event follows the payment's matter wall. A payment with no matter follows the walls on its contact's matters.
 - A `books:read` module doesn't get invoice, payment, expense, or trust events on a matter whose wall shuts it out, or `contact.updated` for a contact it can't read.
 - A grant goes only to the module it names. `file.background_authorized` carries `background_file_authorization`; `payment.processor_authorized` and `payment.refund_authorized` carry `processor_authorization` and `refund_authorization`.
 - Module lifecycle events (record type `module`) go to no module.
 
-Every other event reaches every subscribed module, a matter event on a walled matter included. The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. The OpenAPI document says the core also checks the emitting operation's read scope, the matter wall, and attorney-only conflict records before it builds the body; the running core makes only the checks listed above. Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and lists every delivery.
+A timeline action someone appends is never a core action. Under a shared root, such as `payment.future_event` on a fee agreement, or under a module's own root, it needs `events:read` and the subscription, the same as reading it from `listEvents`, plus the wall and money-record checks above.
+
+The core checks scope and walls again when a queued event comes due. If the module can't read it anymore, say because a wall went up after it was queued, the core doesn't send it and marks the delivery `failed` with `last_error` `withheld: the module may no longer read this event`.
+
+The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. `trust.flag_raised` adds the balance fields under [Below-zero flag](#below-zero-flag). The OpenAPI document also says an attorney-only conflict record holds a delivery back; the running core makes no such check.
+
+Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin is walled from and any core event the module couldn't read now.
 
 Failed deliveries retry on `api.webhook_attempts` over `api.webhook_window_hours` (8 attempts over 24 hours by default).
 

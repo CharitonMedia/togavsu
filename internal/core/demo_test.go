@@ -5,8 +5,10 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/demo"
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/supervisor"
@@ -43,7 +46,7 @@ func TestPublicDemoProduct(t *testing.T) {
 	var adminCSRF, clientCSRF string
 	for _, role := range []string{"Admin", "Attorney", "Staff", "Accountant", "Client"} {
 		w := demoRequest(a, "POST", "/demo/sign-in/"+role, "", nil, "")
-		want := "/practice/matters"
+		want := "/home"
 		if role == "Accountant" {
 			want = "/billing/invoices"
 		}
@@ -69,6 +72,16 @@ func TestPublicDemoProduct(t *testing.T) {
 		if page.Code != 200 || !strings.Contains(page.Body.String(), "Public demo.") {
 			t.Fatalf("%s landing %d %s", role, page.Code, page.Body.String())
 		}
+		for _, path := range []string{"/", "/home"} { // the brand link and sign-out Cancel
+			w := demoRequest(a, "GET", path, "", cookies, "")
+			loc := w.Header().Get("Location")
+			if role == "Client" && (w.Code != 303 || loc != "/portal") {
+				t.Fatalf("client GET %s: %d %s", path, w.Code, loc)
+			}
+			if role != "Client" && (w.Code == 404 || loc == "/portal") {
+				t.Fatalf("%s GET %s: %d %s", role, path, w.Code, loc)
+			}
+		}
 		if role == "Admin" {
 			adminCookies, adminCSRF = cookies, csrf
 		}
@@ -93,6 +106,9 @@ func TestPublicDemoProduct(t *testing.T) {
 		if !strings.Contains(login, "/demo/sign-in/"+role) {
 			t.Fatal("missing role button", role)
 		}
+	}
+	if !strings.Contains(login, html.EscapeString(demoSignInPrompt)) || !strings.Contains(login, `action="/login"`) || !strings.Contains(login, "Username") {
+		t.Fatal("demo sign-in page must print the Demo login above the sign-in form:", login)
 	}
 	if !strings.Contains(demoRequest(a, "GET", "/admin?tab=security", "", adminCookies, "").Body.String(), demo.Locked) {
 		t.Fatal("locked setting UI missing")
@@ -332,6 +348,54 @@ func TestPublicDemoRestoreHoldOpens(t *testing.T) {
 	}
 }
 
+// The printed Demo/Demo login signs in as the sample firm's admin through the
+// normal sign-in form, whatever the letter case, and the role buttons keep the
+// other roles.
+func TestPublicDemoPrintedLogin(t *testing.T) {
+	a := sampleApp(t)
+	setupSample(t, a)
+	ctx := context.Background()
+	if _, err := a.LoadSampleFirm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	post := func(form url.Values, headers map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/login", strings.NewReader(form.Encode()))
+		r.Host = "demo.example.test"
+		r.RemoteAddr = "8.8.8.8:51000"
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, r)
+		return w
+	}
+	for _, login := range [][2]string{{"Demo", "Demo"}, {"demo", "demo"}, {" Demo ", "DEMO"}} {
+		w := post(url.Values{"email": {login[0]}, "password": {login[1]}}, map[string]string{"Sec-Fetch-Site": "same-origin"})
+		if w.Code != 303 || w.Header().Get("Location") != "/home" {
+			t.Fatalf("%q/%q: %d %s %s", login[0], login[1], w.Code, w.Header().Get("Location"), w.Body.String())
+		}
+		var raw, csrf string
+		for _, c := range w.Result().Cookies() {
+			if c.Name == sessionCookie {
+				raw = c.Value
+			} else {
+				csrf = c.Value
+			}
+		}
+		p, err := a.Identity.Authenticate(ctx, identity.Presented{SessionToken: raw, Write: true, CSRF: csrf})
+		if err != nil || !p.Principal.HasRole(domain.RoleAdmin) {
+			t.Fatalf("%q/%q: not the sample admin: %v %+v", login[0], login[1], err, p)
+		}
+	}
+	if w := post(url.Values{"email": {"Demo"}, "password": {"wrong"}}, nil); w.Code == 303 {
+		t.Fatal("Demo with the wrong password signed in")
+	}
+	if w := post(url.Values{"email": {"Demo"}, "password": {"Demo"}}, map[string]string{"Sec-Fetch-Site": "cross-site"}); w.Code != http.StatusForbidden {
+		t.Fatalf("cross-site Demo login: %d %s", w.Code, w.Body.String())
+	}
+}
+
 func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
 	a := sampleApp(t)
 	setupSample(t, a)
@@ -371,6 +435,28 @@ func TestPublicDemoSignInRefusesCrossSitePosts(t *testing.T) {
 	} {
 		if w := post(h); w.Code != http.StatusSeeOther {
 			t.Fatalf("%s: %d %s", name, w.Code, w.Body.String())
+		}
+	}
+}
+
+// Staff land on Home; a client still lands on the portal, or on the password page
+// when a temporary password is due.
+func TestStaffLandOnHome(t *testing.T) {
+	id, err := domain.NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		p    domain.Principal
+		want string
+	}{
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleStaff}}, "/home"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleAdmin, domain.RoleClient}}, "/home"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleClient}}, "/portal"},
+		{domain.Principal{UserID: id, Roles: []domain.Role{domain.RoleClient}, MustChangePassword: true}, "/portal/security"},
+	} {
+		if got := afterSignInPath(c.p); got != c.want {
+			t.Fatalf("%v lands on %q, want %q", c.p.Roles, got, c.want)
 		}
 	}
 }
