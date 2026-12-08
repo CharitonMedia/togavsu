@@ -74,24 +74,24 @@ func (a *App) moduleCardPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	in, err := svc.Installed(r.Context(), id)
 	if err != nil || !in.Enabled || !in.Approved["payments:read"] || !in.Approved["payments:write"] {
-		moduleCardError(w, domain.Forbidden("module payment approval required"))
+		moduleCardError(w, domain.Forbidden("This module can't take card payments. Ask the firm to approve payments for it in Admin > Modules."))
 		return
 	}
 	if step := q.Get("step"); step != "" {
 		claims, err := modules.VerifyStepToken(svc.PublicStepKey(), step, time.Now())
 		if err != nil || claims.ModuleID != id || !in.Approved["public_pages:serve"] || !in.Manifest.AllowsPublicOperation("getPaymentHostedFields") || !in.Manifest.AllowsPublicOperation("chargeOperatingFee") {
-			moduleCardError(w, domain.Forbidden("public card access required"))
+			moduleCardError(w, domain.Forbidden("This page expired. Close this window and start again."))
 			return
 		}
 	} else {
 		claims, err := svc.VerifyContext(r.Context(), q.Get("context"))
 		if err != nil || claims.Module != id || claims.Provider != "" {
-			moduleCardError(w, domain.Forbidden("module viewer context required"))
+			moduleCardError(w, domain.Forbidden("This page expired. Close this window and start again."))
 			return
 		}
 		p := domain.Principal{UserID: claims.UserID, Roles: claims.Roles}
 		if !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAttorney) {
-			moduleCardError(w, domain.Forbidden("staff payment access required"))
+			moduleCardError(w, domain.Forbidden("Only staff can take a card here."))
 			return
 		}
 	}
@@ -99,7 +99,7 @@ func (a *App) moduleCardPage(w http.ResponseWriter, r *http.Request) {
 	requestID := q.Get("request_id")
 	msg, _ := json.Marshal(cardCollectMessage{Type: "togavsu:card.collect", RequestID: requestID, Purpose: purpose})
 	if !validateCardMessage(msg, "null", requestID, purpose, true) {
-		moduleCardError(w, domain.Invalid("purpose", "choose a consultation fee and valid request id"))
+		moduleCardError(w, domain.Invalid("purpose", "Something went wrong starting this payment. Close this window and start again."))
 		return
 	}
 	amount, err := a.Billing.OperatingFee(r.Context(), purpose)

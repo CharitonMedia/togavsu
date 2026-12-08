@@ -50,7 +50,7 @@ The message format is strict, with no additional properties:
 | Popup over the bound port | `{type: "togavsu:card.cancel", request_id}` |
 | Module over the bound port | `{type: "togavsu:card.received", request_id}` |
 
-`request_id` is a fresh 16–128 character ASCII identifier using letters, digits,
+`request_id` is a fresh ASCII identifier of 16 to 128 characters using letters, digits,
 underscore or hyphen. The helper uses 128 random bits from `crypto.getRandomValues`, which is available
 in opaque origins without requiring `crypto.randomUUID`. The popup accepts only its
 exact opener WindowProxy, browser origin `null`, matching request and purpose,

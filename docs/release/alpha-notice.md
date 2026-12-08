@@ -6,3 +6,8 @@ Compose configuration to turn module network limits on. An in-app core update
 before those steps keeps existing modules running with their current access and
 raises an admin warning that limits are off. Follow
 [Module network limits on existing installs](INSTALL.md#module-network-limits-on-existing-installs).
+
+Consultation fees now have an on/off switch and no built-in amounts. The upgrade
+turns fees on when a standard or emergency fee was already saved. If you relied
+on the old built-in $175/$500 amounts, enter your fees in Admin > Payments and
+turn the switch on.

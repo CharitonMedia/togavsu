@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"html"
 	"html/template"
 	"net/http"
 	"net/http/httptest"
@@ -69,7 +70,29 @@ quick_create:
 		}
 	}
 	for _, credential := range []string{"", "&context=forged", "&step=forged"} {
-		newClient(t, x.srv.URL).must(403, "GET", path+credential, nil)
+		page := newClient(t, x.srv.URL).must(403, "GET", path+credential, nil)
+		if !strings.Contains(page.body, "This page expired. Close this window and start again.") {
+			t.Fatal(page.body)
+		}
+	}
+	accountant, err := x.app.Modules.IssueContext(context.Background(), x.principal(x.acct), "final-portal", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+		text string
+	}{
+		{"/payments/card/missing-module", 403, "This module can't take card payments. Ask the firm to approve payments for it in Admin > Modules."},
+		{path + "&context=" + url.QueryEscape(accountant.Token), 403, "Only staff can take a card here."},
+		{"/payments/card/final-portal?purpose=wrong&request_id=0123456789abcdef&context=" + url.QueryEscape(ct.Token), 400, "Something went wrong starting this payment. Close this window and start again."},
+		{"/payments/card/final-portal?purpose=standard_consultation&request_id=short&step=" + url.QueryEscape(step), 400, "Something went wrong starting this payment. Close this window and start again."},
+	} {
+		page := newClient(t, x.srv.URL).must(tc.code, "GET", tc.path, nil)
+		if !strings.Contains(html.UnescapeString(page.body), tc.text) || !strings.Contains(page.body, `id="card-cancel"`) {
+			t.Fatal(page.body)
+		}
 	}
 	wrongModule, err := modules.IssueStepToken(x.app.Modules.PublicStepKey(), "other-module", time.Hour, time.Now())
 	if err != nil {

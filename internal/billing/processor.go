@@ -96,7 +96,8 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	if p.Source == domain.SourceModule && p.ModuleID == in.ProcessorModuleID {
 		return ProcessorInit{}, domain.Forbidden("a processor cannot authorize itself")
 	}
-	if in.Destination == DestOperating && (in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
+	client := ClientOnly(p)
+	if in.Destination == DestOperating && (client || in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
 		amount, err := s.OperatingFee(ctx, in.FeeType)
 		if err != nil {
 			return ProcessorInit{}, err
@@ -106,7 +107,6 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	if err := amountField("amount_cents", in.AmountCents); err != nil {
 		return ProcessorInit{}, err
 	}
-	client := ClientOnly(p)
 	if client {
 		selected, err := s.PaymentProcessor(ctx)
 		if err != nil {
@@ -117,13 +117,6 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		}
 		if !in.InvoiceID.IsZero() {
 			return ProcessorInit{}, domain.Invalid("invoice_id", "Direct invoice payment not enabled on client portal. Use trust deposit.")
-		}
-		if in.Destination == DestOperating {
-			amount, err := s.OperatingFee(ctx, in.FeeType)
-			if err != nil {
-				return ProcessorInit{}, err
-			}
-			in.AmountCents = amount
 		}
 		if in.Destination == DestTrust {
 			if err := s.depositAmount(ctx, in.AmountCents, false); err != nil {

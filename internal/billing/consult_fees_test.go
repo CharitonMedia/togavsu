@@ -5,40 +5,132 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
 )
 
-func TestConsultFeesAcrossMethods(t *testing.T) {
-	f, _, _, matter, contact, _ := pmsFixture(t)
-	for _, method := range []string{"cash", "check", "card"} {
-		for _, state := range []string{"off", "unset", "set"} {
-			t.Run(method+"/"+state, func(t *testing.T) {
-				reg := f.svc.d.Settings
-				enabled, fee := "true", "15000"
+func setConsultSettings(t *testing.T, f *fx, values map[string]string) {
+	t.Helper()
+	if f.svc.d.Settings == nil {
+		t.Cleanup(overrideSettings(f.svc, nil))
+	}
+	for k, v := range values {
+		if _, err := f.svc.d.Settings.Set(f.ctx, k, v, f.admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestManualConsultPaymentsKeepEnteredAmount(t *testing.T) {
+	for _, feeType := range []string{"standard_consultation", "emergency_consultation"} {
+		for _, method := range []string{"cash", "check", "card"} {
+			for _, state := range []string{"off", "unset", "set"} {
+				for _, entry := range []string{"manual", "bulk"} {
+					t.Run(feeType+"/"+method+"/"+state+"/"+entry, func(t *testing.T) {
+						f := newFx(t)
+						matter, contact := f.matter("Discounted consultation", "hourly", 0, 0)
+						enabled, fee := "true", "15000"
+						if state == "off" {
+							enabled = "false"
+						}
+						if state == "unset" {
+							fee = ""
+						}
+						setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_enabled": enabled, "lawpay.consult_fee_cents": fee, "lawpay.emergency_fee_cents": fee})
+						in := PaymentInput{ContactID: contact, MatterID: matter.ID, AmountCents: 10000, Destination: DestOperating, Method: method, FeeType: feeType}
+						var pay Payment
+						var err error
+						if entry == "manual" {
+							pay, err = f.svc.CreatePayment(f.ctx, f.staff, in)
+						} else {
+							var rows []Payment
+							rows, err = f.svc.BulkPayments(f.ctx, f.staff, []PaymentInput{in, in})
+							if err == nil {
+								if len(rows) != 2 || rows[1].AmountCents != 10000 {
+									t.Fatalf("bulk payments: %+v", rows)
+								}
+								pay = rows[0]
+							}
+						}
+						if err != nil || pay.AmountCents != 10000 {
+							t.Fatalf("payment: %+v, %v", pay, err)
+						}
+						saved, err := f.svc.Payment(f.ctx, f.staff, pay.ID)
+						if err != nil || saved.AmountCents != 10000 || saved.FeeType != feeType {
+							t.Fatalf("saved payment: %+v, %v", saved, err)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
+func TestProcessorConsultPaymentKeepsAuthorizedAmount(t *testing.T) {
+	for _, feeType := range []string{"standard_consultation", "emergency_consultation"} {
+		for _, actor := range []string{"staff", "client"} {
+			for _, change := range []string{"fee changed", "fees off"} {
+				t.Run(feeType+"/"+actor+"/"+change, func(t *testing.T) {
+					f := newFx(t)
+					matter, contact := f.matter("Authorized consultation", "hourly", 0, 0)
+					capture := &grantCapture{}
+					f.svc.SetProcessors(capture)
+					setConsultSettings(t, f, map[string]string{"payments.processor": "alternate-pay", "lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "15000", "lawpay.emergency_fee_cents": "15000"})
+					p := f.staff
+					if actor == "client" {
+						p = f.clientUser(contact)
+					}
+					auth, err := f.svc.InitiateProcessorPayment(f.ctx, p, ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: matter.ID, AmountCents: 1, Destination: DestOperating, FeeType: feeType})
+					if err != nil || auth.AmountCents != 15000 || len(capture.creds) != 1 {
+						t.Fatalf("authorization: %+v, %v", auth, err)
+					}
+					if change == "fee changed" {
+						setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_cents": "20000", "lawpay.emergency_fee_cents": "20000"})
+					} else {
+						setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_enabled": "false"})
+					}
+					module := domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}
+					in := PaymentInput{ContactID: contact, MatterID: matter.ID, AmountCents: auth.AmountCents, Destination: DestOperating, Method: "card", Status: PayCompleted, FeeType: feeType}
+					for i := 0; i < 2; i++ {
+						pay, err := f.svc.CreateProcessorPayment(f.ctx, module, capture.creds[0], in)
+						if err != nil || pay.ID != auth.PaymentID || pay.AmountCents != auth.AmountCents || pay.Status != PayCompleted {
+							t.Fatalf("completion %d: %+v, %v", i, pay, err)
+						}
+					}
+					saved, err := f.svc.Payment(f.ctx, f.staff, auth.PaymentID)
+					if err != nil || saved.AmountCents != auth.AmountCents || countKind(t, f, kindPayment) != 1 {
+						t.Fatalf("saved payment: %+v, %v", saved, err)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestConsultChargesRequireEnabledFee(t *testing.T) {
+	for _, feeType := range []string{"standard_consultation", "emergency_consultation"} {
+		for _, state := range []string{"off", "unset"} {
+			t.Run(feeType+"/"+state, func(t *testing.T) {
+				f, gateway, client, matter, contact, _ := pmsFixture(t)
+				capture := &grantCapture{}
+				f.svc.SetProcessors(capture)
+				values := map[string]string{"lawpay.consult_fee_cents": "", "lawpay.emergency_fee_cents": ""}
+				want := "consult_fee_unset"
 				if state == "off" {
-					enabled = "false"
+					values = map[string]string{"lawpay.consult_fee_enabled": "false"}
+					want = "consult_fee_off"
 				}
-				if state == "unset" {
-					fee = ""
-				}
-				for k, v := range map[string]string{"lawpay.consult_fee_enabled": enabled, "lawpay.consult_fee_cents": fee} {
-					if _, err := reg.Set(f.ctx, k, v, f.admin); err != nil {
-						t.Fatal(err)
-					}
-				}
-				pay, err := f.svc.CreatePayment(f.ctx, f.staff, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: 1, Destination: DestOperating, Method: method, FeeType: "standard_consultation"})
-				if state == "set" {
-					if err != nil || pay.AmountCents != domain.Cents(15000) {
-						t.Fatal(pay, err)
-					}
-					return
-				}
+				setConsultSettings(t, f, values)
+				_, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, feeType)
 				var problem *PaymentError
-				want := "consult_fee_off"
-				if state == "unset" {
-					want = "consult_fee_unset"
+				if !errors.As(err, &problem) || problem.Code != want || gateway.ChargeCalls != 0 {
+					t.Fatalf("charge: %v, calls=%d", err, gateway.ChargeCalls)
 				}
-				if !errors.As(err, &problem) || problem.Code != want {
-					t.Fatal(err)
+				setConsultSettings(t, f, map[string]string{"payments.processor": "alternate-pay"})
+				for _, p := range []domain.Principal{f.staff, client} {
+					_, err := f.svc.InitiateProcessorPayment(f.ctx, p, ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: matter, AmountCents: 10000, Destination: DestOperating, FeeType: feeType})
+					if !errors.As(err, &problem) || problem.Code != want || len(capture.creds) != 0 {
+						t.Fatalf("authorization: %v, grants=%d", err, len(capture.creds))
+					}
 				}
 			})
 		}
