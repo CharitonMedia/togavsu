@@ -14447,7 +14447,7 @@
   },
   {
     "id": "AC-052",
-    "requirement": "With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers no local endpoint for labeling or categorizing.",
+    "requirement": "With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers a local endpoint for labeling and categorizing as it does for every other task.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -14486,7 +14486,7 @@
       "integrate-extensions",
       "alpha-doc-tender"
     ],
-    "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.",
+    "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers a local endpoint for labeling and categorizing.",
     "legacy_failures": [],
     "positive": [
       {
@@ -14513,11 +14513,11 @@
       {
         "phase": 5,
         "kind": "e2e",
-        "title": "AI tab offers a local endpoint for labeling",
+        "title": "AI tab leaves the local endpoint out for labeling",
         "arrange": "Admin on the AI tab.",
         "action": "Open the model choices for labeling and for categorizing.",
         "expect": [
-          "A local endpoint in either list fails the criterion."
+          "A list without the local endpoint fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."

@@ -115,7 +115,7 @@ Every AI call in Togavsu gets its model and key from this tab.
 - Per-task overrides and Doc Tender's models.
 - Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
 
-By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Neither ever runs on a local model. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
+By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->

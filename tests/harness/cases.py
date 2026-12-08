@@ -2064,7 +2064,7 @@ SPECS = {
         "recheck_phases": [7],
         "extra_dependencies": [],
         "legacy_failures": [],
-        "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.",
+        "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers a local endpoint for labeling and categorizing.",
         "positive": [
             _c("P1", 4, "integration", "Labeling log shows gpt-6.1-sol",
                "OpenAI test key set. Synthetic file that reaches labeling.",
@@ -2073,10 +2073,10 @@ SPECS = {
                _EVIDENCE),
         ],
         "failure": [
-            _c("F1", 5, "e2e", "AI tab offers a local endpoint for labeling",
+            _c("F1", 5, "e2e", "AI tab leaves the local endpoint out for labeling",
                "Admin on the AI tab.",
                "Open the model choices for labeling and for categorizing.",
-               ["A local endpoint in either list fails the criterion."],
+               ["A list without the local endpoint fails the criterion."],
                _EVIDENCE),
             _c("F2", 4, "integration", "Labeling log shows another model",
                "Test keys set.",

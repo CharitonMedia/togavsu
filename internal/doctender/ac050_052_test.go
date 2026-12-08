@@ -132,8 +132,9 @@ func TestAC051PatternAndCategoryFromTheTab(t *testing.T) {
 }
 
 // AC-052 P1, F1, F2: with an OpenAI test key set, the labeling call is logged with
-// gpt-6.1-sol; labeling and categorizing never offer or run on a local endpoint.
-func TestAC052LabelingModelAndNoLocalEndpoint(t *testing.T) {
+// gpt-6.1-sol; the firm may pick any model for labeling and categorizing, local ones
+// included (Patrick, Dec 8 2026).
+func TestAC052LabelingModelAndLocalEndpoint(t *testing.T) {
 	e := newEnv(t)
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	e.drain()
@@ -154,28 +155,45 @@ func TestAC052LabelingModelAndNoLocalEndpoint(t *testing.T) {
 		t.Fatalf("call log %v", seen)
 	}
 	for _, task := range []string{TaskLabeling, TaskCategorizing} {
-		for _, c := range ChoicesForTask(task) {
-			if c == ProviderLocal {
-				t.Fatalf("%s offers a local endpoint", task)
-			}
+		if !strings.Contains(strings.Join(ChoicesForTask(task), ","), ProviderLocal) {
+			t.Fatalf("%s does not offer a local endpoint", task)
 		}
 	}
 	h := e.handler(t)
 	res := e.call(h, e.admin, "GET", "/api/v1/doc-tender/model-choices", "")
 	var choices map[string][]string
 	_ = json.Unmarshal(res.Body.Bytes(), &choices)
-	if strings.Contains(strings.Join(choices[TaskLabeling], ","), "local") || !strings.Contains(strings.Join(choices[TaskOCR], ","), "local") {
-		t.Fatalf("choices %v", choices)
+	for _, task := range []string{TaskLabeling, TaskCategorizing, TaskOCR} {
+		if !strings.Contains(strings.Join(choices[task], ","), "local") {
+			t.Fatalf("choices %v", choices)
+		}
 	}
 	page := e.call(h, e.admin, "GET", "/admin/doc-tender", "")
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "never a local endpoint") || strings.Contains(page.Body.String(), "openai, anthropic, compatible, local") {
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "openai, anthropic, compatible, local") || strings.Contains(page.Body.String(), "never a local endpoint") {
 		t.Fatalf("tab: %d", page.Code)
 	}
-	// Even an override pointing labeling at a local endpoint is refused.
+	// An override pointing labeling at a local endpoint is honored.
 	e.set("ai.local_base_url", e.ai.srv.URL)
 	e.set("ai.task_overrides", `{"labeling": {"provider": "local", "model": "llama-local"}}`)
-	if _, err := e.router.Route(e.ctx, TaskLabeling, false); err != ErrLocalRefused {
-		t.Fatalf("local labeling route: %v", err)
+	if rt, err := e.router.Route(e.ctx, TaskLabeling, false); err != nil || rt != (Route{ProviderLocal, "llama-local"}) {
+		t.Fatalf("local labeling route: %v %v", rt, err)
+	}
+	// A local endpoint alone is enough to start Doc Tender, and labeling and
+	// categorizing then run on its strong model.
+	e.set("ai.task_overrides", `{}`)
+	e.set("ai.openai_api_key", "")
+	e.set("ai.primary_provider", "local")
+	if ok, err := e.router.Ready(e.ctx); err != nil || !ok {
+		t.Fatalf("ready with only a local endpoint: %v %v", ok, err)
+	}
+	for _, task := range []string{TaskLabeling, TaskCategorizing} {
+		if rt, err := e.router.Route(e.ctx, task, false); err != nil || rt.Provider != ProviderLocal {
+			t.Fatalf("%s route with only a local endpoint: %v %v", task, rt, err)
+		}
+	}
+	e.set("ai.local_base_url", "")
+	if ok, _ := e.router.Ready(e.ctx); ok {
+		t.Fatal("ready with no key and no local endpoint")
 	}
 	// Without an OpenAI key, labeling uses the primary provider's strong model.
 	e.set("ai.task_overrides", `{}`)

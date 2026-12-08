@@ -8452,7 +8452,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-052
 
-With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers a local endpoint for labeling and categorizing as it does for every other task.
 
 Phases in scope: 4, 5, 7.
 Full behavior phase: 5.
@@ -8463,7 +8463,7 @@ Pending dependencies: integrate-practice, integrate-finance, doc-tender, integra
 Legacy Doc Tender failures: none.
 Status: pending.
 
-With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers a local endpoint for labeling and categorizing.
 
 ### Positive
 
@@ -8481,7 +8481,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-052-F1 AI tab offers a local endpoint for labeling
+#### AC-052-F1 AI tab leaves the local endpoint out for labeling
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
@@ -8489,7 +8489,7 @@ Arrange: Admin on the AI tab.
 
 Action: Open the model choices for labeling and for categorizing.
 
-Expect: A local endpoint in either list fails the criterion.
+Expect: A list without the local endpoint fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

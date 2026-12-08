@@ -64,7 +64,7 @@ Setup then offers two-factor sign-in. Skip it, or scan the QR code with an authe
 Open Help & Training > Getting started > Admin next. It walks through every admin tab. Do these two first:
 
 - Administrative > Notifications and mail. Until SMTP is set, Togavsu can't email trust flags, reminders, invoices, password resets, or the failure notices described below. Togavsu sends over STARTTLS, usually on port 587. It doesn't support implicit TLS on port 465.
-- Administrative > AI and inference. Doc Tender reads no files until this tab has a key for Anthropic, OpenAI, or an OpenAI-compatible endpoint. Files still come in and wait. A local model alone never starts it.
+- Administrative > AI and inference. Doc Tender reads no files until this tab has a key for Anthropic, OpenAI, or an OpenAI-compatible endpoint, or the address of a local model. Files still come in and wait.
 
 ## Certificates
 

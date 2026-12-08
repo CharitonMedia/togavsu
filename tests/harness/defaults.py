@@ -93,7 +93,6 @@ DEFAULTS = (
     {"key": "below_zero_always_flags", "value": "fixed", "tab": "", "setting": False, "anchor": "a below-zero trust entry always flags"},
     {"key": "service_layer_permissions", "value": "fixed", "tab": "", "setting": False, "anchor": "permissions are checked in the service layer"},
     {"key": "s3_and_dropbox_encryption_always_on", "value": "fixed on", "tab": "Files and storage", "setting": False, "anchor": "always on for S3-compatible and Dropbox"},
-    {"key": "labeling_categorizing_no_local_endpoint", "value": "fixed off", "tab": "AI and inference", "setting": False, "anchor": "they never run on a local endpoint"},
 )
 
 # name, covers, folder, tier. Covers text is the PRD table cell.
