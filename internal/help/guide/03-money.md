@@ -22,7 +22,7 @@ Logs one entry: the matter, who it is for, the date, the hours, the activity, a 
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
-Up to three timers run at once, each with a description. You can start one before you know the matter and pick it at Stop and save. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
+You can run as many timers at once as the firm's Timers per Person setting allows (3 unless your admin changes it), each with a description. You can start one before you know the matter and pick it at Stop and save. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->

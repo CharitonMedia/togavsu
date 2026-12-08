@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // TimeInput creates or patches a time entry. Nil fields stay as they are on a patch.
@@ -803,6 +804,13 @@ func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.
 		}
 		if err := t.deleted("time_entry", id, before, ""); err != nil {
 			return err
+		}
+		// The entry's custom field values go with it, in the same transaction.
+		if s.d.Custom != nil {
+			target := practice.CustomTarget{RecordType: practice.RecordTimeEntry, RecordID: id, MatterID: before.MatterID, Action: "time_entry.deleted"}
+			if err := s.d.Custom.ClearRecordCustom(t.ctx, p, target); err != nil {
+				return err
+			}
 		}
 		return t.event("time_entry.deleted", "time_entry", id, before.MatterID, "Time entry deleted: "+before.Description, false)
 	})

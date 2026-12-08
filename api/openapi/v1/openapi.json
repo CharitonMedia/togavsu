@@ -75134,9 +75134,16 @@
         "additionalProperties": false,
         "properties": {
           "matter_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "UUIDv7."
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The new matter, or null to clear it; the timer then keeps running with no matter until one is picked before it saves."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "description": {
             "type": "string"
@@ -75147,7 +75154,7 @@
             "description": "UUIDv7."
           }
         },
-        "description": "Changes the timer's matter, description or activity type. Omitted fields stay as they are. Moving to a matter that already has the caller's active timer is a conflict."
+        "description": "Changes the timer's matter, description or activity type. Omitted fields stay as they are; matter_id null clears the matter. Moving to a matter that already has the caller's active timer is a conflict."
       },
       "TimerSave": {
         "type": "object",
@@ -75170,8 +75177,8 @@
           },
           "increments": {
             "type": "integer",
-            "minimum": 0,
-            "description": "Defaults to the timed seconds rounded up to the firm's increment."
+            "minimum": 1,
+            "description": "Defaults to the timed seconds rounded up to the firm's increment, at least one increment."
           },
           "description": {
             "type": "string",

@@ -22,7 +22,7 @@ The bell in the header shows your unread count. Open it to see recent notificati
 
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
-Header > Timers opens the timers panel at the side of any screen. This page lists your running and paused timers with a link into that panel. Start up to three timers, pause and resume them, and use Stop and save to review and save one as a time entry.
+Header > Timers opens the timers panel at the side of any screen. This page lists your running and paused timers with a link into that panel. Start as many timers as the firm's Timers per Person setting allows (3 unless your admin changes it), pause and resume them, and use Stop and save to review and save one as a time entry.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->

@@ -554,6 +554,15 @@ func (d *Durable) PutValue(ctx context.Context, row FieldValue) error {
 		record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), body: row})
 }
 
+func (d *Durable) DeleteValues(ctx context.Context, recordID domain.ID) error {
+	rows := d.Memory.Values(recordID)
+	recs := make([]record, 0, len(rows))
+	for _, row := range rows {
+		recs = append(recs, record{kind: "value", id: string(row.DefinitionID) + "|" + string(row.RecordID), del: true})
+	}
+	return simple(ctx, d, func() error { return d.Memory.DeleteValues(ctx, recordID) }, recs...)
+}
+
 func (d *Durable) EnsureMarkers(ctx context.Context, labels []string, at time.Time, actor domain.ID, ids func() (domain.ID, error)) error {
 	// Every matter view calls this; when each label already has its marker there is
 	// nothing to store, so skip the transaction.

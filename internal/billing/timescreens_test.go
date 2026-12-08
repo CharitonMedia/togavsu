@@ -798,3 +798,37 @@ func TestTimerSavedMatterDeleteLinkAndExpenseDefault(t *testing.T) {
 		t.Fatalf("expense page must show only the flat amount:\n%s", body)
 	}
 }
+
+// Codex checkpoint on PR 134 (79944642): PATCH matter_id null clears a timer's matter, as the
+// contract documents; an empty string is refused.
+func TestTimerPatchClearsMatterWithNull(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	c := loadContract(t)
+	m, _ := f.matter("Patch null estate", "hourly", 0, 0)
+	code, raw, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"matter_id": m.ID, "description": "Call"})
+	if code != 201 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	id := decodeMap(t, raw)["id"].(string)
+	code, raw, _ = a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"matter_id": nil})
+	if code != 200 {
+		t.Fatalf("clear %d %s", code, raw)
+	}
+	tm := decodeMap(t, raw)
+	c.check(t, "Timer", tm)
+	if tm["matter_id"] != nil {
+		t.Fatalf("matter must be cleared: %v", tm)
+	}
+	if code, raw, _ := a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"matter_id": ""}); code != 400 && code != 422 {
+		t.Fatalf("empty matter_id %d %s", code, raw)
+	}
+	code, raw, _ = a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"description": "Call back"})
+	if tm := decodeMap(t, raw); code != 200 || tm["matter_id"] != nil || tm["description"] != "Call back" {
+		t.Fatalf("omitted matter must stay cleared %d %v", code, tm)
+	}
+	code, raw, _ = a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"matter_id": m.ID})
+	if tm := decodeMap(t, raw); code != 200 || tm["matter_id"] != string(m.ID) {
+		t.Fatalf("set matter again %d %v", code, tm)
+	}
+}

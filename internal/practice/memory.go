@@ -1096,6 +1096,20 @@ func (m *Memory) PutValue(ctx context.Context, row FieldValue) error {
 	return nil
 }
 
+func (m *Memory) DeleteValues(ctx context.Context, record domain.ID) error {
+	if err := ready(ctx); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, row := range m.values {
+		if row.RecordID == record {
+			delete(m.values, k)
+		}
+	}
+	return nil
+}
+
 func (m *Memory) Values(record domain.ID) []FieldValue {
 	m.mu.Lock()
 	defer m.mu.Unlock()

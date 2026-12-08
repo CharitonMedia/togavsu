@@ -839,16 +839,16 @@ SCHEMAS = _register(
             "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict.",
         ),
         "TimerPatch": _obj(
-            {"matter_id": _uuid(), "description": {"type": "string"}, "activity_type_id": _uuid()},
+            {"matter_id": _null(_uuid("The new matter, or null to clear it; the timer then keeps running with no matter until one is picked before it saves.")), "description": {"type": "string"}, "activity_type_id": _uuid()},
             None,
-            "Changes the timer's matter, description or activity type. Omitted fields stay as they are. Moving to a matter that already has the caller's active timer is a conflict.",
+            "Changes the timer's matter, description or activity type. Omitted fields stay as they are; matter_id null clears the matter. Moving to a matter that already has the caller's active timer is a conflict.",
         ),
         "TimerSave": _obj(
             {
                 "matter_id": _uuid("Defaults to the timer's matter. Required one way or the other."),
                 "user_id": _uuid("Defaults to the caller."),
                 "worked_on": _date("Defaults to today."),
-                "increments": {"type": "integer", "minimum": 0, "description": "Defaults to the timed seconds rounded up to the firm's increment."},
+                "increments": {"type": "integer", "minimum": 1, "description": "Defaults to the timed seconds rounded up to the firm's increment, at least one increment."},
                 "description": {"type": "string", "description": "Defaults to the timer's description. Required one way or the other."},
                 "activity_type_id": _uuid("Defaults to the timer's activity type. Required one way or the other."),
                 "billable": {"type": "boolean"},

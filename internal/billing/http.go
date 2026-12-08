@@ -616,12 +616,23 @@ func (h *Handler) moveTimer(fn func(context.Context, domain.Principal, domain.ID
 
 func (h *Handler) patchTimer(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
-		MatterID       *domain.ID `json:"matter_id"`
-		Description    *string    `json:"description"`
-		ActivityTypeID *domain.ID `json:"activity_type_id"`
+		MatterID       json.RawMessage `json:"matter_id"`
+		Description    *string         `json:"description"`
+		ActivityTypeID *domain.ID      `json:"activity_type_id"`
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
-		row, err := h.Svc.UpdateTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), TimerInput{body.MatterID, body.Description, body.ActivityTypeID})
+		// matter_id null clears the timer's matter; omitted leaves it as it is.
+		var matter *domain.ID
+		if len(body.MatterID) > 0 {
+			var id domain.ID
+			if string(body.MatterID) != "null" {
+				if err := json.Unmarshal(body.MatterID, &id); err != nil || id.IsZero() {
+					return 0, nil, domain.Invalid("matter_id", "must be a matter id or null")
+				}
+			}
+			matter = &id
+		}
+		row, err := h.Svc.UpdateTimer(r.Context(), p, domain.ID(r.PathValue("timer_id")), TimerInput{matter, body.Description, body.ActivityTypeID})
 		return http.StatusOK, timerView(row), err
 	})
 }
