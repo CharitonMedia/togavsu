@@ -153,15 +153,15 @@ func TestPublicDemoClientPortalModule(t *testing.T) {
 		t.Fatal("portal frame page", w.Code, w.Body.String())
 	}
 	frame := strings.ReplaceAll(src[1], "&amp;", "&")
-	w = demoFrameRequest(a, frame, "iframe")
+	w = demoFrameRequest(a, frame, "iframe", "same-origin")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fictional portal dashboard at /client/home") || strings.Contains(w.Body.String(), "public-demo-banner") {
 		t.Fatal("module frame", w.Code, w.Body.String())
 	}
-	// Opened on its own, the same page carries the demo banner.
-	for _, dest := range []string{"document", ""} {
-		w = demoFrameRequest(a, frame, dest)
+	// Opened on its own, or framed by another site, the same page carries the demo banner.
+	for _, tc := range []struct{ dest, site string }{{"document", "same-origin"}, {"", ""}, {"iframe", "cross-site"}, {"iframe", "same-site"}, {"iframe", ""}} {
+		w = demoFrameRequest(a, frame, tc.dest, tc.site)
 		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Fictional portal dashboard at /client/home") || !strings.Contains(w.Body.String(), "Public demo.") {
-			t.Fatal("module page opened on its own", dest, w.Code, w.Body.String())
+			t.Fatal("module page outside the demo's own frame", tc, w.Code, w.Body.String())
 		}
 	}
 
@@ -324,13 +324,18 @@ func TestPublicDemoModuleTransport(t *testing.T) {
 	}
 }
 
-// demoFrameRequest loads a module page as a browser does: inside the portal's frame
-// (dest "iframe"), on its own ("document"), or with no fetch metadata at all ("").
-func demoFrameRequest(a *App, path, dest string) *httptest.ResponseRecorder {
+// demoFrameRequest loads a module page as a browser does: inside a frame (dest
+// "iframe"), on its own ("document"), or with no fetch metadata at all (""). site is
+// the Sec-Fetch-Site the browser sends: "same-origin" for the demo's own portal page,
+// "cross-site" for a frame on another site.
+func demoFrameRequest(a *App, path, dest, site string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.RemoteAddr = "8.8.8.8:51000"
 	if dest != "" {
 		r.Header.Set("Sec-Fetch-Dest", dest)
+	}
+	if site != "" {
+		r.Header.Set("Sec-Fetch-Site", site)
 	}
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, r)

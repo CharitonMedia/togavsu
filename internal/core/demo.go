@@ -240,9 +240,10 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			return
 		}
 		// A module's frame pages sit inside a core page that already carries the
-		// banner, so a frame load passes through as the module wrote it. The same page
-		// opened on its own (a top-level load) gets the banner like every other page.
-		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) {
+		// banner, so a frame load from the demo's own pages passes through as the module
+		// wrote it. The same page opened on its own, or framed by another site, gets the
+		// banner like every other page.
+		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) && r.Header.Get("Sec-Fetch-Site") == "same-origin" {
 			if dest := r.Header.Get("Sec-Fetch-Dest"); dest == "iframe" || dest == "frame" {
 				next.ServeHTTP(w, r)
 				return
