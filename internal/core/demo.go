@@ -61,32 +61,64 @@ func demoSameOrigin(r *http.Request) bool {
 
 // These routes can invoke remote services, execute module code, change storage
 // paths, or change the security policy. MCP re-enters Handler and gets this gate.
-// demoModuleRoute is the part of the module surface the demo's preloaded module needs:
-// its frame pages, and the runtime routes it calls back to the core with its own token
-// (verifying a viewer's context token, reading its settings and published views). A
-// signed-in session may also ask for a context token for the module's tabs. Nothing
-// here installs, changes or turns off a module; those routes stay refused.
+// demoModuleRoute is the part of the module and marketplace surface a demo build opens.
+// The modules it runs (demo.RunsModule) get their frame and public pages and the
+// runtime routes they call back to the core with their own token: context tokens,
+// their settings and secrets, published views and module-to-module contracts. Each
+// handler still holds the caller to its scopes; secrets and contracts take module-only
+// scopes a visitor's session never has. A visitor may read the module list and browse
+// the demo marketplace. The Modules tab's install, permission, enable, disable and
+// remove forms reach the module service, which refuses them for every module but the
+// one a visitor may install (demo.VisitorInstallable). Nothing here installs from a
+// file, updates, changes settings, switches a domain or touches signing keys.
 func demoModuleRoute(method, path string) bool {
-	if rest, ok := strings.CutPrefix(path, "/m/"); ok {
-		id, _, _ := strings.Cut(rest, "/")
-		return demo.PreloadedModule(id) && strings.HasPrefix(rest, id+"/")
+	for _, prefix := range []string{"/m/", "/p/"} {
+		if rest, ok := strings.CutPrefix(path, prefix); ok {
+			id, _, sub := strings.Cut(rest, "/")
+			return demo.RunsModule(id) && (sub || prefix == "/p/")
+		}
+	}
+	if action, ok := strings.CutPrefix(path, "/admin/modules/"); ok {
+		switch action {
+		case "install-listing", "permissions", "enable", "disable", "uninstall":
+			return method == http.MethodPost
+		}
+		return false
+	}
+	if rest, ok := strings.CutPrefix(path, "/api/v1/marketplace/listings"); ok {
+		return method == http.MethodGet && (rest == "" || (strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/")))
+	}
+	if path == "/api/v1/modules" {
+		return method == http.MethodGet
 	}
 	rest, ok := strings.CutPrefix(path, "/api/v1/modules/")
 	if !ok {
 		return false
 	}
-	id, sub, _ := strings.Cut(rest, "/")
+	id, sub, nested := strings.Cut(rest, "/")
+	if id == "contracts" {
+		// Contract calls between the demo's own modules; contracts:call and
+		// contracts:provide are module-only scopes.
+		return nested && sub != ""
+	}
+	if !nested {
+		// One module's record, or the contract links and banners lists: reads only.
+		return method == http.MethodGet && id != ""
+	}
 	if view, ok := strings.CutPrefix(sub, "views/"); ok {
 		// A published view read; the module handler holds it to the caller's grants.
 		return method == http.MethodGet && id != "" && view != "" && !strings.Contains(view, "/")
 	}
-	if !demo.PreloadedModule(id) {
+	if !demo.RunsModule(id) {
 		return false
 	}
 	switch {
 	case method == http.MethodPost && (sub == "context-tokens" || sub == "context-tokens/verify"):
 		return true
 	case method == http.MethodGet && sub == "settings":
+		return true
+	case strings.HasPrefix(sub, "secrets/"):
+		// module_secrets:write is a module-only scope, and a module reads only its own.
 		return true
 	}
 	return false
@@ -206,8 +238,8 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(demoBannerCSS))
 			return
 		}
-		// The preloaded module's frame pages sit inside a core page that already
-		// carries the banner, so they pass through as the module wrote them.
+		// A module's frame pages sit inside a core page that already carries the
+		// banner, so they pass through as the module wrote them.
 		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return

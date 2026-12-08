@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -168,14 +171,26 @@ func TestPublicDemoClientPortalModule(t *testing.T) {
 		{"POST", "/api/v1/modules/client-portal/update", `{}`},
 		{"PUT", "/api/v1/modules/client-portal/settings", `{"welcome_text":"Fictional"}`},
 		{"PUT", "/api/v1/modules/client-portal/secrets/anything", `{"value":"x"}`},
-		{"GET", "/api/v1/modules", ``},
+		{"POST", "/api/v1/modules", `{}`},
 		{"GET", "/admin/modules", ``},
 		{"GET", "/m/matter-clock/tab", ``},
-		{"GET", "/p/client-portal/", ``},
+		{"GET", "/p/matter-clock/", ``},
 	} {
 		if w := demoRequest(a, tc.method, tc.path, tc.body, adminCookies, adminCSRF); w.Code != http.StatusForbidden {
 			t.Fatal("visitor reached", tc.method, tc.path, w.Code, w.Body.String())
 		}
+	}
+	// The Modules tab's forms reach the module service, which refuses them for a
+	// preloaded module.
+	for _, action := range []string{"disable", "uninstall", "enable", "permissions", "settings", "update"} {
+		form := url.Values{"csrf": {adminCSRF}, "module_id": {demo.ClientPortal}, "data": {"delete"}, "confirmation": {demo.ClientPortal}, "version": {"9.9.9"}}
+		if w := demoForm(a, "/admin/modules/"+action, form, adminCookies); w.Code == http.StatusSeeOther && !strings.Contains(w.Header().Get("Location"), "error=") {
+			t.Fatal("tab form ran", action, w.Header().Get("Location"))
+		}
+	}
+	// A visitor may read the module list.
+	if w := demoRequest(a, "GET", "/api/v1/modules", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), demo.ClientPortal) {
+		t.Fatal("module list", w.Code, w.Body.String())
 	}
 	for _, call := range []func() error{
 		func() error { _, err := a.Modules.Disable(ctx, admin, demo.ClientPortal); return err },
@@ -218,10 +233,48 @@ func TestPublicDemoModuleRoutes(t *testing.T) {
 		{"PUT", "/api/v1/modules/client-portal/settings", false},
 		{"GET", "/api/v1/modules/lawpay-docuseal/views/signature_requests", true},
 		{"POST", "/api/v1/modules/lawpay-docuseal/views/signature_requests", false},
-		{"GET", "/api/v1/modules/client-portal/secrets/x", false},
+		{"GET", "/api/v1/modules/client-portal/secrets/x", true},
+		{"GET", "/api/v1/modules/matter-clock/secrets/x", false},
 		{"POST", "/api/v1/modules/client-portal/enable", false},
+		{"POST", "/api/v1/modules/client-portal/disable", false},
+		{"POST", "/api/v1/modules/client-portal/permissions", false},
+		{"POST", "/api/v1/modules/client-portal/update", false},
+		{"POST", "/api/v1/modules/client-portal/uninstall", false},
+		{"PUT", "/api/v1/modules/client-portal/own-settings", false},
 		{"POST", "/api/v1/modules/matter-clock/context-tokens/verify", false},
-		{"GET", "/api/v1/modules", false},
+		{"GET", "/api/v1/modules", true},
+		{"POST", "/api/v1/modules", false},
+		{"GET", "/api/v1/modules/documents", true},
+		{"POST", "/api/v1/modules/contract-links", false},
+		{"PUT", "/api/v1/modules/banner-order", false},
+		{"POST", "/api/v1/modules/contracts/intake.handoff.v1/start_from_call", true},
+		{"GET", "/api/v1/modules/contracts/intake.handoff.v1/providers", true},
+		{"POST", "/api/v1/modules/contracts", false},
+		{"GET", "/m/intake/lead", true},
+		{"GET", "/m/matter-wiki/matter", true},
+		{"GET", "/m/quick-notes/widget", true},
+		{"GET", "/p/intake/start", true},
+		{"GET", "/p/intake", true},
+		{"GET", "/p/email/start", false},
+		{"GET", "/m/email/settings", false},
+		{"GET", "/api/v1/marketplace/listings", true},
+		{"GET", "/api/v1/marketplace/listings/email", true},
+		{"GET", "/api/v1/marketplace/listings/email/versions", false},
+		{"POST", "/api/v1/marketplace/listings", false},
+		{"POST", "/admin/modules/install-listing", true},
+		{"POST", "/admin/modules/permissions", true},
+		{"POST", "/admin/modules/enable", true},
+		{"POST", "/admin/modules/disable", true},
+		{"POST", "/admin/modules/uninstall", true},
+		{"GET", "/admin/modules/install-listing", false},
+		{"POST", "/admin/modules/install", false},
+		{"POST", "/admin/modules/update", false},
+		{"POST", "/admin/modules/settings", false},
+		{"POST", "/admin/modules/domain", false},
+		{"POST", "/admin/modules/key-add", false},
+		{"POST", "/admin/modules/contract-link", false},
+		{"POST", "/admin/modules/report", false},
+		{"POST", "/api/v1/trusted-signing-keys", false},
 	} {
 		if got := !demoUnavailable(tc.method, tc.path); got != tc.open {
 			t.Errorf("%s %s open=%t, want %t", tc.method, tc.path, got, tc.open)
@@ -260,5 +313,134 @@ func TestPublicDemoModuleTransport(t *testing.T) {
 	}
 	if w := send([]byte(`{"package":{},"extra":1}`)); w.Code != http.StatusBadRequest {
 		t.Fatal("unknown field", w.Code, w.Body.String())
+	}
+}
+
+// demoForm posts a dashboard form as a signed-in visitor's browser does.
+func demoForm(a *App, path string, form url.Values, cookies []*http.Cookie) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(form.Encode()))
+	r.RemoteAddr = "8.8.8.8:51000"
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		r.AddCookie(c)
+	}
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, r)
+	return w
+}
+
+// TestPublicDemoMarketplace: the Modules tab browses the demo's own catalog folder,
+// every listing but the visitor-installable one is browse only, and a visitor can
+// install, turn on and turn off that one module through the tab's forms.
+func TestPublicDemoMarketplace(t *testing.T) {
+	a, rt := demoModuleApp(t)
+	admin := setupSample(t, a)
+	ctx := context.Background()
+	if _, err := a.LoadSampleFirm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, pemText := "Fictional demo test key", marketplace.PublicKeyPEM(priv.Public().(ed25519.PublicKey))
+	if _, err := a.Market.CreateKey(ctx, admin, marketplace.KeyInput{Name: &name, PublicKeyPEM: &pemText}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{demo.ClientPortal, "quick-notes"} {
+		rt.Handle(id, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write([]byte("<!doctype html><html><body>Fictional " + id + "</body></html>"))
+		}))
+	}
+	if _, err := a.LoadDemoModule(ctx, demoPackage(t, priv, demo.ClientPortal)); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, id := range []string{"email", "quick-notes"} {
+		if err := os.WriteFile(filepath.Join(dir, id+".signed.json"), demoPackage(t, priv, id), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "broken.signed.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	adminCookies, adminCSRF := demoRoleCookies(t, a, "Admin")
+
+	// Without the catalog folder the tab says the marketplace can't be reached.
+	t.Setenv("TOGAVSU_DEMO_CATALOG", "")
+	if w := demoRequest(a, "GET", "/admin?tab=modules", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "isn&#39;t reachable") {
+		t.Fatal("tab without catalog", w.Code, w.Body.String())
+	}
+	t.Setenv("TOGAVSU_DEMO_CATALOG", dir)
+
+	tab := demoRequest(a, "GET", "/admin?tab=modules", "", adminCookies, "")
+	body := tab.Body.String()
+	email := regexp.MustCompile(`(?s)<article class="listing" id="listing-email">.*?</article>`).FindString(body)
+	notes := regexp.MustCompile(`(?s)<article class="listing" id="listing-quick-notes">.*?</article>`).FindString(body)
+	if tab.Code != http.StatusOK || !strings.Contains(body, "You can browse the marketplace") || !strings.Contains(body, "Public demo.") {
+		t.Fatal("modules tab", tab.Code, body)
+	}
+	if !strings.Contains(email, "Browse only in the public demo") || strings.Contains(email, "install-listing") {
+		t.Fatal("email listing", email)
+	}
+	if !strings.Contains(notes, `action="/admin/modules/install-listing"`) {
+		t.Fatal("quick notes listing", notes)
+	}
+	if strings.Contains(body, "listing-broken") || strings.Contains(body, `id="listing-client-portal"`) {
+		t.Fatal("catalog listed a file it shouldn't", body)
+	}
+	if w := demoRequest(a, "GET", "/api/v1/marketplace/listings?q=quick", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":"quick-notes"`) || strings.Contains(w.Body.String(), `"id":"email"`) {
+		t.Fatal("listings API", w.Code, w.Body.String())
+	}
+
+	// A browse-only listing can't be installed, by the tab or the service.
+	w := demoForm(a, "/admin/modules/install-listing", url.Values{"csrf": {adminCSRF}, "listing_id": {"email"}, "version": {"1.0.0"}}, adminCookies)
+	if !strings.Contains(w.Header().Get("Location"), "error=") {
+		t.Fatal("email installed", w.Code, w.Header().Get("Location"))
+	}
+	if _, err := a.Modules.InstallFromMarketplace(ctx, admin, "email", ""); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+		t.Fatal("email install", err)
+	}
+	if _, err := a.Modules.Installed(ctx, "email"); err == nil {
+		t.Fatal("refused install left a record")
+	}
+
+	// The visitor-installable module installs, takes its permissions and turns on.
+	w = demoForm(a, "/admin/modules/install-listing", url.Values{"csrf": {adminCSRF}, "listing_id": {"quick-notes"}, "version": {"1.0.0"}}, adminCookies)
+	if w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "error=") {
+		t.Fatal("quick notes install", w.Code, w.Header().Get("Location"))
+	}
+	v, err := a.Modules.Get(ctx, admin, "quick-notes")
+	if err != nil || v.Status != modules.StatusAwaiting {
+		t.Fatalf("after install %+v %v", v, err)
+	}
+	if _, err := a.Modules.DecidePermissions(ctx, admin, "quick-notes", []modules.Decision{{Scope: "network:example.com:443", Decision: "approve"}}); err == nil || !strings.Contains(err.Error(), "network") {
+		t.Fatal("network approval", err)
+	}
+	form := url.Values{"csrf": {adminCSRF}, "module_id": {"quick-notes"}}
+	for _, perm := range v.Permissions {
+		form.Set("scope:"+perm.Scope, "approve")
+	}
+	if w := demoForm(a, "/admin/modules/permissions", form, adminCookies); strings.Contains(w.Header().Get("Location"), "error=") {
+		t.Fatal("permissions", w.Header().Get("Location"))
+	}
+	if in, err := a.Modules.Installed(ctx, "quick-notes"); err != nil || !in.Enabled {
+		t.Fatal("quick notes not running", err)
+	}
+	for _, action := range []string{"disable", "enable"} {
+		if w := demoForm(a, "/admin/modules/"+action, url.Values{"csrf": {adminCSRF}, "module_id": {"quick-notes"}}, adminCookies); strings.Contains(w.Header().Get("Location"), "error=") {
+			t.Fatal(action, w.Header().Get("Location"))
+		}
+	}
+	// Its settings, updates and file installs stay refused.
+	if _, err := a.Modules.SetModuleSettings(ctx, admin, "quick-notes", map[string]string{"x": "y"}); err == nil {
+		t.Fatal("settings change ran")
+	}
+	if _, err := a.Modules.UpdateFromMarketplace(ctx, admin, "quick-notes", "1.0.0"); err == nil {
+		t.Fatal("update ran")
+	}
+	if in, err := a.Modules.Installed(ctx, demo.ClientPortal); err != nil || !in.Enabled {
+		t.Fatal("preloaded module changed", err)
 	}
 }

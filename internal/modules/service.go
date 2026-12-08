@@ -682,7 +682,8 @@ func (s *Service) Install(ctx context.Context, p domain.Principal, file []byte) 
 // InstallFromMarketplace downloads a listing's version and installs it. A pulled module
 // can't be downloaded; the firm can still install it from a local file (PRD 10.4).
 func (s *Service) InstallFromMarketplace(ctx context.Context, p domain.Principal, listing, version string) (View, error) {
-	if demo.Enabled {
+	// The public demo installs only the one listing a visitor may try (demo.VisitorInstallable).
+	if demo.Enabled && !demo.VisitorInstallable(listing) {
 		return View{}, domain.Forbidden(demo.Unavailable)
 	}
 	if err := requireAdmin(p); err != nil {
@@ -777,7 +778,15 @@ type Decision struct {
 // (or updates) without a core restart.
 func (s *Service) DecidePermissions(ctx context.Context, p domain.Principal, id string, decisions []Decision) (View, error) {
 	if demo.Enabled {
-		return View{}, domain.Forbidden(demo.Unavailable)
+		if !demo.VisitorInstallable(id) {
+			return View{}, domain.Forbidden(demo.Unavailable)
+		}
+		// The demo reaches nothing outside its own stack.
+		for _, d := range decisions {
+			if d.Decision == "approve" && isNetworkScope(d.Scope) {
+				return View{}, domain.Forbidden(demo.Unavailable + ": network access")
+			}
+		}
 	}
 	return s.decidePermissions(ctx, p, id, decisions)
 }
@@ -1141,7 +1150,7 @@ func (s *Service) bringDown(ctx context.Context, module string, remove bool) []s
 
 // Enable turns an installed, disabled module back on with a fresh token.
 func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (View, error) {
-	if demo.Enabled {
+	if demo.Enabled && !demo.VisitorInstallable(id) {
 		return View{}, domain.Forbidden(demo.Unavailable)
 	}
 	if err := requireAdmin(p); err != nil {
@@ -1203,7 +1212,7 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 
 // Disable stops the module and revokes its token; its schema and data stay (PRD 9.9).
 func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (View, error) {
-	if demo.Enabled {
+	if demo.Enabled && !demo.VisitorInstallable(id) {
 		return View{}, domain.Forbidden(demo.Unavailable)
 	}
 	if err := requireAdmin(p); err != nil {
@@ -1640,7 +1649,7 @@ type UninstallInput struct {
 // reinstall; Delete data drops the schema and its login, only after the typed
 // confirmation (the module id) and a backup that includes the schema (PRD 9.9).
 func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, in UninstallInput) (View, error) {
-	if demo.Enabled {
+	if demo.Enabled && !demo.VisitorInstallable(id) {
 		return View{}, domain.Forbidden(demo.Unavailable)
 	}
 	if err := requireAdmin(p); err != nil {
@@ -1825,14 +1834,14 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
-// A demo build registers only the module it preloads (demo.PreloadedModule).
+// A demo build registers only the modules it runs (demo.RunsModule).
 func (s *Service) Start(ctx context.Context) error {
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err
 	}
 	for _, in := range mods {
-		if demo.Enabled && !demo.PreloadedModule(in.ID) {
+		if demo.Enabled && !demo.RunsModule(in.ID) {
 			continue
 		}
 		if s.d.Nav != nil {

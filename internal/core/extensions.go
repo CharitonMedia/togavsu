@@ -138,7 +138,7 @@ func (x *extensions) port(module string) (port int) {
 }
 
 // start re-registers enabled modules' widgets and sidebar entries. A demo build
-// registers only its preloaded module (modules.Service.Start).
+// registers only the modules it runs (modules.Service.Start).
 func (x *extensions) start(ctx context.Context) error {
 	return x.Modules.Start(ctx)
 }

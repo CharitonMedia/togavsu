@@ -52,7 +52,7 @@ type DemoModuleInput struct {
 	Package json.RawMessage `json:"package"`
 }
 
-// DemoModuleResult is the preloaded module as the core recorded it.
+// DemoModuleResult is a preloaded module as the core recorded it.
 type DemoModuleResult struct {
 	ID      string `json:"id"`
 	Version string `json:"version"`
@@ -60,7 +60,7 @@ type DemoModuleResult struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// LoadDemoModule installs, approves and turns on the demo's preloaded module from a
+// LoadDemoModule installs, approves and turns on one of the demo's preloaded modules from a
 // signed package file, as the first active admin. The package goes through the normal
 // signature and package checks, and only a module the demo build runs is accepted
 // (demo.PreloadedModule). The serving core registers its screens at once.

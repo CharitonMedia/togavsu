@@ -78,7 +78,7 @@ func testInstallCommand(ctx context.Context, command string, args []string, stdo
 	return 0
 }
 
-// demoModuleCommand installs and turns on the demo's preloaded module from a signed
+// demoModuleCommand installs and turns on one of the demo's preloaded modules from a signed
 // package file: --package PATH, or --package - to read it from standard input.
 func demoModuleCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, open testInstallOpener) int {
 	fs := flag.NewFlagSet("load-demo-module", flag.ContinueOnError)

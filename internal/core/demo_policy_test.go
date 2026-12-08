@@ -4,6 +4,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -58,8 +59,13 @@ func TestPublicDemoServiceBoundaries(t *testing.T) {
 	if _, err := svc.Deliver(ctx); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
 		t.Fatal(err)
 	}
-	if _, err := (&marketplace.Client{}).Listings(ctx, ""); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
+	// A demo build's marketplace is the host's catalog folder, never the network.
+	t.Setenv("TOGAVSU_DEMO_CATALOG", "")
+	if _, err := (&marketplace.Client{Address: func(context.Context) string { return "https://marketplace.example.test" }}).Listings(ctx, ""); !errors.Is(err, marketplace.ErrNotConfigured) {
 		t.Fatal(err)
+	}
+	if !demo.PreloadedModule("matter-wiki") || demo.PreloadedModule("email") || !demo.VisitorInstallable("quick-notes") || demo.VisitorInstallable(demo.ClientPortal) {
+		t.Fatal("demo module lists")
 	}
 	for _, kind := range []string{storage.KindS3, storage.KindDropbox, storage.KindNetworkPath} {
 		if _, err := storage.Open(kind, storage.Settings{}, storage.Options{}); err == nil || !strings.Contains(err.Error(), demo.Unavailable) {
