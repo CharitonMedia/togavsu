@@ -48,6 +48,7 @@ DEFAULTS = (
     {"key": "naming_pattern", "value": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>", "tab": "Doc Tender", "setting": True, "anchor": "default `<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>`"},
     {"key": "review_confidence", "value": "0.955", "tab": "Doc Tender", "setting": True, "anchor": "the category model's confidence (default 0.955)"},
     {"key": "category_model_address", "value": "http://laya:8000", "tab": "Doc Tender", "setting": True, "anchor": "address (default http://laya:8000)"},
+    {"key": "court_email_domains", "value": "none", "tab": "Doc Tender", "setting": True, "anchor": "court email domains whose mail is filed as a court notice (default none)"},
     {"key": "photo_group_quiet_time", "value": "10 minutes", "tab": "Doc Tender", "setting": True, "anchor": "default 10 minutes"},
     {"key": "retry_schedule", "value": "4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model", "tab": "Doc Tender", "setting": True, "anchor": "at once and then after 1 minute, 10 minutes and 1 hour, the last one on the fallback model"},
     {"key": "review_queue_recipients", "value": "the admins", "tab": "Doc Tender", "setting": True, "anchor": "review queue recipients (default the admins)"},

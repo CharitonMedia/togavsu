@@ -10,7 +10,7 @@ This supersedes the core PRD rule that labeling and categorizing never run on a 
 
 The court-notice rule is no longer tied to Missouri. Mail from a court email domain the firm lists on the Doc Tender tab (setting doctender.court_email_domains, empty by default) is filed as a court notice; nothing names courts.mo.gov or any other state's courts in the code. This follows his standing rule that Togavsu gives the attorney options and never hard-codes a legal rule. The court_notice category's description says "online case record page" in place of Case.net for the same reason.
 
-This amends the alpha-doc-tender assignment in docs/build/tasks.json and docs/build/controller-plan.json to match, and adds the shared help Markdown renderer (internal/help/markdown.go and its test) to that task's paths so the agent prompt below can render as one block to copy.
+This amends the alpha-doc-tender assignment in docs/build/tasks.json and docs/build/controller-plan.json to match, and adds the shared help Markdown renderer (internal/help/markdown.go and its test) to that task's paths so the agent prompt below can render as one block to copy. That task's code PR, not this record, changes the setup skill, README and install guide to match, and drops the locked ai.labeling_allow_local and ai.categorizing_allow_local settings, so the docs never describe behavior the shipped code refuses.
 
 The retraining help gains a prompt the firm can hand to its own AI agent, with a short guide to choosing or building the training set.
 

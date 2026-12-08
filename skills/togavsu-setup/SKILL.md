@@ -33,7 +33,7 @@ Ask these in one message before you start, and note the answers:
    - B: the person tells you both, and you finish setup through the API.
 6. Which modules to install. The 12 free modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google, and Phone: Zoom. "All" is a fine answer.
 7. Mail: SMTP host, port, user name, the From address, and an address for a test message. Togavsu encrypts mail with STARTTLS, usually on port 587; it doesn't support implicit TLS on port 465. It sends a user name and password only over STARTTLS. A server without STARTTLS works only as a relay that needs no sign-in. Ask for the SMTP password when you set it.
-8. AI: the provider (Anthropic, OpenAI, an OpenAI-compatible endpoint with its URL, or a local model with its URL) and which strong and fast models to use. Any one of them starts Doc Tender. Ask for the API key when you set it; a local model may not need one.
+8. AI: the provider (Anthropic, OpenAI, or an OpenAI-compatible endpoint with its URL) and which strong and fast models to use. A local model on its own never starts Doc Tender, which reads files only with a key for one of those three. Ask for the API key when you set it.
 
 If they don't have the mail or AI answers yet, finish the rest and list what's left in the report.
 
@@ -190,9 +190,9 @@ For each module the person chose:
 
 Mail: `PATCH` each of `mail.smtp_host`, `mail.smtp_port`, `mail.smtp_username`, `mail.smtp_from`, and `mail.smtp_starttls` (true unless the server is a no-sign-in relay without STARTTLS). Set the password with `PUT /api/v1/mail/smtp-password`, then `POST /api/v1/mail/test` to the address they gave. A 400 names the problem. "unencrypted connection" means a user name is set on a server without STARTTLS; "does not offer STARTTLS" means the server can't encrypt. Tell the person which one, and fix it with their answer. Don't drop the user name on your own. Ask the person whether the test message arrived.
 
-AI: `PUT /api/v1/ai/providers/<provider>/key`, where provider is `anthropic`, `openai`, or `openai_compatible`; only `openai_compatible` takes `base_url`. `POST /api/v1/ai/providers/<provider>/check` must answer `ok: true`. Then set `ai.primary_provider` to `anthropic`, `openai`, or `compatible` (the setting's name for an OpenAI-compatible endpoint), and set `ai.primary_strong_model` and `ai.primary_fast_model`. Until one of those keys is set, or a local model's address with `ai.primary_provider` set to `local`, Doc Tender stores files and reads none of them.
+AI: `PUT /api/v1/ai/providers/<provider>/key`, where provider is `anthropic`, `openai`, or `openai_compatible`; only `openai_compatible` takes `base_url`. `POST /api/v1/ai/providers/<provider>/check` must answer `ok: true`. Then set `ai.primary_provider` to `anthropic`, `openai`, or `compatible` (the setting's name for an OpenAI-compatible endpoint), and set `ai.primary_strong_model` and `ai.primary_fast_model`. Until one of those three keys is set, Doc Tender stores files and reads none of them.
 
-For a local model, `PATCH` `ai.local_base_url` with its address, set `ai.primary_provider` to `local`, and set `ai.primary_strong_model` and `ai.primary_fast_model`. If the endpoint asks for a key, set it with `PUT /api/v1/ai/providers/local/key`; that route refuses an empty `api_key`, so skip it when there is no key, and don't make one up. `POST /api/v1/ai/providers/local/check` must answer `ok: true`. The address and the `local` primary provider together start Doc Tender; no cloud key is needed.
+If the person has only a local model, stop the AI step. The `local` route refuses an empty `api_key`; don't make up a key. Say in the report that Doc Tender needs an Anthropic, OpenAI, or OpenAI-compatible key and reads no files until one is set.
 
 ## 9. Backups
 
