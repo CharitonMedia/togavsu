@@ -1,0 +1,48 @@
+package pagelayout
+
+// The document pages a user arranges: a matter's Files tab and the storage admin page.
+// The document editor is left out: its page is the editing frame with a one-line bar
+// over it and has no panels to arrange. Doc Tender's pages are declared by Doc Tender.
+
+// Document page layout keys.
+const (
+	MatterFilesPageID = "matter-files"
+	FileStoragePageID = "file-storage"
+)
+
+// Matter Files panels.
+const (
+	PanelFilesUpload  = "upload"
+	PanelFilesFolders = "folders"
+	PanelFilesList    = "files"
+)
+
+// Storage admin panels.
+const (
+	PanelStorageBackends = "backends"
+	PanelStorageMoves    = "moves"
+	PanelStorageAlerts   = "alerts"
+)
+
+// MatterFilesLayout declares a matter's Files tab: Upload, Folders (with search) and
+// the file list, one under another in the main column as the page has always shown them.
+func MatterFilesLayout() Page {
+	return Page{ID: MatterFilesPageID, Title: "Matter files", Panels: []Panel{
+		{ID: PanelFilesUpload, Title: "Upload"},
+		{ID: PanelFilesFolders, Title: "Folders"},
+		{ID: PanelFilesList, Title: "Files"},
+	}}
+}
+
+// FileStorageLayout declares the storage admin page: backends, moves and alerts, in
+// the main column.
+func FileStorageLayout() Page {
+	return Page{ID: FileStoragePageID, Title: "Files and storage", Panels: []Panel{
+		{ID: PanelStorageBackends, Title: "Storage backends"},
+		{ID: PanelStorageMoves, Title: "Move files"},
+		{ID: PanelStorageAlerts, Title: "Storage alerts"},
+	}}
+}
+
+// DocumentPages is every document page, for the core to register at start.
+func DocumentPages() []Page { return []Page{MatterFilesLayout(), FileStorageLayout()} }

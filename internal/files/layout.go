@@ -1,0 +1,86 @@
+package files
+
+import (
+	"net/http"
+	"net/url"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+)
+
+// The files pages keep each user's arrangement and named setups in the dashboard's
+// layout store, the same way the matter page does (internal/pagelayout): a page draws
+// the setup bar (Layout.Tools), its shown panels in the main and side columns, and in
+// Customize mode the panel buttons and the hidden panels.
+
+// arrange fills data.Layout with p's arrangement of pg. back is the page with its
+// view (folder, trash, search) so the setup forms return to the same view.
+func (h *Handler) arrange(r *http.Request, p domain.Principal, pg pagelayout.Page, back string, data *pageData) error {
+	if h.Layouts == nil {
+		data.Layout = pagelayout.Default(pg, back)
+		return nil
+	}
+	a, err := h.Layouts.Arrange(r, p, pg, back)
+	if err != nil {
+		return err
+	}
+	a.Back = back
+	data.Layout = a
+	return nil
+}
+
+// viewPath is path with the query keys that pick a view, and no others (no edit,
+// notice or error), so a setup form returns to what the user was looking at.
+func viewPath(path string, q url.Values, keys ...string) string {
+	v := url.Values{}
+	for _, k := range keys {
+		if s := q.Get(k); s != "" {
+			v.Set(k, s)
+		}
+	}
+	if len(v) == 0 {
+		return path
+	}
+	return path + "?" + v.Encode()
+}
+
+// Main and Side list the shown panels of each column; Hidden lists the hidden ones.
+func (d *pageData) Main() []pagelayout.Placed { return d.Layout.In("", false, false) }
+func (d *pageData) Side() []pagelayout.Placed { return d.Layout.In("", true, false) }
+func (d *pageData) Hidden() []pagelayout.Placed {
+	return d.Layout.HiddenIn("")
+}
+
+// panelCell is one panel and the page it sits on, for the doc-panel template.
+type panelCell struct {
+	P   pagelayout.Placed
+	D   *pageData
+	Top bool
+	End bool
+}
+
+// Cell pairs a panel with the page data.
+func (d *pageData) Cell(p pagelayout.Placed, i, n int) panelCell {
+	return panelCell{P: p, D: d, Top: i == 0, End: i == n-1}
+}
+
+// panelOp is one Customize button on a panel.
+type panelOp struct {
+	Base, CSRF, Back, ID, Title, Op, Label string
+}
+
+func (c panelCell) op(op, label string) panelOp {
+	return panelOp{Base: c.D.Layout.Base, CSRF: c.D.CSRF, Back: c.D.Layout.Back, ID: c.P.ID, Title: c.P.Title, Op: op, Label: label}
+}
+
+// Up, Down, Move, Hide and Show are the panel's Customize buttons.
+func (c panelCell) Up() panelOp   { return c.op("up", "Move up") }
+func (c panelCell) Down() panelOp { return c.op("down", "Move down") }
+func (c panelCell) Hide() panelOp { return c.op("hide", "Hide") }
+func (c panelCell) Show() panelOp { return c.op("show", "Show") }
+func (c panelCell) Move() panelOp {
+	if c.P.Side {
+		return c.op("main", "Move to main column")
+	}
+	return c.op("side", "Move to side column")
+}
