@@ -285,6 +285,62 @@ func TestSetDefaultLayoutOnChecksThePage(t *testing.T) {
 	}
 }
 
+// Home shows a widget or leaves it out; it refuses a hidden widget rather than storing it.
+func TestHomeLayoutRefusesHiddenWidgets(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	hidden := []LayoutWidget{{WidgetID: "my-time", X: 0, Y: 0, W: 4, H: 3, Hidden: true}}
+	if _, err := svc.SaveLayout(ctx, attyP, "Hidden time", hidden); code(err) != domain.CodeValidation {
+		t.Fatalf("home saved a hidden widget: %v", err)
+	}
+	if _, err := svc.PutWorking(ctx, attyP, hidden); code(err) != domain.CodeValidation {
+		t.Fatalf("home working layout took a hidden widget: %v", err)
+	}
+	if _, err := svc.SetRoleLayout(ctx, adminP, "attorney", hidden); code(err) != domain.CodeValidation {
+		t.Fatalf("role layout took a hidden widget: %v", err)
+	}
+}
+
+// Apply with page= keeps to that page: a matter setup applied as home is not_found and
+// leaves both working layouts alone. Without page= the setup applies to its own page.
+func TestApplyLayoutOnChecksThePage(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.RegisterPage(testPage()); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := svc.WorkingOn(ctx, attyP, "matter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := svc.SaveLayoutOn(ctx, attyP, "matter", "Court day", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MovePanel(ctx, attyP, "matter", "details", PanelHide); err != nil {
+		t.Fatal(err)
+	}
+	before := shown(t, svc, attyP)
+	if _, err := svc.ApplyLayoutOn(ctx, attyP, HomePage, l.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("home apply took a matter setup: %v", err)
+	}
+	if got := shown(t, svc, attyP); got != before {
+		t.Fatalf("home apply changed the matter page: %q, was %q", got, before)
+	}
+	if _, err := svc.ApplyLayoutOn(ctx, attyP, "matter", l.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.MovePanel(ctx, attyP, "matter", "details", PanelHide); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.ApplyLayoutOn(ctx, attyP, "", l.ID); err != nil || got.Page != "matter" {
+		t.Fatalf("apply by id alone: %+v %v", got, err)
+	}
+	if got := shown(t, svc, attyP); got == before {
+		t.Fatalf("apply by id alone left Details hidden: %q", got)
+	}
+}
+
 // Move up and down pass over hidden panels, and over panels this viewer is not shown
 // when the page names the shown neighbor, so a move always shows.
 func TestMovePanelSkipsHiddenAndUnseenNeighbors(t *testing.T) {
