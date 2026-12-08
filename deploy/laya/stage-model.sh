@@ -18,6 +18,8 @@ cp "$src/encoder/"*.json "$dst.new/encoder/"
 cp "$src/tokenizer/"*.json "$dst.new/tokenizer/"
 if [ -f "$src/question.json" ]; then cp "$src/question.json" "$dst.new/"; fi
 cp "$here/model/README.md" "$dst.new/" 2>/dev/null || true
+# The service runs as its own user, so every file must be readable by others.
+chmod -R a+rX "$dst.new"
 rm -rf "$dst"
 mv "$dst.new" "$dst"
 ( cd "$dst" && find . -type f ! -name README.md | sort | xargs sha256sum ) > "$here/model.sha256"
