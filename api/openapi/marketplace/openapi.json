@@ -4,13 +4,13 @@
   "info": {
     "title": "Togavsu Marketplace API",
     "version": "1.0.0",
-    "summary": "Read and operator contract for the separate marketplace service.",
-    "description": "Proposal only. The core browses and polls this service. The operator does not review modules. Signing identifies the publisher. No production host is named here."
+    "summary": "The read and operator contract for the separate marketplace service.",
+    "description": "The core browses and polls this service. The operator doesn't review modules; the signature identifies the publisher. The server below is a placeholder, and the core reads the real host from the modules.marketplace_url setting."
   },
   "servers": [
     {
       "url": "https://marketplace.example.invalid",
-      "description": "Placeholder. Not a live host."
+      "description": "A placeholder, not a live host."
     }
   ],
   "paths": {
@@ -96,7 +96,7 @@
     "/v1/listings/{listing_id}/versions/{version}/package": {
       "get": {
         "operationId": "getListingPackage",
-        "summary": "Signed package for one listing version. The core asks with the listing id and that version. Missing listing or version is not_found. A pulled listing or a yanked version is yanked and returns no bytes. A listing hidden after a report returns 410 under_review and no bytes. A digest mismatch, an invalid signature, or an untrusted key_id is a verification failure and returns no bytes. A network failure is unavailable. The body is the manifest, digest, signature, and key id. It is not a URL, and the core does not run it until those checks pass.",
+        "summary": "Signed package for one listing version. The core asks with the listing id and that version. A missing listing or version is not_found. A pulled listing or a yanked version is yanked and returns no bytes. A listing hidden after a report returns 410 under_review and no bytes. A digest mismatch, an invalid signature, or an untrusted key_id is a verification failure and returns no bytes. A network failure is unavailable. The body is the manifest, digest, signature, and key id. It is not a URL, and the core does not run it until those checks pass.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -222,7 +222,7 @@
     "/v1/alerts": {
       "get": {
         "operationId": "listAlerts",
-        "summary": "Flags, pulls, malware and restore alerts for module ids the core asks about.",
+        "summary": "Flags, pulls, and malware and restore alerts for module ids the core asks about.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -394,7 +394,7 @@
     "/v1/operator/listings/{listing_id}/pull": {
       "post": {
         "operationId": "pullListing",
-        "summary": "Operator pull. The listing leaves search and cannot be installed from the marketplace. A local file install remains possible.",
+        "summary": "Operator pull. The listing leaves search and can't be installed from the marketplace. A local file install still works.",
         "responses": {
           "200": {
             "description": "Success.",
@@ -567,7 +567,7 @@
           "version": {
             "type": "string",
             "minLength": 1,
-            "description": "The requested version. The marketplace does not substitute a later one."
+            "description": "The requested version. The marketplace doesn't substitute a later one."
           },
           "immutable": {
             "const": true
@@ -587,10 +587,10 @@
           "key_id": {
             "type": "string",
             "minLength": 1,
-            "description": "Publisher key the core must already trust. A URL is not a signer."
+            "description": "Publisher key the core must already trust. A URL isn't a signer."
           }
         },
-        "description": "One immutable signed package. The core verifies the digest, signature, and key before any migration or process starts. This response is not an instruction to fetch or execute a URL."
+        "description": "One immutable signed package. The core verifies the digest, signature, and key before any migration or process starts. This response isn't an instruction to fetch or run a URL."
       },
       "Alert": {
         "type": "object",
