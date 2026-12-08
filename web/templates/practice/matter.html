@@ -55,7 +55,7 @@
 {{if $s.Layout.Editing}}{{$hidden := $s.Layout.HiddenIn $s.Tab}}
 <section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
   <h2 id="hidden-h">Hidden panels</h2>
-  {{if $hidden}}<ul>{{range $hidden}}<li>{{.Title}} {{template "panel-op" ($.Cell . 0 1).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this tab.</p>{{end}}
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this tab.</p>{{end}}
 </section>
 {{end}}
 
