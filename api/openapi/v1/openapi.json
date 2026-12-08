@@ -56135,7 +56135,7 @@
       "get": {
         "operationId": "listLayoutPages",
         "summary": "Pages with per-user layouts",
-        "description": "The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Use a page's id as page= on the layout endpoints.",
+        "description": "The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Admin pages, such as admin and admin-user, are listed to admins only, and only admins keep layouts of them. Use a page's id as page= on the layout endpoints.",
         "tags": [
           "Shell"
         ],
