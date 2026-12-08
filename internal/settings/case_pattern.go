@@ -20,11 +20,11 @@ const (
 func DeriveCasePattern(example string) (string, error) {
 	ex := strings.TrimSpace(example)
 	if ex == "" {
-		return "", fmt.Errorf("%w: empty example", ErrInvalid)
+		return "", fmt.Errorf("%w: an example is empty; type a real case number", ErrInvalid)
 	}
 	// Forty characters is a format bound for one example, not a firm setting.
 	if len(ex) > 40 {
-		return "", fmt.Errorf("%w: example %q is longer than 40 characters", ErrInvalid, ex)
+		return "", fmt.Errorf("%w: example %q is longer than 40 characters; shorten it", ErrInvalid, ex)
 	}
 	hasDigit := false
 	for _, r := range ex {
@@ -34,7 +34,7 @@ func DeriveCasePattern(example string) (string, error) {
 		}
 	}
 	if !hasDigit {
-		return "", fmt.Errorf("%w: example %q has no digit", ErrInvalid, ex)
+		return "", fmt.Errorf("%w: example %q has no digit; type a real case number", ErrInvalid, ex)
 	}
 
 	type run struct {
