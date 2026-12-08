@@ -529,12 +529,12 @@ type destinationWrite struct {
 // retention_days; an edit may leave any of them out.
 func (in destinationWrite) apply(d *supDestination, create bool) error {
 	if create && (in.Kind == nil || in.Name == nil || in.RetentionDays == nil) {
-		return domain.Invalid("body", "kind, name and retention_days are required")
+		return domain.Invalid("body", "kind, name, and retention_days are required")
 	}
 	if in.Kind != nil {
 		k, ok := destinationKinds[*in.Kind]
 		if !ok {
-			return domain.Invalid("kind", "kind is local_path, network_path, s3 or sftp")
+			return domain.Invalid("kind", "kind is local_path, network_path, s3, or sftp")
 		}
 		if !create && k != d.Kind {
 			return domain.Invalid("kind", "a destination's kind cannot change; add a new destination")

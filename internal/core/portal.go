@@ -51,7 +51,7 @@ func (a *App) portalSecurityPost(w http.ResponseWriter, r *http.Request) {
 	}
 	current, next, confirm := r.FormValue("current_password"), r.FormValue("new_password"), r.FormValue("confirm_password")
 	if next != confirm {
-		render(w, http.StatusBadRequest, "portal_security", a.portalSecurityView(r, c.Principal, "The new passwords do not match."))
+		render(w, http.StatusBadRequest, "portal_security", a.portalSecurityView(r, c.Principal, "The new passwords do not match. Type the same password in both boxes."))
 		return
 	}
 	if err := a.Identity.ChangePassword(r.Context(), c, current, next); err != nil {

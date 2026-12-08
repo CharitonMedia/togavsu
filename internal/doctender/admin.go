@@ -101,11 +101,11 @@ type CategoryWrite struct {
 func validCategory(c Category) error {
 	switch {
 	case slugKey(c.Key) != c.Key || c.Key == "":
-		return domain.Invalid("key", "a category key is lower case letters, digits and underscores")
+		return domain.Invalid("key", "a category key uses only lowercase letters, digits, and underscores")
 	case c.Tier != "high" && c.Tier != "standard":
 		return domain.Invalid("tier", "tier is high or standard")
 	case strings.TrimSpace(c.Folder) == "":
-		return domain.Invalid("folder_name", "a category files to a folder")
+		return domain.Invalid("folder_name", "a category needs a folder")
 	}
 	return nil
 }
@@ -127,7 +127,7 @@ func (s *Service) CreateCategory(ctx context.Context, p domain.Principal, in Cat
 	c := Category{Active: true}
 	apply(&c, in)
 	if c.Description == "" && in.Description == nil {
-		return Category{}, domain.Invalid("description", "a category has a description")
+		return Category{}, domain.Invalid("description", "a category needs a description of what it covers")
 	}
 	if err := validCategory(c); err != nil {
 		return Category{}, err

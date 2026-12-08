@@ -107,7 +107,7 @@ func (a *App) writeCustomBatch(r *http.Request, p domain.Principal, items []cust
 	for i, it := range items {
 		scope, ok := customRecordScopes[it.RecordType]
 		if !ok {
-			return nil, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry or expense"))
+			return nil, rejected(i, domain.Invalid("record_type", "matter, contact, time_entry, or expense"))
 		}
 		if _, err := domain.ParseID(string(it.RecordID)); err != nil {
 			return nil, rejected(i, domain.Invalid("record_id", "record_id is a UUID"))

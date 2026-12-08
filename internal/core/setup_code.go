@@ -31,7 +31,7 @@ const setupAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 const setupCodePrefix = "TOGAVSU SETUP CODE: "
 
 var errSetupComplete = &domain.APIError{Code: "already_set_up", Message: "Setup is already complete."}
-var errSetupCodeInvalid = &domain.APIError{Code: "setup_code_invalid", Message: "Setup code is missing or incorrect. Run core setup-link on the install computer for the current setup link and try again."}
+var errSetupCodeInvalid = &domain.APIError{Code: "setup_code_invalid", Message: "Setup code is missing or incorrect. On the install computer, run docker compose exec core /usr/local/bin/core setup-link and open the link it prints."}
 
 // A process can rotate codes while serving requests. Keep each log entry whole.
 var setupLogMu sync.Mutex

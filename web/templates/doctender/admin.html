@@ -1,11 +1,11 @@
 {{template "subnav" .}}
-<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Its models are on the <a href="/admin/settings?tab=ai">AI tab</a>; labeling and categorizing offer {{join (index .Choices "labeling") ", "}}, never a local endpoint.</p>
+<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Pick its models on the <a href="/admin/settings?tab=ai">AI tab</a>. Labeling and categorizing offer {{join (index .Choices "labeling") ", "}}, never a local endpoint.</p>
 <section aria-labelledby="naming-h">
   <h2 id="naming-h">Naming pattern</h2>
   <form method="post" action="/admin/doc-tender/naming">
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <p><label for="pattern">Pattern</label> <input id="pattern" name="pattern" size="60" value="{{.Naming.Pattern}}" required></p>
-    <p class="hint">Tokens: {{range $i, $t := .Naming.AllowedTokens}}{{if $i}}, {{end}}&lt;{{$t}}&gt;{{end}}. A status token is refused: status never goes in a name.</p>
+    <p class="hint">Tokens: {{range $i, $t := .Naming.AllowedTokens}}{{if $i}}, {{end}}&lt;{{$t}}&gt;{{end}}. A pattern with a status token is refused, because status never goes in a name.</p>
     <button type="submit">Save pattern</button>
   </form>
 </section>
@@ -27,7 +27,7 @@
   </form>
 </section>
 <section aria-labelledby="spend-h">
-  <h2 id="spend-h">Spend by day, matter and file type</h2>
+  <h2 id="spend-h">AI spend by day, matter, and file type</h2>
   {{if .Spend}}
   <table class="dt-table">
     <thead><tr><th scope="col">Day</th><th scope="col">Matter</th><th scope="col">File type</th><th scope="col">Calls</th><th scope="col">Tokens in</th><th scope="col">Tokens out</th><th scope="col">Cost (cents)</th></tr></thead>

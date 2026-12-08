@@ -23,13 +23,13 @@ func (s *Service) Report(ctx context.Context, p domain.Principal, id, reason str
 		return nil, err
 	}
 	if r.Source != "marketplace" || (r.Status != StatusInstalled && r.Status != StatusDisabled) {
-		return nil, domain.Conflict("Only installed marketplace modules can be reported.")
+		return nil, domain.Conflict("Only a module installed from the marketplace can be reported.")
 	}
 	reporter, ok := s.d.Signing.(interface {
 		ReportModule(context.Context, domain.Principal, string, string, string) (map[string]any, error)
 	})
 	if !ok {
-		return nil, domain.Conflict("The marketplace is not configured.")
+		return nil, domain.Conflict("This install has no marketplace connection, so it can't send reports.")
 	}
 	answer, err := reporter.ReportModule(ctx, p, r.ID, r.Version, reason)
 	if err != nil {

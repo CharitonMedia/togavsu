@@ -34,7 +34,7 @@ func (a *App) matchMailJSON(w http.ResponseWriter, r *http.Request) {
 	if !moduleOwn(p) {
 		staff := p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)
 		if !staff {
-			writeErr(w, domain.Forbidden("admin, attorney or staff role is required"))
+			writeErr(w, domain.Forbidden("admin, attorney, or staff role is required"))
 			return
 		}
 	}
@@ -97,7 +97,7 @@ func (a *App) issueMailFilingGrantJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	body.MessageKey = strings.TrimSpace(body.MessageKey)
 	if body.MatchToken == "" || body.MatterID.IsZero() || body.MessageKey == "" {
-		writeErr(w, domain.Invalid("body", "match_token, matter_id and message_key are required"))
+		writeErr(w, domain.Invalid("body", "match_token, matter_id, and message_key are required"))
 		return
 	}
 	out, err := a.issueMailFilingGrant(r.Context(), p, body)

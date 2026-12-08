@@ -98,7 +98,7 @@ func (s *Service) checkEditable(ctx context.Context, p domain.Principal, fileID 
 		return err
 	}
 	if !Editable(c.ext()) {
-		return domain.Invalid("file", "the editor opens DOCX, DOC, ODT, RTF, HTML, Markdown and text files; preview or download this one")
+		return domain.Invalid("file", "the editor opens DOCX, DOC, ODT, RTF, HTML, Markdown, and text files; preview or download this one")
 	}
 	return nil
 }

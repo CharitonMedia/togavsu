@@ -114,7 +114,7 @@ func requireEditor(p domain.Principal) error {
 	if p.HasRole(domain.RoleClient) {
 		return domain.Forbidden("client users get no editor")
 	}
-	return domain.Forbidden("the editor needs the admin, attorney or staff role")
+	return domain.Forbidden("the editor needs the admin, attorney, or staff role")
 }
 
 // current is the file, its current version and that version's bytes, read with write
