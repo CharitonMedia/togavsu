@@ -79,10 +79,10 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "ec3386c9181880cd80468c0c4028afb0e2ead9c5dd56af64df5de2f511cdf7e6",
+    "api/openapi/v1/openapi.json": "c731ca8009a349aef4b2708c99054fd3e7dea05a7650f6869fd0cba29fb25af9",
     "api/openapi/marketplace/openapi.json": "d3491b780180f391a9c27eacdcc200d8d5961d8972b49eb80b0ce5e5ed1d76e7",
-    "api/openapi/v1/mcp-tools.json": "1d7505093443de33e236ff90b068bc26018934b1fa05b4cef19e2f8729a09972",
-    "docs/api/coverage.md": "1183b20593b27ede494a596031d1e35d8421abc9972277d8be9449efecf86995"
+    "api/openapi/v1/mcp-tools.json": "95566ba6388c78c681cc35ca2177cc08e652d84986f21ea2dbc54389e264970c",
+    "docs/api/coverage.md": "31b6cf640137fe3efdb7be33797b9768dc82360eb173f5a9cc56d7fc38c95e69"
   },
   "intentional_generated_deltas": [
     {
@@ -241,6 +241,24 @@
         "api/openapi/v1/openapi.json"
       ],
       "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password."
+    },
+    {
+      "id": "doc-tender-summaries",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies."
+    },
+    {
+      "id": "doc-tender-rerun",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies."
     }
   ],
   "intentional_corrections": [

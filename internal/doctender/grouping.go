@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -228,15 +227,27 @@ const groupPrompt = `These photos arrived together in one law firm matter. Decid
 Answer with one JSON object: {"groups": [{"title": "short name of the document", "kind": "document" or "photo", "photos": [photo numbers in page order]}]}. Use every photo number exactly once.`
 
 type groupAnswer struct {
-	Groups []struct {
-		Title  string `json:"title"`
-		Kind   string `json:"kind"`
-		Photos []int  `json:"photos"`
-	} `json:"groups"`
+	Groups []groupEntry `json:"groups"`
 	// Files are the photos the numbers name, in the order they were asked about. The
 	// model does not write it; the saved answer records it so a retry that finds some
 	// photos already grouped still applies each number to the right photo.
 	Files []domain.ID `json:"files,omitempty"`
+}
+
+// groupEntry is one document or photo in a grouping answer; Photos are 1-based.
+type groupEntry struct {
+	Title  string `json:"title"`
+	Kind   string `json:"kind"`
+	Photos []int  `json:"photos"`
+}
+
+// eachAlone is the grouping that files every photo on its own.
+func eachAlone(ids []domain.ID) groupAnswer {
+	g := groupAnswer{Files: ids}
+	for k := range ids {
+		g.Groups = append(g.Groups, groupEntry{Kind: "photo", Photos: []int{k + one}})
+	}
+	return g
 }
 
 // fileGroups is the saved answer's groups as file ids in page order. A number outside
@@ -373,69 +384,49 @@ func (s *Service) runGroup(ctx context.Context, j Job) error {
 		return err
 	}
 	u := &units[zero]
-	spec := unitSpec{Name: "grouping", Tasks: []string{TaskGrouping}, Exception: "check_disagreement", Run: func(ctx context.Context, checkMethod bool) (unitWork, error) {
-		ask := func(check bool) (groupAnswer, string, error) {
-			parts := []Part{}
-			for k, m := range ms {
-				parts = append(parts, Part{Text: fmt.Sprintf("Photo %d. Text read from it:\n%s", k+one, quoted(strings.ReplaceAll(m.read.Text, "\n", " / ")))})
-				parts = append(parts, Part{MediaType: imageType(m.file.ArrivedAs), Name: m.file.ArrivedAs, Data: m.data})
-			}
-			resp, err := s.d.Models.Call(ctx, Request{Task: TaskGrouping, Check: check, Compared: true, System: groupPrompt, JSON: true, Parts: parts, MatterID: j.MatterID})
-			model := resp.Provider + "/" + resp.Model
-			if err != nil {
-				return groupAnswer{}, model, err
-			}
-			var g groupAnswer
-			if err := json.Unmarshal([]byte(jsonObject(resp.Text)), &g); err != nil {
-				return groupAnswer{}, model, fmt.Errorf("unreadable grouping: %w", err)
-			}
-			return g, model, nil
+	// One read of the grouping, accepted when it is a valid partition of the photos (no
+	// second model has to agree). The final attempt asks the fallback model; when that
+	// also fails for any reason but a missing or down provider, each photo is filed on
+	// its own, as the staff portal does, and nothing goes to the review queue.
+	spec := unitSpec{Name: "grouping", Tasks: []string{TaskGrouping}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
+		parts := []Part{}
+		for k, m := range ms {
+			parts = append(parts, Part{Text: fmt.Sprintf("Photo %d. Text read from it:\n%s", k+one, quoted(strings.ReplaceAll(m.read.Text, "\n", " / ")))})
+			parts = append(parts, Part{MediaType: imageType(m.file.ArrivedAs), Name: m.file.ArrivedAs, Data: m.data})
 		}
-		first, model, err := ask(checkMethod)
-		if err != nil {
-			return unitWork{Method: "grouping", Model: model}, err
-		}
-		a, err := first.partition(len(ms))
-		if err != nil {
-			return unitWork{Method: "grouping", Model: model, CheckResult: err.Error()}, nil
-		}
-		second, checkModel, err := ask(!checkMethod)
+		resp, err := s.d.Models.Call(ctx, Request{Task: TaskGrouping, Check: fallback, System: groupPrompt, JSON: true, Parts: parts, MatterID: j.MatterID})
+		model := resp.Provider + "/" + resp.Model
+		var g groupAnswer
 		if err == nil {
-			err = selfCompared(model, checkModel)
+			if jerr := json.Unmarshal([]byte(jsonObject(resp.Text)), &g); jerr != nil {
+				err = fmt.Errorf("unreadable grouping: %w", jerr)
+			} else if _, perr := g.partition(len(ms)); perr != nil {
+				err = perr
+			}
 		}
-		if err != nil {
-			return unitWork{Method: "grouping", Model: model}, err
+		if err == nil {
+			for _, m := range ms {
+				g.Files = append(g.Files, m.file.ID)
+			}
+			return unitWork{Text: jsonText(g), Method: "grouping", Model: model, CheckMethod: "valid_partition", CheckResult: "a valid grouping of " + strconv.Itoa(len(ms)) + " photos", Passed: true}, nil
 		}
-		b, err := second.partition(len(ms))
-		if err != nil {
-			return unitWork{Method: "grouping", Model: model, CheckModel: checkModel, CheckResult: "check model: " + err.Error()}, nil
+		var down *ProviderDown
+		if !fallback || errors.Is(err, ErrNoAI) || errors.As(err, &down) || ctx.Err() != nil {
+			return unitWork{Method: "grouping", Model: model, CheckResult: err.Error()}, err
 		}
-		agree := reflect.DeepEqual(a, b)
-		result := fmt.Sprintf("model %v check %v", a, b)
+		ids := make([]domain.ID, zero, len(ms))
 		for _, m := range ms {
-			first.Files = append(first.Files, m.file.ID)
+			ids = append(ids, m.file.ID)
 		}
-		return unitWork{Text: jsonText(first), Method: "grouping", Model: model, CheckMethod: "check_model_agreement", CheckModel: checkModel,
-			CheckResult: result, Passed: agree}, nil
+		return unitWork{Text: jsonText(eachAlone(ids)), Method: "grouping", Model: model, CheckMethod: "each_photo_alone",
+			CheckResult: "no usable grouping (" + err.Error() + "); each photo is filed on its own", Passed: true}, nil
 	}}
 	if err := s.runUnit(ctx, &j, u, spec); err != nil {
 		return err
 	}
 	if u.Status != unitPassed {
-		// The disagreement is in the review queue; each photo stays available and is
-		// processed as a photo on its own until a person groups it.
-		for _, m := range ms {
-			pj := m.job
-			if err := s.openException(ctx, &pj, "check_disagreement", "the grouping models disagree: "+u.CheckResult, map[string]any{"grouping": u.Text}); err != nil {
-				return err
-			}
-			pj.Status, pj.Stage, pj.FinishedAt = StatusException, stageAwaitingGroup, s.now()
-			if err := s.saveJob(ctx, pj); err != nil {
-				return err
-			}
-		}
-		j.Status, j.Stage, j.FinishedAt = StatusException, stageDone, s.now()
-		return s.release(ctx, j)
+		// Still retrying: the job comes back for its next attempt.
+		return nil
 	}
 	var answer groupAnswer
 	if err := json.Unmarshal([]byte(u.Text), &answer); err != nil {
@@ -467,6 +458,8 @@ func (s *Service) runGroup(ctx context.Context, j Job) error {
 		if len(members) == 0 {
 			continue
 		}
+		// The stored value predates the single-model read; the photo_groups check
+		// constraint allows model_agreement, person and single.
 		how := "model_agreement"
 		if gr.Kind == "photo" && len(members) == one {
 			how = "single"

@@ -42,6 +42,23 @@ type Handler struct {
 	// storage page (the dashboard's layout store). Nil draws each page's declared
 	// arrangement with no setup bar.
 	Layouts pagelayout.Layouts
+	// Summaries, when set, is each file's Doc Tender summary as p may read it, keyed by
+	// file; a file p can't read or with no summary yet is left out. Every file link on
+	// the Files tab and the file page carries it for the summary popup.
+	Summaries func(ctx context.Context, p domain.Principal, ids []domain.ID) (map[domain.ID]string, error)
+	// DocViewer, when set, is the file page's Doc Tender part: what failed and the
+	// button an admin or attorney may press. The core sets it to Doc Tender's Tender.
+	DocViewer func(ctx context.Context, p domain.Principal, fileID domain.ID) (DocViewer, error)
+}
+
+// DocViewer is the file page's Doc Tender line: the state, the open items naming what
+// failed, and Action ("process" or "rerun", posted to /doc-tender/files/{id}/run) with
+// its button label, or "" for no button.
+type DocViewer struct {
+	Label       string
+	Attention   []DocFlag
+	Action      string
+	ActionLabel string
 }
 
 // DocStatus is what the Files tab shows beside a file for Doc Tender.
@@ -53,6 +70,8 @@ type DocStatus struct {
 // DocFlag is one open or kept review item on the file, named for people.
 type DocFlag struct {
 	Kind, Label, Detail string
+	// Open is true while the item is open: the file needs attention.
+	Open bool
 }
 
 // NewHandler parses the Files tab templates from fsys (web/templates/files). A nil
@@ -234,6 +253,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	if h.Templates != nil {
 		m.HandleFunc("GET /files/static/{name}", h.static)
 		m.HandleFunc("GET /practice/matters/{matter_id}/files", h.matterPage)
+		m.HandleFunc("GET /files/{file_id}", h.filePage)
 		m.HandleFunc("GET /files/admin/storage", h.storagePage)
 	}
 	return m

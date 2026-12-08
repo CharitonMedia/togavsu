@@ -461,14 +461,22 @@ func FramesAVI(colors []color.RGBA) []byte {
 // Key is the API key the provider accepts.
 const providerKey = "test-openai-key"
 
-// The system prompts' first words, by task. A Doc Tender prompt change that moves these
-// fails the corpus run instead of passing it silently.
-var prompts = []struct{ task, prefix string }{
-	{"ocr", "Transcribe every word of text visible on this page"},
-	{"photo", "Describe this photo for a law firm's file."},
-	{"grouping", "These photos arrived together in one law firm matter."},
-	{"labeling", "You label documents for a law firm."},
-	{"categorizing", "You file documents for a law firm."},
+// Words each system prompt carries, by task. A Doc Tender prompt change that drops
+// them fails the corpus run instead of passing it silently. The labeling prompt opens
+// with today's date, so prompts are matched anywhere, not only at the start.
+var prompts = []struct {
+	task, prefix string
+	// anywhere matches the words anywhere in the prompt, for one that opens with a date.
+	anywhere bool
+}{
+	{"ocr", "Transcribe this document page to clean GitHub-flavored Markdown.", false},
+	{"photo", "Describe this photo for a law firm's file.", false},
+	{"grouping", "These photos arrived together in one law firm matter.", false},
+	{"segment", "The following are ", false},
+	{"segment", "These are frames from one video segment", false},
+	{"writeup", "You are preparing a factual evidence write-up", false},
+	{"labeling", "You are a filing assistant for a law firm.", true},
+	{"categorizing", "You file documents for a law firm.", false},
 }
 
 // Provider is a synthetic model provider on the OpenAI wire. OCR reads the painted
@@ -652,7 +660,7 @@ func (p *Provider) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	task := ""
 	for _, pr := range prompts {
-		if strings.HasPrefix(system, pr.prefix) {
+		if strings.HasPrefix(system, pr.prefix) || (pr.anywhere && strings.Contains(system, pr.prefix)) {
 			task = pr.task
 		}
 	}
@@ -693,6 +701,19 @@ func (p *Provider) chat(w http.ResponseWriter, r *http.Request) {
 		answer = jsonText(map[string]string{"description": desc, "text": read})
 	case "grouping":
 		answer = jsonText(groupByPages(texts))
+	case "segment":
+		// A video segment: one line per frame, by its t= label and its color.
+		var lines []string
+		for k, img := range images {
+			at := ""
+			if k < len(texts) {
+				at = texts[k]
+			}
+			lines = append(lines, at+": a solid "+colorName(img)+" frame")
+		}
+		answer = strings.Join(lines, "\n")
+	case "writeup":
+		answer = writeUp(body)
 	case "labeling":
 		answer = jsonText(p.labelFor(body))
 	case "categorizing":
@@ -708,6 +729,25 @@ func (p *Provider) chat(w http.ResponseWriter, r *http.Request) {
 		"choices": []any{map[string]any{"message": map[string]any{"role": "assistant", "content": answer}}},
 		"usage":   map[string]any{"prompt_tokens": len(body)/4 + 50*len(images), "completion_tokens": len(answer) / 4},
 	})
+}
+
+// writeUp is the evidence write-up of a recording: what was first on screen and first
+// heard, in the four sections the write-up prompt asks for.
+func writeUp(body string) string {
+	seen, said := "nothing on screen", "nothing said"
+	for _, ln := range strings.Split(body, "\n") {
+		ln = strings.TrimSpace(ln)
+		if seen == "nothing on screen" && strings.Contains(ln, "a solid ") {
+			seen = ln
+		}
+		if said == "nothing said" && strings.HasPrefix(ln, "[00:") {
+			said = ln
+		}
+	}
+	return "**Overview**\n\nA short test recording. First on screen: " + seen + ".\n\n" +
+		"## Chronological account\n\nt=0s to t=2s: the frames change color. Heard: " + said + "\n\n" +
+		"## Key moments\n\n| Time | Event | Source |\n|---|---|---|\n| t=0s | first frame | video |\n\n" +
+		"## Gaps and inconsistencies\n\nNone noted."
 }
 
 func jsonText(v any) string {

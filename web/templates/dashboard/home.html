@@ -3,6 +3,7 @@
 <script src="/ui/static/thirdparty/gridstack-12.3.3-all.js" defer></script>
 <script src="/ui/static/home.js" defer></script>
 {{if .ErrorMsg}}{{end}}
+{{range .Alerts}}<p class="home-alert" role="alert">{{.}}</p>{{end}}
 <div class="home-tools" id="home-tools">
   {{if .Editing}}<a class="button primary" href="/" id="edit-done">Done</a>
   <form method="post" action="/home/widgets" class="inline add-widget">

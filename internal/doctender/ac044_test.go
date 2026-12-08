@@ -39,11 +39,22 @@ func TestAC044ScannedPDFResumesAtPage49(t *testing.T) {
 		}
 	}
 	p49 := pages[48]
-	if p49.Status != unitPending || p49.Attempts != 2 || !strings.Contains(p49.LastError, "injected OCR failure") {
+	if p49.Status != unitPending || p49.Attempts != 1 || !strings.Contains(p49.LastError, "injected OCR failure") {
 		t.Fatalf("page 49: %s attempts %d %q", p49.Status, p49.Attempts, p49.LastError)
 	}
-	if wait := p49.NextAttempt.Sub(p49.FinishedAt); wait < 15*minuteUnit-secondUnit || wait > 15*minuteUnit+secondUnit {
-		t.Fatalf("page 49 waits %v, want the schedule's 15 minutes", wait)
+	if wait := p49.NextAttempt.Sub(p49.FinishedAt); wait < minuteUnit-secondUnit || wait > minuteUnit+secondUnit {
+		t.Fatalf("page 49 waits %v, want the schedule's 1 minute", wait)
+	}
+	// The second try fails too, and the third waits 10 minutes.
+	e.clock.advance(minuteUnit)
+	e.drain()
+	j = e.jobFor(f.ID)
+	p49 = e.unitsFor(j.ID)[48]
+	if p49.Status != unitPending || p49.Attempts != 2 {
+		t.Fatalf("page 49 after the second try: %s attempts %d", p49.Status, p49.Attempts)
+	}
+	if wait := p49.NextAttempt.Sub(p49.FinishedAt); wait < 10*minuteUnit-secondUnit || wait > 10*minuteUnit+secondUnit {
+		t.Fatalf("page 49 waits %v, want the schedule's 10 minutes", wait)
 	}
 	for _, u := range pages[49:] {
 		if u.Attempts != 0 {
@@ -66,7 +77,7 @@ func TestAC044ScannedPDFResumesAtPage49(t *testing.T) {
 			}
 		}
 	})
-	e.clock.advance(15 * minuteUnit)
+	e.clock.advance(10 * minuteUnit)
 	e.drain()
 	if len(firstAfter) == 0 || !strings.Contains(firstAfter[0], "PAGE 49 OF 120") {
 		t.Fatalf("the resumed job read %q first, want page 49", firstAfter)
@@ -87,7 +98,8 @@ func TestAC044ScannedPDFResumesAtPage49(t *testing.T) {
 		if !strings.Contains(u.Text, fmt.Sprintf("PAGE %d OF 120", k+1)) {
 			t.Fatalf("%s reads %q", u.Name, u.Text)
 		}
-		if u.Method != "ocr" || u.CheckMethod != e.deps.Second.Name() || !strings.HasPrefix(u.CheckResult, "agreement ") {
+		// A scan is accepted on one usable read; no second reader has to agree.
+		if u.Method != "ocr" || u.CheckMethod != "answered" || u.CheckModel != "" {
 			t.Fatalf("%s: method %s check %s %s", u.Name, u.Method, u.CheckMethod, u.CheckResult)
 		}
 		// Each unit is stored before the next page starts.
