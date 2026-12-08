@@ -32,6 +32,7 @@ Use these labels exactly, in Title Case as written.
 | practice.party_roles | Party Roles |
 | practice.markers | Matter Markers |
 | billing.time_increment_minutes | Time Increment |
+| billing.timers_active_max | Timers per Person |
 | billing.default_hourly_rate_cents | Default Hourly Rate |
 | billing.expense_markup_percent | Expense Markup |
 | billing.payment_terms_days | Payment Terms |
