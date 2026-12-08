@@ -61,7 +61,41 @@ func demoSameOrigin(r *http.Request) bool {
 
 // These routes can invoke remote services, execute module code, change storage
 // paths, or change the security policy. MCP re-enters Handler and gets this gate.
-func demoUnavailable(path string) bool {
+// demoModuleRoute is the part of the module surface the demo's preloaded module needs:
+// its frame pages, and the runtime routes it calls back to the core with its own token
+// (verifying a viewer's context token, reading its settings and published views). A
+// signed-in session may also ask for a context token for the module's tabs. Nothing
+// here installs, changes or turns off a module; those routes stay refused.
+func demoModuleRoute(method, path string) bool {
+	if rest, ok := strings.CutPrefix(path, "/m/"); ok {
+		id, _, _ := strings.Cut(rest, "/")
+		return demo.PreloadedModule(id) && strings.HasPrefix(rest, id+"/")
+	}
+	rest, ok := strings.CutPrefix(path, "/api/v1/modules/")
+	if !ok {
+		return false
+	}
+	id, sub, _ := strings.Cut(rest, "/")
+	if view, ok := strings.CutPrefix(sub, "views/"); ok {
+		// A published view read; the module handler holds it to the caller's grants.
+		return method == http.MethodGet && id != "" && view != "" && !strings.Contains(view, "/")
+	}
+	if !demo.PreloadedModule(id) {
+		return false
+	}
+	switch {
+	case method == http.MethodPost && (sub == "context-tokens" || sub == "context-tokens/verify"):
+		return true
+	case method == http.MethodGet && sub == "settings":
+		return true
+	}
+	return false
+}
+
+func demoUnavailable(method, path string) bool {
+	if demoModuleRoute(method, path) {
+		return false
+	}
 	if path == fileBytesPath {
 		return true
 	}
@@ -172,10 +206,16 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 			_, _ = w.Write([]byte(demoBannerCSS))
 			return
 		}
+		// The preloaded module's frame pages sit inside a core page that already
+		// carries the banner, so they pass through as the module wrote them.
+		if strings.HasPrefix(r.URL.Path, "/m/") && demoModuleRoute(r.Method, r.URL.Path) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)
-		} else if demoUnavailable(r.URL.Path) {
+		} else if demoUnavailable(r.Method, r.URL.Path) {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				writeErr(dw, domain.Forbidden(demo.Unavailable))
 			} else {

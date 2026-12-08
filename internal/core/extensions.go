@@ -137,11 +137,9 @@ func (x *extensions) port(module string) (port int) {
 	return port
 }
 
-// start re-registers enabled modules' widgets and sidebar entries.
+// start re-registers enabled modules' widgets and sidebar entries. A demo build
+// registers only its preloaded module (modules.Service.Start).
 func (x *extensions) start(ctx context.Context) error {
-	if demo.Enabled {
-		return nil
-	}
 	return x.Modules.Start(ctx)
 }
 
@@ -206,7 +204,7 @@ func (a *App) delegate(r *http.Request, p domain.Principal) (domain.Principal, e
 // an include= read adds module rows the caller may see. A replaced domain's request
 // clears the core's own gates before it reaches the module (gateReplaced).
 func (a *App) extend(h http.Handler) http.Handler {
-	if demo.Enabled || a.ext == nil {
+	if a.ext == nil {
 		return h
 	}
 	routed := a.ext.Modules.Router(a.principal, a.ext.modH.Include(h))

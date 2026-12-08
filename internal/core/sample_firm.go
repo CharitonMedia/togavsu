@@ -50,31 +50,35 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 		if len(rows) > 0 {
 			return domain.Conflict("sample firm already loaded or a previous load was interrupted; reset this demo install")
 		}
-		users, err := identity.NewPG(a.Pool).Users().List(ctx, repository.Filter{})
-		if err != nil {
+		if who, err = a.firstAdmin(ctx); err != nil {
 			return err
-		}
-		for _, u := range users.Items {
-			if !u.Active || u.ID == domain.SystemUserID {
-				continue
-			}
-			roles, err := domain.ParseRoles(u.Roles)
-			if err != nil {
-				return err
-			}
-			p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceService}
-			if p.HasRole(domain.RoleAdmin) {
-				who = p
-				break
-			}
-		}
-		if who.UserID.IsZero() {
-			return domain.Conflict("an active admin is required")
 		}
 		_, err = a.Audit.Record(ctx, who, audit.Change{Entity: "demo", EntityID: sampleMarker, Field: "sample_firm", New: "loading", Reason: "demo sample firm load"})
 		return err
 	})
 	return who, err
+}
+
+// firstAdmin is the first active admin account; the host's demo setup commands act as it.
+func (a *App) firstAdmin(ctx context.Context) (domain.Principal, error) {
+	users, err := identity.NewPG(a.Pool).Users().List(ctx, repository.Filter{})
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	for _, u := range users.Items {
+		if !u.Active || u.ID == domain.SystemUserID {
+			continue
+		}
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceService}
+		if p.HasRole(domain.RoleAdmin) {
+			return p, nil
+		}
+	}
+	return domain.Principal{}, domain.Conflict("an active admin is required")
 }
 
 // LoadSampleFirm is deliberately bounded, fictional data through the product's real

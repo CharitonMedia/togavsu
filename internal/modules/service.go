@@ -779,6 +779,10 @@ func (s *Service) DecidePermissions(ctx context.Context, p domain.Principal, id 
 	if demo.Enabled {
 		return View{}, domain.Forbidden(demo.Unavailable)
 	}
+	return s.decidePermissions(ctx, p, id, decisions)
+}
+
+func (s *Service) decidePermissions(ctx context.Context, p domain.Principal, id string, decisions []Decision) (View, error) {
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -1199,6 +1203,9 @@ func (s *Service) Enable(ctx context.Context, p domain.Principal, id string) (Vi
 
 // Disable stops the module and revokes its token; its schema and data stay (PRD 9.9).
 func (s *Service) Disable(ctx context.Context, p domain.Principal, id string) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -1633,6 +1640,9 @@ type UninstallInput struct {
 // reinstall; Delete data drops the schema and its login, only after the typed
 // confirmation (the module id) and a backup that includes the schema (PRD 9.9).
 func (s *Service) Uninstall(ctx context.Context, p domain.Principal, id string, in UninstallInput) (View, error) {
+	if demo.Enabled {
+		return View{}, domain.Forbidden(demo.Unavailable)
+	}
 	if err := requireAdmin(p); err != nil {
 		return View{}, err
 	}
@@ -1815,15 +1825,16 @@ func (s *Service) Enabled(ctx context.Context) ([]*Installed, error) {
 
 // Start re-registers every enabled module's widgets and sidebar entries when the core
 // starts. Help pages are persistent; the widget catalog and the sidebar are in memory.
+// A demo build registers only the module it preloads (demo.PreloadedModule).
 func (s *Service) Start(ctx context.Context) error {
-	if demo.Enabled {
-		return nil
-	}
 	mods, err := s.Enabled(ctx)
 	if err != nil {
 		return err
 	}
 	for _, in := range mods {
+		if demo.Enabled && !demo.PreloadedModule(in.ID) {
+			continue
+		}
 		if s.d.Nav != nil {
 			if err := s.d.Nav.AddModuleNav(in.ID, NavEntries(in.Manifest), s.badgeCounter(in.ID, in.Manifest)); err != nil {
 				return err

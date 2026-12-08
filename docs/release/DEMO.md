@@ -28,7 +28,8 @@ The stock `compose.yaml` builds `togavsu-core:local` with no build tag. That's a
 - a Caddy rule that blocks `/internal/v1/*` from outside, which the stock Caddyfile lacks. The core already refuses those paths to any caller without the supervisor's secret;
 - a mail catcher for `TOGAVSU_DEMO_SMTP` (see What the demo turns off);
 - the hourly wipe (see the last section);
-- network isolation for the demo.
+- network isolation for the demo;
+- the Client Portal module's signed package file and its container image, already in the demo's Docker engine (see The Client Portal module).
 
 ## Set up the demo stack
 
@@ -44,6 +45,12 @@ docker compose exec core /usr/local/bin/core load-sample-firm
 `setup-test-install` refuses an install that's already set up. The admin email has to end in `@example.test`. The command runs the normal first-admin setup with a random password and a random backup passphrase. Neither one is printed. It retires the setup code too. The supervisor gets its own copy of the passphrase.
 
 `load-sample-firm` adds a fictional firm: people and a business; attorney, staff, accountant, and client accounts; matters; a past No-Go conflict decision; time and expenses; draft and delivered invoices; trust activity; plain text documents; and upcoming calendar items. Dates count from the day you run it, in the firm's time zone. Invoices are delivered as files. No sample email goes out. Sample accounts get random passwords nobody sees.
+
+Then preload the Client Portal module from its signed package file:
+
+```sh
+docker compose exec -T core /usr/local/bin/core load-demo-module --package - < client-portal.signed.json
+```
 
 The sample load runs once per stack. The audit log marks the **start** of each load. A second run is refused, even after an interrupted first one. To load again, reset the stack first.
 
@@ -65,12 +72,22 @@ Set `TOGAVSU_DEMO_SMTP=host:port` under the `core` service's `environment:` in t
 
 Payments are fictional: charges and refunds post through the normal billing and trust records without touching a card. The payment form loads no third-party script.
 
-These are off: AI, running and installing modules, the marketplace, updates, outbound webhooks, backups and restores, and storage changes. Their settings are locked. So are the settings for mail, LawPay, the payment processor, security, and files, plus the editor's run limits. Eight of those stay editable:
+These are off: AI, installing, updating, turning off and removing modules, the marketplace, updates, outbound webhooks, backups and restores, and storage changes. Their settings are locked. So are the settings for mail, LawPay, the payment processor, security, and files, plus the editor's run limits. Eight of those stay editable:
 
 - LawPay's consult fee, emergency fee, minimum deposit, and maximum deposit;
 - the file settings for default folders, upload size, upload chunk size, and drop-folder wait.
 
 No upload can pass 10 MiB, whatever the upload size setting says. That includes resumable and editor uploads.
+
+## The Client Portal module
+
+The demo runs one module, Client Portal, and no other. The host's reset preloads it after the sample firm with `load-demo-module`, so the Client button lands on a working client portal with the sample client's matters, documents, invoices and messages. The firm side gets the module's Messages inbox and its Portal access panel on each matter.
+
+`load-demo-module` takes the module's signed package file (the `.signed.json` its release publishes), on standard input with `--package -` or as a path inside the core container. It runs the same signature and package checks as an install from the Modules tab: the package has to be signed by a trusted key, such as the built-in Chariton Media key. It accepts only a module the demo build lists, which is Client Portal alone, and refuses any other package even when its signature passes. It then approves the permissions the module asks for as the sample firm's admin and turns it on. Network permissions are declined; the demo reaches nothing outside its own stack.
+
+The supervisor starts the module's container from the image and digest the package names. The demo's network has no internet, so put that image in the demo's Docker engine ahead of time; the supervisor uses a local copy when one is there.
+
+Visitors can use the module the way a firm's staff and clients do. They can't install, update, turn off, remove or change the settings of it or any other module, and the Modules and marketplace screens stay closed. The module's event webhooks don't run in the demo.
 
 ## The hourly reset is yours to run
 

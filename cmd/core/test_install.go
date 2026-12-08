@@ -17,6 +17,7 @@ import (
 type testInstallApp interface {
 	SetupTestInstall(context.Context, identity.TestInstallInput) error
 	LoadSampleFirm(context.Context) (core.SampleSummary, error)
+	LoadDemoModule(context.Context, []byte) (core.DemoModuleResult, error)
 	Close() error
 }
 
@@ -77,11 +78,56 @@ func testInstallCommand(ctx context.Context, command string, args []string, stdo
 	return 0
 }
 
+// demoModuleCommand installs and turns on the demo's preloaded module from a signed
+// package file: --package PATH, or --package - to read it from standard input.
+func demoModuleCommand(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, open testInstallOpener) int {
+	fs := flag.NewFlagSet("load-demo-module", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	path := fs.String("package", "", "signed module package file (.signed.json), or - for standard input")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 0 || *path == "" {
+		fmt.Fprintln(stderr, "load-demo-module: name the signed package file with --package")
+		return 2
+	}
+	var file []byte
+	var err error
+	if *path == "-" {
+		file, err = io.ReadAll(stdin)
+	} else {
+		file, err = os.ReadFile(*path)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	if len(file) == 0 {
+		fmt.Fprintln(stderr, "load-demo-module: the package file is empty")
+		return 2
+	}
+	app, err := open(ctx)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	defer app.Close()
+	out, err := app.LoadDemoModule(ctx, file)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Demo module ready: %s %s (%s, enabled %t).\n", out.ID, out.Version, out.Status, out.Enabled)
+	return 0
+}
+
 // demoCommand runs the demo-only host commands. Release builds have no such commands.
 func demoCommand(name string, args []string) (int, bool) {
 	switch name {
 	case "setup-test-install", "load-sample-firm":
 		return testInstallCommand(context.Background(), name, args, os.Stdout, os.Stderr, openTestInstall), true
+	case "load-demo-module":
+		return demoModuleCommand(context.Background(), args, os.Stdin, os.Stdout, os.Stderr, openTestInstall), true
 	}
 	return 0, false
 }

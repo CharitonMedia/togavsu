@@ -17,6 +17,15 @@ type setupKey struct{}
 func WithSetup(ctx context.Context) context.Context { return context.WithValue(ctx, setupKey{}, true) }
 func IsSetup(ctx context.Context) bool              { ok, _ := ctx.Value(setupKey{}).(bool); return ok }
 
+// ClientPortal is the one module a demo build runs.
+const ClientPortal = "client-portal"
+
+// PreloadedModule reports a module the demo build runs. The host's hourly reset
+// installs it from a signed package file with the load-demo-module command; visitors
+// can't install, enable, disable, update or remove it or any other module. A release
+// build runs no preloaded module.
+func PreloadedModule(id string) bool { return Enabled && id == ClientPortal }
+
 func LockedSetting(key string) bool {
 	if !Enabled {
 		return false
