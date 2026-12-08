@@ -81,7 +81,7 @@ func TestCaddyConsecutiveSwitchesPreserveAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "run", "--config", cfgPath)
-	var logs strings.Builder
+	var logs syncLog
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
@@ -160,7 +160,7 @@ func TestHTTPSHandshakeBeforeAndAfterSwitch(t *testing.T) {
 	}
 	cmd := exec.Command(bin, "run", "--config", cfgPath)
 	cmd.Env = append(os.Environ(), "XDG_DATA_HOME="+data, "HOME="+filepath.Join(dir, "home"))
-	var logs strings.Builder
+	var logs syncLog
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
 	if err := cmd.Start(); err != nil {
@@ -195,7 +195,27 @@ func TestHTTPSHandshakeBeforeAndAfterSwitch(t *testing.T) {
 	}
 }
 
-func waitHTTP(t *testing.T, url string, logs *strings.Builder) {
+// syncLog collects a child's stdout and stderr. exec copies them on its own
+// goroutines while the test reads String for failure messages, so a bare
+// strings.Builder races.
+type syncLog struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (l *syncLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *syncLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+func waitHTTP(t *testing.T, url string, logs *syncLog) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	var err error
@@ -215,7 +235,7 @@ func waitHTTP(t *testing.T, url string, logs *strings.Builder) {
 	}
 }
 
-func trustCaddyRoot(t *testing.T, data string, logs *strings.Builder) *x509.CertPool {
+func trustCaddyRoot(t *testing.T, data string, logs *syncLog) *x509.CertPool {
 	t.Helper()
 	path := filepath.Join(data, "caddy", "pki", "authorities", "local", "root.crt")
 	deadline := time.Now().Add(15 * time.Second)
@@ -238,7 +258,7 @@ func trustCaddyRoot(t *testing.T, data string, logs *strings.Builder) *x509.Cert
 	return pool
 }
 
-func checkHTTPS(t *testing.T, port, domain string, pool *x509.CertPool, logs *strings.Builder) {
+func checkHTTPS(t *testing.T, port, domain string, pool *x509.CertPool, logs *syncLog) {
 	t.Helper()
 	client := &http.Client{
 		Timeout: 5 * time.Second,
@@ -447,7 +467,7 @@ func dialIsNew(live string, order []string) bool {
 	return name != "" && strings.Contains(live, name+":8080")
 }
 
-func checkApplicationHTTP(t *testing.T, base string, logs *strings.Builder) {
+func checkApplicationHTTP(t *testing.T, base string, logs *syncLog) {
 	t.Helper()
 	client := &http.Client{
 		Timeout: 3 * time.Second,
@@ -539,10 +559,10 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	if err := os.WriteFile(entry, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	var logs strings.Builder
+	var logs syncLog
 	start := func() *exec.Cmd {
 		cmd := exec.Command(entry)
-		cmd.Env = append(os.Environ(), "TOGAVSU_DOMAIN=127.0.0.1", "TOGAVSU_TLS=auto", "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir)
+		cmd.Env = append(os.Environ(), "TOGAVSU_DOMAIN=127.0.0.1", "TOGAVSU_TLS=auto", "XDG_DATA_HOME="+dir, "XDG_CONFIG_HOME="+dir, "HOME="+filepath.Join(dir, "home"))
 		cmd.Stdout = &logs
 		cmd.Stderr = &logs
 		if err := cmd.Start(); err != nil {
@@ -569,9 +589,9 @@ func TestAcceptedLoadIsDurableBeforeThePreviousCoreIsRetired(t *testing.T) {
 	}
 	cmd := start()
 	defer func() {
-		if cmd.Process != nil {
+		if cmd.Process != nil && cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
-			_, _ = cmd.Process.Wait()
+			_ = cmd.Wait()
 		}
 	}()
 	waitAdmin()
