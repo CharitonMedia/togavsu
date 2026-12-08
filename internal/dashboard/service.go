@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
@@ -138,7 +139,14 @@ func New(d Deps) (*Service, error) {
 	if d.IDs == nil {
 		d.IDs = domain.NewID
 	}
-	return &Service{d: d, navs: newNavRegistry(), pages: newPageRegistry()}, nil
+	s := &Service{d: d, navs: newNavRegistry(), pages: newPageRegistry()}
+	// The dashboard's own arrangeable pages (the Administrative pages).
+	for _, pg := range []pagelayout.Page{pagelayout.AdminLayout(), pagelayout.AdminUserLayout()} {
+		if err := s.RegisterPage(pg); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 // SetModuleNotifyKinds wires enabled-module notification kinds after the module
@@ -386,7 +394,7 @@ func (s *Service) pageOK(p domain.Principal, page string) error {
 	if page == HomePage {
 		return nil
 	}
-	if _, ok := s.pages.get(page); !ok {
+	if def, ok := s.pages.get(page); !ok || (def.Admin && !p.HasRole(domain.RoleAdmin)) {
 		return domain.NotFound("page")
 	}
 	return nil
