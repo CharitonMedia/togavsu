@@ -4162,7 +4162,7 @@ Arrange: doc_category_court_notice on the Doc Tender tab has been changed away f
 
 Action: Press Reset to default on doc_category_court_notice and issue the next request.
 
-Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high.
+Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6384,7 +6384,7 @@ Arrange: doc_category_court_notice was changed away from its inventoried default
 
 Action: Reset doc_category_court_notice and read it.
 
-Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high fails the criterion.
+Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

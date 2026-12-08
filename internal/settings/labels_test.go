@@ -153,6 +153,7 @@ var expectedLabels = map[string]string{
 	"doctender.naming_pattern":                 "File Naming Pattern",
 	"doctender.review_confidence":              "Category Model Confidence",
 	"doctender.laya_url":                       "Category Model Address",
+	"doctender.court_email_domains":            "Court Email Domains",
 	"doctender.photo_quiet":                    "Photo Grouping Wait",
 	"doctender.retry_schedule":                 "Retry Schedule",
 	"doctender.review_recipients":              "Review Queue Recipients",

@@ -98,7 +98,7 @@ DEFAULTS = (
 # name, covers, folder, tier. Covers text is the PRD table cell.
 DOC_CATEGORIES = (
     ("court_filing", "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing", "Pleadings", "high"),
-    ("court_notice", "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link", "Pleadings", "high"),
+    ("court_notice", "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link", "Pleadings", "high"),
     ("discovery", "Interrogatories, requests for production or admission, responses, depositions", "Discovery", "high"),
     ("correspondence", "Letter or email to or from the client, counsel or a third party, including plea offers", "Correspondence", "standard"),
     ("agency_notice", "Letter from a government agency, such as child support, IRS, DOR, Children's Division or MSPD", "Correspondence", "high"),

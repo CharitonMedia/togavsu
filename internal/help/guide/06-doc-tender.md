@@ -20,7 +20,7 @@ Every file it reads gets a Markdown copy saved next to the original, with the sa
 Doc Tender labels each file with what it is, its date, and a summary. The label also pulls the key names, dates, amounts, and case numbers, each tied to its page or timestamp. Each file gets one category. The file stays in the folder it arrived in, and the category is recorded on it. Choosing a category sets no deadline and sends nothing.
 
 ### How a category is picked
-Two rules come first: a Zoom recording is a call or meeting, and an email from courts.mo.gov is a court notice. Everything else goes to the category model that ships with Togavsu. It reads the file's name and its first 6,000 characters and picks from the firm's categories. When it's at least 0.955 sure (Category Model Confidence on the Doc Tender tab), its pick stands. Below that, the categorizing model on the AI tab decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
+Two rules come first. A Zoom recording is a call or meeting. An email from one of the firm's court email domains is a court notice; an admin lists them under Administrative > Doc Tender, such as courts.mo.gov for Missouri state courts, and the list starts empty. Everything else goes to the category model that ships with Togavsu. It reads the file's name and its first 6,000 characters and picks from the firm's categories. When it's at least 0.955 sure (Category Model Confidence on the Doc Tender tab), its pick stands. Below that, the categorizing model on the AI tab decides. If it slips, see [Retraining the category model](/help/topics/doc-tender-category-model).
 
 ### Doc Tender names a file once
 Names come from the naming pattern. The default is client last name, matter number, what the file is, and the document's own date, in lowercase with hyphens: smith-2026-0042-motion-to-withdraw-2026-10-15.docx. A document with no date gets no date in its name. If the matter already has that name, Doc Tender adds -2, then -3. Status never goes in a name.
@@ -52,7 +52,7 @@ Doc Tender never moves a file to another matter on its own.
 ### Admins set it up on two pages and the AI tab
 The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
 
-[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender On** switch and sets the category model's address and confidence, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
+[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender On** switch and sets the category model's address and confidence, the court email domains, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
 
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->
@@ -64,13 +64,56 @@ One item from the review queue. It shows the file and what's wrong, plus any oth
 The file stays downloadable the whole time. If a file holds text written to give orders to an AI model, that text is quoted on this page only. Nothing in it is followed. See [Doc Tender](/help/topics/doc-tender) for what each problem means.
 
 ## Retraining the category model {#doc-tender-category-model}
-<!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, graphics card, gpu, report, roll back -->
+<!-- path: /admin/doc-tender | where: Administrative > Doc Tender > Categories | keywords: category model, laya, retrain, training file, training set, ai agent, prompt, graphics card, gpu, report, roll back -->
 The category model picks a category from the firm's list and says how sure it is. It writes nothing. Retrain it when it slips: staff keep fixing categories by hand, or the same kind of document lands in the wrong place week after week. Each category a person set counts three times in training.
 
 You need admin access, a terminal on the computer that runs Togavsu, opened in the Togavsu folder (the one with compose.yaml), and at least 50 categorized documents. The trainer stops if it has fewer. It knows the categories Togavsu ships with; documents in a category your firm added are skipped, and the categorizing model on the AI tab keeps deciding those.
 
 ### 1. Download the training file
 On the [Doc Tender settings page](/admin/doc-tender), under Categories, choose **Download training file**. Save it as category-training.jsonl in the laya-models folder inside the Togavsu folder. It holds the text of every categorized document you can open. Keep it on firm equipment and delete it once you're done.
+
+### Let your AI agent pick the training set
+Between steps 1 and 2, you can hand the training file to your AI agent and have it choose what goes in. Use an agent that runs where your firm lets client files go; the file holds the text of real documents. Paste the prompt below into the agent along with the file. Save the file it gives back as category-training.jsonl in the laya-models folder, in place of the download, and go on to step 2.
+
+A good set looks like this:
+- **At least 30 documents in each category you care about.** A category with fewer than 4 is trained on but never tested, so the report can't tell you how the new model does with it.
+- **Rough balance.** If one category has 900 documents and another has 40, the model learns to guess the big one. Trim the big categories until none has more than 10 times the smallest, and keep a spread of matters, years, and file types in what's left.
+- **Correct labels only.** A document filed under the wrong category teaches the wrong answer. Leave it out, then fix its category in Togavsu so the next download is right. Lines marked "corrected": true were picked by a person; keep them.
+- **No piles of the same form.** Forty copies of one intake sheet teach the model one document.
+
+When a category is thin, find more real examples: open files of that kind in Togavsu, set their category by hand, and download the file again. Don't have the agent write made-up documents to pad a category. The model would learn how the agent writes, and your firm's mail doesn't read like that.
+
+After training, read the ten most common mix-ups in report.json. Two categories that keep trading documents need more clear examples of each. Add them and train again into a new folder.
+
+```
+I'm retraining the category model in our Togavsu install. The attached file,
+category-training.jsonl, has one JSON object per line: file_id, name, text,
+category, and corrected (true when a person chose the category).
+
+Make a new file in the same format, keeping only the lines that pass these rules:
+
+1. Keep only these categories: court_filing, court_notice, discovery,
+   correspondence, agency_notice, estate_planning, property_title,
+   financial_record, personal_record, medical_insurance, police_criminal,
+   call_meeting, evidence_media, engagement_intake, firm_work_product,
+   reference, contracts_agreements. The trainer skips every other category.
+2. Keep every line marked "corrected": true unless its text is blank or garbled.
+3. Read the name and text of every other line. If the document plainly belongs
+   in a different category, drop it and list it for me with the category you
+   would give it. Never change a category yourself.
+4. Where the same form or letter appears many times with only names or dates
+   changed, keep the two clearest copies.
+5. Drop lines whose text is mostly blank, garbled, or scanner noise.
+6. No category may have more than 10 times as many lines as the smallest one
+   you kept. Trim the largest categories, keeping a spread of names, dates,
+   and document types.
+7. Don't edit any name or text, and don't write new documents.
+
+Then tell me how many lines you kept in each category, which categories have
+fewer than 30, every line you dropped as miscategorized with the category you
+suggest and its file_id, and how many you dropped for each other rule.
+Don't send this file or its contents anywhere else.
+```
 
 ### 2. Train
 On Linux, let the trainer write as you first:

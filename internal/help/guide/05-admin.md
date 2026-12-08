@@ -78,6 +78,7 @@ The LawCraft version in this build shows here, read only. A file left open in a 
 Doc Tender is on by default. The defaults on this tab:
 - Category model confidence: 0.955. Below it, the categorizing model on the AI tab picks the category.
 - Category model address: http://laya:8000, the one that ships with Togavsu. Leave it empty to have the categorizing model pick every category.
+- Court email domains: none. Email from a domain on this list is filed as a court notice without asking a model. Add your courts' domains, separated by commas, such as courts.mo.gov for Missouri state courts.
 - Photos wait 10 quiet minutes before they're grouped.
 - Retries: a failed step runs again after 1 minute and after 10 minutes, then one last time on the fallback model an hour later.
 - The daily email of files that need attention goes to the admins at 7:00 a.m., only on days when something is open.

@@ -273,3 +273,12 @@ func TestMediaItems(t *testing.T) {
 		t.Fatalf("CSP and image sources disagree: %s", CSP)
 	}
 }
+
+// A fenced block is kept line for line and escaped, so a prompt can be copied whole.
+func TestMarkdownFencedBlock(t *testing.T) {
+	got := RenderMarkdown("Paste this:\n\n```\n1. Keep **these** lines.\n<script>x</script>\n```\nAfter.")
+	want := "<p>Paste this:</p>\n<pre><code>1. Keep **these** lines.\n&lt;script&gt;x&lt;/script&gt;</code></pre>\n<p>After.</p>\n"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+}
