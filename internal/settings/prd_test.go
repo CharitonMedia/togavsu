@@ -45,6 +45,7 @@ func TestPRDDefaults(t *testing.T) {
 		"practice.conflict_name_max_chars":                     "200",
 		"practice.party_roles":                                 string(roles),
 		"practice.markers":                                     string(markers),
+		"billing.timers_active_max":                            "3",
 		"billing.time_increment_minutes":                       "6",
 		"billing.expense_markup_percent":                       "0",
 		"billing.payment_terms_days":                           "30",

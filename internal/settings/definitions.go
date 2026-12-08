@@ -65,6 +65,7 @@ var definitions = []Definition{
 	{Key: "practice.markers", Label: "Matter Markers", Kind: KindJSON, Default: jsonText(domain.DefaultMarkers()), Tab: TabPractice, Help: "Core matter markers. The firm can add its own.", PRD: true},
 
 	{Key: "billing.time_increment_minutes", Label: "Time Increment", Kind: KindEnum, Default: strconv.Itoa(domain.BillingTimeIncrementMinutes), Allowed: []string{"1", strconv.Itoa(domain.BillingTimeIncrementMinutes), "10", "15"}, Tab: TabBilling, Help: "Time increment in minutes. Default 6.", PRD: true},
+	{Key: "billing.timers_active_max", Label: "Timers per Person", Kind: KindInt, Default: strconv.Itoa(domain.TimersActiveMax), Min: 1, Max: 20, HasMin: true, HasMax: true, Tab: TabBilling, Help: "How many timers one person can run at once, as in the staff portal. Default 3.", PRD: true},
 	{Key: "billing.default_hourly_rate_cents", Label: "Default Hourly Rate", Kind: KindCents, Default: "0.00", Min: 0, HasMin: true, Tab: TabBilling, Help: "Default hourly rate for new users."},
 	{Key: "billing.expense_markup_percent", Label: "Expense Markup", Kind: KindInt, Default: "0", Min: 0, Max: 1000, HasMin: true, HasMax: true, Tab: TabBilling, Help: "Default expense markup percent. Default 0.", PRD: true},
 	{Key: "billing.payment_terms_days", Label: "Payment Terms", Kind: KindInt, Default: "30", Min: 0, Max: 3650, HasMin: true, HasMax: true, Tab: TabBilling, Help: "Invoice payment terms in days. Default 30.", PRD: true},
@@ -254,7 +255,7 @@ var definitions = []Definition{
 	{Key: "backups.passphrase", Label: "Backup Passphrase", Kind: KindString, Secret: true, Optional: true, Special: "required", Tab: TabBackups, Help: "Backup archive passphrase set at first run. Stored encrypted and omitted from the audit log."},
 
 	{Key: "api.page_size", Label: "API Page Size", Kind: KindInt, Default: "50", Min: 1, Max: 10000, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Default rows per API page unless the list has its own page-size setting. The effective size is limited by api.max_page_size. Default 50."},
-	{Key: "api.max_page_size", Label: "API Maximum Page Size", Kind: KindInt, Default: "200", Min: 1, Max: 10000, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Maximum rows per API page for lists using general pagination. Default 200."},
+	{Key: "api.max_page_size", Label: "API Maximum Page Size", Kind: KindInt, Default: strconv.Itoa(domain.APIMaxPageSize), Min: 1, Max: 10000, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Maximum rows per API page for lists using general pagination, and the most matters the contact matter picker suggests. Default 200."},
 	{Key: "api.idempotency_retention_hours", Label: "Idempotency Key Retention", Kind: KindInt, Default: "24", Min: 1, HasMin: true, Tab: TabAPI, Help: "How long a stored Idempotency-Key result is replayed, in hours. Default 24."},
 	{Key: "api.bulk_batch_max", Label: "Bulk Request Limit", Kind: KindInt, Default: "500", Min: 1, HasMin: true, Tab: TabAPI, Help: "Maximum items in one bulk request; the whole batch is one transaction. Default 500."},
 	{Key: "api.webhook_attempts", Label: "Webhook Attempts", Kind: KindInt, Default: "8", Min: 1, Max: 100, HasMin: true, HasMax: true, Tab: TabAPI, Help: "Delivery attempts for webhooks and module events, and for system mail through the email module before it goes by SMTP. Default 8.", PRD: true},

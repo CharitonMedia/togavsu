@@ -103,6 +103,7 @@ SETTINGS: list[dict] = [
         minimum=0,
     ),
     _s("billing.default_expense_markup_percent", "integer", "time_and_billing", 0, "Default expense markup percent.", minimum=0),
+    _s("billing.timers_active_max", "integer", "time_and_billing", 3, "How many timers one person can run at once. Default 3, as in the staff portal.", minimum=1, maximum=20),
     _s(
         "billing.invoice_number_format",
         "string",
@@ -316,7 +317,7 @@ SETTINGS: list[dict] = [
         "integer",
         "agents_and_api",
         200,
-        "Maximum rows per API page for lists using general pagination. Default 200. A change applies on the next read and is audited.",
+        "Maximum rows per API page for lists using general pagination, and the most matters the contact matter picker suggests. Default 200. A change applies on the next read and is audited.",
         minimum=1,
         maximum=10000,
     ),
