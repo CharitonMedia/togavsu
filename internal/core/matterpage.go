@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -33,11 +32,15 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 		case err == nil:
 			out.HasTime = true
 			for _, e := range entries {
-				minutes := e.Minutes()
-				amount := domain.Cents(int64(e.RateCents) * minutes / 60)
+				// Billing's own amount and hours, so the matter page shows what the time
+				// pages and invoices show.
+				amount, err := e.Amount()
+				if err != nil {
+					return out, err
+				}
 				out.Time = append(out.Time, practice.TimeLine{
 					WorkedOn: e.WorkedOn, UserID: e.UserID, Description: e.Description,
-					Hours: fmt.Sprintf("%.1f", float64(minutes)/60), Billable: e.Billable, Amount: amount,
+					Hours: e.Hours(), Billable: e.Billable, Amount: amount,
 				})
 			}
 		case !denied(err):
