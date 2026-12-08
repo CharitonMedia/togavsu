@@ -17,11 +17,13 @@
     <form class="inline" method="post" action="/billing/flat-fees/{{.MatterID}}/apply">
       {{template "csrf" $.CSRF}}
       <input type="hidden" name="client_id" value="{{.ClientID}}">
-      <input type="hidden" name="trust_account_id" value="{{.AccountID}}">
+      {{if $.TrustAccounts}}{{$acct := .AccountID}}<label>Trust account <select name="trust_account_id" required>{{range $.TrustAccounts}}<option value="{{.ID}}"{{if eq .ID $acct}} selected{{end}}>{{.Name}}{{with .LastFour}} ****{{.}}{{end}}</option>{{end}}</select></label>
+      {{else}}<input type="hidden" name="trust_account_id" value="{{.AccountID}}">{{end}}
       <label>Amount <input name="amount" value="{{money .FlatFeeCents}}" inputmode="decimal" size="9" required></label>
       <button type="submit">Apply flat fee</button>
     </form>
   {{else if eq .Status "ready_to_apply"}}<span class="muted">An attorney or admin applies it</span>
+  {{else if eq .Status "needs_fee_amount"}}<a href="/practice/matters/{{.MatterID}}?tab=overview&amp;field=flat_fee#details">Set the flat fee</a>
   {{else if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">Invoice</a>{{end}}
   </td>
 </tr>

@@ -6,6 +6,7 @@
 {{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
+{{if eq .Tab "time_billing"}}<p><a class="button" href="/billing/types">Activity and expense types</a></p>{{end}}
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
 
 {{template "admin-arranged" .}}

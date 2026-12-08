@@ -2,7 +2,7 @@
 
 ## Billing / Generate {#billing-worklist}
 <!-- template: billing/worklist.html | path: /billing | where: Money > Billing / Generate | keywords: flat fee, apply flat fee, generate draft invoice -->
-The Flat-fee matters table shows each matter's status: Needs fee amount, Awaiting trust funds, Ready to apply, or Collected. When a row reads Ready to apply, its Amount box starts at the fee. Click **Apply flat fee** to move that amount from trust to operating. Staff see "An attorney or admin applies it" in place of the box.
+The Flat-fee matters table shows each matter's status: Needs fee amount, Awaiting trust funds, Ready to apply, or Collected. When a row reads Ready to apply, its Amount box starts at the fee and **Trust account** starts at the account holding the client's funds. Pick another account if the fee should come from there, then click **Apply flat fee** to move that amount from trust to operating. A row that reads Needs fee amount has **Set the flat fee**, which opens the matter's Flat fee field under Details. Staff see "An attorney or admin applies it" in place of the box.
 
 The second table, Hourly and mixed matters with unbilled work, shows each matter's client and unbilled amount. Click **Generate draft invoice** on a row to draft one invoice. To draft several at once, tick the rows and click **Generate drafts for selected rows**. Each draft lands on Money > Invoices.
 
@@ -70,7 +70,7 @@ To attach a receipt, open the expense after you record it and upload the receipt
 
 **Bulk entry** works like the one for time. Click **Record all rows**.
 
-Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**.
+Expense markup is the firm's choice, and it's off until an admin turns on **Mark up expenses** on Administrative > Time and billing. While it's on, the form and each bulk entry row have a **Markup %** box. Leave it blank to use the expense type's markup, or the firm's **Expense markup** percent when the type has none. Admins also get **Markup by expense type** on this screen: type a percent for each type and click **Save type markups**. **Add, rename or remove expense types** opens the Activity and expense types screen.
 
 An invoice line for an expense shows only the billed amount. To show the cost and markup percent on the line too, an admin turns on **Show expense markup on invoices**.
 
@@ -83,6 +83,14 @@ Open an expense from Recent expenses. The **Edit expense** form holds the matter
 An expense recorded with a markup keeps it and bills with it, even after the firm turns markup off. The form then can't change that markup.
 
 A billed expense can change only after its invoice is voided.
+
+## Activity and expense types {#billing-types}
+<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, markup -->
+Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
+
+To add a type, type its name under the list and click **Add**. To rename one, change its name and click the list's Save button. To remove one, untick **Active** and save. It drops off the time and expense forms, and entries that already use it keep it. Tick it again to bring it back.
+
+While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->
@@ -126,7 +134,7 @@ This page shows one flag and the entry that raised it. To close an open flag, ty
 <!-- template: trust/matter.html | path: /trust/matters/{matter_id} | where: Matter screen > Trust | keywords: evergreen, flat fee, matter ledger -->
 A matter's trust page shows the client, the balance, the evergreen minimum, and, on a flat-fee matter, the fee and its status.
 
-When the flat fee reads Ready to apply, attorneys and admins get an Apply flat fee box filled in with the fee. Change the amount if you need to, then click **Apply flat fee** to move it from trust to operating.
+When the flat fee reads Ready to apply, attorneys and admins get an Apply flat fee box filled in with the fee. Change the amount if you need to. Leave **Trust account** on the one holding the client's funds, or pick an account. Then click **Apply flat fee** to move it from trust to operating.
 
 Under Evergreen minimum, type the lowest balance the matter should hold, or 0 for none, and click **Save minimum**. A drop under that amount opens a replenishment request.
 

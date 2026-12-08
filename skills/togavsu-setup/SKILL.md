@@ -186,13 +186,15 @@ For each module the person chose:
    docker ps --filter label=togavsu.module --format '{{.Names}}  {{.Status}}'
    ```
 
-## 8. Mail and the AI provider
+## 8. Mail, the AI provider, and billing types
 
 Mail: `PATCH` each of `mail.smtp_host`, `mail.smtp_port`, `mail.smtp_username`, `mail.smtp_from`, and `mail.smtp_starttls` (true unless the server is a no-sign-in relay without STARTTLS). Set the password with `PUT /api/v1/mail/smtp-password`, then `POST /api/v1/mail/test` to the address they gave. A 400 names the problem. "unencrypted connection" means a user name is set on a server without STARTTLS; "does not offer STARTTLS" means the server can't encrypt. Tell the person which one, and fix it with their answer. Don't drop the user name on your own. Ask the person whether the test message arrived.
 
 AI: `PUT /api/v1/ai/providers/<provider>/key`, where provider is `anthropic`, `openai`, or `openai_compatible`; only `openai_compatible` takes `base_url`. `POST /api/v1/ai/providers/<provider>/check` must answer `ok: true`. Then set `ai.primary_provider` to `anthropic`, `openai`, or `compatible` (the setting's name for an OpenAI-compatible endpoint), and set `ai.primary_strong_model` and `ai.primary_fast_model`. Until one of those keys is set, or a local model's address with `ai.primary_provider` set to `local`, Doc Tender stores files and reads none of them.
 
 For a local model, `PATCH` `ai.local_base_url` with its address, set `ai.primary_provider` to `local`, and set `ai.primary_strong_model` and `ai.primary_fast_model`. If the endpoint asks for a key, set it with `PUT /api/v1/ai/providers/local/key`; that route refuses an empty `api_key`, so skip it when there is no key, and don't make one up. `POST /api/v1/ai/providers/local/check` must answer `ok: true`. The address and the `local` primary provider together start Doc Tender; no cloud key is needed.
+
+Activity and expense types: time entries pick an activity type and expenses pick an expense type from two firm lists. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel, and with Filing fee, Copies, Postage, Mileage, and Service of process. Tell the person the starter lists are there to keep or change. They change them in the browser at Administrative > Time and billing > Activity and expense types (`/billing/types`), or through `/api/v1/activity-types` and `/api/v1/expense-types`. Don't change the lists yourself unless they ask.
 
 ## 9. Backups
 

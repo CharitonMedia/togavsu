@@ -46,7 +46,7 @@ Under **Case number formats**, type one real case number per line for each forma
 Conflict checks show matches that score 60 out of 100 or higher. A check takes up to 20 extra names of up to 200 characters each. All three numbers are defaults you can change here. This tab also holds the party roles and matter markers offered on a matter. Practice areas are set through the API (`/api/v1/practice-areas`).
 
 ## Time and billing {#admin-time_billing}
-<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
+<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup, activity types, expense types -->
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
 - Timers per person: 3 running or paused at once. You can set 1 to 20.
@@ -60,7 +60,7 @@ The values below are the defaults.
 - Late interest: off. Turn it on and set the yearly percent.
 - The default message on invoices.
 
-The Activity types and Expense types boxes on this tab don't change anything. A new install has no activity or expense types, so nobody can save a time entry until an admin adds an activity type, or an expense until an admin adds an expense type. No screen adds them. Use the API as an admin or with a token that has `settings:write`: `POST /api/v1/activity-types` or `POST /api/v1/expense-types` with a `name`. A `PATCH` on `/api/v1/activity-types/{id}` or `/api/v1/expense-types/{id}` renames a type, or sets `active` to false to take it off the forms.
+**Activity and expense types** at the top of this tab opens the lists that time entries and expenses pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->

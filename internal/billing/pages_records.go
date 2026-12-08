@@ -73,15 +73,23 @@ func (h *Handler) historyRows(ctx context.Context, p domain.Principal, entity st
 }
 
 // typeNames maps type ids to names for the lists; activeOnly limits the pick lists.
-func (h *Handler) typeNames(ctx context.Context, p domain.Principal, expense bool, pg *page) []NamedType {
+// typeNames lists the active types for a pick list and fills pg.TypeNames. keep is an
+// edited record's current type: when the firm has retired it, it stays in the list,
+// marked inactive, so saving the form doesn't switch the record to another type.
+func (h *Handler) typeNames(ctx context.Context, p domain.Principal, expense bool, pg *page, keep ...string) []NamedType {
 	all, err := h.Svc.Types(ctx, p, expense, nil)
 	if err != nil {
 		return nil
 	}
+	byName(all)
 	var active []NamedType
 	for _, t := range all {
 		pg.TypeNames[string(t.ID)] = t.Name
-		if t.Active {
+		kept := len(keep) > 0 && keep[0] == string(t.ID)
+		if !t.Active && kept {
+			t.Name += " (inactive)"
+		}
+		if t.Active || kept {
 			active = append(active, t)
 		}
 	}
@@ -126,7 +134,7 @@ func (h *Handler) timeEntryPage(_ http.ResponseWriter, r *http.Request, p domain
 		return "", err
 	}
 	pg.Title, pg.Entry = "Time entry", e
-	pg.Activities = h.typeNames(ctx, p, false, pg)
+	pg.Activities = h.typeNames(ctx, p, false, pg, e.ActivityType)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, e.MatterID) == nil
 	if pg.CanWrite {
 		pg.Matters = h.editMatters(ctx, p, domain.ResTime, e.MatterID)
@@ -157,7 +165,8 @@ func (h *Handler) expensesPage(_ http.ResponseWriter, r *http.Request, p domain.
 		h.names(r, pg, e.MatterID)
 		pg.MarkupColumn = pg.MarkupColumn || !isZero(int64(e.MarkupPercent))
 	}
-	if pg.MarkupOn && h.Svc.settingsWrite(ctx, p) == nil {
+	pg.CanTypes = h.canManageTypes(ctx, p)
+	if pg.MarkupOn && pg.CanTypes {
 		if pg.MarkupTypes, err = h.Svc.Types(ctx, p, true, nil); err != nil {
 			return "", err
 		}
@@ -175,7 +184,7 @@ func (h *Handler) expensePage(_ http.ResponseWriter, r *http.Request, p domain.P
 		return "", err
 	}
 	pg.Title, pg.Cost = "Expense", e
-	pg.ExpenseTypes = h.typeNames(ctx, p, true, pg)
+	pg.ExpenseTypes = h.typeNames(ctx, p, true, pg, e.ExpenseType)
 	pg.MarkupOn = h.Svc.markupOn(ctx)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResExpense, domain.ActionWrite, e.MatterID) == nil
 	if pg.CanWrite {
@@ -430,17 +439,11 @@ func (h *Handler) typeMarkupPost(r *http.Request, p domain.Principal) (string, s
 		if !ok || len(v) == 0 {
 			continue
 		}
-		in := TypeInput{SetMarkup: true}
-		if text := strings.TrimSpace(v[0]); text != "" {
-			n, err := strconv.Atoi(text)
-			if err != nil {
-				return back, "", domain.Invalid("markup_percent", t.Name+": enter a whole percent or leave it blank")
-			}
-			if err := checkMarkup(n); err != nil {
-				return back, "", err
-			}
-			in.MarkupPercent = &n
+		percent, err := markupBox(t.Name, v[0])
+		if err != nil {
+			return back, "", err
 		}
+		in := TypeInput{SetMarkup: true, MarkupPercent: percent}
 		if samePercent(t.MarkupPercent, in.MarkupPercent) {
 			continue
 		}
