@@ -185,7 +185,7 @@ func (s *Service) CreateExpense(ctx context.Context, p domain.Principal, in Expe
 // BulkExpenses validates every expense, then writes them in one transaction.
 func (s *Service) BulkExpenses(ctx context.Context, p domain.Principal, items []ExpenseInput) ([]Expense, error) {
 	if len(items) == 0 {
-		return nil, domain.Invalid("items", "at least one item is required")
+		return nil, domain.Invalid("items", "Enter at least one expense.")
 	}
 	if s.overBulkMax(ctx, len(items)) {
 		return nil, domain.Invalid("items", "batch is larger than api.bulk_batch_max")

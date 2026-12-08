@@ -225,7 +225,7 @@ func (s *Service) CreateTime(ctx context.Context, p domain.Principal, in TimeInp
 // rejects the whole batch and writes nothing.
 func (s *Service) BulkTime(ctx context.Context, p domain.Principal, items []TimeInput) ([]TimeEntry, error) {
 	if len(items) == 0 {
-		return nil, domain.Invalid("items", "at least one item is required")
+		return nil, domain.Invalid("items", "Enter at least one time entry.")
 	}
 	if s.overBulkMax(ctx, len(items)) {
 		return nil, domain.Invalid("items", "batch is larger than api.bulk_batch_max")
@@ -485,7 +485,7 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 		}
 		activity := s.firstActiveType(t.ctx)
 		if activity.IsZero() {
-			return domain.Conflict("Add an active activity type before you stop a timer. The timer keeps running.")
+			return domain.Conflict("An admin has to add an active activity type before a timer can stop. The timer keeps running.")
 		}
 		inc := s.incrementMinutes(t.ctx)
 		entry = TimeEntry{IncrementMinutes: inc, NeedsReview: true}

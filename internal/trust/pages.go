@@ -146,7 +146,7 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 
 func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
-	msg := "This page didn't load. Reload it to try again."
+	msg := "This page didn't load because of a server error. Reload it; if it still fails, tell your admin."
 	if api, ok := err.(*domain.APIError); ok {
 		status, msg = api.HTTPStatus(), api.Message
 	}
@@ -161,7 +161,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, v 
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, status int, name string, v *view) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, v); err != nil {
-		http.Error(w, "This page didn't load. Reload it to try again.", http.StatusInternalServerError)
+		http.Error(w, "This page didn't load because of a server error. Reload it; if it still fails, tell your admin.", http.StatusInternalServerError)
 		return
 	}
 	frame.Write(w, r, frame.Page{Title: v.Title, Area: "trust", Body: template.HTML(buf.String()), Status: status, Notice: v.Notice, Error: v.Error})
