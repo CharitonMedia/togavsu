@@ -11,20 +11,11 @@ import re
 from datetime import date, timedelta
 
 MAX_SAVED_LAYOUTS = 10
-CONFIDENCE_THRESHOLD_THOUSANDTHS = 900
+CATEGORY_CONFIDENCE_THOUSANDTHS = 955
 PERF_USERS = 50
 PERF_MATTERS = 20_000
 PERF_TIME_ENTRIES = 1_000_000
 PERF_P95_MS = 300
-HIGH_TIER_CATEGORIES = frozenset({
-    "court_filing",
-    "court_notice",
-    "discovery",
-    "agency_notice",
-    "police_criminal",
-    "estate_planning",
-    "contracts_agreements",
-})
 ALLOWED_NAME_TOKENS = frozenset({
     "clientlast",
     "clientfirst",
@@ -169,8 +160,25 @@ def perf_within_budget(p95_page_ms: int, p95_api_ms: int, users: int, matters: i
     )
 
 
-def low_confidence(score_thousandths: int, threshold_thousandths: int = CONFIDENCE_THRESHOLD_THOUSANDTHS) -> bool:
-    return score_thousandths < threshold_thousandths
+def category_decided_by(
+    rule_category: str | None,
+    model_category: str | None,
+    score_thousandths: int,
+    active_categories: frozenset[str] | set[str],
+    model_reachable: bool = True,
+    threshold_thousandths: int = CATEGORY_CONFIDENCE_THOUSANDTHS,
+) -> str:
+    """PRD 8.21 step 4: which step settles the category.
+
+    The two rules come first. The category model's pick stands when it is at
+    least as sure as the setting and names an active category. Otherwise the
+    categorizing model decides. No outcome sends the file to the review queue.
+    """
+    if rule_category:
+        return "rule"
+    if model_reachable and model_category in active_categories and score_thousandths >= threshold_thousandths:
+        return "category_model"
+    return "categorizing_model"
 
 
 def naming_pattern_errors(pattern: str) -> list[str]:
@@ -190,12 +198,6 @@ def naming_pattern_errors(pattern: str) -> list[str]:
 
 def default_naming_pattern() -> str:
     return "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>"
-
-
-def category_publishable(category: str, label_model: str, check_model: str) -> bool:
-    if category in HIGH_TIER_CATEGORIES:
-        return label_model == category and check_model == category
-    return label_model == category
 
 
 def apply_reprocess(record: dict, model_output: dict, new_markdown: bytes) -> dict:
