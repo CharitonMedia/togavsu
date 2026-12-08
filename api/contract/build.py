@@ -93,8 +93,8 @@ def build_marketplace() -> dict:
             "summary": "The read and operator contract for the separate marketplace service.",
             "description": (
                 "The core browses and polls this service. The operator doesn't review modules; the signature "
-                "identifies the publisher. The server below is a placeholder; the core reads the real host from "
-                "the modules.marketplace_address setting, which the core settings list in the OpenAPI document calls modules.marketplace_url."
+                "identifies the publisher. The server below is a placeholder; the core reads the real host from its "
+                "modules.marketplace_address setting. The core API's OpenAPI settings list names that key modules.marketplace_url."
             ),
         },
         "servers": [{"url": "https://marketplace.example.invalid", "description": "A placeholder, not a live host."}],
@@ -413,7 +413,7 @@ def _webhooks() -> dict:
                     + "X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts "
                     "over api.webhook_window_hours, 8 attempts over 24 hours by default. "
                     "A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. "
-                    "The running core never fills the task_authorization field that the WebhookEvent schema lists. "
+                    "The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. "
                     "The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. "
                     "A claim object the caller sends isn't a grant. "
                     "An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. "

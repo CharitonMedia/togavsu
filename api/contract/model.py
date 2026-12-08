@@ -718,7 +718,7 @@ class Contract:
                 item,
                 operation_id=f"delete{schema}",
                 summary=f"Delete a {singular}",
-                description=f"Deletes the {singular}. Core client files and append-only ledgers don't use this method.",
+                description=f"Deletes the {singular}.",
                 tag=tag,
                 features=features,
                 roles=write_roles,
@@ -800,7 +800,7 @@ def _skeleton() -> dict:
                 "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
                 "The running core sends error bodies with code, message, and, when one field is at fault, field, "
                 "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
-                "running core sends validation; only the backup, backup destination, upload, and restore routes send validation_failed. "
+                "running core sends validation; only the routes under /api/v1/backups, /api/v1/backup-destinations, /api/v1/backup-uploads, and /api/v1/restores send validation_failed. "
                 "docs/api/conventions.md describes what the running core does."
             ),
         },

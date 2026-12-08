@@ -2219,7 +2219,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/invoices/{invoice_id}/write-off",
         operation_id="writeOffInvoice",
         summary="Write off an invoice balance",
-        description="Records a write-off and its reason. Zero-fee matters are already left out of collections.",
+        description="Writes off amount_cents of a sent invoice's open balance and records the reason, which is required. An amount above the balance due returns validation on amount_cents. A draft, a void invoice, or one with no balance due returns conflict.",
         tag="Billing",
         features=["invoices", "collections"],
         roles=ATTORNEY,
@@ -2536,7 +2536,7 @@ def _billing(api: Contract) -> None:
             "get",
             f"/api/v1/reports/{report_id}",
             operation_id="report" + "".join(part.title() for part in report_id.split("-")),
-            summary=f"Report {report_id}",
+            summary={"unbilled-time": "Unbilled time", "time-by-user": "Time by user", "ar-aging": "AR aging", "payments-received": "Payments received", "write-offs": "Write-offs", "trust-balances": "Trust balances", "trust-client-ledger": "Trust client ledger", "trust-account-ledger": "Trust account ledger", "reconciliations": "Trust reconciliations", "doc-tender-spend": "Doc Tender spend"}[report_id] + " report",
             description=_report_description(report_id),
             tag="Reports",
             features=[feature, "trust-reports"] if replaceable else [feature],
@@ -2882,9 +2882,9 @@ def _calendar(api: Contract) -> None:
         operation_id="createIcalFeed",
         summary="Create an iCal feed",
         description=(
-            "Returns the secret URL once. Staff can create only their own feed; a firm feed (owner_user_id null) "
-            "is admin only. Naming another user's owner_user_id returns not_found. The feed is empty while "
-            "calendar.ical_enabled is false."
+            "Returns the secret URL once. Staff can create only their own feed; naming another user's owner_user_id "
+            "returns forbidden. An admin can create a feed for any active user, and the firm feed (owner_user_id null) "
+            "is admin only. While calendar.ical_enabled is false, the call returns validation on calendar.ical_enabled and creates no feed."
         ),
         tag="Calendar",
         features=["ical"],
@@ -3043,7 +3043,7 @@ def _files(api: Contract) -> None:
     for method, path, op, summary, body, event, desc in (
         ("post", "/api/v1/files/{file_id}/rename", "renameFile", "Rename a file", "FileRename", "file.updated", "Changes the name only. The extension stays unless an editor save converts the file to DOCX. A person may rename a locked file; Doc Tender still can't replace that name."),
         ("post", "/api/v1/files/{file_id}/move", "moveFile", "Move a file between folders", "FileMove", "file.updated", "Changes the folder record. The bytes stay on the same storage key."),
-        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, or filed. Received marks files that arrive from a client or an outside party. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed."),
+        ("post", "/api/v1/files/{file_id}/status", "markFileStatus", "Mark a file status", "FileStatusWrite", "file.updated", "Sets draft, final, executed, filed, or received. A file the core takes in from a client or an outside party starts as received. A module service with approved files:write may mark its own published files on matters it can reach, and the signature module may mark its signed fee-agreement file executed."),
         ("post", "/api/v1/files/{file_id}/trash", "trashFile", "Trash a file", None, "file.trashed", "The file stays listed and restorable."),
         ("post", "/api/v1/files/{file_id}/restore", "restoreFile", "Restore a file from trash", None, "file.updated", "Clears trashed_at."),
     ):
@@ -3497,6 +3497,11 @@ def _files(api: Contract) -> None:
         delete=True,
         include=True,
         extra_access=WALL,
+    )
+    api.spec["paths"]["/api/v1/folders/{folder_id}"]["delete"]["description"] = (
+        "Deletes a folder that holds no files. A folder with any file that hasn't been purged returns conflict; "
+        "move the files out first. The deletion is audited. The OpenAPI document lists a folder.deleted event, "
+        "which the running core doesn't emit."
     )
     api.add(
         "post",
@@ -4094,11 +4099,11 @@ def _shell(api: Contract) -> None:
             "get",
             f"/api/v1/widgets/{widget_id}",
             operation_id="widget" + "".join(part.title() for part in widget_id.split("-")),
-            summary=f"Widget {widget_id}",
+            summary={"my-time": "My time today and this week", "running-timer": "Running timer", "unbilled": "Unbilled time", "my-open-matters": "My open matters", "upcoming-deadlines": "Upcoming deadlines", "todays-calendar": "Today's calendar", "trust-alerts": "Trust alerts", "replenishment-requests": "Replenishment requests", "ar-aging": "AR aging", "recent-activity": "Recent activity", "pending-conflict-checks": "Pending conflict checks", "module-alerts": "Module alerts"}[widget_id] + " widget",
             description=(
                 "Returns the widget rows and the title's link target. The target's query matches the filters behind "
-                "the rows; upcoming-deadlines uses the same date range as the deadlines page. A walled matter is left "
-                "out."
+                "the rows. A walled matter is left out."
+                + (" The date range matches the deadlines page." if widget_id == "upcoming-deadlines" else "")
             ),
             tag="Shell",
             features=["widgets", feature],
@@ -4539,7 +4544,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}/reset",
         operation_id="resetSetting",
         summary="Reset a setting to its default",
-        description="Admin only. Restores the default and audits the change. A locked setting resets too, because its default is the one value it accepts.",
+        description="Admin only. Restores the default and audits the change. A locked setting always holds its default, so its reset succeeds without changing anything or writing an audit row.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4815,7 +4820,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/backups",
         operation_id="createBackup",
         summary="Create a backup",
-        description="Makes a backup now, encrypted with the passphrase from first-run setup.",
+        description="Makes a backup now, encrypted with the backups.passphrase setting that first-run setup stores.",
         tag="Backups",
         features=["backups"],
         roles=ADMIN,
@@ -5081,7 +5086,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/modules/{module_id}/uninstall",
         operation_id="uninstallModule",
         summary="Uninstall a module",
-        description="keep leaves the schema locked for a later reinstall. delete drops it, but only after a completed backup and with the admin typing the module id.",
+        description="The admin types the module id in confirmation for either choice. data=keep leaves the schema locked for a later reinstall. data=delete drops the schema only after a completed backup that holds it: the one backup_id names, or a new one the core takes when backup_id is empty.",
         tag="Modules",
         features=["modules"],
         roles=ADMIN,
@@ -5686,8 +5691,9 @@ def _modules(api: Contract) -> None:
         summary="Forward an inbound provider webhook",
         description=(
             "Public, POST only. The core forwards the raw body, query string, and headers to the module's "
-            "declared inbound_webhooks path, minus Cookie, Authorization, X-Togavsu-Context-Token, and "
-            "X-CSRF-Token, and adds X-Togavsu-Module and X-Togavsu-Inbound-Hook. A module that isn't installed or "
+            "declared inbound_webhooks path and adds X-Togavsu-Module and X-Togavsu-Inbound-Hook. It drops Cookie, "
+            "X-CSRF-Token, and the X-Togavsu context, task, event, and public-step headers. Authorization goes through "
+            "only when the hook sets forward_authorization and the module holds webhooks:authorization. A module that isn't installed or "
             "is disabled, or a hook it doesn't declare, is not_found and nothing is forwarded. A body over "
             "modules.inbound_webhook_max_bytes (1048576 by default) returns 413 payload_too_large. More than "
             "modules.inbound_webhook_rate_per_minute (120 by default) per hook per minute returns 429 "

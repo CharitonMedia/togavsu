@@ -1030,8 +1030,8 @@ TRUSTED_KEY_DESCRIPTION = (
     "PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local "
     "row with the same public key stays visible, editable, and removable on its own. Removing a key leaves "
     "installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys "
-    "with actor and source, and a repeated removal or restoration adds no audit row. Events: "
-    "signing_key.added, signing_key.removed, and signing_key.updated, and restoreTrustedKey emits "
+    "with actor and source, and a repeated removal or restoration adds no audit row. The key events are "
+    "signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits "
     "signing_key.restored."
 )
 
