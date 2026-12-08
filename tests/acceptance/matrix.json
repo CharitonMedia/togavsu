@@ -5463,6 +5463,46 @@
       {
         "phase": 5,
         "kind": "e2e",
+        "title": "Change category_model_address applies on the next request",
+        "arrange": "Record the process start time. Setting category_model_address on the Doc Tender tab starts at its inventoried default.",
+        "action": "Change category_model_address on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of category_model_address is in effect.",
+          "The audit row for category_model_address has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset category_model_address to its default",
+        "arrange": "category_model_address on the Doc Tender tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on category_model_address and issue the next request.",
+        "expect": [
+          "category_model_address is back to its inventoried default: http://laya:8000."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
         "title": "Change photo_group_quiet_time applies on the next request",
         "arrange": "Record the process start time. Setting photo_group_quiet_time on the Doc Tender tab starts at its inventoried default.",
         "action": "Change photo_group_quiet_time on its admin tab and issue the next request.",
@@ -9011,6 +9051,44 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F3-review_confidence",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change to category_model_address requires a restart",
+        "arrange": "category_model_address on the Doc Tender tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "category_model_address still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves category_model_address changed",
+        "arrange": "category_model_address was changed away from its inventoried default.",
+        "action": "Reset category_model_address and read it.",
+        "expect": [
+          "A value of category_model_address other than http://laya:8000 fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-category_model_address",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -13089,14 +13167,16 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -13104,6 +13184,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "modules"
     ],
     "note": "Staff upload, client upload, drop folder, and a sample-module file each finish within 10 minutes with no nightly batch. The pattern name is the only name. The legacy .doc slot is the old binary Word failure. The OLE stand-in in the corpus is not evidence that wordcraft-cli converted it.",
@@ -13274,21 +13355,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Corpus file legacy/scanned-120.pdf has 120 image-only pages. The product injects the failure at page 49 and resumes at page 49. Pages 1 through 48 are not redone.",
     "legacy_failures": [
@@ -13380,21 +13464,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Eight photos: a three-page letter and a five-page lease. Each photo paints LETTER or LEASE and PAGE n OF m. The pass is two PDFs and two Markdown copies, pages in order. The corpus bad-merge and bad-split files are the old wrong outputs, not a pass.",
     "legacy_failures": [
@@ -13505,21 +13592,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Audio gets a Markdown transcript with timestamps and no unexplained gap over 30 seconds. Video adds what is on screen, on the same timeline. The corpus tone and color frames are the synthetic inputs.",
     "legacy_failures": [],
@@ -13626,14 +13716,16 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -13641,6 +13733,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "practice"
     ],
     "note": "A file on a closed matter makes no model call and is listed as Not processed (matter closed). Reopening the matter processes it.",
@@ -13748,21 +13841,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Password-protected, damaged, and unmatched files go to the review queue, are on the next morning's needs-attention email, and stay listed, viewable, and downloadable with a flag. The corpus password PDF is a structural stand-in. Evidence has to come from a file a PDF library reports as encrypted. A category model pick at the confidence setting (0.955) stands; one just below it goes to the categorizing model, never to the queue.",
     "legacy_failures": [
@@ -13875,21 +13971,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "A person-set name, category, or matter stays put on reprocess. Grouping is locked the same way. Reprocess adds a Markdown version and keeps the old one.",
     "legacy_failures": [],
@@ -14014,7 +14113,8 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
@@ -14022,7 +14122,8 @@
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -14031,6 +14132,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "platform"
     ],
     "note": "The Markdown copy uses the original base name plus .md. It follows the original's walls. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.",
@@ -14159,21 +14261,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "The Doc Tender tab edits the pattern and the categories. A status token is refused and the saved pattern stays. A new category is used on the next file. received-date is allowed. received, draft, and file-status are not.",
     "legacy_failures": [],
@@ -14284,21 +14389,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.",
     "legacy_failures": [],

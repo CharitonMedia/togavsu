@@ -15,10 +15,9 @@ for tag, channel in (("v1.0.0-alpha.1", "public"), ("v1.0.0-alpha.1.rc.2", "cand
     for name, hex_digit in (("togavsu-core", "a"), ("togavsu-supervisor", "b")):
         digest = "sha256:" + hex_digit * 64
         images.append({"name": name, "digest": digest, "ref": "ghcr.io/charitonmedia/" + name + "@" + digest})
-    if channel == "candidate":
-        # A record that lists the category model image keeps laya; one without leaves it out.
-        digest = "sha256:" + "c" * 64
-        images.append({"name": "togavsu-laya", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-laya@" + digest})
+    # Every release lists the category model image; a record without it is refused.
+    digest = "sha256:" + "c" * 64
+    images.append({"name": "togavsu-laya", "digest": digest, "ref": "ghcr.io/charitonmedia/togavsu-laya@" + digest})
     (work / (channel + ".json")).write_text(json.dumps({"tag": tag, "images": images}))
 PY
 for channel in public candidate; do
@@ -58,20 +57,19 @@ for channel in ("public", "candidate"):
     end = expected.index("\nvolumes:\n") + 1
     assert "  togavsu-marketplace:\n" in expected[start:end]
     expected = expected[:start] + expected[end:]
-    laya_pattern = r"^(?:  #[^\n]*\n)*  laya(?:-train)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*"
     laya = [image for image in record["images"] if image["name"] == "togavsu-laya"]
-    if laya:
-        ref = laya[0]["ref"].replace("@", ":" + record["tag"] + "@", 1)
-        old = "    build:\n      context: ./deploy/laya\n      dockerfile: Dockerfile\n"
-        assert expected.count(old) == 1
-        expected = expected.replace(old, "")
-        assert expected.count("${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}") == 2
-        expected = expected.replace("${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}", "${TOGAVSU_LAYA_IMAGE:-" + ref + "}")
-        assert rendered.count("image: ${TOGAVSU_LAYA_IMAGE:-" + ref + "}\n") == 2
-    else:
-        expected, removed = re.subn(laya_pattern, "", expected, flags=re.M)
-        assert removed == 2
-        assert "  laya:\n" not in rendered and "  laya-train:\n" not in rendered
+    assert len(laya) == 1
+    ref = laya[0]["ref"].replace("@", ":" + record["tag"] + "@", 1)
+    old = "    build:\n      context: ./deploy/laya\n      dockerfile: Dockerfile\n"
+    assert expected.count(old) == 1
+    expected = expected.replace(old, "")
+    assert expected.count("image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n") == 2
+    expected = expected.replace("image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n", "image: " + ref + "\n")
+    assert rendered.count("    image: " + ref + "\n") == 2
+    assert "TOGAVSU_LAYA_IMAGE" not in rendered
+    for service in ("laya", "laya-train"):
+        block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
+        assert ":local" not in block and "    build:" not in block, service
     (work / (channel + ".expected.yaml")).write_text(expected)
     for service in ("core", "migrate", "supervisor"):
         block = re.search(r"^  " + service + r":\n(?:(?!^  \S|^\S)[^\n]*\n)*", rendered, re.M)[0]
@@ -89,14 +87,18 @@ for channel in ("public", "candidate"):
     assert "togavsu-marketplace-scanner:\n" not in rendered
     assert not re.search(r"^\s+build:", rendered, re.M) and ":local" not in rendered
 
-for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign"):
+for fault in ("missing", "duplicate", "invalid-digest", "foreign-registry", "wrong-tag", "laya-twice", "laya-foreign", "laya-missing", "laya-invalid-digest"):
     record = json.loads((work / ("candidate.json" if fault.startswith("laya") else "public.json")).read_text())
-    if fault == "laya-twice":
+    if fault == "laya-missing":
+        record["images"] = [image for image in record["images"] if image["name"] != "togavsu-laya"]
+    elif fault == "laya-invalid-digest":
+        record["images"][-1]["digest"] = "sha256:bad"
+    elif fault == "laya-twice":
         record["images"].append(dict(record["images"][-1]))
     elif fault == "laya-foreign":
         record["images"][-1]["ref"] = record["images"][-1]["ref"].replace("charitonmedia", "foreign")
     elif fault == "missing":
-        record["images"].pop()
+        record["images"].pop(0)
     elif fault == "duplicate":
         record["images"].append(dict(record["images"][0]))
     elif fault == "invalid-digest":

@@ -38,7 +38,7 @@ A file goes to the queue when:
 
 A label or category Doc Tender settles goes straight onto the file without a stop in the queue. Admins and attorneys see the queue. The Doc Tender entry in the sidebar shows a live count of the open items you can see. A file with an open item shows **Needs attention** in file lists and on its own page, and you can still open it and download it. Admins and attorneys can press **Process with Doc Tender** or **Re-run** on the file's page.
 
-One email at 7:00 a.m. firm time lists every file that needs attention, every day until each one clears. No email goes out on a day with nothing open. If that email hasn't gone out for 26 hours, admins see a banner on the home page.
+One email at 7:00 a.m. firm time lists every file that needs attention, every day until each one clears. No email goes out on a day with nothing open. If the 7:00 a.m. run hasn't finished, or its email has failed to send, for 26 hours, admins see a banner on the home page.
 
 To clear an item, click **Review**, pick one of these, and click **Save decision**:
 - **Accept** takes the best answer.

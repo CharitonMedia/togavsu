@@ -2,8 +2,8 @@
 # Usage: render-compose.sh <digests.json> [source-compose.yaml] > release-compose.yaml
 # Keep the source byte-for-byte except the core/supervisor image, build and index lines,
 # and drop the optional source-built marketplace and scanner services. The category model
-# (laya, laya-train) takes its published image when the record lists togavsu-laya;
-# otherwise both services are left out and Doc Tender uses the language model.
+# (laya, laya-train) is pinned to the published togavsu-laya image by tag and digest; a
+# record without togavsu-laya is refused (REL-08).
 if [ -z "${BASH_VERSION:-}" ]; then exec bash "$0" "$@"; fi
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname "$0")/../.." && pwd)
@@ -77,29 +77,28 @@ text, markets = re.subn(r"^(?:  #[^\n]*\n)*  togavsu-marketplace(?:-scanner)?:\n
 if markets != 2:
     refuse("expected marketplace and scanner services")
 laya = [image for image in record["images"] if image.get("name") == "togavsu-laya"]
-if len(laya) > 1:
-    refuse("expected at most one togavsu-laya")
-laya_pattern = r"^(?:  #[^\n]*\n)*  laya(?:-train)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*"
-if laya:
-    digest = laya[0].get("digest", "")
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
-        refuse("invalid digest for togavsu-laya")
-    if laya[0].get("ref") != "ghcr.io/charitonmedia/togavsu-laya@" + digest:
-        refuse("ref does not match digest for togavsu-laya")
-    laya_ref = "ghcr.io/charitonmedia/togavsu-laya:" + tag + "@" + digest
+if len(laya) != 1:
+    refuse("expected exactly one togavsu-laya")
+digest = laya[0].get("digest", "")
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    refuse("invalid digest for togavsu-laya")
+if laya[0].get("ref") != "ghcr.io/charitonmedia/togavsu-laya@" + digest:
+    refuse("ref does not match digest for togavsu-laya")
+laya_ref = "ghcr.io/charitonmedia/togavsu-laya:" + tag + "@" + digest
 
-    def render_laya(match):
-        block = match.group(0)
-        block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
-        block, images = re.subn(r"^    image: \$\{TOGAVSU_LAYA_IMAGE:-togavsu-laya:local\}$",
-                                "    image: ${TOGAVSU_LAYA_IMAGE:-" + laya_ref + "}", block, flags=re.M)
-        if builds > 1 or images != 1:
-            refuse("expected one local laya image")
-        return block
 
-    text, layas = re.subn(laya_pattern, render_laya, text, flags=re.M)
-else:
-    text, layas = re.subn(laya_pattern, "", text, flags=re.M)
+def render_laya(match):
+    block = match.group(0)
+    block, builds = re.subn(r"^    build:\n(?:^      [^\n]*\n)+", "", block, flags=re.M)
+    # Pinned like the core: no TOGAVSU_LAYA_IMAGE override in a release.
+    block, images = re.subn(r"^    image: \$\{TOGAVSU_LAYA_IMAGE:-togavsu-laya:local\}$",
+                            "    image: " + laya_ref, block, flags=re.M)
+    if builds > 1 or images != 1:
+        refuse("expected one local laya image")
+    return block
+
+
+text, layas = re.subn(r"^(?:  #[^\n]*\n)*  laya(?:-train)?:\n(?:(?!^  \S|^\S)[^\n]*\n)*", render_laya, text, flags=re.M)
 if layas != 2:
     refuse("expected laya and laya-train services")
 if re.search(r"^\s+build:", text, re.M) or ":local" in text:

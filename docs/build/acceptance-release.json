@@ -1,11 +1,11 @@
 [
   {
     "id": "REL-01",
-    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor and exactly these 12 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows and matter-wiki. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
+    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor, the category model togavsu-laya and exactly these 12 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows and matter-wiki. togavsu-laya is built from deploy/laya for the processor with the shipped Laya model files (the weights, the encoder and tokenizer settings and the two model settings files), downloaded from the laya-model-v4 draft release on CharitonMedia/togavsu and checked against the SHA-256 hashes committed in deploy/release/laya-model.sha256; a missing or changed file stops the build, and training data, the training checkpoint and client documents never go in the image. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
   },
   {
     "id": "REL-02",
-    "requirement": "No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 14 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature."
+    "requirement": "No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 15 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature."
   },
   {
     "id": "REL-03",
@@ -29,7 +29,7 @@
   },
   {
     "id": "REL-08",
-    "requirement": "The core release compose.yaml pins core, migrate and supervisor to the release tag and recorded image digest, has no build sections or local image tags, and sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update."
+    "requirement": "The core release compose.yaml pins core, migrate, supervisor, laya and laya-train to the release tag and recorded image digest, has no build sections or local image tags, refuses a digest record without togavsu-laya, and sets TOGAVSU_RELEASE_INDEX to the public index URL or the candidate URL for rc tags. It passes the applicable compose checks and the supervisor still verifies the core image signature before every update."
   },
   {
     "id": "REL-09",
@@ -41,7 +41,7 @@
   },
   {
     "id": "REL-11",
-    "requirement": "Release verification checks all 14 image signatures with the committed Cosign public key, all 12 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required."
+    "requirement": "Release verification checks all 15 image signatures with the committed Cosign public key, all 12 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required."
   },
   {
     "id": "REL-12",

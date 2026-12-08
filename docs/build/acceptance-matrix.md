@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 363 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 367 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -52,16 +52,16 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-040 | 7 | none | integrate-practice, files, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-041 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 7 | pending |
 | AC-042 | 4 | 7 | integrate-practice, integrate-finance, editor, integrate-documents, integrate-extensions | 4 | pending |
-| AC-043 | 6 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 7 | pending |
-| AC-044 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 3 | pending |
-| AC-045 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-046 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-047 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-048 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 5 | pending |
-| AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 5 | pending |
-| AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 4 | pending |
-| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions | 3 | pending |
+| AC-043 | 6 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 7 | pending |
+| AC-044 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 3 | pending |
+| AC-045 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-046 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-047 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-048 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
+| AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
+| AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
+| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 3 | pending |
 
 ## Criteria
 
@@ -3110,6 +3110,30 @@ Expect: review_confidence is back to its inventoried default: 0.955.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-P2-category_model_address Change category_model_address applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting category_model_address on the Doc Tender tab starts at its inventoried default.
+
+Action: Change category_model_address on its admin tab and issue the next request.
+
+Expect: The new value of category_model_address is in effect.; The audit row for category_model_address has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-category_model_address Reset category_model_address to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address on the Doc Tender tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on category_model_address and issue the next request.
+
+Expect: category_model_address is back to its inventoried default: http://laya:8000.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-P2-photo_group_quiet_time Change photo_group_quiet_time applies on the next request
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -5281,6 +5305,30 @@ Arrange: review_confidence was changed away from its inventoried default.
 Action: Reset review_confidence and read it.
 
 Expect: A value of review_confidence other than 0.955 fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-category_model_address Change to category_model_address requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address on the Doc Tender tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: category_model_address still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-category_model_address Reset leaves category_model_address changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: category_model_address was changed away from its inventoried default.
+
+Action: Reset category_model_address and read it.
+
+Expect: A value of category_model_address other than http://laya:8000 fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7710,9 +7758,9 @@ A staff upload, a client upload, a file written by the sample module and a drop-
 Phases in scope: 4, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, modules.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, modules.
 Legacy Doc Tender failures: old_doc.
 Status: pending.
 
@@ -7813,9 +7861,9 @@ A 120-page PDF with scanned pages processes page by page, and a failure injected
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: scanned_pdf_page_49.
 Status: pending.
 
@@ -7868,9 +7916,9 @@ Eight photos of a three-page letter and a five-page lease, uploaded together, co
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: merged_then_split.
 Status: pending.
 
@@ -7935,9 +7983,9 @@ An audio file and a video come out with Markdown transcripts with timestamps, an
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8002,9 +8050,9 @@ A file on a closed matter makes no model call, and reopening the matter processe
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, practice.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, practice.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8069,9 +8117,9 @@ A password-protected PDF, a damaged file and a file whose matter can't be matche
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: password_pdf.
 Status: pending.
 
@@ -8136,9 +8184,9 @@ A name, category or matter a person set is never changed by a later reprocess; r
 Phases in scope: 4, 7.
 Full behavior phase: 4.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8215,9 +8263,9 @@ The Markdown copy has the original's base name with .md, follows the original's 
 Phases in scope: 4, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, platform.
+Responsible domains: qa, integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender, platform.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8294,9 +8342,9 @@ A naming pattern edited on the Doc Tender tab names the next file, and a pattern
 Phases in scope: 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -8361,9 +8409,9 @@ With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI t
 Phases in scope: 4, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final.
-Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
-Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions.
+Responsible domains: qa, integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, release, release-final, alpha-doc-tender.
+Implementing domains: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
+Pending dependencies: integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender.
 Legacy Doc Tender failures: none.
 Status: pending.
 
