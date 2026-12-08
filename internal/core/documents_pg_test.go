@@ -1442,19 +1442,16 @@ func testDocTenderCorpus(t *testing.T) {
 	if st := d.dtStatus(d.atty, scan); st["status"] != "published" {
 		t.Fatalf("scan job %v", st)
 	}
-	// With DOCTENDER_REQUIRE_TESSERACT (the core image's run, scripts/ci/test-core-image-cases.sh)
-	// every page's second read is that Tesseract's, not the check model's.
-	_, tessErr := exec.LookPath("tesseract")
-	requireTess := os.Getenv("DOCTENDER_REQUIRE_TESSERACT") != ""
-	if requireTess && tessErr != nil {
+	// The core image's run (scripts/ci/test-core-image-cases.sh) sets
+	// DOCTENDER_REQUIRE_TESSERACT: the image must carry Tesseract. A scanned page is kept
+	// when the OCR model answers; Tesseract reads a page only on its final attempt, which
+	// internal/doctender's extraction tests cover with the image's own binary.
+	if _, err := exec.LookPath("tesseract"); err != nil && os.Getenv("DOCTENDER_REQUIRE_TESSERACT") != "" {
 		t.Fatal("tesseract is required (DOCTENDER_REQUIRE_TESSERACT is set) and is not on PATH")
 	}
 	for k, u := range d.unitRows(scan)[:120] {
-		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF 120", k+1)) || u["check_method"] == "" {
+		if u["status"] != "passed" || !strings.Contains(u["text"].(string), fmt.Sprintf("PAGE %d OF 120", k+1)) || u["check_method"] != "answered" {
 			t.Fatalf("page %d: %v", k+1, u)
-		}
-		if requireTess && u["check_method"] != "tesseract" {
-			t.Fatalf("page %d was cross-checked by %v, want tesseract", k+1, u["check_method"])
 		}
 	}
 	_, scanMD := d.markdown(d.atty, scan)
@@ -1798,7 +1795,7 @@ func TestDocumentsScreens(t *testing.T) {
 		docx = b
 	}
 	// The Files tab screenshot must show the damaged file's flag (AC-048).
-	if body := d.atty.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil).body; !strings.Contains(body, `flag-damaged">Damaged file<`) {
+	if body := d.atty.must(http.StatusOK, "GET", "/practice/matters/"+matter+"/files", nil).body; !strings.Contains(body, `flag-damaged"`) || !strings.Contains(body, `>Needs attention: Damaged file<`) {
 		t.Fatalf("the Files tab shows no flag on cut-off.pdf:\n%s", body)
 	}
 	letter := str(t, d.upload(d.staff, matter, "Engagement letter.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", docx, nil), "id")
