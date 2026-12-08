@@ -638,7 +638,7 @@ func jsonText(v any) string {
 }
 
 // InternalAddress reports whether value is an http(s) address of a service inside the
-// install: a compose service name (one label, no dots), localhost, or a loopback or
+// install: the category model's compose service name, localhost, or a loopback or
 // private IP. Document text is sent there, so a public host is refused.
 func InternalAddress(value string) bool {
 	u, err := url.Parse(strings.TrimSpace(value))
@@ -650,5 +650,7 @@ func InternalAddress(value string) bool {
 	if ip := net.ParseIP(host); ip != nil {
 		return ip.IsLoopback() || ip.IsPrivate()
 	}
-	return host == "localhost" || (host != "" && !strings.Contains(host, ".") && !strings.Contains(host, ":"))
+	// A bare service name must be the category model's own (laya, laya-gpu and so on),
+	// so document text can't be pointed at another service such as the database.
+	return host == "localhost" || (strings.HasPrefix(host, "laya") && !strings.ContainsAny(host, ".:"))
 }

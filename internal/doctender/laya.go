@@ -102,3 +102,11 @@ func ruleCategory(source, head string) string {
 	}
 	return ""
 }
+
+// layaModel names the category model's answer for logs: its own model name, or "laya".
+func layaModel(a layaAnswer) string {
+	if m := strings.TrimSpace(a.Model); m != "" {
+		return m
+	}
+	return "laya"
+}

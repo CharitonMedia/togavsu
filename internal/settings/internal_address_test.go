@@ -15,6 +15,8 @@ func TestInternalAddress(t *testing.T) {
 		"https://example.com":       false,
 		"http://8.8.8.8:8000":       false,
 		"http://laya.evil.test":     false,
+		"http://postgres:5432":      false,
+		"http://laya-gpu:8000":      true,
 		"ftp://laya":                false,
 		"http://user:pw@laya:8000":  false,
 		"http://laya:8000/x":        false,

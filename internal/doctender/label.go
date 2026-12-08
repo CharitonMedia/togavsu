@@ -409,6 +409,10 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		} else {
 			a.Category = strings.TrimSpace(a.Category)
 			out.Laya = &CategoryAnswer{Category: a.Category, Confidence: a.Confidence}
+			// Every model call is on the AI call log, the category model's too (no tokens, no cost).
+			if err := s.logCall(ctx, TaskCategorizing, Response{Provider: "laya", Model: layaModel(a)}, Route{}, w.file.ID, w.job.MatterID); err != nil {
+				return unitWork{}, err
+			}
 			min, err := s.threshold(ctx)
 			if err != nil {
 				return unitWork{}, err

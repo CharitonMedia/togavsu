@@ -317,3 +317,14 @@ func TestCategoryTrainingAuditedFirstAndCut(t *testing.T) {
 		t.Fatalf("row text %d runes", got)
 	}
 }
+
+// A category model call is on the AI call log like any other model call.
+func TestCategoryModelCallLogged(t *testing.T) {
+	e := newEnv(t)
+	e.laya.answer("MOTION TO WITHDRAW", "court_filing", 0.99)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if n := e.aiCalls("provider = ? AND task = ? AND file_id = ?", "laya", TaskCategorizing, string(f.ID)); n != 1 {
+		t.Fatalf("%d category model calls logged", n)
+	}
+}
