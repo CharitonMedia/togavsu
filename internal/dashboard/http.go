@@ -264,7 +264,7 @@ func (h *Handler) layoutPagesJSON(w http.ResponseWriter, r *http.Request, p doma
 		help.WriteErr(w, err)
 		return
 	}
-	h.list(w, r, layoutPages(h.Svc.Pages()))
+	h.list(w, r, layoutPages(h.Svc.PagesFor(p)))
 }
 
 func (h *Handler) workingJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {

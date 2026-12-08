@@ -50,6 +50,8 @@ type Page struct {
 	Title  string
 	Tabs   []Tab
 	Panels []Panel
+	// Admin marks a page only admins open; only admins keep layouts of it.
+	Admin bool
 }
 
 // Placed is a panel as the viewer has arranged it.

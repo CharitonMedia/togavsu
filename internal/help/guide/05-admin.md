@@ -12,7 +12,7 @@ The firm's users with their phone, roles and active flag, and the seat count. Ad
 
 ## Edit a user {#admin-user}
 <!-- template: admin/admin_user.html | path: /admin/users/{user_id} | where: Administrative > Users and roles > Edit | keywords: roles, hourly rate, bar number, bar state, linked contact, matter wall, deactivate -->
-Change a user's name, email, phone and roles, their default hourly rate, the bar number and state (attorneys only) and the linked contact (client users only). Every changed field is audited with its old and new value. Matter walls lists the walled matters you can see: add the user to a wall or take them off it (put a wall on a matter from the matter itself; the last person can't be removed here). Deactivate ends the user's sessions and stops their API tokens; you can't deactivate yourself or the firm's last admin.
+Change a user's name, email, phone and roles, their default hourly rate, the bar number and state (attorneys only) and the linked contact (client users only). Every changed field is audited with its old and new value. Matter walls lists the walled matters you can see: add the user to a wall or take them off it (put a wall on a matter from the matter itself; the last person can't be removed here). Deactivate ends the user's sessions and stops their API tokens; you can't deactivate yourself or the firm's last admin. The three parts are panels you can arrange and keep as named setups, as on the admin page.
 
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
@@ -105,8 +105,10 @@ The user guide in HTML (opens in a new tab) and as a PDF, the getting-started tu
 One topic of this guide, opened from a screen's ? icon. It says what the screen does, how to use it and where it lives, with a link that opens the screen and a link to the same topic in the full guide.
 
 ## Administrative page {#admin}
-<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default -->
+<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
 The admin page itself: pick a tab across the top. Each tab's topic above says what it holds.
+
+**Panels and setups.** Tabs with more than settings (Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import and System) show their parts as panels, as the matter screen does. Choose **Customize** to hide a panel, move it up or down, or move it to the side column; each change is kept as you make it. **Save as** keeps the arrangement as a named setup; the setup picker, **Reset** and **Manage setups** (open, rename, delete, make default) sit above the panels. Setups are yours alone, one set for the whole admin page and one for the Edit a user page. The settings on a tab stay where they are.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->

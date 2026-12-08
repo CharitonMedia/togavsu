@@ -98,7 +98,7 @@ func (s *Service) RegisterPage(pg pagelayout.Page) error {
 	if !pagelayout.ValidPageID(pg.ID) || pg.ID == HomePage {
 		return domain.Invalid("page", "page id must be a slug other than home")
 	}
-	core := pagelayout.Page{ID: pg.ID, Title: pg.Title, Tabs: pg.Tabs}
+	core := pagelayout.Page{ID: pg.ID, Title: pg.Title, Tabs: pg.Tabs, Admin: pg.Admin}
 	for _, p := range pg.Panels {
 		if p.Module == "" && !pagelayout.IsModulePanel(p.ID) {
 			core.Panels = append(core.Panels, p)
@@ -119,6 +119,18 @@ func (s *Service) Pages() []pagelayout.Page {
 		out = append(out, d.Page)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// PagesFor lists the registered pages p may keep layouts of: an admin page only for
+// an admin.
+func (s *Service) PagesFor(p domain.Principal) []pagelayout.Page {
+	var out []pagelayout.Page
+	for _, pg := range s.Pages() {
+		if !pg.Admin || p.HasRole(domain.RoleAdmin) {
+			out = append(out, pg)
+		}
+	}
 	return out
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/qrcode"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -1159,6 +1160,9 @@ type adminView struct {
 	AICalls          any
 	MigrationPreview []MigrationPreviewRow
 	MigrationNotice  string
+	// Layout is the viewer's arrangement of this tab's panels (admin_layout.go).
+	Layout pagelayout.Arrangement
+	csrf   string
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -1328,6 +1332,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 				}
 			}
 		}
+	}
+	if err := h.arrangeAdminTab(r, p, &v); err != nil {
+		return "", "", nil, err
 	}
 	return "admin.html", "Administrative · " + tabLabel(tab), v, nil
 }
