@@ -1,9 +1,9 @@
 {{template "subnav" .}}
 {{with .Data}}
-<p class="muted">Lists weekdays with no court date, block or all-day event for the attorney. This never changes the calendar.</p>
+<p class="muted">Lists the weekdays when the attorney has no court date, block, or all-day event. Nothing on this page changes the calendar.</p>
 <form method="get" action="/calendar/available-dates" class="inline" role="search" aria-label="Find a matter">
   <input type="hidden" name="user_id" value="{{index .Form "user_id"}}">
-  <label>Find matter (name, number or case number) <input type="search" name="matter_q" value="{{.MatterQ}}"></label>
+  <label>Find matter (name, number, or case number) <input type="search" name="matter_q" value="{{.MatterQ}}"></label>
   <button type="submit">Search</button>
 </form>
 {{if .Searched}}
@@ -30,11 +30,11 @@
   <label>Attorney user id <input name="user_id" value="{{index .Form "user_id"}}" size="38" required></label>
   {{end}}
   <label>Start date <input type="date" name="start_date" value="{{index .Form "start_date"}}" required></label>
-  <label>End date (blank is the firm default range) <input type="date" name="end_date" value="{{index .Form "end_date"}}"></label>
+  <label>End date (blank means 3 months after the start date by default) <input type="date" name="end_date" value="{{index .Form "end_date"}}"></label>
   <label><input type="checkbox" name="include_half_days"{{if .Half}} checked{{end}}> Include half days</label>
   <input type="hidden" name="matter_id" value="{{index .Form "matter_id"}}">
-  <p class="picked">Matter (fills court, caption, parties and case number):
-    {{with .Picked}}<strong>{{.Label}}</strong> <a href="/calendar/available-dates?user_id={{index $.Data.Form "user_id"}}">Clear</a>{{else}}<span class="muted">none picked; use Find matter above, or fill the fields by hand</span>{{end}}
+  <p class="picked">Matter (fills in the court, caption, parties, and case number):
+    {{with .Picked}}<strong>{{.Label}}</strong> <a href="/calendar/available-dates?user_id={{index $.Data.Form "user_id"}}">Clear</a>{{else}}<span class="muted">None picked. Use Find matter before you set any dates; choosing a matter reloads the page and resets them. You can also type the fields in yourself.</span>{{end}}
   </p>
   <label>Court <input name="court" value="{{index .Form "court"}}"></label>
   <label>Caption <input name="caption" value="{{index .Form "caption"}}"></label>

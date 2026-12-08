@@ -16,7 +16,7 @@
   <button type="submit">Save matter</button>
 </form>
 <section class="glance" aria-label="At a glance">
-  <div><span class="muted">Stage</span><br>{{if .Matter.Glance.Stage}}{{.Matter.Glance.Stage}}{{else}}—{{end}}</div>
+  <div><span class="muted">Stage</span><br>{{if .Matter.Glance.Stage}}{{.Matter.Glance.Stage}}{{else}}Not set{{end}}</div>
   <div><span class="muted">Trust balance</span><br>{{.Matter.Glance.TrustCents}}</div>
   <div><span class="muted">Time logged</span><br>{{.Matter.Glance.TimeHours}} h · {{.Matter.Glance.TimeEntries}}</div>
   <div><span class="muted">Days open</span><br>{{.Matter.Glance.DaysOpen}}</div>
@@ -73,7 +73,7 @@
     <ul>
     {{range .Hits}}
       <li>{{.Name}} · {{.Score}} {{if .Decision}}· {{.Decision}}{{end}}
-    {{if .NoGo}}<p>Conflict No-Go: {{if .NoGo.Success}}recorded{{else}}incomplete{{end}}{{if .NoGo.AuditRecordID}} (audit {{.NoGo.AuditRecordID}}){{end}}</p>{{range .NoGo.Errors}}<p role="status">{{.}}</p>{{end}}{{end}}
+    {{if .NoGo}}<p>Conflict No-Go: {{if .NoGo.Success}}recorded{{else}}not finished{{end}}{{if .NoGo.AuditRecordID}} (audit record {{.NoGo.AuditRecordID}}){{end}}</p>{{range .NoGo.Errors}}<p role="status">{{.}}</p>{{end}}{{end}}
         {{if not .Decision}}
         <form method="post" action="/practice/conflict-checks/{{$check.ID}}/decisions">
           <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -85,12 +85,12 @@
               <option value="no_go">no-go</option>
             </select>
           </label>
-          <label>Reason <input name="reason"></label>
+          <label>Reason (optional; only attorneys can read it) <input name="reason"></label>
           <button type="submit">Record decision</button>
         </form>
         {{end}}
       </li>
-    {{else}}<li>No hits.</li>{{end}}
+    {{else}}<li>No possible conflicts found.</li>{{end}}
     </ul>
   {{end}}
 </section>
@@ -119,7 +119,7 @@
         {{range .MarkerChoices}}<option>{{.}}</option>{{end}}
       </select>
     </label></p>
-    <p><label>Practice area for Also asked about<br><input name="practice_area_id"></label></p>
+    <p><label>Practice area id (Also asked about only)<br><input name="practice_area_id"></label></p>
     <button type="submit">Set marker</button>
   </form>
   {{range .Matter.Markers}}
@@ -154,7 +154,7 @@
   {{else}}<p class="module-action" data-item="{{.ID}}"><a class="button" href="{{.Path}}">{{.Title}}</a></p>{{end}}{{end}}
   {{range .Rows}}
   <dl class="module-row" data-extension="{{.Extension}}">
-    {{range .Fields}}<dt>{{.Name}}</dt><dd>{{if .Value}}{{.Value}}{{else}}—{{end}}</dd>{{end}}
+    {{range .Fields}}<dt>{{.Name}}</dt><dd>{{if .Value}}{{.Value}}{{else}}Not set{{end}}</dd>{{end}}
   </dl>
   {{end}}
 </section>

@@ -1,8 +1,8 @@
 {{template "head" "Author registration fee"}}
 <h1>Togavsu marketplace author registration</h1>
-<p>{{.C.AmountCents}} {{.C.Currency}} cents. One payment per author.</p>
-{{if .C.Completed}}<p>Registration paid. Return to your marketplace account.</p>
-{{else if .Dummy}}<p>Dummy checkout. Use test card 4242424242424242. No money moves.</p>
+<p>Registration fee: {{.C.AmountCents}} cents, in {{.C.Currency}}. Each author pays it once.</p>
+{{if .C.Completed}}<p>Your registration is paid. Go back to your marketplace account.</p>
+{{else if .Dummy}}<p>This is a test checkout. Enter test card 4242424242424242; no money changes hands.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{.C.ID}}"><label>Test card <input name="card" autocomplete="off" required></label><button>Pay registration fee</button></form>
-{{else}}<p>Payment is recorded when Stripe confirms it. Returning to this page does not mark you paid.</p>{{end}}
+{{else}}<p>Your payment counts once Stripe confirms it. Coming back to this page doesn't mark you paid.</p>{{end}}
 {{template "foot"}}
