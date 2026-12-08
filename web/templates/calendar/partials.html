@@ -14,21 +14,21 @@ Customize mode each panel's buttons and the hidden panels. */}}
 {{$main := .Layout.In "" false false}}{{$side := .Layout.In "" true false}}
 <div class="matter-grid cal-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i (len $main))}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
-    {{range $i, $p := $side}}{{template "cal-panel" ($v.Cell $p $i (len $side))}}{{end}}
+    {{range $i, $p := $side}}{{template "cal-panel" ($v.Cell $p $i $side)}}{{end}}
   </aside>{{end}}
 </div>
 {{if .Layout.Editing}}{{$hidden := .Layout.HiddenIn ""}}
 <section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
   <h2 id="hidden-h">Hidden panels</h2>
-  {{if $hidden}}<ul>{{range $hidden}}<li>{{.Title}} {{template "panel-op" ($v.Cell . 0 1).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($v.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this page.</p>{{end}}
 </section>
 {{end}}
 {{end}}
 
-{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{/* cal-panel is one panel. Outside Customize it draws only its content, so the default
 arrangement looks as the page did before it had panels; a panel with nothing to show

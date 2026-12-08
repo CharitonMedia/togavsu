@@ -148,7 +148,10 @@ func TestCalendarPagesDrawTheViewersArrangement(t *testing.T) {
 	back := `name="back" value="/calendar?date=2026-11-10&amp;view=month"`
 	for _, want := range []string{`id="customize-hint"`, `id="hidden-panels"`, `action="/pages/calendar/panels/new-event/show"`,
 		`action="/pages/calendar/panels/grid/side"`, `action="/pages/calendar/panels/filters/main"`, `action="/pages/calendar/panels/toolbar/hide"`,
-		`data-panel="reminders"`, "No reminders.", back} {
+		`data-panel="reminders"`, "No reminders.", back,
+		// A move names the shown panel it passes: Date and view moves down past the
+		// calendar, skipping the hidden New event.
+		`<input type="hidden" name="back" value="/calendar?date=2026-11-10&amp;view=month"><input type="hidden" name="past" value="grid">`} {
 		if !strings.Contains(edit, want) {
 			t.Fatalf("Customize lacks %s:\n%.6000s", want, edit)
 		}
