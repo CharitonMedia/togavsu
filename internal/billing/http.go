@@ -689,13 +689,16 @@ func (h *Handler) runningTimerWidget(w http.ResponseWriter, r *http.Request, p d
 		if !matter.IsZero() && t.MatterID != matter {
 			continue
 		}
-		title := "Timer"
-		if m, err := h.Svc.d.Practice.Matter(r.Context(), t.MatterID); err == nil {
+		title, target := "Timer", "/billing/time?matter_id="+string(t.MatterID)
+		if t.MatterID.IsZero() {
+			// As in the Timers popout: a timer may start before its matter is picked.
+			title, target = "No matter yet", "/billing/timers"
+		} else if m, err := h.Svc.d.Practice.Matter(r.Context(), t.MatterID); err == nil {
 			title = m.Number + " " + m.Name
 		}
 		out = append(out, map[string]any{"id": t.ID, "title": title,
 			"subtitle":    t.Status() + ", " + fmt.Sprint(t.AccumulatedSeconds/60) + " min counted",
-			"target_path": "/billing/time?matter_id=" + string(t.MatterID)})
+			"target_path": target})
 	}
 	query := map[string]any{}
 	if !matter.IsZero() {
