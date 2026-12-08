@@ -303,6 +303,25 @@ func TestInvoicePDFBillToMailingAddress(t *testing.T) {
 	}
 }
 
+// Bill To uses the same current-address rule as the invoice email: an address dated to start
+// later does not print yet, and one whose end date is still ahead is still in effect.
+func TestMailingLinesInEffectToday(t *testing.T) {
+	today := "2026-11-17"
+	rows := []domain.ContactAddress{
+		{Line1: "1 Future Ln.", City: "Macon", Region: "MO", PostalCode: "63552", Primary: true, EffectiveFrom: "2026-12-01"},
+		{Line1: "2 Ending Ave.", City: "Kirksville", Region: "MO", PostalCode: "63501", EffectiveFrom: "2026-01-01", EffectiveTo: "2026-12-31"},
+		{Line1: "3 Gone St.", City: "Kirksville", Region: "MO", PostalCode: "63501", Primary: true, EffectiveTo: "2026-11-16"},
+	}
+	got := strings.Join(mailingLines(rows, today), " | ")
+	if got != "2 Ending Ave. | Kirksville, MO 63501" {
+		t.Fatalf("mailing lines on %s: %q", today, got)
+	}
+	got = strings.Join(mailingLines(rows, "2026-12-01"), " | ")
+	if got != "1 Future Ln. | Macon, MO 63552" {
+		t.Fatalf("mailing lines once the new address starts: %q", got)
+	}
+}
+
 // A description taller than a page continues on the next page instead of running off the
 // bottom, and a long unbroken word wraps in linear time.
 func TestInvoicePDFLongRowContinues(t *testing.T) {

@@ -176,12 +176,15 @@ func usPhone(e164 string) string {
 }
 
 // mailingLines prints a contact's current mailing address: the primary current address, else
-// one labeled mailing, else the first current one. A US address prints without its country.
-func mailingLines(rows []domain.ContactAddress) []string {
+// one labeled mailing, else the first current one. Current means in effect on today, the
+// firm-local date, the same rule clientEmails uses: started (EffectiveFrom) and not ended
+// (EffectiveTo). A US address prints without its country.
+func mailingLines(rows []domain.ContactAddress, today string) []string {
 	var pick *domain.ContactAddress
 	for i := range rows {
 		r := &rows[i]
-		if r.EffectiveTo != "" || strings.TrimSpace(r.Line1+r.City) == "" {
+		if r.EffectiveTo != "" && r.EffectiveTo < today || r.EffectiveFrom != "" && r.EffectiveFrom > today ||
+			strings.TrimSpace(r.Line1+r.City) == "" {
 			continue
 		}
 		switch {

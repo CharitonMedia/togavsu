@@ -140,6 +140,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	// Bill to, left; matter, right.
 	by, my := y, y
 	clients := s.clientParties(inv.MatterID)
+	today := s.today(ctx)
 	if len(clients) > 0 {
 		page.text(L.Margin, by, fontBold, L.SmallSize, mutedColor, "BILL TO")
 		by -= L.Line + 1
@@ -153,7 +154,7 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 				page.text(L.Margin, by, fontBold, L.BodySize, inkColor, part)
 				by -= L.Line
 			}
-			for _, line := range mailingLines(s.d.Practice.Addresses(c)) {
+			for _, line := range mailingLines(s.d.Practice.Addresses(c), today) {
 				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
 					page.text(L.Margin, by, fontRegular, L.BodySize, inkColor, part)
 					by -= L.Line
