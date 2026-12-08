@@ -259,7 +259,11 @@ func (c CoreServices) runningTimer(ctx context.Context, p domain.Principal, f ma
 		if t.Status == "stopped" || (f["matter_id"] != "" && string(t.MatterID) != f["matter_id"]) {
 			continue
 		}
-		w.Rows = append(w.Rows, WidgetRow{ID: string(t.ID), Title: t.Matter, Subtitle: fmt.Sprintf("%s, %d min", t.Status, t.Minutes), TargetPath: "/billing/time?matter_id=" + string(t.MatterID)})
+		target := "/billing/time?matter_id=" + string(t.MatterID)
+		if t.MatterID.IsZero() {
+			target = "/billing/timers"
+		}
+		w.Rows = append(w.Rows, WidgetRow{ID: string(t.ID), Title: t.Matter, Subtitle: fmt.Sprintf("%s, %d min", t.Status, t.Minutes), TargetPath: target})
 	}
 	return w, nil
 }
@@ -364,7 +368,11 @@ func (c CoreServices) Timers(ctx context.Context, p domain.Principal) ([]TimerRo
 			secs += int64(c.now().Sub(*t.RunningSince).Seconds())
 		}
 		label := c.matterLabel(ctx, p, t.MatterID)
-		if label == "" {
+		switch {
+		case t.MatterID.IsZero():
+			// As in the Timers popout: a timer may start before its matter is picked.
+			label = "No matter yet"
+		case label == "":
 			label = "Timer"
 		}
 		out = append(out, TimerRow{ID: t.ID, MatterID: t.MatterID, Matter: label, Status: t.Status(), Minutes: secs / 60})

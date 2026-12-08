@@ -65,6 +65,7 @@ var definitions = []Definition{
 	{Key: "practice.markers", Label: "Matter Markers", Kind: KindJSON, Default: jsonText(domain.DefaultMarkers()), Tab: TabPractice, Help: "Core matter markers. The firm can add its own.", PRD: true},
 
 	{Key: "billing.time_increment_minutes", Label: "Time Increment", Kind: KindEnum, Default: strconv.Itoa(domain.BillingTimeIncrementMinutes), Allowed: []string{"1", strconv.Itoa(domain.BillingTimeIncrementMinutes), "10", "15"}, Tab: TabBilling, Help: "Time increment in minutes. Default 6.", PRD: true},
+	{Key: "billing.timers_active_max", Label: "Timers per Person", Kind: KindInt, Default: strconv.Itoa(domain.TimersActiveMax), Min: 1, Max: 20, HasMin: true, HasMax: true, Tab: TabBilling, Help: "How many timers one person can run at once, as in the staff portal. Default 3.", PRD: true},
 	{Key: "billing.default_hourly_rate_cents", Label: "Default Hourly Rate", Kind: KindCents, Default: "0.00", Min: 0, HasMin: true, Tab: TabBilling, Help: "Default hourly rate for new users."},
 	{Key: "billing.expense_markup_percent", Label: "Expense Markup", Kind: KindInt, Default: "0", Min: 0, Max: 1000, HasMin: true, HasMax: true, Tab: TabBilling, Help: "Default expense markup percent. Default 0.", PRD: true},
 	{Key: "billing.payment_terms_days", Label: "Payment Terms", Kind: KindInt, Default: "30", Min: 0, Max: 3650, HasMin: true, HasMax: true, Tab: TabBilling, Help: "Invoice payment terms in days. Default 30.", PRD: true},
