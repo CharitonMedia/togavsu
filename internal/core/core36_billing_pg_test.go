@@ -327,8 +327,8 @@ func assertExpenseCents(t *testing.T, x *ext, ctx context.Context, id string, ap
 		Scan(&amount, &markup); err != nil {
 		t.Fatalf("core.expenses %s: %v", id, err)
 	}
-	// The API shows one flat amount and no markup; the stored markup is folded in (zero).
-	if _, ok := api["markup_percent"]; ok || amount != num(t, api, "amount_cents") || markup != 0 {
-		t.Fatalf("expense %s api=(%d) sql=(%d,%d)", id, num(t, api, "amount_cents"), amount, markup)
+	if amount != num(t, api, "amount_cents") || int64(markup) != num(t, api, "markup_percent") {
+		t.Fatalf("expense %s api=(%d,%d) sql=(%d,%d)", id,
+			num(t, api, "amount_cents"), num(t, api, "markup_percent"), amount, markup)
 	}
 }

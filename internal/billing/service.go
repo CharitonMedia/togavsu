@@ -512,9 +512,6 @@ func (s *Service) mirrorInvoices(ctx context.Context, rows map[domain.ID]Invoice
 // It first brings flat matters' fee invoices in line with trust's flat-fee record, so a
 // trust-page application whose commit event was lost is credited.
 func (s *Service) Resync(ctx context.Context) error {
-	if err := s.FlattenExpenses(ctx); err != nil {
-		return err
-	}
 	for _, m := range s.d.Practice.Matters() {
 		if m.BillingType == billingFlat {
 			if err := s.SyncFlatFee(ctx, m.ID); err != nil {

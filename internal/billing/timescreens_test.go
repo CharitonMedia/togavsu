@@ -343,9 +343,9 @@ func TestBilledTimeLockedOnScreens(t *testing.T) {
 	}
 }
 
-// AI usage bills as one flat amount (API cost plus 25%); no time screen shows the cost or
-// the markup.
-func TestTimeScreensHideAIExpenseCost(t *testing.T) {
+// The time screens show time only: an expense on the same matter, its amount and its
+// markup never appear on them.
+func TestTimeScreensShowNoExpense(t *testing.T) {
 	f := newFx(t)
 	a := newAPI(t, f)
 	m, _ := f.matter("AI estate", "hourly", 0, 0)
@@ -532,100 +532,6 @@ func TestTimerStartsWithoutMatter(t *testing.T) {
 	}
 }
 
-// Patrick's rule: an AI expense bills the API cost plus 25 percent as one flat amount. The
-// expense form, list, page, history, invoice lines and API show only that amount.
-func TestAIExpenseBillsOneFlatAmount(t *testing.T) {
-	f := newFx(t)
-	a := newAPI(t, f)
-	c := loadContract(t)
-	m, _ := f.matter("AI flat estate", "hourly", 0, 0)
-	leaks := []string{"8.00", "25%", "arkup", "plus"}
-
-	// An agent posts the API cost with the 25 percent markup.
-	code, raw, _ := a.do(f.staff, "POST", "/api/v1/expenses", map[string]any{"matter_id": m.ID, "incurred_on": "2026-06-02",
-		"description": "AI drafting", "amount_cents": 8_00, "markup_percent": 25, "expense_type_id": f.expType, "billable": true})
-	if code != 201 {
-		t.Fatalf("create %d %s", code, raw)
-	}
-	ex := decodeMap(t, raw)
-	c.check(t, "Expense", ex)
-	if ex["amount_cents"].(float64) != 10_00 {
-		t.Fatalf("amount must be the flat 10.00: %v", ex)
-	}
-	if _, ok := ex["markup_percent"]; ok {
-		t.Fatalf("API must not return a markup: %v", ex)
-	}
-	id := domain.ID(ex["id"].(string))
-	var stored Expense
-	if err := f.st.Get(f.ctx, kindExpense, string(id), &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.AmountCents != 10_00 || stored.MarkupPercent != 0 {
-		t.Fatalf("stored row must hold only the flat amount: %+v", stored)
-	}
-	// A markup sent without an amount is refused rather than compounded.
-	if code, raw, _ := a.do(f.staff, "PATCH", "/api/v1/expenses/"+string(id), map[string]any{"markup_percent": 25}); code != 400 && code != 422 {
-		t.Fatalf("markup alone %d %s", code, raw)
-	}
-
-	// An older row stored as cost plus markup reads, lists and bills as the flat amount.
-	date, desc, cost := "2026-06-03", "AI research", domain.Cents(4_00)
-	old, err := f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &date, Description: &desc, AmountCents: &cost, ExpenseTypeID: &f.expType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	old.MarkupPercent = 25
-	if err := f.st.Put(f.ctx, kindExpense, string(old.ID), old); err != nil {
-		t.Fatal(err)
-	}
-	code, raw, _ = a.do(f.staff, "GET", "/api/v1/expenses/"+string(old.ID), nil)
-	if code != 200 || decodeMap(t, raw)["amount_cents"].(float64) != 5_00 {
-		t.Fatalf("older row API %d %s", code, raw)
-	}
-
-	for _, path := range []string{"/billing/expenses", "/billing/expenses/" + string(id), "/billing/expenses/" + string(old.ID)} {
-		_, body := a.page(f.staff, path)
-		if !strings.Contains(body, "10.00") && !strings.Contains(body, "5.00") {
-			t.Fatalf("%s must show the flat amount:\n%s", path, body)
-		}
-		for _, leak := range append(leaks, "4.00") {
-			if i := strings.Index(body, leak); i >= 0 {
-				t.Fatalf("%s shows %q: ...%s...", path, leak, body[max(0, i-200):min(len(body), i+100)])
-			}
-		}
-		if strings.Contains(body, `name="markup_percent"`) {
-			t.Fatalf("%s has a markup field", path)
-		}
-	}
-
-	// The invoice lines bill 10.00 and 5.00 with no cost or markup in the text.
-	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: m.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var amounts []domain.Cents
-	for _, l := range invs[0].Lines {
-		if l.Kind != LineExpense {
-			continue
-		}
-		amounts = append(amounts, l.AmountCents)
-		for _, leak := range append(leaks, "4.00") {
-			if strings.Contains(l.Description, leak) {
-				t.Fatalf("invoice line shows %q: %q", leak, l.Description)
-			}
-		}
-	}
-	if len(amounts) != 2 || amounts[0]+amounts[1] != 15_00 {
-		t.Fatalf("invoice expense lines: %v", amounts)
-	}
-	_, body := a.page(f.staff, "/billing/invoices/"+string(invs[0].ID))
-	for _, leak := range append(leaks, "4.00") {
-		if strings.Contains(body, leak) {
-			t.Fatalf("invoice page shows %q", leak)
-		}
-	}
-}
-
 // Codex review on PR 134: an unchanged review duration saves the timed increments exactly at
 // every increment setting, and htmx replies keep the popout variant of the Timers panel.
 func TestTimerReviewKeepsDurationAndPopout(t *testing.T) {
@@ -709,10 +615,9 @@ func TestTimerCapSettingAndReviewPaths(t *testing.T) {
 	}
 }
 
-// Codex checkpoint on PR 134 (06bc2902): a saved timer points at its entry's matter, deleting
-// a timer's entry clears the timer's link, and the expense form applies the firm's default
-// markup once on create, as the API does, while showing only the flat amount.
-func TestTimerSavedMatterDeleteLinkAndExpenseDefault(t *testing.T) {
+// Codex checkpoint on PR 134 (06bc2902): a saved timer points at its entry's matter, and
+// deleting a timer's entry clears the timer's link.
+func TestTimerSavedMatterDeleteLink(t *testing.T) {
 	f := newFx(t)
 	a := newAPI(t, f)
 	c := loadContract(t)
@@ -767,36 +672,6 @@ func TestTimerSavedMatterDeleteLinkAndExpenseDefault(t *testing.T) {
 		t.Fatalf("timer after its entry was deleted: %+v", stopped)
 	}
 
-	// A firm default markup of 10 percent: the form and the API both bill 110.00 for 100.00.
-	restore := overrideSettings(f.svc, settingOverride{"billing.expense_markup_percent": "10"})
-	defer restore()
-	code, loc := a.form(f.staff, "/billing/expenses", url.Values{"matter_id": {string(m.ID)}, "incurred_on": {"2026-06-03"}, "amount": {"100.00"},
-		"expense_type_id": {string(f.expType)}, "description": {"Filing fee"}, "billable": {"1"}}, true)
-	if code != 303 || errOf(loc) != "" {
-		t.Fatalf("form create %d %s", code, loc)
-	}
-	code, raw, _ = a.do(f.staff, "POST", "/api/v1/expenses", map[string]any{"matter_id": other.ID, "incurred_on": "2026-06-03",
-		"description": "Filing fee", "amount_cents": 100_00, "expense_type_id": f.expType, "billable": true})
-	if code != 201 || decodeMap(t, raw)["amount_cents"].(float64) != 110_00 {
-		t.Fatalf("API create %d %s", code, raw)
-	}
-	rows, _ := f.svc.Expenses(f.ctx, f.staff, ExpenseFilter{MatterID: m.ID})
-	if len(rows) != 1 || rows[0].AmountCents != 110_00 || rows[0].MarkupPercent != 0 {
-		t.Fatalf("form expense must store the flat 110.00: %+v", rows)
-	}
-	// An edit keeps the amount as typed; the default is not added again.
-	code, loc = a.form(f.staff, "/billing/expenses/"+string(rows[0].ID), url.Values{"matter_id": {string(m.ID)}, "incurred_on": {"2026-06-03"}, "amount": {"110.00"},
-		"expense_type_id": {string(f.expType)}, "description": {"Filing fee"}, "billable": {"1"}}, true)
-	if code != 303 || errOf(loc) != "" {
-		t.Fatalf("form edit %d %s", code, loc)
-	}
-	if e, err := f.svc.Expense(f.ctx, f.staff, rows[0].ID); err != nil || e.AmountCents != 110_00 {
-		t.Fatalf("edited expense %+v %v", e, err)
-	}
-	_, body := a.page(f.staff, "/billing/expenses/"+string(rows[0].ID))
-	if !strings.Contains(body, "110.00") || strings.Contains(body, "100.00") || strings.Contains(body, "10%") {
-		t.Fatalf("expense page must show only the flat amount:\n%s", body)
-	}
 }
 
 // Codex checkpoint on PR 134 (79944642): PATCH matter_id null clears a timer's matter, as the
@@ -830,95 +705,6 @@ func TestTimerPatchClearsMatterWithNull(t *testing.T) {
 	code, raw, _ = a.do(f.staff, "PATCH", "/api/v1/timers/"+id, map[string]any{"matter_id": m.ID})
 	if tm := decodeMap(t, raw); code != 200 || tm["matter_id"] != string(m.ID) {
 		t.Fatalf("set matter again %d %v", code, tm)
-	}
-}
-
-// Codex checkpoint on PR 134 (d483e7b2): an older expense stored as cost plus a markup
-// percent is rewritten once as its flat amount, and its history never shows the cost or the
-// markup: not in the create record, not in an older amount change, and not in the rewrite.
-func TestOlderExpenseHistoryShowsOnlyFlatAmounts(t *testing.T) {
-	f := newFx(t)
-	a := newAPI(t, f)
-	m, _ := f.matter("Older flat estate", "hourly", 0, 0)
-	date, desc, cost := "2026-06-04", "AI review", domain.Cents(8_00)
-	created, err := f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &date, Description: &desc, AmountCents: &cost, ExpenseTypeID: &f.expType})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Rebuild it as the old code stored it: create and edit rows carrying the cost and markup.
-	id := domain.ID("01a1c38b-0000-7000-8000-0000000000e1")
-	older := created
-	older.ID, older.AmountCents, older.MarkupPercent = id, 8_00, 25
-	if err := f.svc.write(f.ctx, f.staff, func(t *txn) error {
-		if err := t.put(kindExpense, id, older); err != nil {
-			return err
-		}
-		return t.created("expense", id, older, "")
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.now = f.now.Add(time.Hour)
-	edited := older
-	edited.AmountCents = 9_00
-	if err := f.svc.write(f.ctx, f.staff, func(t *txn) error {
-		if err := t.put(kindExpense, id, edited); err != nil {
-			return err
-		}
-		return t.diff("expense", id, older, edited, "")
-	}); err != nil {
-		t.Fatal(err)
-	}
-	f.now = f.now.Add(time.Hour)
-
-	if err := f.svc.Resync(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	var stored Expense
-	if err := f.st.Get(f.ctx, kindExpense, string(id), &stored); err != nil {
-		t.Fatal(err)
-	}
-	if stored.AmountCents != 11_25 || stored.MarkupPercent != 0 {
-		t.Fatalf("older row must be stored flat: %+v", stored)
-	}
-	// A second start finds nothing to rewrite.
-	before, _ := f.svc.d.Audit.ForEntity(f.ctx, "expense", id)
-	if err := f.svc.Resync(f.ctx); err != nil {
-		t.Fatal(err)
-	}
-	if again, _ := f.svc.d.Audit.ForEntity(f.ctx, "expense", id); len(again) != len(before) {
-		t.Fatalf("second start rewrote the expense: %d rows, was %d", len(again), len(before))
-	}
-
-	rows, err := f.svc.History(f.ctx, f.staff, "expense", id)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var amounts []string
-	for _, r := range rows {
-		for _, v := range []string{r.Field, r.OldValue, r.NewValue} {
-			if strings.Contains(strings.ToLower(v), "markup") || strings.Contains(v, ":800") || strings.Contains(v, ":900") || v == "800" || v == "900" {
-				t.Fatalf("history shows the cost or markup: %+v", r)
-			}
-		}
-		if r.Field == "AmountCents" {
-			amounts = append(amounts, r.OldValue+"->"+r.NewValue)
-		}
-		if r.Field == "create" && !strings.Contains(r.NewValue, `"AmountCents":1000`) {
-			t.Fatalf("create record must show the flat 10.00: %s", r.NewValue)
-		}
-	}
-	if len(amounts) != 1 || amounts[0] != "1000->1125" {
-		t.Fatalf("amount changes: %v", amounts)
-	}
-	code, raw, _ := a.do(f.staff, "GET", "/api/v1/expenses/"+string(id)+"/history", nil)
-	if code != 200 || strings.Contains(strings.ToLower(string(raw)), "markup") || strings.Contains(string(raw), `"800"`) || strings.Contains(string(raw), `"900"`) || strings.Contains(string(raw), `AmountCents\":800`) {
-		t.Fatalf("API history %d %s", code, raw)
-	}
-	_, body := a.page(f.staff, "/billing/expenses/"+string(id))
-	for _, leak := range []string{"8.00", "9.00", "arkup", "25%"} {
-		if i := strings.Index(body, leak); i >= 0 {
-			t.Fatalf("expense page shows %q: ...%s...", leak, body[max(0, i-60):min(len(body), i+60)])
-		}
 	}
 }
 

@@ -75252,7 +75252,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "The one flat amount the expense bills. The cost and any markup are never returned."
+            "description": "Integer cents, zero or greater."
           },
           "expense_type_id": {
             "type": "string",
@@ -75261,6 +75261,10 @@
           },
           "billable": {
             "type": "boolean"
+          },
+          "markup_percent": {
+            "type": "integer",
+            "minimum": 0
           },
           "receipt_file_id": {
             "anyOf": [
@@ -75310,10 +75314,11 @@
           "amount_cents",
           "expense_type_id",
           "billable",
+          "markup_percent",
           "source",
           "custom_fields"
         ],
-        "description": "An expense. amount_cents is what it bills, as one flat amount; invoice lines show the same amount with no cost or markup. The receipt is a core file record."
+        "description": "An expense. The receipt is a core file record."
       },
       "ExpenseWrite": {
         "type": "object",
@@ -75335,7 +75340,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "The amount. With markup_percent, or on create the firm's default markup, the markup is applied to this amount once and folded in; the expense stores and shows only the flat result."
+            "description": "Integer cents, zero or greater."
           },
           "expense_type_id": {
             "type": "string",
@@ -75347,8 +75352,7 @@
           },
           "markup_percent": {
             "type": "integer",
-            "minimum": 0,
-            "description": "Optional. Applied once to amount_cents in the same request, for example an AI cost plus 25 percent. Requires amount_cents. Never stored or returned."
+            "minimum": 0
           },
           "receipt_file_id": {
             "anyOf": [
@@ -90652,7 +90656,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "The amount. With markup_percent, or on create the firm's default markup, the markup is applied to this amount once and folded in; the expense stores and shows only the flat result."
+            "description": "Integer cents, zero or greater."
           },
           "expense_type_id": {
             "type": "string",
@@ -90664,8 +90668,7 @@
           },
           "markup_percent": {
             "type": "integer",
-            "minimum": 0,
-            "description": "Optional. Applied once to amount_cents in the same request, for example an AI cost plus 25 percent. Requires amount_cents. Never stored or returned."
+            "minimum": 0
           },
           "receipt_file_id": {
             "anyOf": [

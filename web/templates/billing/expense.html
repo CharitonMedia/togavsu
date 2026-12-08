@@ -1,6 +1,6 @@
 {{template "subnav" .}}
 {{with .Cost}}
-<p class="meta"><a href="/practice/matters/{{.MatterID}}">{{index $.MatterNames .MatterID}}</a> · {{.IncurredOn}} · {{money .AmountCents}}
+<p class="meta"><a href="/practice/matters/{{.MatterID}}">{{index $.MatterNames .MatterID}}</a> · {{.IncurredOn}} · {{money .AmountCents}} plus {{.MarkupPercent}}% markup
 {{if not .Billable}} · <span class="tag">non-billable</span>{{end}}
 · {{if .InvoiceID}}<a href="/billing/invoices/{{.InvoiceID}}">billed</a>{{else}}unbilled{{end}}</p>
 <p>{{.Description}}</p>
@@ -14,8 +14,9 @@
   {{template "csrf" .CSRF}}
   <label>Matter <select name="matter_id" required>{{.MatterOptions}}</select></label>
   <label>Date <input type="date" name="incurred_on" value="{{$e.IncurredOn}}" required></label>
-  <label>Amount billed <input name="amount" value="{{money $e.AmountCents}}" inputmode="decimal" size="9" required><span class="field-hint">One flat amount.</span></label>
+  <label>Amount <input name="amount" value="{{money $e.AmountCents}}" inputmode="decimal" size="9" required></label>
   <label>Type <select name="expense_type_id" required>{{range .ExpenseTypes}}<option value="{{.ID}}" {{if eq (print .ID) $e.ExpenseType}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>Markup % <input type="number" name="markup_percent" min="0" value="{{$e.MarkupPercent}}" size="4"></label>
   <label class="wide">Description <input name="description" value="{{$e.Description}}" required></label>
   <label><input type="checkbox" name="billable" value="1" {{if $e.Billable}}checked{{end}}> Billable</label>
   {{if .ReceiptsOn}}<label class="wide">Receipt <select name="receipt_file_id">

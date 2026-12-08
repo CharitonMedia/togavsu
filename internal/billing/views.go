@@ -64,17 +64,16 @@ type expenseJSON struct {
 	AmountCents   int64      `json:"amount_cents"`
 	ExpenseTypeID string     `json:"expense_type_id"`
 	Billable      bool       `json:"billable"`
+	MarkupPercent int        `json:"markup_percent"`
 	ReceiptFileID *domain.ID `json:"receipt_file_id"`
 	InvoiceID     *domain.ID `json:"invoice_id"`
 	Source        string     `json:"source"`
 	CustomFields  []any      `json:"custom_fields"`
 }
 
-// expenseView shows the one flat amount the expense bills; the cost and markup are never sent.
 func expenseView(e Expense) expenseJSON {
-	e = flatExpense(e)
 	return expenseJSON{metaOf(e.Meta), e.MatterID, e.IncurredOn, e.Description, int64(e.AmountCents), e.ExpenseType,
-		e.Billable, idOrNil(e.FileID), idOrNil(e.InvoiceID), e.Source, []any{}}
+		e.Billable, e.MarkupPercent, idOrNil(e.FileID), idOrNil(e.InvoiceID), e.Source, []any{}}
 }
 
 type timerJSON struct {

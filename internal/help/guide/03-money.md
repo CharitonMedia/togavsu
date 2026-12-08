@@ -29,12 +29,12 @@ You can run as many timers at once as the firm's Timers per Person setting allow
 Edit one entry's date, increments, description, activity type and billable flag until it is invoiced.
 
 ## Expenses {#billing-expenses}
-<!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, amount billed, expense types -->
-The New expense button records an expense with a type, the amount it bills, and a billable flag; open it afterward to attach the receipt file. The amount is one flat amount on the list, the invoice and the API, including AI use.
+<!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
+The New expense button records an expense with a type, amount, billable flag and markup; open it afterward to attach the receipt file.
 
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->
-Edit one expense's date, description, amount billed, type, billable flag and receipt until it is invoiced; after that it is part of the invoice and changes through the invoice.
+Edit one expense's date, description, amount, type, billable flag, markup and receipt until it is invoiced; after that it is part of the invoice and changes through the invoice.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->

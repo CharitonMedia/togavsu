@@ -102,7 +102,7 @@ fee\_agreements: matter, fee type, amount, services description, status (draft, 
 - time\_entries: matter, user, date worked, increments, description, activity type, billable flag, rate, invoice (once billed), source (manual, timer, API, module id).
 - Increment defaults to 6 minutes (0.1 hour). The admin can set 1, 6, 10 or 15 minutes.
 - timers: one running timer per user per matter, up to the firm's timers-per-person setting (default 3, as in the staff portal); a timer may start before its matter is picked. A timer stopped without review saves as a draft time entry; a timer saved through the review form saves as a reviewed entry.
-- expenses: matter, date incurred, description, amount, expense type, billable flag, receipt (a file record), invoice once billed. A markup percent (given, or the firm's default on create) is applied to the amount once and stored and shown as one flat amount; the underlying cost and the markup are never displayed.
+- expenses: matter, date incurred, description, amount, expense type, billable flag, markup percent, receipt (a file record), invoice once billed.
 
 **Invoices and payments**
 

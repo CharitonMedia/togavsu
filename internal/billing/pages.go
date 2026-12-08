@@ -127,6 +127,7 @@ type page struct {
 	Expenses      []Expense
 	ExpenseTypes  []NamedType
 	TypeNames     map[string]string
+	Markup        int
 	DraftLines    []draftLineRow
 	FeeItems      []FeeItem
 	Unbilled      []unbilledSource

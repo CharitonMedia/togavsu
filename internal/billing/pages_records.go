@@ -151,6 +151,7 @@ func (h *Handler) expensesPage(_ http.ResponseWriter, r *http.Request, p domain.
 	if pg.CanWrite {
 		pg.Matters = h.writableMatters(ctx, p, domain.ResExpense)
 	}
+	pg.Markup = h.Svc.settingInt(ctx, "billing.expense_markup_percent")
 	for _, e := range rows {
 		h.names(r, pg, e.MatterID)
 	}
@@ -219,9 +220,13 @@ func expenseForm(r *http.Request, prefix string) (ExpenseInput, error) {
 		receipt := domain.ID(strings.TrimSpace(v[0]))
 		in.ReceiptFileID = &receipt
 	}
-	// No markup is sent: a new expense gets the firm's default markup
-	// (billing.expense_markup_percent) once, as an API create does, and an edit keeps the
-	// amount as typed. Either way only the flat amount is stored and shown.
+	if m := strings.TrimSpace(r.FormValue(prefix + "markup_percent")); m != "" {
+		n, err := strconv.Atoi(m)
+		if err != nil {
+			return ExpenseInput{}, domain.Invalid(prefix+"markup_percent", "enter a whole percent")
+		}
+		in.MarkupPercent = &n
+	}
 	return in, nil
 }
 
