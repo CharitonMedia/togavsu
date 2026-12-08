@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -447,5 +449,218 @@ func TestTimerAPIUpdateResetSaveDiscard(t *testing.T) {
 	}
 	if code, _, _ := a.do(f.staff, "GET", "/api/v1/timers/"+id, nil); code != 404 {
 		t.Fatalf("discarded timer %d", code)
+	}
+}
+
+// As in the staff portal, a timer starts with no matter; the matter is picked at Stop and
+// save, and nothing saves as a time entry without one.
+func TestTimerStartsWithoutMatter(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	c := loadContract(t)
+	m, _ := f.matter("Estate of Later", "hourly", 0, 0)
+
+	code, body, _ := a.hx(f.staff, "/billing/timers", url.Values{"matter_id": {""}, "description": {"Phone call"}})
+	if code != 200 || !strings.Contains(body, "Running") || !strings.Contains(body, "No matter yet") || !strings.Contains(body, "Add timer (1 of 3 used)") {
+		t.Fatalf("start with no matter %d:\n%s", code, body)
+	}
+	// A second timer with no matter is its own timer, not a resume of the first.
+	if code, body, _ := a.hx(f.staff, "/billing/timers", url.Values{"description": {"Research"}}); code != 200 || !strings.Contains(body, "Add timer (2 of 3 used)") {
+		t.Fatalf("second timer %d:\n%s", code, body)
+	}
+	timers, _ := f.svc.Timers(f.ctx, f.staff)
+	if len(timers) != 2 || !timers[0].MatterID.IsZero() || !timers[1].MatterID.IsZero() {
+		t.Fatalf("timers: %+v", timers)
+	}
+	var id string
+	for _, tm := range timers {
+		if tm.Description == "Phone call" {
+			id = string(tm.ID)
+		}
+	}
+	f.now = f.now.Add(12 * time.Minute)
+
+	// The review asks for the matter; saving without one is refused and keeps the timer.
+	code, body, _ = a.hx(f.staff, "/billing/timers/"+id+"/review", url.Values{})
+	if code != 200 || !strings.Contains(body, "Save time entry") || !strings.Contains(body, `<option value="">Select matter</option>`) {
+		t.Fatalf("review %d:\n%s", code, body)
+	}
+	_, body, _ = a.hx(f.staff, "/billing/timers/"+id+"/save", url.Values{"matter_id": {""}, "worked_on": {"2026-06-15"}, "hours": {"0.2"},
+		"activity_type_id": {string(f.activity)}, "description": {"Phone call"}, "billable": {"1"}})
+	if !strings.Contains(body, "pick a matter before saving the timer") {
+		t.Fatalf("save with no matter must be refused:\n%s", body)
+	}
+	if tm, err := f.svc.Timer(f.ctx, f.staff, domain.ID(id)); err != nil || tm.StoppedAt != nil {
+		t.Fatalf("refused save must keep the timer: %+v %v", tm, err)
+	}
+	if rows, _ := f.svc.TimeEntries(f.ctx, f.staff, TimeFilter{}); len(rows) != 0 {
+		t.Fatalf("no entry may be written: %+v", rows)
+	}
+	_, _, hdr := a.hx(f.staff, "/billing/timers/"+id+"/save", url.Values{"matter_id": {string(m.ID)}, "worked_on": {"2026-06-15"}, "hours": {"0.2"},
+		"activity_type_id": {string(f.activity)}, "description": {"Phone call"}, "billable": {"1"}})
+	if !strings.Contains(hdr.Get("HX-Trigger"), "time-saved") {
+		t.Fatalf("save with a matter: %v", hdr)
+	}
+	rows, _ := f.svc.TimeEntries(f.ctx, f.staff, TimeFilter{MatterID: m.ID})
+	if len(rows) != 1 || rows[0].Description != "Phone call" || rows[0].Minutes() != 12 {
+		t.Fatalf("saved entry: %+v", rows)
+	}
+
+	// The API starts one with no matter (matter_id null) and refuses stop and save until one is set.
+	code, raw, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"description": "Agent work"})
+	if code != 201 {
+		t.Fatalf("API start %d %s", code, raw)
+	}
+	tm := decodeMap(t, raw)
+	c.check(t, "Timer", tm)
+	if tm["matter_id"] != nil {
+		t.Fatalf("matter_id must be null: %v", tm)
+	}
+	apiID := tm["id"].(string)
+	if code, raw, _ := a.do(f.staff, "POST", "/api/v1/timers/"+apiID+"/save", map[string]any{"activity_type_id": f.activity}); code != 400 && code != 422 {
+		t.Fatalf("API save with no matter %d %s", code, raw)
+	}
+	if code, raw, _ := a.do(f.staff, "POST", "/api/v1/timers/"+apiID+"/stop", nil); code != 400 && code != 422 {
+		t.Fatalf("API stop with no matter %d %s", code, raw)
+	}
+	code, raw, _ = a.do(f.staff, "POST", "/api/v1/timers/"+apiID+"/save", map[string]any{"matter_id": m.ID, "activity_type_id": f.activity})
+	if code != 200 {
+		t.Fatalf("API save with a matter %d %s", code, raw)
+	}
+	if entry := decodeMap(t, raw)["time_entry"].(map[string]any); entry["matter_id"] != string(m.ID) || entry["description"] != "Agent work" {
+		t.Fatalf("API saved entry: %v", entry)
+	}
+}
+
+// Patrick's rule: an AI expense bills the API cost plus 25 percent as one flat amount. The
+// expense form, list, page, history, invoice lines and API show only that amount.
+func TestAIExpenseBillsOneFlatAmount(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	c := loadContract(t)
+	m, _ := f.matter("AI flat estate", "hourly", 0, 0)
+	leaks := []string{"8.00", "25%", "arkup", "plus"}
+
+	// An agent posts the API cost with the 25 percent markup.
+	code, raw, _ := a.do(f.staff, "POST", "/api/v1/expenses", map[string]any{"matter_id": m.ID, "incurred_on": "2026-06-02",
+		"description": "AI drafting", "amount_cents": 8_00, "markup_percent": 25, "expense_type_id": f.expType, "billable": true})
+	if code != 201 {
+		t.Fatalf("create %d %s", code, raw)
+	}
+	ex := decodeMap(t, raw)
+	c.check(t, "Expense", ex)
+	if ex["amount_cents"].(float64) != 10_00 {
+		t.Fatalf("amount must be the flat 10.00: %v", ex)
+	}
+	if _, ok := ex["markup_percent"]; ok {
+		t.Fatalf("API must not return a markup: %v", ex)
+	}
+	id := domain.ID(ex["id"].(string))
+	var stored Expense
+	if err := f.st.Get(f.ctx, kindExpense, string(id), &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.AmountCents != 10_00 || stored.MarkupPercent != 0 {
+		t.Fatalf("stored row must hold only the flat amount: %+v", stored)
+	}
+	// A markup sent without an amount is refused rather than compounded.
+	if code, raw, _ := a.do(f.staff, "PATCH", "/api/v1/expenses/"+string(id), map[string]any{"markup_percent": 25}); code != 400 && code != 422 {
+		t.Fatalf("markup alone %d %s", code, raw)
+	}
+
+	// An older row stored as cost plus markup reads, lists and bills as the flat amount.
+	date, desc, cost := "2026-06-03", "AI research", domain.Cents(4_00)
+	old, err := f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &date, Description: &desc, AmountCents: &cost, ExpenseTypeID: &f.expType})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.MarkupPercent = 25
+	if err := f.st.Put(f.ctx, kindExpense, string(old.ID), old); err != nil {
+		t.Fatal(err)
+	}
+	code, raw, _ = a.do(f.staff, "GET", "/api/v1/expenses/"+string(old.ID), nil)
+	if code != 200 || decodeMap(t, raw)["amount_cents"].(float64) != 5_00 {
+		t.Fatalf("older row API %d %s", code, raw)
+	}
+
+	for _, path := range []string{"/billing/expenses", "/billing/expenses/" + string(id), "/billing/expenses/" + string(old.ID)} {
+		_, body := a.page(f.staff, path)
+		if !strings.Contains(body, "10.00") && !strings.Contains(body, "5.00") {
+			t.Fatalf("%s must show the flat amount:\n%s", path, body)
+		}
+		for _, leak := range append(leaks, "4.00") {
+			if i := strings.Index(body, leak); i >= 0 {
+				t.Fatalf("%s shows %q: ...%s...", path, leak, body[max(0, i-200):min(len(body), i+100)])
+			}
+		}
+		if strings.Contains(body, `name="markup_percent"`) {
+			t.Fatalf("%s has a markup field", path)
+		}
+	}
+
+	// The invoice lines bill 10.00 and 5.00 with no cost or markup in the text.
+	invs, err := f.svc.DraftInvoices(f.ctx, f.staff, DraftRequest{MatterID: m.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var amounts []domain.Cents
+	for _, l := range invs[0].Lines {
+		if l.Kind != LineExpense {
+			continue
+		}
+		amounts = append(amounts, l.AmountCents)
+		for _, leak := range append(leaks, "4.00") {
+			if strings.Contains(l.Description, leak) {
+				t.Fatalf("invoice line shows %q: %q", leak, l.Description)
+			}
+		}
+	}
+	if len(amounts) != 2 || amounts[0]+amounts[1] != 15_00 {
+		t.Fatalf("invoice expense lines: %v", amounts)
+	}
+	_, body := a.page(f.staff, "/billing/invoices/"+string(invs[0].ID))
+	for _, leak := range append(leaks, "4.00") {
+		if strings.Contains(body, leak) {
+			t.Fatalf("invoice page shows %q", leak)
+		}
+	}
+}
+
+// Codex review on PR 134: an unchanged review duration saves the timed increments exactly at
+// every increment setting, and htmx replies keep the popout variant of the Timers panel.
+func TestTimerReviewKeepsDurationAndPopout(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, _ := f.matter("Increment estate", "hourly", 0, 0)
+	for _, tc := range []struct {
+		inc, timed, want int
+	}{{10, 10, 10}, {1, 1, 1}, {6, 12, 12}} {
+		restore := overrideSettings(f.svc, settingOverride{"billing.time_increment_minutes": strconv.Itoa(tc.inc)})
+		code, body, _ := a.hx(f.staff, "/billing/timers", url.Values{"matter_id": {string(m.ID)}})
+		if code != 200 || !strings.Contains(body, "data-popout-close") || !strings.Contains(body, `hx-post="/billing/timers"`) {
+			t.Fatalf("add timer must keep the popout variant %d:\n%s", code, body)
+		}
+		timers, _ := f.svc.Timers(f.ctx, f.staff)
+		id := string(timers[0].ID)
+		f.now = f.now.Add(time.Duration(tc.timed) * time.Minute)
+		_, body, _ = a.hx(f.staff, "/billing/timers/"+id+"/review", url.Values{})
+		if !strings.Contains(body, "data-popout-close") {
+			t.Fatalf("review must stay in the popout:\n%s", body)
+		}
+		shown := regexp.MustCompile(`name="hours" value="([^"]+)"`).FindStringSubmatch(body)
+		incs := regexp.MustCompile(`name="increments" value="([^"]+)"`).FindStringSubmatch(body)
+		if shown == nil || incs == nil {
+			t.Fatalf("review has no duration:\n%s", body)
+		}
+		a.hx(f.staff, "/billing/timers/"+id+"/save", url.Values{"matter_id": {string(m.ID)}, "worked_on": {"2026-06-15"}, "hours": {shown[1]},
+			"hours_shown": {shown[1]}, "increments": {incs[1]}, "activity_type_id": {string(f.activity)}, "description": {"Timed work"}, "billable": {"1"}})
+		rows, _ := f.svc.TimeEntries(f.ctx, f.staff, TimeFilter{MatterID: m.ID, Newest: true})
+		if len(rows) == 0 || rows[0].Minutes() != int64(tc.want) {
+			t.Fatalf("increment %d: timed %d min saved %+v", tc.inc, tc.timed, rows)
+		}
+		if err := f.svc.DeleteTime(f.ctx, f.staff, rows[0].ID); err != nil {
+			t.Fatal(err)
+		}
+		restore()
 	}
 }

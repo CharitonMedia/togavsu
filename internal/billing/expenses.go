@@ -53,7 +53,21 @@ func (s *Service) expense(ctx context.Context, id domain.ID) (Expense, error) {
 		}
 		return Expense{}, err
 	}
-	return row, nil
+	return flatExpense(row), nil
+}
+
+// flatExpense folds a stored markup into the amount, so an expense reads, lists and bills as
+// one flat amount. The firm bills AI and other marked-up costs that way and never shows the
+// underlying cost or the markup (Patrick's rule: cost plus markup as one flat amount). Older
+// rows may still hold a cost and a markup; the next write stores the flat amount.
+func flatExpense(e Expense) Expense {
+	if isZero(int64(e.MarkupPercent)) {
+		return e
+	}
+	if amount, err := expenseAmount(e.AmountCents, e.MarkupPercent); err == nil {
+		e.AmountCents, e.MarkupPercent = amount, int(0)
+	}
+	return e
 }
 
 // Expense returns one expense the caller may read.
@@ -81,6 +95,7 @@ func (s *Service) Expenses(ctx context.Context, p domain.Principal, f ExpenseFil
 	seen := map[domain.ID]bool{}
 	var out []Expense
 	for _, r := range rows {
+		r = flatExpense(r)
 		if !f.match(r) {
 			continue
 		}
@@ -105,7 +120,6 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents and expense_type_id are required")
 		}
 		row.Billable = true
-		row.MarkupPercent = s.settingInt(ctx, "billing.expense_markup_percent")
 		row.Source = sourceOf(p, "")
 	} else if !before.InvoiceID.IsZero() {
 		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
@@ -122,11 +136,34 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	if in.Description != nil {
 		row.Description = strings.TrimSpace(*in.Description)
 	}
+	// amount_cents is what the expense bills. A markup, given or on create the firm's default,
+	// applies to that amount once and is folded in; only the flat amount is stored and shown.
+	row = flatExpense(row)
+	markup := int(0)
+	if create {
+		markup = s.settingInt(ctx, "billing.expense_markup_percent")
+	}
+	if in.MarkupPercent != nil {
+		if negative(int64(*in.MarkupPercent)) {
+			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
+		}
+		markup = *in.MarkupPercent
+		if in.AmountCents == nil {
+			return Expense{}, domain.Invalid("markup_percent", "send amount_cents with markup_percent; the markup applies to that amount once")
+		}
+	}
 	if in.AmountCents != nil {
 		if negative(int64(*in.AmountCents)) {
 			return Expense{}, domain.Invalid("amount_cents", "must be zero or greater")
 		}
 		row.AmountCents = *in.AmountCents
+	}
+	if in.AmountCents != nil && !isZero(int64(markup)) {
+		amount, err := expenseAmount(row.AmountCents, markup)
+		if err != nil {
+			return Expense{}, domain.Invalid("amount_cents", "amount does not fit")
+		}
+		row.AmountCents = amount
 	}
 	if in.ExpenseTypeID != nil {
 		if err := s.activeType(ctx, true, *in.ExpenseTypeID, "expense_type_id"); err != nil {
@@ -136,12 +173,6 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	}
 	if in.Billable != nil {
 		row.Billable = *in.Billable
-	}
-	if in.MarkupPercent != nil {
-		if negative(int64(*in.MarkupPercent)) {
-			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
-		}
-		row.MarkupPercent = *in.MarkupPercent
 	}
 	receiptChanged := false
 	if in.ReceiptFileID != nil {

@@ -22,19 +22,19 @@ Logs one entry: the matter, who it is for, the date, the hours, the activity, a 
 
 ## Timers {#billing-timers}
 <!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
-Up to three timers run at once, each on a matter with a description. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
+Up to three timers run at once, each with a description. You can start one before you know the matter and pick it at Stop and save. Pause keeps the clock, Reset sets it to 0:00 and Discard throws it away. Stop and save opens a review where you pick the activity, hours and description; a timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
 Edit one entry's date, increments, description, activity type and billable flag until it is invoiced.
 
 ## Expenses {#billing-expenses}
-<!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
-The New expense button records an expense with a type, amount, billable flag and markup; open it afterward to attach the receipt file.
+<!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, amount billed, expense types -->
+The New expense button records an expense with a type, the amount it bills, and a billable flag; open it afterward to attach the receipt file. The amount is one flat amount on the list, the invoice and the API, including AI use.
 
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->
-Edit one expense's date, description, amount, type, billable flag, markup and receipt until it is invoiced; after that it is part of the invoice and changes through the invoice.
+Edit one expense's date, description, amount billed, type, billable flag and receipt until it is invoiced; after that it is part of the invoice and changes through the invoice.
 
 ## Payments {#billing-payments}
 <!-- template: billing/payments.html | path: /billing/payments | where: Money > Payments | keywords: record payment, reverse, operating, trust -->

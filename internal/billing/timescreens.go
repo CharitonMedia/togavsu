@@ -100,6 +100,8 @@ type timerCard struct {
 	Clock       string
 	Description string
 	Options     template.HTML
+	// NoMatter is a timer started before its matter was picked, as the staff portal allows.
+	NoMatter bool
 }
 
 // timerReview is the save review a timer opens on Stop and save.
@@ -116,6 +118,10 @@ type timerReview struct {
 	Billable    bool
 	Flat        bool
 	Hint        string
+	// Increments is the timed duration in whole firm increments. The form sends it back with
+	// the hours it showed, so an unchanged duration saves exactly, whatever the increment.
+	Increments int
+	Shown      string
 }
 
 // timersPanel is the Timers popout.
@@ -468,23 +474,29 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 	}
 	now := h.Svc.now()
 	for _, t := range timers {
-		m, _ := h.Svc.d.Practice.Matter(ctx, t.MatterID)
-		label := strings.TrimSpace(m.Number + " " + m.Name)
+		var m domain.Matter
+		label := "No matter yet"
+		if !t.MatterID.IsZero() {
+			m, _ = h.Svc.d.Practice.Matter(ctx, t.MatterID)
+			label = strings.TrimSpace(m.Number + " " + m.Name)
+		}
 		secs := t.Seconds(now)
-		card := timerCard{ID: t.ID, Matter: label, Running: t.RunningSince != nil, Seconds: secs, Clock: clock(secs), Description: t.Description}
+		card := timerCard{ID: t.ID, Matter: label, Running: t.RunningSince != nil, Seconds: secs, Clock: clock(secs), Description: t.Description, NoMatter: t.MatterID.IsZero()}
 		if tp.CanWrite {
 			card.Options = matterOptions(h.editMatters(ctx, p, domain.ResTime, t.MatterID), t.MatterID)
 		}
 		tp.Cards = append(tp.Cards, card)
 		if t.ID == review && tp.CanWrite {
 			inc := h.Svc.incrementMinutes(ctx)
-			rv := &timerReview{ID: t.ID, Matter: label, Clock: clock(secs), Hours: hrs(int64(incrementsFor(secs, inc) * inc)),
+			n := incrementsFor(secs, inc)
+			rv := &timerReview{ID: t.ID, Matter: label, Clock: clock(secs), Hours: hrs(int64(n * inc)), Increments: n,
 				Options: card.Options, Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Activity: t.ActivityType,
 				Description: t.Description, Billable: m.BillingType != "flat", Flat: m.BillingType == "flat", Hint: incrementHint(inc)}
 			if form != nil {
 				rv.Options = matterOptions(h.editMatters(ctx, p, domain.ResTime, t.MatterID), domain.ID(form.Get("matter_id")))
 				rv.Users = h.staffOptions(ctx, p, domain.ID(form.Get("user_id")))
 				rv.Date, rv.Hours, rv.Description = form.Get("worked_on"), form.Get("hours"), form.Get("description")
+				rv.Shown = form.Get("hours_shown")
 				rv.Activity, rv.Billable = form.Get("activity_type_id"), form.Get("billable") != ""
 			}
 			tp.Review = rv
@@ -587,7 +599,12 @@ func (h *Handler) saveForm(r *http.Request) (TimeInput, error) {
 	if v := r.PostForm.Get("worked_on"); v != "" {
 		in.WorkedOn = &v
 	}
-	if strings.TrimSpace(r.PostForm.Get("hours")) != "" {
+	hours := strings.TrimSpace(r.PostForm.Get("hours"))
+	if n, err := strconv.Atoi(r.PostForm.Get("increments")); err == nil && positive(int64(n)) && hours == strings.TrimSpace(r.PostForm.Get("hours_shown")) {
+		// The duration was not changed: save the timed increments exactly. Shown hours are
+		// rounded (10 minutes shows as 0.17), and reading them back would round up again.
+		in.Increments = &n
+	} else if hours != "" {
 		minutes, err := formMinutes(r, "")
 		if err != nil {
 			return in, err
@@ -819,6 +836,9 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 			return
 		}
 		pg := h.basePage(w, r, p)
+		// An htmx reply always goes back into the popout: the full Timers page sends plain
+		// forms, apart from field saves that answer 204. Render the popout variant.
+		pg.Path = "/billing/ui/timers"
 		pg.Notice, pg.Error = "", ""
 		var form url.Values
 		if err != nil {

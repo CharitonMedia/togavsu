@@ -333,10 +333,8 @@ func expenseLine(e Expense) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
+	// One flat amount: the line never shows the cost or the markup.
 	desc := e.IncurredOn + " " + e.Description
-	if !isZero(int64(e.MarkupPercent)) {
-		desc += fmt.Sprintf(" (%s plus %d%%)", money(e.AmountCents), e.MarkupPercent)
-	}
 	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
 }
 

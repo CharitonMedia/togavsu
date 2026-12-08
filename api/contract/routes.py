@@ -1943,7 +1943,7 @@ def _billing(api: Contract) -> None:
         extra_access=WALL,
     )
     api.spec["paths"]["/api/v1/timers"]["post"]["description"] = (
-        "Starts a timer for the caller on this matter. "
+        "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. "
         "If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. "
         "A second timer is not created."
     )

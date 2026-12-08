@@ -354,9 +354,10 @@ type TimerInput struct {
 	ActivityTypeID *domain.ID
 }
 
-// StartTimer starts the caller's timer on a matter. A paused timer on the same matter resumes
-// and keeps its seconds; a running one is a conflict. One active timer per user per matter,
-// and at most MaxTimers active timers per user.
+// StartTimer starts the caller's timer, on a matter or, as in the staff portal, with no matter
+// yet (the matter is picked before the timer saves as a time entry). A paused timer on the same
+// matter resumes and keeps its seconds; a running one is a conflict. One active timer per user
+// per matter, and at most MaxTimers active timers per user. Timers with no matter are separate.
 func (s *Service) StartTimer(ctx context.Context, p domain.Principal, matter domain.ID) (Timer, bool, error) {
 	return s.StartTimerWith(ctx, p, matter, "")
 }
@@ -367,8 +368,10 @@ func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter
 	if err := s.allow(ctx, p, domain.ResTime, domain.ActionWrite, matter); err != nil {
 		return Timer{}, false, err
 	}
-	if _, err := s.matter(ctx, matter); err != nil {
-		return Timer{}, false, err
+	if !matter.IsZero() {
+		if _, err := s.matter(ctx, matter); err != nil {
+			return Timer{}, false, err
+		}
 	}
 	var out Timer
 	created := false
@@ -385,7 +388,7 @@ func (s *Service) StartTimerWith(ctx context.Context, p domain.Principal, matter
 			}
 		}
 		for _, r := range rows {
-			if r.UserID != p.UserID || r.MatterID != matter || r.StoppedAt != nil {
+			if matter.IsZero() || r.UserID != p.UserID || r.MatterID != matter || r.StoppedAt != nil {
 				continue
 			}
 			if r.RunningSince != nil {
@@ -499,6 +502,9 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 		if before.StoppedAt != nil {
 			return domain.Conflict("timer is already stopped")
 		}
+		if before.MatterID.IsZero() {
+			return domain.Invalid("matter_id", "pick a matter before stopping the timer; the timer keeps its time")
+		}
 		m, err := s.matter(t.ctx, before.MatterID)
 		if err != nil {
 			return err
@@ -580,7 +586,7 @@ func (s *Service) UpdateTimer(ctx context.Context, p domain.Principal, id domain
 			return domain.Conflict("timer is stopped")
 		}
 		after := before
-		if in.MatterID != nil && *in.MatterID != before.MatterID {
+		if in.MatterID != nil && *in.MatterID != before.MatterID && !in.MatterID.IsZero() {
 			if err := s.allow(t.ctx, p, domain.ResTime, domain.ActionWrite, *in.MatterID); err != nil {
 				return err
 			}
@@ -597,6 +603,9 @@ func (s *Service) UpdateTimer(ctx context.Context, p domain.Principal, id domain
 				}
 			}
 			after.MatterID = *in.MatterID
+		}
+		if in.MatterID != nil && in.MatterID.IsZero() {
+			after.MatterID = ""
 		}
 		if in.Description != nil {
 			after.Description = strings.TrimSpace(*in.Description)
@@ -664,8 +673,8 @@ func (s *Service) DiscardTimer(ctx context.Context, p domain.Principal, id domai
 }
 
 // SaveTimer stops the caller's timer and saves it as one finished time entry in the same
-// step, as the staff portal's Stop and save does. A description and an activity type are
-// required. The matter defaults to the timer's, the date to today and the duration to the
+// step, as the staff portal's Stop and save does. A matter, a description and an activity
+// type are required, from in or the timer. The matter defaults to the timer's, the date to today and the duration to the
 // timed seconds rounded up to the firm increment; in may change any of them, and UserID
 // logs the time for another person.
 func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.ID, in TimeInput) (Timer, TimeEntry, error) {
@@ -703,6 +712,9 @@ func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.I
 		after.UpdatedAt = now
 		if in.MatterID == nil || in.MatterID.IsZero() {
 			in.MatterID = &before.MatterID
+		}
+		if in.MatterID.IsZero() {
+			return domain.Invalid("matter_id", "pick a matter before saving the timer")
 		}
 		if in.WorkedOn == nil || *in.WorkedOn == "" {
 			today := s.today(t.ctx)

@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -41,9 +43,40 @@ func (s *Service) History(ctx context.Context, p domain.Principal, entity string
 	}
 	out := make([]domain.AuditEntry, 0, len(rows))
 	for i := len(rows) - 1; i >= 0; i-- {
-		out = append(out, rows[i])
+		row := rows[i]
+		if entity == "expense" {
+			// An expense's history never shows a markup: it bills one flat amount.
+			if strings.Contains(strings.ToLower(row.Field), "markup") {
+				continue
+			}
+			row.OldValue, row.NewValue = withoutMarkup(row.OldValue), withoutMarkup(row.NewValue)
+		}
+		out = append(out, row)
 	}
 	return out, nil
+}
+
+// withoutMarkup drops the markup from a whole expense record kept in the audit log.
+func withoutMarkup(v string) string {
+	if !strings.Contains(strings.ToLower(v), "markup") {
+		return v
+	}
+	var rec map[string]any
+	dec := json.NewDecoder(strings.NewReader(v))
+	dec.UseNumber()
+	if dec.Decode(&rec) != nil {
+		return v
+	}
+	for k := range rec {
+		if strings.Contains(strings.ToLower(k), "markup") {
+			delete(rec, k)
+		}
+	}
+	b, err := json.Marshal(rec)
+	if err != nil {
+		return v
+	}
+	return string(b)
 }
 
 // ClientInvoice keeps only the fields of the client allowlist (InvoiceClient) plus the due date

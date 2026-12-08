@@ -25745,7 +25745,7 @@
       "post": {
         "operationId": "createTimer",
         "summary": "Create a timer",
-        "description": "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. A second timer is not created.",
+        "description": "Starts a timer for the caller, on a matter or with no matter yet; the matter is picked before the timer saves. If a paused timer already exists for that user and matter, that timer resumes and accumulated_seconds is kept. A second timer is not created.",
         "tags": [
           "Billing"
         ],
@@ -74994,9 +74994,16 @@
             "description": "UTC timestamp."
           },
           "matter_id": {
-            "type": "string",
-            "format": "uuid",
-            "description": "UUIDv7."
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "The timer's matter. Null until one is picked; saving needs a matter."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "user_id": {
             "type": "string",
@@ -75114,16 +75121,13 @@
           "matter_id": {
             "type": "string",
             "format": "uuid",
-            "description": "UUIDv7."
+            "description": "Optional. A timer may start with no matter; the matter is picked before it saves."
           },
           "description": {
             "type": "string"
           }
         },
-        "required": [
-          "matter_id"
-        ],
-        "description": "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict."
       },
       "TimerPatch": {
         "type": "object",
@@ -75152,7 +75156,7 @@
           "matter_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Defaults to the timer's matter."
+            "description": "Defaults to the timer's matter. Required one way or the other."
           },
           "user_id": {
             "type": "string",
@@ -75241,7 +75245,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Integer cents, zero or greater."
+            "description": "The one flat amount the expense bills. The cost and any markup are never returned."
           },
           "expense_type_id": {
             "type": "string",
@@ -75250,10 +75254,6 @@
           },
           "billable": {
             "type": "boolean"
-          },
-          "markup_percent": {
-            "type": "integer",
-            "minimum": 0
           },
           "receipt_file_id": {
             "anyOf": [
@@ -75303,11 +75303,10 @@
           "amount_cents",
           "expense_type_id",
           "billable",
-          "markup_percent",
           "source",
           "custom_fields"
         ],
-        "description": "An expense. The receipt is a core file record."
+        "description": "An expense. amount_cents is what it bills, as one flat amount; invoice lines show the same amount with no cost or markup. The receipt is a core file record."
       },
       "ExpenseWrite": {
         "type": "object",
@@ -75329,7 +75328,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Integer cents, zero or greater."
+            "description": "The amount. With markup_percent, or on create the firm's default markup, the markup is applied to this amount once and folded in; the expense stores and shows only the flat result."
           },
           "expense_type_id": {
             "type": "string",
@@ -75341,7 +75340,8 @@
           },
           "markup_percent": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Optional. Applied once to amount_cents in the same request, for example an AI cost plus 25 percent. Requires amount_cents. Never stored or returned."
           },
           "receipt_file_id": {
             "anyOf": [
@@ -90616,13 +90616,13 @@
           "matter_id": {
             "type": "string",
             "format": "uuid",
-            "description": "UUIDv7."
+            "description": "Optional. A timer may start with no matter; the matter is picked before it saves."
           },
           "description": {
             "type": "string"
           }
         },
-        "description": "Starts a timer for the caller on this matter. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict. Patch: every field is optional."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. A fourth active timer is a conflict. Patch: every field is optional."
       },
       "ExpenseWritePatch": {
         "type": "object",
@@ -90644,7 +90644,7 @@
           "amount_cents": {
             "type": "integer",
             "minimum": 0,
-            "description": "Integer cents, zero or greater."
+            "description": "The amount. With markup_percent, or on create the firm's default markup, the markup is applied to this amount once and folded in; the expense stores and shows only the flat result."
           },
           "expense_type_id": {
             "type": "string",
@@ -90656,7 +90656,8 @@
           },
           "markup_percent": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "description": "Optional. Applied once to amount_cents in the same request, for example an AI cost plus 25 percent. Requires amount_cents. Never stored or returned."
           },
           "receipt_file_id": {
             "anyOf": [

@@ -64,21 +64,22 @@ type expenseJSON struct {
 	AmountCents   int64      `json:"amount_cents"`
 	ExpenseTypeID string     `json:"expense_type_id"`
 	Billable      bool       `json:"billable"`
-	MarkupPercent int        `json:"markup_percent"`
 	ReceiptFileID *domain.ID `json:"receipt_file_id"`
 	InvoiceID     *domain.ID `json:"invoice_id"`
 	Source        string     `json:"source"`
 	CustomFields  []any      `json:"custom_fields"`
 }
 
+// expenseView shows the one flat amount the expense bills; the cost and markup are never sent.
 func expenseView(e Expense) expenseJSON {
+	e = flatExpense(e)
 	return expenseJSON{metaOf(e.Meta), e.MatterID, e.IncurredOn, e.Description, int64(e.AmountCents), e.ExpenseType,
-		e.Billable, e.MarkupPercent, idOrNil(e.FileID), idOrNil(e.InvoiceID), e.Source, []any{}}
+		e.Billable, idOrNil(e.FileID), idOrNil(e.InvoiceID), e.Source, []any{}}
 }
 
 type timerJSON struct {
 	metaJSON
-	MatterID           domain.ID  `json:"matter_id"`
+	MatterID           *domain.ID `json:"matter_id"`
 	UserID             domain.ID  `json:"user_id"`
 	StartedAt          string     `json:"started_at"`
 	AccumulatedSeconds int64      `json:"accumulated_seconds"`
@@ -88,7 +89,7 @@ type timerJSON struct {
 }
 
 func timerView(t Timer) timerJSON {
-	return timerJSON{metaOf(t.Meta), t.MatterID, t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status(),
+	return timerJSON{metaOf(t.Meta), idOrNil(t.MatterID), t.UserID, ts(t.StartedAt), t.AccumulatedSeconds, t.Status(),
 		t.Description, idOrNil(domain.ID(t.ActivityType))}
 }
 

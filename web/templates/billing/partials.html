@@ -85,10 +85,11 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   {{template "csrf" $csrf}}
   <h3>Save time entry</h3>
   <p class="muted">Timed <span class="clock">{{.Clock}}</span>, which rounds to {{.Hours}} hr.</p>
-  <label>Matter <select name="matter_id" required>{{.Options}}</select></label>
+  <label>Matter <select name="matter_id" required><option value="">Select matter</option>{{.Options}}</select></label>
   <label>Logged for <select name="user_id">{{range .Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
   <label>Date <input type="date" name="worked_on" value="{{.Date}}" required></label>
   <label>Activity {{$a := .Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range $.Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <input type="hidden" name="increments" value="{{.Increments}}"><input type="hidden" name="hours_shown" value="{{if .Shown}}{{.Shown}}{{else}}{{.Hours}}{{end}}">
   <label>Duration (hours) <input type="number" name="hours" value="{{.Hours}}" min="0.01" max="24" step="any" required><span class="field-hint">{{.Hint}}</span></label>
   <label>Description <textarea name="description" rows="3" required placeholder="What did you do?">{{.Description}}</textarea><span class="field-hint">Visible on invoices.</span></label>
   <label class="check"><input type="checkbox" name="billable" value="1"{{if .Billable}} checked{{end}}> Billable{{if .Flat}}<span class="field-hint">Flat-fee matter, so it starts as non-billable.</span>{{end}}</label>
@@ -102,7 +103,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   <p class="timer-top"><span class="clock" data-clock data-seconds="{{.Seconds}}"{{if .Running}} data-running="1"{{end}}>{{.Clock}}</span>
   <span class="tag{{if .Running}} tag-running{{end}}">{{if .Running}}Running{{else}}Paused{{end}}</span></p>
   {{if $t.CanWrite}}
-  <label>Matter <select name="matter_id" required>{{.Options}}</select></label>
+  <label>Matter <select name="matter_id">{{if .NoMatter}}<option value="" selected>No matter yet</option>{{end}}{{.Options}}</select></label>
   <label>Description <textarea name="description" rows="2" placeholder="What did you do?">{{.Description}}</textarea></label>
   <p class="timer-actions">
   {{if .Running}}<button type="submit" formaction="/billing/timers/{{.ID}}/pause"{{if $pop}} hx-post="/billing/timers/{{.ID}}/pause"{{end}}>Pause</button>
@@ -119,7 +120,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 <form class="timer-add popout-form" method="post" action="/billing/timers"{{if $pop}} hx-post="/billing/timers"{{end}}>
   {{template "csrf" $csrf}}
   {{if $t.Full}}<p class="muted">You have {{$t.Max}} timers. Save or discard one to add another.</p>
-  {{else}}<label>Matter <select name="matter_id" required><option value="">Select matter</option>{{$t.AddOptions}}</select></label>
+  {{else}}<label>Matter <select name="matter_id"><option value="">No matter yet</option>{{$t.AddOptions}}</select><span class="field-hint">You can pick the matter later, before you save.</span></label>
   <label>Description <input name="description" placeholder="What are you working on?"></label>{{end}}
   <p><button type="submit"{{if $t.Full}} disabled{{end}}>Add timer ({{$t.Used}} of {{$t.Max}} used)</button></p>
 </form>

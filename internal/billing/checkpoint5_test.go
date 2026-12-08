@@ -73,7 +73,7 @@ func TestExpenseScreens(t *testing.T) {
 		t.Fatalf("record %d %s", code, loc)
 	}
 	rows, _ := f.svc.Expenses(f.ctx, f.staff, ExpenseFilter{MatterID: m.ID})
-	if len(rows) != 1 || rows[0].AmountCents != 42_50 || rows[0].MarkupPercent != 10 || !rows[0].Billable || rows[0].Description != "Courier" {
+	if len(rows) != 1 || rows[0].AmountCents != 42_50 || rows[0].MarkupPercent != 0 || !rows[0].Billable || rows[0].Description != "Courier" {
 		t.Fatalf("stored expense %+v", rows)
 	}
 	exp := rows[0]
