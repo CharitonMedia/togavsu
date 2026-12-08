@@ -25,6 +25,7 @@ type Practice interface {
 	Contact(ctx context.Context, id domain.ID) (domain.Contact, error)
 	Parties(matter, contact domain.ID) []domain.MatterParty
 	Emails(contact domain.ID) []domain.ContactEmail
+	Addresses(contact domain.ID) []domain.ContactAddress
 	User(ctx context.Context, id domain.ID) (domain.User, error)
 	MatterMarkers(matter domain.ID) []practice.MatterMarker
 }
@@ -203,7 +204,7 @@ type Deps struct {
 	// Custom holds time entry and expense custom field values (practice's custom
 	// fields). While it is nil, records show no custom fields and the PUT routes refuse.
 	Custom CustomFields
-	// Logo returns the bytes of the firm logo file. A JPEG is drawn on the invoice PDF.
+	// Logo returns the bytes of the firm logo file. A JPEG or PNG is drawn on the invoice PDF.
 	Logo func(ctx context.Context, fileID domain.ID) ([]byte, error)
 	// Users lists the firm's users for the time screens' staff filter and "Logged for"
 	// picker. While it is nil, those lists hold only the caller.
