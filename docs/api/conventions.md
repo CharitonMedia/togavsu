@@ -1,152 +1,333 @@
 # API conventions
 
-The core speaks JSON at `/api/v1`. The document is OpenAPI 3.1.0, `info.version` 1.0.0, and will be served at `GET /api/v1/openapi.json`. Money is integer cents. Identifiers are UUIDv7. Timestamps are UTC. Calendar dates are `YYYY-MM-DD`. Display uses the firm time zone from settings.
+Every core call goes to `/api/v1` and speaks JSON. `GET /api/v1/openapi.json` returns the OpenAPI 3.1.0 document, `info.version` 1.0.0; operation shapes, scopes, and error codes are listed there and in `api/openapi/v1/mcp-tools.json`. Where that document and the running core disagree, this page describes the running core and names the difference. Module-specific calls are in [the module API](modules.md). MCP access is in [mcp.md](mcp.md).
+
+| Value | Format |
+|---|---|
+| Money | integer cents |
+| Identifiers | UUIDv7 |
+| Timestamps | UTC |
+| Calendar dates | `YYYY-MM-DD` |
+
+Screens show times in the firm time zone from settings.
 
 ## Auth
 
-Two schemes, either one is enough:
+Send one of two credentials:
 
-- Cookie `togavsu_session` for the browser. HTTP-only, Secure, SameSite=Lax.
-- `Authorization: Bearer` for agents and modules. The admin issues the token, ties it to a user or a module, and can revoke it.
+- The `togavsu_session` cookie, from a browser sign-in. It's HTTP-only, Secure, and SameSite=Lax.
+- `Authorization: Bearer <token>`, for agents and modules. An admin issues each token and binds it to a user or a module. The owner can read and revoke their own token.
 
-A bearer token must hold every scope on the operation, and the role check still runs. An admin issues API tokens. The new token's scopes cannot exceed that issuing credential or the bound user's role or the module's approved permissions. The owner can still read and revoke their own token. Resetting two-factor returns a single-use enrollment token and keeps the current secret until that token's code is confirmed. A session is authorized by role. A bearer with an omitted or empty scope list is `scope_denied`. An omitted approval list and an explicit empty list both deny, and neither is replaced by a wider token. Sending both the cookie and a bearer token on one call returns `ambiguous_auth`.
+Sending both on one call is refused 400 with code `validation` on field `authorization` and the message "send a session or a bearer token". The OpenAPI document calls this `ambiguous_auth`; the running core sends `validation`. A missing or bad credential is `unauthenticated`.
 
-Unsafe cookie calls send `X-CSRF-Token`. Bearer calls omit it. Missing CSRF on a cookie write returns `csrf_required`. `POST /mcp` publishes that header on the HTTP request. A cookie `tools/call` that changes state requires that captured header and a trusted verification before the underlying operation runs. A copy of the token inside `params.arguments`, or a boolean in the arguments, is not that header. A cookie read does not need the header. A bearer call does not either. The model does not check the session binding. Go does that and passes the explicit result.
+A session is checked by role. A bearer token must hold every scope the operation lists, and the role check still runs. A token with no scopes is `scope_denied`, and so is a token missing one of the operation's scopes; the error names the scope. A new token can't hold more than the credential that issued it, the bound user's role, or the module's approved permissions. An empty approval list denies; the core never fills it in from a wider token.
 
-Public operations set `security: []`: OpenAPI, `/llms.txt`, health, first-run setup, login, TOTP, recovery, password reset, and the secret iCal URL. `/mcp` accepts a call with no credential. `tools/call` resolves the canonical HTTP operation and runs that operation's authorization helpers before any effect. Conditional trust and payment scopes, module principal, tagged owner, a bounded task or processor grant, and a replaced domain all come from those helpers. A declared qualifier with no helper fails the contract build. Setup, login, and enrollment still work with no credential. Every other tool needs its HTTP session or bearer. An invalid credential is `unauthenticated`. Arguments cannot carry `Authorization`, `Host`, a role, a wall, or a scope.
+On `/api/v1`, cookie writes send `X-CSRF-Token` and cookie reads don't. Every cookie request to `/mcp` is a POST and sends it, `tools/list` and read tools included. A cookie call without it is `csrf_required`. Bearer calls never send it.
 
-Roles are admin, attorney, staff, accountant, and client. The service layer checks them. A matter wall removes the matter from lists, search, widgets, reports, and direct reads. The direct read returns `not_found`, the same body as a missing row. The audit log, webhook delivery history, activity feed, AI call log, file history, and report exports omit a row whose underlying record is walled or outside the caller's read scope. Admin does not bypass that wall. A write that names a matter, including an AI call and a matter-scoped storage move, checks that wall before the provider is called, the call is logged, or any byte is copied. An off-wall caller gets `not_found` and those effects do not start. Sidebar badge counts, search, reports, widgets, notifications, and webhook delivery use the same rule, one matter id at a time. A viewer on matter A does not receive matter B. One on_wall flag does not open every walled row. Admin does not bypass a wall. Sidebar badge counts drop a walled matter before the count. Replacing a wall uses that same check before the membership changes, so an off-wall admin, including a module acting for that admin, cannot clear the wall or add themselves. An open matter can gain its first wall. A denied replacement writes nothing and emits no event. Attorney-only audit values and summaries are `{ "redacted": true }` for a caller who cannot read them.
+These operations are public (`security: []`): the OpenAPI document, `/llms.txt`, health, first-run setup, login, TOTP, recovery, password reset, the secret iCal URL, and the inbound webhooks `POST /hooks/{module_id}/{hook_id}` and `POST /hooks/lawpay`.
 
-Attorney-only values (SSN, EIN, conflict reasons) use `{ "redacted": true }` or `{ "redacted": false, "value": "..." }`. Search does not match those fields for a caller who would see them redacted.
+`POST /mcp` needs a session or a bearer on every request, `initialize` and `tools/list` included; without one it answers 401 `unauthenticated` before it reads the method. Only `notifications/initialized` (202, no body) skips the check. Run first-run setup, login, and two-factor enrollment over REST. The OpenAPI document says `initialize`, `tools/list`, and public tools need no credential on `/mcp`; the running core refuses them.
 
-An accountant can read billing, trust, reports, and file records that are receipts or invoice PDFs. Accountant is absent from billing and trust writes. A client reaches shared items on their own matters. The user guide returns `not_found` for a client.
+A `tools/call` resolves to its HTTP operation and runs that operation's authorization checks before anything happens. It runs with the credentials on the `/mcp` request; tool arguments can't set `Authorization` or `Host`, and a CSRF token copied into `params.arguments` doesn't count.
 
-A stored file row is the source for `attorney_only`, `shared_with_client`, and the file's matter. A caller flag or a request body flag does not omit or replace that row. Staff and clients receive `not_found` for an attorney-only file on read, metadata, history, version list, download, archive, and link. A client invoice read (`listInvoice`, `getInvoice`, `historyInvoice`, `getInvoicePdf`) needs the invoice matter in the trusted client matter list. An omitted, empty, foreign, or malformed list is `not_found` even when the matter is unwalled or the call says the invoice is shared. A trust flag uses its `scope`: matter, client, or account. A client-wide or account-wide flag does not need `matter_id`. An unknown scope is `not_found`. `createModuleContextToken` creates a token for a module, which has no matter. `matter_id` in the body is optional. When it is set, that matter must be visible. When it is omitted, the create does not look up a stored matter.
+Two-factor reset returns a single-use enrollment token. The old secret stays active until that token's code is confirmed.
 
-`access_inherits` says which row carries the wall. `matter` hides a record whose matter is walled. `file` hides a record whose file is on a walled matter, and it also hides an attorney-only file from staff. File reads and file writes use `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions. A conflict record with no matter stays visible. A bulk write checks every referenced record first. One inaccessible matter returns `not_found` and writes nothing. An attorney-only field, such as a contact identifier or a conflict reason, stays on the record and is `{ "redacted": true }` for staff. The contact itself remains readable. An attorney-only file is the whole record and stays `not_found` for staff.
+## Roles and matter walls
 
-A person with `files:write` may still rename a file or correct category and matter after those fields are person-locked. The lock stops Doc Tender from replacing the person's value. It does not stop the person.
+Roles are admin, attorney, staff, accountant, and client. The service layer checks them on every call, HTTP and MCP alike.
 
-Module help writes accept the module's own `help:write` token for its heading. That token is not an admin. A human session is forbidden on those three writes.
+A matter wall hides the matter from anyone off the wall, admins included. Walls are checked one matter at a time. For an off-wall caller:
 
-Module marker definitions use `markers:write` on the calling module's own namespace. The owner is the signed module id. The path module id has to match. The token cannot edit a firm marker or another module's marker, and `settings:write` is not a substitute and does not make the module an admin. The label is plain text, the color is six-digit hex, and an optional display target is a module-local page. A duplicate active label in that namespace is a conflict. Revoke hides the definition and leaves existing matter pins. Firm marker definitions stay an admin `settings:write`.
+- A direct read returns `not_found`, the same body as a missing row.
+- Lists, search, widgets, reports, notifications, and sidebar badge counts leave the matter out. Badge counts drop it before counting. Module event delivery is under [Events](#events).
+- The audit log, activity feed, AI call log, file history, and report exports leave out any row whose record is walled or outside the caller's read scope.
+- A write that names the matter returns `not_found` before anything happens. That includes an AI call (no provider call, no log row) and a matter-scoped storage move (no bytes copied).
+- A conflict record with no matter isn't walled and stays visible.
 
-Webhook delivery uses the same owner or recipient rule as reading the record. `notification.created`, `notification.read`, and `notification.deleted` go only to the matching recipient. Another user with `notifications:read`, including an admin, does not receive the record id or the summary. A deleted record uses the owner stored before the delete. A recipient asserted on the event is ignored. A missing or revoked owner delivers nothing. History rows for those events use the same check. An attorney-only file is omitted from search, activity, widgets, history, and exports for staff and clients, including its id, title, link, count, and cursor. A contact identifier and a conflict reason stay on the row and are redacted. A file upload may be owned by a user or by a module. The owning module receives its upload events when its scope and the matter wall allow it. Another module does not, and a made-up user id does not stand in for the module. Sessions, API tokens, iCal feeds, and file uploads follow their own read rule: that user or an admin may receive a token or session event, and another staff user does not.
+Replacing a wall's membership runs the same check first. An off-wall admin, or a module acting for one, can't clear the wall or add themselves; the wall stays as it was and no event goes out. An open matter with no wall can get its first one.
 
-Invoice drafts take exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range does not require a matter id. The range includes only matters the caller is allowed to bill. A matter outside the wall is left out, including for an admin. Naming a matter the caller cannot see returns `not_found` and drafts nothing. An empty selector, two selectors, or a reversed date range is `validation_failed`.
+`x-togavsu-access.access_inherits` marks the operations that take their access from another record, and names it:
 
-A trust post picks the bearer scope from `entry_type_scopes`. `trust:write` posts a deposit. A withdrawal, transfer to operating, refund, or adjustment needs `trust:withdraw`. A deposit-only token is `scope_denied` on those types, including inside a bulk batch, and the batch writes nothing. Role checks still apply. An adjustment amount is signed cents: positive credits the client and negative debits the client. A deposit, withdrawal, transfer to operating, or refund amount stays zero or greater, and the entry type supplies the direction. A withdrawal of 1500 from a 1000 balance posts at -500 and raises the flag. The reversal response uses that same resulting balance for its balances, flags, and events. The matter balance is one total per client and matter across every trust account. The client total is one total per client id. Each account balance stays on that account. A second opening for the same client and matter does not reset the running matter total.
+- `matter` hides a record whose matter is walled.
+- `file` hides a record whose file sits on a walled matter, and also hides an attorney-only file from staff. Every file read and write uses `file`, including rename, move, status, trash, versions, locks, editor runs, and conversions.
+- `underlying_record` is on `getNavContext`: each sidebar badge counts only records the viewer can read.
 
-A module token calls a core operation only when `module_delegation` is set and the module's approved scopes include that operation. Interactive calls carry `X-Togavsu-Context-Token` for the viewer. The result is the intersection of the approved scopes and the viewer's role, matter wall, ownership, sharing, attorney-only flag, and field restrictions. A scope does not open a walled matter or an attorney-only file the viewer cannot see, and it does not make the module an admin.
+A bulk write checks every record it names first. One inaccessible matter fails the whole request with `not_found` before any row is written.
 
-Background work uses `delegated_viewer_or_noninteractive` only for a workflow the core issues and delivers. It does not require an iframe token, and it is not an ambient admin or firm-wide grant. For `file.version_created`, `moduleEvent` delivers `X-Togavsu-Task-Authorization` only to an installed module whose subscription includes that event. The grant names that module, event, file, version, operations, and fields. The module later presents only the opaque `X-Togavsu-Task-Authorization` credential. The core verifies it and binds the result to that credential, the operation, the module, and the file and version. A claim object sent by the caller is not a grant. The model does not check a signature or a clock. Go does that and passes the explicit result. The module then calls `getFile`, `listFileVersions`, `downloadFileVersion`, and `quarantineFileVersion` for that version. `getFile` returns `FileGrantView`. `listFileVersions` and `quarantineFileVersion` return `FileVersionGrantView`. Those objects are complete: their required fields are granted metadata, and an ungranted field such as `origin`, `created_by`, `storage_backend_id`, or `saved_by` fails validation. An unrelated matter, file, or version is `not_found`. A missing scope is `scope_denied`. An invalid, expired, or revoked grant, or a different module id, is `forbidden`. A revoked module token is `unauthenticated`. A field outside the grant is `field_locked`. An attorney-only field stays `not_found`.
+### Attorney-only data
 
-`payment.processor_authorized` is the other delivered grant. `initiateProcessorPayment` is a staff call. It does not create a payment. The core delivers `processor_authorization` to the registered processor named in the request. The callback then calls `createPayment` and `updatePaymentStatus` with no viewer session. The grant binds module, initialization, payment, matter, contact, invoice, amount, and destination. Operating needs `payments:write` on the caller and the module. A trust destination also needs `trust:write` on both before the grant is delivered. An unregistered processor gets no grant. A missing, expired, or revoked grant, a different module, or a different amount or destination is denied and writes nothing. The core reserves the payment id when it authorizes the processor. `createPayment` binds that id once. A later create for the same initialization replays the original payment when the body matches, and returns `conflict` when it does not, whether the idempotency key is the same, different, or omitted. The same `Idempotency-Key` and a different body still return `idempotency_conflict`. Neither path inserts a second payment or trust row. A repeat completion callback does not post a second trust row. A create or bulk item that omits status is pending and does not post trust. `payment.created` is emitted when the row is inserted. `payment.completed` is emitted only when the resulting status becomes completed, including a later status update and each completed bulk item. A pending or failed create does not emit it. A replay emits nothing. A create that omits status starts at pending and does not post trust. Pending may become completed or failed. The same status replays. Completed, failed, and reversed do not regress through `updatePaymentStatus`. A settled correction is `reversePayment`, which needs `trust:withdraw` when trust was posted, and status `failed` is not that correction.
+An attorney-only field (SSN, EIN, a contact identifier, a conflict reason) stays on the record, and the caller's access decides what it shows:
 
-A completed payment whose destination is trust, including the first completion through `updatePaymentStatus` and any such item in `bulkPayment`, needs `trust:write` in addition to `payments:write`, and it needs `trust_account_id` of an active authorized account at this firm. A missing, inactive, unauthorized, mismatched, or other-firm account fails before any write. Operating payments omit `trust_account_id`. Two trust payments name their own accounts and the ledger rows follow those accounts. The check runs before any payment or ledger write. One failed item rejects the batch and writes nothing. A trust-linked `reversePayment` also needs `trust:withdraw` before the payment status changes and before the trust handler appends the one reversal on that same account. An operating reversal needs only `payments:write`. A below-zero reversal still posts and flags. The original trust row is not edited.
+| Caller | Field value |
+|---|---|
+| Can read the field | `{ "redacted": false, "value": "..." }` |
+| Can't | `{ "redacted": true }` |
 
-`trust.flag_raised` is emitted only for a committed ledger row whose resulting matter, client, or account balance is below zero. That covers a single post, each bulk item in order, a reversal of a deposit, a trust transfer, a flat-fee apply, and processor compensation. A non-negative result does not emit the flag. Rollback, denial, and replay emit neither the post nor the flag. The balance is a warning: the row still posts. Webhook delivery of `trust.flag_raised` requires `trust:read` and includes the matter, client, trust account, balance, ledger row, and which balance went negative. A client or account balance in that delivery counts only matters outside every wall when the webhook is sent, so a matter walled after the event was queued is left out.
+Search doesn't match a field the caller would see redacted. Attorney-only audit values and summaries are redacted the same way. History rows and file summaries show withheld text as `{ "redacted": true }`, the OpenAPI `RedactedText` object.
 
-A client context token is for the caller's own shared matter. It keeps the upload sequence, including `getFileUpload` for that caller's upload, and it also allows every published client read: shared files, their downloads, and the client's own invoices. Another client, an unshared file, a walled matter, or an attorney-only file is `not_found`. The module still needs the operation's scopes. The token does not grant firm roles or admin writes.
+An attorney-only file is different: the whole record is hidden. Staff and clients get `not_found` on read, metadata, history, version list, download, archive, and link. Search, activity, widgets, history, and exports leave out its id, title, link, count, and cursor.
 
-Every core file-byte response writes `file.downloaded` to the audit log and the case timeline. That includes version bytes, renditions (Markdown, PDF preview, grouped PDF), zip archives, and the invoice PDF. A client download is highlighted. A quarantined file requires confirmation, and the operation exposes that input: `confirm` or `confirm_quarantine` on the query, or `confirm_quarantine` on an archive body. Confirmation does not bypass a wall, an unshared file, or an attorney-only file. The rule follows the response, not a `/files` path prefix. Backup archives and the user guide are not matter-file downloads.
+The stored file row decides `attorney_only`, `shared_with_client`, and the file's matter. A flag in the request can't change or skip it.
 
-Contact, matter, time entry, and expense creates take `custom_fields` on the same body as the record. Bulk creates use that same write schema. Required, active, practice-area, type, pick-list, and contact-link checks run before the transaction. One invalid or missing value rejects the batch and writes no record and no custom value. Unknown and retired definitions are rejected. A later custom-field PUT is not the create path.
+### Accountants and clients
 
-A published file version emits `file.version_created` after the transaction commits, one event per version. That covers upload publication, a new version, a copied-forward version, conversion, an editor run, and bulk publication, which is also how an importer publishes. A rejected or rolled-back transaction emits nothing and issues no scan grant. Staging bytes with `completeFileUpload` does not emit `file.version_created`.
+An accountant reads billing, trust, and reports, plus file records that are receipts or invoice PDFs. Accountants can't write billing or trust.
 
-When time is replaced, invoice and payment operations follow that module. A billing post that also moves trust still posts exactly one append-only trust row through the trust handler. The time module does not post a second row. A below-zero result still flags.
+Clients reach shared items on their own matters and get `not_found` for the user guide.
 
-Replaceable domains are time, trust, and calendar (`x-togavsu-replaceable-domain`). Switching the handler does not change these paths. Live reads and writes go to the module that holds the domain. A call marked `core_history` reads the retained core rows and does not write them. A trust module still posts a below-zero entry and raises `trust.flag_raised`.
+Reading an invoice as a client (`listInvoice`, `getInvoice`, `historyInvoice`, `getInvoicePdf`) needs the invoice's matter in the client's trusted matter list. An omitted, empty, foreign, or malformed list returns `not_found`, even when the matter has no wall or the request says the invoice is shared. Client invoices in JSON, CSV, and MCP carry only the `InvoiceClient` fields; dispute notes, adjustment reasons, write-offs, and internal notes are left out.
+
+### Trust flags
+
+A trust flag carries a `scope` of `matter`, `client`, or `account`. A client-wide or account-wide flag doesn't need `matter_id`. An unknown scope is `not_found`.
+
+### Person-locked fields
+
+When a person sets a file's name, category, or matter, Doc Tender never changes that field again. A person with `files:write` still can.
+
+## Module tokens and grants
+
+A module token calls a core operation only when the operation has `module_delegation` and the module's approved scopes cover it. On interactive calls the module sends `X-Togavsu-Context-Token` for the viewer. The module then gets the overlap of its approved scopes and the viewer's access: role, matter wall, ownership, sharing, attorney-only flag, and field limits. A scope can't open a walled matter or an attorney-only file the viewer can't see, or make the module an admin.
+
+A module token with no context token runs as the module's service principal. [The module API](modules.md#service-principals) lists what it can reach.
+
+`createModuleContextToken` creates a context token for a module. `matter_id` in the body is optional; when it's set, the caller must be able to see that matter.
+
+A client context token covers the client's own shared matter. It allows the upload sequence (including `getFileUpload` for that client's upload) and every published client read: shared files, their downloads, and the client's own invoices. Another client's records, an unshared file, a walled matter, or an attorney-only file return `not_found`. The module still needs the operation's scopes, and the token grants no firm role.
+
+### Task grants
+
+A task grant lets a module act for work the core issued and delivered, with no viewer present. The core delivers the grant inside a webhook and the module presents it back as `X-Togavsu-Task-Authorization`. On an operation marked `delegated_viewer_or_noninteractive`, that header gets the call past the service-call gate, and the handler then checks the grant. A claim object the module builds itself isn't a grant. Grants are never firm-wide.
+
+The OpenAPI document also describes a scan grant delivered with `file.version_created`, for `getFile`, `listFileVersions`, `downloadFileVersion`, and `quarantineFileVersion` on one version. The running core doesn't issue it.
+
+### Processor payment grant
+
+`initiateProcessorPayment` is a staff call that doesn't create a payment. The core reserves a payment id and sends `processor_authorization` (event `payment.processor_authorized`) to the registered processor named in the request. An unregistered processor gets nothing. The processor's callback then calls `createPayment` and `updatePaymentStatus` with no viewer session.
+
+The grant binds module, initialization, payment, matter, contact, invoice, amount, and destination. An operating destination needs `payments:write` on both the staff caller and the module. A trust destination also needs `trust:write` on both before the grant goes out. The core refuses the callback, with nothing written, when the grant is missing, expired, or revoked, comes from another module, or carries a different amount or destination.
+
+`createPayment` binds the reserved id once. A second create for the same initialization replays the first payment when the body matches and returns `conflict` when it doesn't, whatever the idempotency key.
+
+### Background file publication
+
+Email, Zoom, drop-folder, and importer modules publish files after the viewer's context token has expired. `issueFilePublicationGrant` gives them a grant: `files:write` for one matter and the upload sequence through `publishFile` or `bulkFile`. The module bearer, `files:write`, and the firm's configured matter list are enough to get the first grant or renew an expired one. An existing grant can't mint another. The core delivers it to the same module as `file.background_authorized`.
+
+The same call can ask for unassigned ingestion instead. The file is created with no matter and owned by the module. The module can't assign a matter or read another module's unassigned files.
+
+A publish with an expired grant, or to another matter, is refused before any file or event exists.
 
 ## Errors
 
-Failures use `application/problem+json`:
+Failures are `application/problem+json` with `code`, `message`, and, when one field is at fault, `field`. A 500 from a billing or calendar route comes back as `application/json` with the same fields.
 
 ```json
-{
-  "type": "https://firm.example/problems/validation_failed",
-  "title": "Validation failed",
-  "status": 422,
-  "code": "validation_failed",
-  "detail": "The batch was rejected.",
-  "request_id": "018f...",
-  "errors": [{ "path": "/items/0/amount_cents", "code": "required", "detail": "amount_cents is required" }]
-}
+{ "code": "validation", "message": "send a session or a bearer token", "field": "authorization", "status": 400 }
 ```
 
-`X-Request-Id` matches `request_id`. Rate limits add `Retry-After`. The code enum is on schema `Problem`. There is no `below_zero` code. A trust entry that leaves a negative balance posts, raises a flag, and emails the admins and the responsible attorney.
+Routes in the core package itself, such as sign-in, users, tokens, settings, backups, setup, events, and `/mcp`, also repeat the HTTP status as `status`. Billing, trust, files, calendar, practice, help, editor, and module routes don't. Doc Tender routes (`/api/v1/doc-tender/...` and the `doc-tender-*` file routes) wrap the body as `{"error": {"code": ..., "message": ...}}` with `Content-Type: application/json`.
 
-## Lists, writes, bulk
+Over `/mcp`, a failed call comes back as an HTTP 200 tool result with `isError: true` and the route's body in `structuredContent`. A body without `status` carries no status there. The OpenAPI document says a tool error sets the JSON-RPC error data to the problem; the running core returns a tool result instead.
 
-Lists take `cursor` and `limit`. The published general maximum is the registry ceiling for `api.max_page_size`, 10000, on both the OpenAPI document and the MCP tool. The active cap is the current `api.max_page_size`, starting at 200. A limit inside the published maximum but above the active cap is refused. The default is `api.page_size`, starting at 50, and cannot exceed the active cap. The next request uses an admin change. The activities feed uses `activity.page_size` (starting value 100, registry maximum 500). Notes use `notes.page_size` (starting value 25, registry maximum 200). They return:
+The `Problem` schema in the OpenAPI document doesn't describe these bodies. It requires `type`, `title`, `status`, `detail`, and `request_id`, allows no other fields, so `message` and `field` fail it, and its code list leaves out `refund_exceeds_payment`, `contract_unlinked`, `ai_unavailable`, `supervisor_error`, `supervisor_unavailable`, `restore_in_progress`, `not_configured`, and `internal`. A running error body won't validate against it. The core doesn't create `X-Request-Id`; a contract call passes on the provider's when it sends one.
+
+Codes any route can send:
+
+| HTTP | Code |
+|---|---|
+| 400 | `validation` |
+| 401 | `unauthenticated` |
+| 403 | `forbidden`, `scope_denied`, `field_locked`, `csrf_required`, `password_change_required` |
+| 404 | `not_found` |
+| 409 | `conflict`, `idempotency_conflict`, `append_only`, `mail_not_configured`, `duplicate_email` |
+| 413 | `too_large`, `payload_too_large` |
+| 422 | `batch_rejected` |
+| 429 | `rate_limited` |
+| 500 | `internal` |
+| 503 | `restore_in_progress`, on every call while a restore finishes |
+
+Codes from one area:
+
+| Area | HTTP and code |
+|---|---|
+| Refunds | 400 `refund_exceeds_payment` |
+| First-run setup | 403 `setup_code_invalid`; 409 `already_set_up`, `setup_required` |
+| File downloads | 409 `quarantine_confirmation_required` |
+| Editor | 409 `edit_lock_held`, with `holder` (`user_id`, `name`), `since`, and `renewed_at`; 422 `command_refused` |
+| Help layouts | 409 `layout_limit` |
+| Modules | 409 `contract_unlinked`, `marketplace_unconfigured`; 422 `unsigned_module`, `tampered_module`, `migration_refused`, `permission_declined`; 502 `ai_unavailable` |
+| Backups | 422 `validation_failed` on a restore or destination test; 502 `supervisor_unavailable`; 503 `not_configured` with no supervisor; `supervisor_error` with the supervisor's status, or 502 |
+
+`Retry-After` comes back on a 429 from public module pages, inbound hooks, and the editor (`5`), and on the 503 during a restore (`5`).
+
+No trust write fails for going below zero; see [Below-zero flag](#below-zero-flag).
+
+## Lists, writes, and bulk
+
+Lists take `cursor` and `limit` and return:
 
 ```json
 { "data": [], "page": { "limit": 50, "next_cursor": null } }
 ```
 
-`next_cursor` null is the last page. Some screens default the limit from settings (activity 100, notes 25). Reports and lists that set `format=csv` return `text/csv` up to `api.csv_export_max_rows`.
+A null `next_cursor` means the last page. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, Doc Tender, and module lists refuse a larger `limit` with `validation`. File and help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200). A settings change applies on the next request.
 
-`include` is a comma-separated list of `module-id.view` names, for example `matter-clock.targets`. The core joins them inside the caller's access. A module table that is not keyed to the core record is rejected.
+Reports and lists that take `format=csv` return `text/csv` with every matching row. The OpenAPI document caps CSV at an `api.csv_export_max_rows` setting (100000) and answers a larger result with `validation_failed`; the running core has no such setting or cap.
 
-Unsafe methods accept `Idempotency-Key`. The same key and body replay the stored response for `api.idempotency_retention_hours` (start 24). The same key and a different body returns `idempotency_conflict`.
+`include` takes a comma-separated list of `module-id.view` names, such as `matter-clock.targets`. The core joins those module views to the records, inside the caller's access. A module table that isn't keyed to the core record is refused.
 
-Bulk creates are `POST /api/v1/{collection}:bulk` with `{ "items": [ ... ] }`. The server validates every item, then writes one transaction. One failure writes nothing and returns `batch_rejected`. `bulkInvoice` is the importer write for invoice records. A draft needs the same role and `invoices:write` as drafting. sent and viewed need `sendInvoice`. void and a write-off need the attorney invoice write. Amount paid needs `payments:write`, and paid also needs `sendInvoice`, so staff cannot import a sent, paid, or void invoice or a write-off. One such item rejects the batch. Every amount is integer cents. The line sum, adjustment, interest, total, payments, write-off, and balance must match, or the whole batch is rejected. The same idempotency key and body replay the original invoices and emit nothing. A committed batch emits `invoice.created` once per item on HTTP and MCP. A client invoice, in JSON, CSV, and MCP, keeps only the `InvoiceClient` fields. Dispute notes, adjustment reasons, write-offs, internal notes, and any later staff field are left out. The cap is `api.bulk_batch_max` (start 500). File bulk items point at finished uploads. They do not carry bytes or storage keys.
+Writes accept `Idempotency-Key` (1 to 200 characters). The same key and body replay the stored response for `api.idempotency_retention_hours` (24 by default). The same key with a different body returns `idempotency_conflict`.
 
-Routers match a literal path before a parameter. `/api/v1/settings/appearance` is the appearance object, not setting key `appearance`. Colon paths such as `/api/v1/contacts:bulk` are one literal segment.
+Routers match a literal path before a parameter. `/api/v1/settings/appearance` is the appearance object, not a setting named `appearance`. A colon path such as `/api/v1/contacts:bulk` is one literal segment.
 
-## Ledgers and files
+### Bulk
 
-Trust ledger entries, audit rows, events, and file versions have no update and no delete. A trust correction is `POST /api/v1/trust-ledger/{id}/reversals`. A payment correction is `POST /api/v1/payments/{id}/reverse`. Restoring a file version copies it forward as a new version.
+`POST /api/v1/{collection}:bulk` takes `{ "items": [ ... ] }`, up to `api.bulk_batch_max` items (500 by default). Calendar bulk writes are capped at `api.max_page_size` instead. The core checks every item, then writes them in one transaction. One bad item returns `batch_rejected` for the whole request, with nothing written. Bulk file items point at finished uploads; they never carry bytes or storage keys.
 
-Storage keys stay off the API. Downloads check SHA-256. A mismatch fails the read and emails the admins. A quarantined version downloads only with `confirm=true`. The quarantined flag comes from the stored version row the download serves. A rendition uses its source version's row. The caller cannot clear it.
+Contact, matter, time entry, and expense creates take `custom_fields` on the record's own body, single or bulk. Required, active, practice-area, type, pick-list, and contact-link checks run before the transaction. An unknown or retired definition is refused. One bad value rejects the request, with no records and no custom values written. A later custom-field `PUT` isn't the create path.
 
-`completeFileUpload` stores bytes and sets the upload to `staged`. It does not create a file, a version, or a Doc Tender job, and it does not emit `file.version_created`. `publishFile`, `addFileVersion`, `restoreFileVersion`, `convertFile`, `runEditor`, and `bulkFile` publish versions. Each publication is one transaction. After it commits, every new version emits `file.version_created`. A failure leaves the upload staged and emits no version event. Importers use `bulkFile`.
+`bulkInvoice` is the importer's invoice write. Each item needs the scope for its status:
 
-`createBackupUpload` accepts an encrypted archive, including one returned by `downloadBackup`, and returns `upload_token`. `createRestore` requires `passphrase` and either `backup_id` or that token.
+- A draft needs the same role and `invoices:write` as drafting.
+- Sent and viewed need `sendInvoice`.
+- Void and write-off need the attorney invoice write.
+- An amount paid needs `payments:write`, and paid also needs `sendInvoice`.
 
-A draft invoice's lines, fee-item selection, line description, line amount, and adjustment are `updateInvoiceDraft`. The invoice must be `draft`. Metadata on an existing file, including `attorney_only`, `shared_with_client`, category, and matter, is `updateFileMetadata` and does not add a version. A person-locked field returns `field_locked`.
+Staff can't import a sent, paid, or void invoice or a write-off; one such item rejects the request. Line sum, adjustment, interest, total, payments, write-off, and balance must add up or the request is rejected. A replay with the same key and body returns the original invoices and emits nothing. A committed request emits one `invoice.created` per item, over HTTP and MCP. Opening-balance imports are in [the module API](modules.md#opening-invoice-import).
+
+## Records that never change
+
+Trust ledger entries, audit rows, events, and file versions have no update and no delete. To fix a trust entry, post `POST /api/v1/trust-ledger/{trust_entry_id}/reversals`; a payment takes `POST /api/v1/payments/{payment_id}/reverse`. A file version is restored by copying it forward as a new version.
+
+## Files
+
+Storage keys never appear in the API. Every download checks the SHA-256; a mismatch fails the read and emails the admins.
+
+### Uploads and publishing
+
+`completeFileUpload` stores the bytes and marks the upload `staged`. It creates no file, no version, and no Doc Tender job. When the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 `conflict` and the upload resets to byte 0; send the bytes again. The OpenAPI document lists a `file_upload.staged` event for this call; the running core doesn't emit one.
+
+`publishFile`, `addFileVersion`, `restoreFileVersion`, `convertFile`, `runEditor`, and `bulkFile` publish versions, each in one transaction. Importers use `bulkFile`. After the commit, each new version emits one `file.version_created`. A failed or rolled-back publish leaves the upload staged and emits nothing.
+
+`updateFileMetadata` changes `attorney_only`, `shared_with_client`, category, and matter on an existing file without adding a version.
+
+### Downloads and quarantine
+
+Every core response that returns file bytes writes `file.downloaded` to the audit log and the case timeline. That covers version bytes, renditions (Markdown, PDF preview, grouped PDF), zip archives, and the invoice PDF, whatever the path. A client download is highlighted on the timeline. Backup archives and the user guide aren't matter-file downloads.
+
+A quarantined version needs confirmation: `confirm=true` on the query for a version download or rendition, or `confirm_quarantine` in an archive body. Without it the download returns 409, code `quarantine_confirmation_required`. The quarantine flag comes from the stored version row being served; a rendition uses its source version's row, and confirming doesn't open a wall, an unshared file, or an attorney-only file.
+
+### Backups
+
+`createBackupUpload` takes an encrypted archive, including one from `downloadBackup`, and returns `upload_token`. `createRestore` needs `passphrase` and either `backup_id` or that token.
+
+## Money
+
+### Invoice drafts
+
+A draft takes exactly one selector: `matter_id`, `matter_ids`, or `from_date` with `to_date`. A date range covers only the matters the caller may bill; a walled matter is left out, for admins too. Naming a matter the caller can't see returns `not_found` and drafts nothing. No selector, two selectors, or a reversed range returns `validation`.
+
+`updateInvoiceDraft` changes lines, fee-item selection, line descriptions, line amounts, and the adjustment. The invoice must be `draft`.
+
+### Trust posts
+
+A trust post's bearer scope depends on its entry type (`entry_type_scopes`). `trust:write` posts a deposit. A withdrawal, transfer to operating, refund, or adjustment needs `trust:withdraw`. A deposit-only token is `scope_denied` on those types, inside a bulk request too, and the request writes nothing. Role checks still run.
+
+An adjustment amount is signed cents: positive credits the client, negative debits. Deposit, withdrawal, transfer, and refund amounts are zero or more, and the entry type sets the direction. A 1500 withdrawal against a 1000 balance posts at -500 and raises the flag.
+
+Balances: one matter total per client and matter across all trust accounts, one client total per client id, and one balance per account. A second opening for the same client and matter doesn't reset the matter total.
+
+`applyTrustToInvoice` and `applyFlatFee` name `client_id` and `trust_account_id`. The ledger entry debits that account for that client and leaves other accounts on the matter alone.
+
+### Payments
+
+A payment create or bulk item without a status starts as `pending` and posts nothing to trust. Pending can move to completed or failed. Sending the same status again replays. Completed, failed, and reversed never move back through `updatePaymentStatus`.
+
+A completed trust payment needs `trust:write` as well as `payments:write`, plus a `trust_account_id` for an active, authorized account at this firm. That applies to the first completion through `updatePaymentStatus` and to each such item in `bulkPayment`. A missing, inactive, unauthorized, mismatched, or other-firm account fails before any write, and one failed item rejects the request. Operating payments leave `trust_account_id` out. Each trust payment posts to its own account. Neither a repeated completion callback nor a reused `Idempotency-Key` ever inserts a second payment or trust row; a reused key with a different body returns `idempotency_conflict`.
+
+Correct a settled payment with `reversePayment`; setting status `failed` isn't a correction. A trust-linked reversal needs `trust:withdraw` before the status changes, and the trust handler appends one reversal on the same account. An operating reversal needs only `payments:write`. A reversal that takes a balance below zero still posts and flags.
+
+`payment.created` fires when the row is inserted, and never on a replay. `payment.completed` fires only when the status becomes completed, on create, a later status update, or each completed bulk item.
+
+### Below-zero flag
+
+A trust entry that leaves a matter, client, or account balance below zero still posts, and `trust.flag_raised` fires once the row commits. That covers a single post, each bulk item in order, a deposit reversal, a trust transfer, a flat-fee apply, and processor compensation. The flag is a warning. Every active admin and the matter's responsible attorney get an email and an in-app notice. Someone walled off from the matter gets no in-app notice, and their email doesn't say which matter or how much. Rollback, denial, and replay emit neither the post nor the flag. A module gets `trust.flag_raised` through [Events](#events) and needs `trust:read` for it. The body adds `client_id`, `trust_account_id`, `balance_cents`, `trust_entry_id`, and `balance_scope` (which balance went negative), read from the flag row when the webhook goes out. A client or account balance there counts only matters outside every wall at send time, so a matter walled after the event was queued drops out of the total. A flag a trust module raised has no core row and goes out without those fields.
+
+### Replaceable domains
+
+A module can take over time, trust, or calendar; the operations it can take over carry `x-togavsu-replaceable-domain`. The paths don't change. Live reads and writes go to the module that holds the domain.
+
+When a module holds the time domain, invoice and payment operations follow it. A billing post that moves trust still posts exactly one trust row through the trust handler, and the time module doesn't post a second. A trust module still posts a below-zero entry and raises `trust.flag_raised`.
+
+## Sending an invoice by email
+
+`POST /api/v1/invoices/{invoice_id}/send` with the body `{"deliver": "email"}` returns HTTP 409, code `mail_not_configured`, when outgoing email isn't set up. The message is "Email isn't set up yet. An administrator can set it up under Settings." The invoice and its history don't change. The staff form sends the user back to the invoice with that message. `{"deliver": "file"}` works without email.
 
 ## Settings
 
-`GET /api/v1/settings` lists every registry row: key, type, tab, value, default, help. `PATCH` and `POST /reset` are admin, apply on the next request, and land in the audit log. Two-factor is optional for every role by default; `security.totp_required.<role>` turns it on per role, admin included. Secret values are write-only; the row returns `configured`. The key list and starting values are `x-togavsu-settings` on the OpenAPI document. Where the product scope names a default, that default is the starting value. Where it names the setting and not the picture, the help text says the starting value is a contract choice.
+`GET /api/v1/settings` is admin-only. It lists every setting with `key`, `label`, `type`, `tab`, `value`, `default`, `configured`, `locked`, and `help`, plus `allowed` for a pick list; `?tab=` narrows it to one tab. A secret setting returns `value: null` and `configured` true once it's set. A module token gets one row instead, `modules.contract_call_max_bytes`, and only when it holds `settings:read` and an approved `contracts:call` or `contracts:provide`.
+
+Only an admin can change a setting, with `PATCH /api/v1/settings/{setting_key}` or `POST /api/v1/settings/{setting_key}/reset`. Each change is audited and applies on the next request.
+
+Two-factor is off for every role by default. `security.totp_required.<role>` turns it on for admin, attorney, staff, accountant, or client.
+
+`x-togavsu-settings` on the OpenAPI document lists keys and starting values, but `GET /api/v1/settings` is the list the running core enforces. The OpenAPI list has `webhooks.retry_attempts`, `webhooks.retry_window_hours`, and `api.csv_export_max_rows`; the core has no such keys and runs webhook retries on `api.webhook_attempts` and `api.webhook_window_hours`.
+
+## Search links
+
+- An invoice hit opens `/billing/invoices/{invoice_id}`, for billing readers such as accountants too.
+- The Files and All scopes search file names and saved Markdown through the files service, with its matter walls, attorney-only checks, and trash exclusion.
+- A matter file hit opens `/practice/matters/{matter_id}/files?q=` plus the URL-escaped file name.
+- A file with no matter opens its current version at `/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline`, the same read as the Files page's Open link. If that version is missing or quarantined, the hit is left out.
+
+Search keeps reading matches until the scope's hit limit is full or the matches run out; left-out hits don't count against the limit. Opening a file hit takes no edit lock. The Files scope is for staff roles only; clients and accountants don't get it.
 
 ## Events
 
-A successful record mutation lists its event types on `x-togavsu-events`. Those events are emitted only after the transaction commits. A denied or rolled-back call emits nothing. `putFileChunk` is the one write exemption: it transports bytes and does not commit a file. `completeFileUpload` emits `file_upload.staged`, and publish emits `file.version_created`.
+Each record write lists the events it emits in `x-togavsu-events`. Events go out only after the transaction commits; a refused or rolled-back call emits nothing. Sixteen writes list none, among them `putFileChunk`, `putModuleSecret`, `callModuleContract`, and `postInboundWebhook`.
 
-Modules subscribe in their manifest. Delivery is the webhook `moduleEvent`. Scope, matter wall, and attorney-only checks run before the body is serialized. The read scope is the one derived from the operation that emits the event (for example `calendar_event.created` requires `calendar:read`). An event with no derived domain read is not delivered, and `events:read` is not a substitute. `doc_tender.exception_opened` is delivered with `doc_tender:read` even though no HTTP write emits it. An unknown event is not delivered: a core action with no scope entry (an emitted core action, or any action under `core.` or `calendar.`) goes to no module, and no other action's or root's scope stands in for it. An appended timeline action is never a core action. Under a shared root (such as `payment.future_event` on a fee agreement) or under a module's own root, it needs `events:read` and the subscription, as reading it from `listEvents` does, plus the matter wall and money record checks. A module without one of those scopes, or off the matter wall, or facing an attorney-only conflict record, receives no POST. A module's own service principal is on no matter wall, so an event about a walled matter goes to no module. A contact event (about a contact, or its address, email, phone or tag) goes only to a module whose own read of that record (`getContact` and the child reads) would return it, so a contact who is a party only to walled matters reaches no module. Scope and wall are checked when the event is queued and again when it is due: a queued event the module may no longer read is not sent, and its delivery is marked `failed` with `last_error` `withheld: the module may no longer read this event`. The delivery history (`listWebhookDeliveries`) leaves out a delivery about a matter the admin is walled from and any core event the module may not read now. An attorney-only summary is `{ "redacted": true }`, the shared `RedactedText` object used on events, webhooks, and history. A webhook that carries `task_authorization`, `processor_authorization`, or `background_file_authorization` is serialized only when that grant's `module_id` is the recipient. A different module, or an unknown capability, gets no POST. `issueFilePublicationGrant` is a service-principal issuance. The module bearer, `files:write`, and the firm's configured matter list are enough for the first grant and for a renewal after expiry. It does not require a viewer or an existing task grant, and an existing grant cannot mint another one. The same call can instead ask for unassigned ingestion: the file is created with no matter, owned by the module, and the module cannot assign a matter or read another module's unassigned files. `file.background_authorized` delivers that grant to the same module. Sidebar entries, matter-screen panels and actions, and quick-create items stay module-local: `/m/{module_id}/{target}`, refused when the path leaves the module or the caller lacks the entry's role or scope. `module_id` is the path slug `^[a-z0-9][a-z0-9-]{0,63}$` everywhere a caller supplies one, including the signed manifest id, help namespace, view scope, and token binding. A slash, backslash, dot segment, percent-encoding, query, hash, control character, or other character is rejected. The id is not rewritten into another module's path. A widget target is that same module-local page or an allowlisted core page with typed filters. Opening the core page checks that page's role, scope, and matter wall, not only whether the widget is visible. External, `javascript:`, `data:`, network, traversal, and other-module targets are refused. Help pages name a heading, Markdown, keywords, and the widget, tab, or screen they cover. The owner namespace is the module id. Tabs are home-screen or matter-screen, with a module-local target. Clients receive not_found for guides. The core sanitizes Markdown when it renders it. Update replaces the module's pages, disable hides them, and uninstall removes them. Registering those manifest pages at install remains pending. Optional `data` on the manifest names migrations, extension tables keyed by the core record id, custom fields owned by the signed module id, and published views. A module that stores nothing omits `data`. Applying those migrations and registering the custom fields are pending. Manifest permissions are `{scope, required}` after signature verification. A string in the signed manifest is shorthand for required true. A published view scope `views:{module}.{view}:read` is accepted only for a registered provider view, with no wildcard. A declared extension table with no published view is included for its owning module or for a viewer who can already read the core record. Another module cannot include that table. Declining a required scope cancels the install. Declining an optional scope installs a token that contains only the approved scopes. An update keeps the running version's approved scopes until the new version is activated. A proposed manifest that drops one scope and adds another does not change that running token while approval is pending. An explicit decline removes that scope from the running token. After activation, scopes the new manifest no longer requests are gone. A new scope is not approved until a decision says so. A required flag sent with the approval is ignored. Include checks the current approved scopes on every call. The core sends `X-Togavsu-Signature: t=<unix>,v1=<hex>`: keyed HMAC-SHA256 of the decimal timestamp, a dot, and the exact raw body bytes, with lowercase hex output. `X-Togavsu-Timestamp` carries the same Unix seconds. Receivers compare the HMAC in constant time and reject timestamps more than five minutes from their clock in either direction, empty secrets and mismatches. The authenticated timestamp prevents extending an expired signature; event ids must still be durably deduplicated within the window and across retries. The kit's `VerifyWebhook` accepts this form and batch 2's `sha256=<hex>` raw-body HMAC. `VerifyWebhookHeaders` checks the separate timestamp when present (it must match for `t=,v1=`). The `sha256=` timestamp is unsigned and offers no timestamp replay protection. `SignWebhook` preserves its batch 2 output; `SignTimestampedWebhook` and `SignWebhookHeaders` produce the core's timestamped form. A plain body hash is never a signature. Retries use `webhooks.retry_attempts` and `webhooks.retry_window_hours` (start 8 attempts over 24 hours).
+Modules subscribe in their manifest, by exact name or a `prefix.*` pattern, and the core delivers through the `moduleEvent` webhook. A core event is queued for each enabled, subscribed module that holds approved `events:read` plus the read scope `x-togavsu-event-scopes` lists for that action in the OpenAPI document. `calendar_event.created` also needs `calendar:read`, for example; `events:read` doesn't stand in for it. The core holds an event back in these cases:
 
-Email, Zoom, drop-folder, and importer modules publish files with a core-issued background grant after the viewer context expires. The grant is `files:write` for one matter and the upload sequence through `publishFile` or `bulkFile`. It is not an admin grant. An expired grant or another matter creates no file and emits no event.
+- An action whose entry lists no scope (`auth.*`, `mail.sent`) goes to no module. Neither does a core action with no entry, meaning an emitted core action or anything under `core.` or `calendar.`; no other action's or root's scope stands in for it.
+- A `custom_field.*` event takes the read scope of the record the value is on: `contacts:read`, `matters:read`, `time:read`, or `expenses:read`. A definition event, or a value on any other record type, goes to no module.
+- A module's service principal sits outside every matter wall, so an event about a walled matter goes to no module.
+- A contact event (the contact, its address, email, phone, or tag, or any `contact.*` action) goes only to a module whose own `getContact` or child read would return that record. A contact who's a party only to walled matters reaches no module.
+- A `file.*` event also needs approved `files:read` and the module's service read access to the file where it sits now.
+- A payment, refund, or processor-initialization event follows the payment's matter wall. A payment with no matter follows the walls on its contact's matters.
+- A `books:read` module doesn't get invoice, payment, expense, or trust events on a matter whose wall shuts it out, or `contact.updated` for a contact it can't read.
+- A grant goes only to the module it names. `file.background_authorized` carries `background_file_authorization`; `payment.processor_authorized` and `payment.refund_authorized` carry `processor_authorization` and `refund_authorization`.
+- Module lifecycle events (record type `module`) go to no module.
 
-`applyTrustToInvoice` and `applyFlatFee` name `client_id` and `trust_account_id`. The ledger entry debits that account for that client. Another account on the same matter is left alone.
+A timeline action someone appends is never a core action. Under a shared root, such as `payment.future_event` on a fee agreement, or under a module's own root, it needs `events:read` and the subscription, the same as reading it from `listEvents`, plus the wall and money-record checks above.
+
+The core checks scope and walls again when a queued event comes due. If the module can't read it anymore, say because a wall went up after it was queued, the core doesn't send it and marks the delivery `failed` with `last_error` `withheld: the module may no longer read this event`.
+
+The body carries `id`, `action`, `record_type`, `record_id`, `matter_id` when there is one, `occurred_at`, and `module`; read the record through the API, where access applies. `trust.flag_raised` adds the balance fields under [Below-zero flag](#below-zero-flag). The OpenAPI document also says an attorney-only conflict record holds a delivery back; the running core makes no such check.
+
+Delivery history, `GET /api/v1/webhook-deliveries`, is admin-only and pages newest first. It leaves out a delivery about a matter the admin is walled from and any core event the module couldn't read now.
+
+Failed deliveries retry on `api.webhook_attempts` over `api.webhook_window_hours` (8 attempts over 24 hours by default).
+
+### Webhook signatures
+
+Every delivery carries:
+
+```text
+X-Togavsu-Timestamp: <unix>
+X-Togavsu-Signature: t=<unix>,v1=<hex>
+```
+
+`v1` is the lowercase hex HMAC-SHA256, keyed with the module's webhook secret, of the decimal timestamp, a dot, and the exact raw body bytes. Both headers carry the same Unix seconds. To verify:
+
+1. Refuse an empty secret.
+2. Refuse a timestamp more than five minutes from your clock in either direction.
+3. Compare the HMAC in constant time.
+4. Store event ids and drop repeats, across retries too. A signed timestamp stops someone from stretching an old signature, but a replay inside the window still verifies.
+
+In `pkg/modulekit`, `VerifyWebhook` checks this form and the older `sha256=<hex>` raw-body HMAC. `VerifyWebhookHeaders` also checks `X-Togavsu-Timestamp` when it's present; with `t=,v1=` it must match the signed timestamp. The `sha256=` form's timestamp isn't signed and gives no replay protection. `SignWebhook` still produces `sha256=`, while `SignTimestampedWebhook` and `SignWebhookHeaders` produce the core's form.
 
 ## Module delivery sender binding
 
-Every core-to-module delivery adds `X-Togavsu-Sender`: the pushing provider's id
-for contract events, the calling consumer's id for contract calls, and `core` for
-core events, grants and routed system mail. Queued identity comes from
-`module_deliveries.created_by` at push time (historical empty values mean core),
-never JSON or current links. Retries keep that identity after unlinking.
+Each core-to-module delivery also names its sender in `X-Togavsu-Sender` and signs it in `X-Togavsu-Sender-Signature: t=<unix>,v2=<hex>`, with the same key. The `v1` header above doesn't change. Sender values, the v2 input, and the rules for queued deliveries are in [the module API](modules.md#every-delivery-names-its-sender-in-a-signed-header).
 
-The unchanged `X-Togavsu-Signature: t=<unix>,v1=<hex>` signs `<unix>.<raw body>`.
-The additional `X-Togavsu-Sender-Signature: t=<unix>,v2=<hex>` signs
-`v2.<unix>.<sender>.<raw body>`, including the literal `v2.` prefix. Both use
-lowercase hex HMAC-SHA256 with the recipient's nonempty webhook secret, exact
-raw body bytes and no appended newline. All timestamp positions, including
-`X-Togavsu-Timestamp`, contain identical canonical decimal Unix seconds. Sender
-matches `^[a-z0-9][a-z0-9-]{0,63}$` and cannot contain a dot. Keeping the v2 binding
-in a separate header preserves strict 2d verification unchanged.
-
-`modulekit.VerifyWebhookSender` requires both timestamped signatures and returns
-the authenticated sender only on success. It refuses missing/duplicate binding
-headers, legacy signatures without binding and tampering, uses constant-time
-comparison, and checks a five-minute window in either direction (a positive
-tolerance may only shorten it). Existing `VerifyWebhookHeaders` behavior stays
-unchanged and does not authenticate sender identity. Deduplicate event ids across
-retries; a retry has a fresh timestamp/signature. Sender identity grants no core
-record access. See [the complete format and kit helpers](modules.md#core-update-2e-authenticated-delivery-sender).
-
-Invoice search hits open `/billing/invoices/{invoice_id}`, including for a billing reader such as an accountant. Files and All search names and saved Markdown through the files service, with its matter walls, attorney-only checks and trash exclusion. Matter file hits open `/practice/matters/{matter_id}/files?q=<URL query-escaped file name>`. Files without a matter open the current version through `/api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline`, the same read as the matter Files page's Open link. A no-matter hit is omitted if its current version is missing or quarantined, so search never bypasses quarantine confirmation. Search continues through accessible matches until the scope hit limit is filled or matches run out; omitted hits do not consume that limit. Following a file hit takes no edit lock. The Files scope keeps its staff role gate, excluding clients and accountants.
-
-`POST /api/v1/invoices/{invoice_id}/send` with `deliver=email` returns HTTP 409 and `mail_not_configured` when outgoing email is unset. Its message is "Email isn't set up yet. An administrator can set it up under Settings." The readiness check leaves the invoice and its history unchanged. The staff form redirects back to the invoice with that message; configured email and `deliver=file` retain their existing behavior.
+`VerifyWebhookHeaders` doesn't check who sent a delivery. To get an authenticated sender, verify with `modulekit.VerifyWebhookSender`.

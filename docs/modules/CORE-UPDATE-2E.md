@@ -19,8 +19,8 @@ change, release/version bump or module package change is required.
 `coretest.ReadDelivery` exposes the verified sender in acceptance handlers.
 
 The exact wire format, downgrade refusal and retry semantics are documented in
-[MODULE-KIT.md](MODULE-KIT.md#core-update-2e-authenticated-delivery-sender),
-[the module API](../api/modules.md#core-update-2e-authenticated-delivery-sender),
+[MODULE-KIT.md](MODULE-KIT.md#every-delivery-names-its-sender-in-a-signed-header),
+[the module API](../api/modules.md#every-delivery-names-its-sender-in-a-signed-header),
 [API conventions](../api/conventions.md#module-delivery-sender-binding),
 [shared contracts](../architecture/contracts.md#module-contract-delivery-identity)
 and the generated OpenAPI module webhook and contract descriptions.
