@@ -90,7 +90,7 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Paralegal <b>Sam Staff</b>",
 		// Actions, each to an existing page.
 		`href="/calendar?matter_id=`+id+`" id="act-event"`, `href="/practice/matters/`+id+`/files" id="act-document"`,
-		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time/log?matter_id=`+id+`" data-popout="/billing/ui/log-time?matter_id=`+id+`" id="act-time"`,
+		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time?matter_id=`+id+`&amp;new=1" id="act-time"`,
 		`href="/practice/matters/`+id+`/close" id="act-close"`,
 		// Tabs and the overview's panels.
 		">Overview<", ">People<", ">Notes<", ">Documents<", ">Time and billing<", ">Trust<", ">Calendar<", ">Conflicts<", ">Timeline<",
@@ -301,4 +301,32 @@ func TestMatterPageUpcomingAfterManyPastEvents(t *testing.T) {
 	has(t, page, `data-panel="upcoming"`, "Hearing on the estate", `<span class="when">`+soon.In(chicago).Format("Jan 2, 2006 3:04 PM")+`</span>`)
 	panel := page[strings.Index(page, `data-panel="upcoming"`):]
 	lacks(t, panel[:strings.Index(panel, "</section>")], "Past meeting")
+}
+
+// Move up on the matter page passes a hidden panel: hide Description, and Recent
+// activity moves above the shown panel before it.
+func TestMatterPageMoveUpPassesHiddenPanel(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Moss", nil)
+	path := "/practice/matters/" + id
+	back := url.Values{"back": {path + "?tab=overview"}}
+	e.atty.form("/pages/matter/panels/description/hide", back)
+	edit := e.atty.must(http.StatusOK, "GET", path+"?edit=1", nil).body
+	m := regexp.MustCompile(`action="/pages/matter/panels/activity/up"[^>]*>.*?name="past" value="([a-z-]+)"`).FindStringSubmatch(edit)
+	if m == nil {
+		t.Fatalf("no Move up on Recent activity naming its neighbor:\n%.4000s", edit)
+	}
+	prev := m[1]
+	if prev == "description" {
+		t.Fatal("the hidden panel was named as the neighbor")
+	}
+	r := e.atty.form("/pages/matter/panels/activity/up", url.Values{"back": back["back"], "past": {prev}})
+	if !strings.Contains(r.loc, "notice=") {
+		t.Fatalf("move up went to %s", r.loc)
+	}
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	if a, p := strings.Index(page, `data-panel="activity"`), strings.Index(page, `data-panel="`+prev+`"`); a < 0 || p < 0 || a > p {
+		t.Fatalf("Recent activity is not above %s (%d, %d)", prev, a, p)
+	}
+	lacks(t, page, `data-panel="description"`)
 }

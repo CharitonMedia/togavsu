@@ -21,7 +21,7 @@
       <a class="button" href="/calendar?matter_id={{$m.ID}}" id="act-event">New event</a>
       {{if .CanFiles}}<a class="button" href="/practice/matters/{{$m.ID}}/files" id="act-document">New document</a>{{end}}
       <a class="button" href="/practice/matters/{{$m.ID}}?tab=notes#note-form" id="act-note">Add note</a>
-      <a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}" id="act-time">Log time</a>
+      <a class="button" href="/billing/time?matter_id={{$m.ID}}&amp;new=1" id="act-time">Log time</a>
       {{if ne $m.Status "closed"}}<a class="button" href="/practice/matters/{{$m.ID}}/close" id="act-close">Close matter</a>{{end}}
     </nav>
   </div>
@@ -45,10 +45,10 @@
 {{$main := $s.Layout.In $s.Tab false false}}{{$side := $s.Layout.In $s.Tab true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "matter-panel" ($.Cell $p $i (len $main))}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $s.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "matter-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $s.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
-    {{range $i, $p := $side}}{{template "matter-panel" ($.Cell $p $i (len $side))}}{{end}}
+    {{range $i, $p := $side}}{{template "matter-panel" ($.Cell $p $i $side)}}{{end}}
   </aside>{{end}}
 </div>
 
@@ -59,7 +59,7 @@
 </section>
 {{end}}
 
-{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}"><button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{define "matter-panel"}}{{$m := .Pg.Matter.Matter}}{{$id := .P.ID}}
 <section class="card panel{{if .P.Module}} module-card{{end}}" id="{{if .P.Module}}module-{{.P.Module}}{{else}}{{$id}}{{end}}" data-panel="{{$id}}"{{if .P.Module}} data-module="{{.P.Module}}"{{end}}>
