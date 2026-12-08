@@ -165,6 +165,7 @@ services:
       default: {}
       modules:
         aliases: [togavsu-core-modules]
+      category_model: {}
     labels:
       togavsu.role: core
     build:
@@ -211,6 +212,7 @@ services:
       dockerfile: Dockerfile
     image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}
     user: "65532:65532"
+    networks: [category_model]
     environment:
       LAYA_MODEL_DIR: ${TOGAVSU_LAYA_MODEL_DIR:-/opt/laya/model}
       LAYA_DEVICE: ${TOGAVSU_LAYA_DEVICE:-auto}
@@ -304,5 +306,8 @@ volumes:
 
 networks:
   modules:
+    internal: true
+  # Only core and the category model share this one, and it has no way out.
+  category_model:
     internal: true
   marketplace_scanner: {}

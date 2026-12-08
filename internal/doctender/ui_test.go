@@ -372,3 +372,29 @@ func TestRerunKeepsReads(t *testing.T) {
 		t.Fatalf("re-run job carries %d pages", pages)
 	}
 }
+
+// Re-run naming and category decides again: a new name pattern and a new category pick
+// replace Doc Tender's own earlier ones.
+func TestRerunCanChangeNameAndCategory(t *testing.T) {
+	e := newEnv(t)
+	e.laya.answer("MOTION TO WITHDRAW", "court_filing", 0.99)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	first := e.get(e.attorney, f.ID)
+	if first.CategoryID == nil || *first.CategoryID != "court_filing" {
+		t.Fatalf("first category %v", first.CategoryID)
+	}
+	e.laya.answer("MOTION TO WITHDRAW", "correspondence", 0.99)
+	e.set("doctender.naming_pattern", "<matter#>-<what-it-is>.<ext>")
+	if _, err := e.svc.RunFile(e.ctx, e.attorney, f.ID, ActionRerun); err != nil {
+		t.Fatal(err)
+	}
+	e.drain()
+	got := e.get(e.attorney, f.ID)
+	if got.CategoryID == nil || *got.CategoryID != "correspondence" {
+		t.Fatalf("re-run kept category %v", got.CategoryID)
+	}
+	if got.Name == first.Name {
+		t.Fatalf("re-run kept the name %q", got.Name)
+	}
+}

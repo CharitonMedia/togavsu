@@ -490,11 +490,14 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		return err
 	}
 	categorized := earlierCat != ""
+	// Re-run naming and category is an admin's or attorney's ask to decide again, so it may
+	// replace Doc Tender's own earlier name and category. A person's lock still holds.
+	again := j.Reason == reasonRerun
 	// A passed unit is published as it is (PRD 8.21): no confidence threshold and no
 	// second-model vote holds a usable answer back. Only a matter Doc Tender could not
 	// settle goes to the review queue from here.
-	applyName := labelOK && j.MatterID != "" && !match.Review && !named && !w.edit
-	applyCat := catOK && cat.Agree && category != nil && !categorized && !w.edit
+	applyName := labelOK && j.MatterID != "" && !match.Review && (!named || again) && !w.edit
+	applyCat := catOK && cat.Agree && category != nil && (!categorized || again) && !w.edit
 	if match.Review {
 		reviews = append(reviews, pending{"unmatched_matter", match.Reason, best})
 	}
