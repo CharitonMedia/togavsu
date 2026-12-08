@@ -116,7 +116,7 @@ func (s *Service) ApplyFlatFee(ctx context.Context, who domain.Principal, in App
 			}
 			switch st.Status {
 			case FeeNeedsAmount:
-				return PostResult{}, domain.Invalid("matter_id", "This matter has no flat fee amount. Set the fee on the matter first.")
+				return PostResult{}, domain.Invalid("matter_id", "This matter has no flat fee amount yet, so there's nothing to apply.")
 			case FeeCollected:
 				return PostResult{}, domain.Conflict("This flat fee is already collected.")
 			}
@@ -179,7 +179,7 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 			continue
 		}
 		if !funded.IsZero() {
-			return "", domain.Invalid("trust_account_id", "more than one trust account holds funds; pick one")
+			return "", domain.Invalid("trust_account_id", "More than one trust account holds this client's funds on this matter. Apply the fee from the Flat-fee matters table on Money > Billing / Generate.")
 		}
 		funded = id
 	}

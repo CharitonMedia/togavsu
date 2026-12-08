@@ -205,19 +205,19 @@ func recompute(inv *Invoice) error {
 	}
 	sub, err := sum(lines...)
 	if err != nil {
-		return domain.Invalid("lines", "The line amounts are too large to add up.")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	total, err := sum(sub, inv.AdjustmentCents, inv.InterestCents)
 	if err != nil {
-		return domain.Invalid("lines", "The line amounts are too large to add up.")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	owed, err := sum(inv.AmountPaidCents, inv.WriteOffCents)
 	if err != nil {
-		return domain.Invalid("lines", "The line amounts are too large to add up.")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	balance, err := total.Sub(owed)
 	if err != nil {
-		return domain.Invalid("lines", "The line amounts are too large to add up.")
+		return domain.Invalid("lines", "The invoice amounts are too large to add up.")
 	}
 	inv.SubtotalCents, inv.TotalCents, inv.BalanceDueCents = sub, total, balance
 	return nil
@@ -1151,7 +1151,7 @@ func (s *Service) WriteOff(ctx context.Context, p domain.Principal, id domain.ID
 // rerun on the same day changes nothing.
 func (s *Service) ApplyLateInterest(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	if s.setting(ctx, "billing.late_interest_enabled") != "true" {
-		return Invoice{}, domain.Conflict("Late interest is turned off for this firm.")
+		return Invoice{}, domain.Conflict("Late interest is turned off for this firm. An admin can turn on Charge Late Interest under Administrative > Time and billing.")
 	}
 	pct := s.settingInt(ctx, "billing.late_interest_annual_percent")
 	var out Invoice

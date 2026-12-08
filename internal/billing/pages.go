@@ -169,7 +169,7 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			}
 			var buf bytes.Buffer
 			if err := h.Templates.ExecuteTemplate(&buf, name, pg); err != nil {
-				http.Error(w, "This page didn't load. Reload it to try again.", http.StatusInternalServerError)
+				http.Error(w, "This page didn't load because of a server error. Reload it; if it still fails, tell your admin.", http.StatusInternalServerError)
 				return
 			}
 			frame.Write(w, r, frame.Page{Title: pg.Title, Area: "billing", Body: template.HTML(buf.String()), Notice: pg.Notice, Error: pg.Error})
@@ -633,7 +633,7 @@ func (h *Handler) invoiceAction(r *http.Request, p domain.Principal) (string, st
 		msg, notes := r.FormValue("client_message"), r.FormValue("internal_notes")
 		dispute, disputeNotes := r.FormValue("dispute_status"), r.FormValue("dispute_notes")
 		_, err := h.Svc.UpdateInvoice(ctx, p, id, InvoicePatch{ClientMessage: &msg, InternalNotes: &notes, DisputeStatus: &dispute, DisputeNotes: &disputeNotes})
-		return back, "Notes saved.", err
+		return back, "Messages, notes, and dispute status saved.", err
 	case "draft":
 		in, err := draftEdit(r)
 		if err != nil {
