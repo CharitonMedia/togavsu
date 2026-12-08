@@ -192,17 +192,21 @@ func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) 
 //   - No answer after the request went out (timeout, dropped connection): the module
 //     may have sent it. It is held: never sent by SMTP, retried with the same key until
 //     the module answers, and the admins are told once it has used up its attempts.
-//     A held mail stays held through any later failure, answered or not, until the
-//     module answers it with 2xx or 422.
+//     A held mail stays held until the module gives an answer that comes after its
+//     Idempotency-Key lookup: 2xx or 422 settles it; 503 not_configured or 502
+//     send_failed releases it. Any other answer (a 500, a 401, a bare 409 or 503) can
+//     come before that lookup, so it says nothing about the first request and the mail
+//     stays held.
 //   - 503 not_configured, or the request never fully written to the module: SMTP now.
-//   - The module answered with another failure: it did not take the mail, since it
-//     answers a repeated Idempotency-Key with its first answer. Queued mail is retried
-//     through the module up to api.webhook_attempts tries, then sent by SMTP.
+//   - The module answered with another failure: on mail that is not held, it did not
+//     take the mail. Queued mail is retried through the module up to
+//     api.webhook_attempts tries, then sent by SMTP.
 func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, err error) error {
-	// No answer keeps a held mail held. Any answer from the module settles it, even on a
-	// held mail: a failure answer means the module has not sent the mail, so the mail goes
-	// the normal way. Any other error on a held mail (no answer, or no request made at
-	// all) keeps it held.
+	// Only an answer the module gives after looking up the Idempotency-Key (502
+	// send_failed, 503 not_configured) releases a held mail: it means the module has not
+	// sent it, so the mail goes the normal way. Any other error on a held mail (no answer,
+	// an answer that can come before the key lookup, or no request made at all) keeps it
+	// held.
 	answered := errors.As(err, &moduleFailed{}) || errors.As(err, &moduleNotConfigured{})
 	if errors.As(err, &moduleUncertain{}) || (held(msg) && !answered) {
 		return m.keepHeld(ctx, msg, err)
@@ -279,11 +283,18 @@ type moduleNotConfigured struct{ msg string }
 
 func (e moduleNotConfigured) Error() string { return e.msg }
 
-// moduleFailed is a failure answer from the module other than 422 and 503
-// not_configured: the module did not take the mail.
+// moduleFailed is a 502 send_failed answer: the module looked up the Idempotency-Key
+// and its send failed, so it did not send the mail.
 type moduleFailed struct{ msg string }
 
 func (e moduleFailed) Error() string { return e.msg }
+
+// moduleRefused is any other failure answer (a 500, a 401, a bare 409 or 503). The
+// module can give one before it looks up the Idempotency-Key, so on a held mail it
+// says nothing about the first request. On other mail it is a failure like moduleFailed.
+type moduleRefused struct{ msg string }
+
+func (e moduleRefused) Error() string { return e.msg }
 
 // moduleUncertainPrefix starts the error of a mail the module may already have taken.
 // The outbox keeps the error as the row's last_error (a supervisor notice keeps it as
@@ -404,8 +415,10 @@ func (m *systemMailer) postModule(ctx context.Context, route modules.SystemMailR
 		return trust.PermanentMailError{Msg: permanentMessage(body, "module rejected the message")}
 	case resp.StatusCode == http.StatusServiceUnavailable && problemCode(body) == "not_configured":
 		return moduleNotConfigured{msg: "email module is not configured for system mail"}
-	default:
+	case resp.StatusCode == http.StatusBadGateway && problemCode(body) == "send_failed":
 		return moduleFailed{msg: fmt.Sprintf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))}
+	default:
+		return moduleRefused{msg: fmt.Sprintf("module answered %s: %s", resp.Status, strings.TrimSpace(string(body)))}
 	}
 }
 

@@ -245,11 +245,12 @@ func TestCORE05HeldMailStaysHeldWhenRoutingOff(t *testing.T) {
 }
 
 // TestCORE05HeldMailReleasedByFailureAnswer: the module answers a repeated key with its
-// first answer, so a failure answer to a held mail means it did not send it. The mail
-// leaves the hold and goes the normal way: a later refused connection sends it by SMTP.
+// first answer, so a 502 send_failed to a held mail means it looked up the key and did
+// not send it. The mail leaves the hold and goes the normal way: a later refused
+// connection sends it by SMTP.
 func TestCORE05HeldMailReleasedByFailureAnswer(t *testing.T) {
 	x := newExt(t)
-	dropFirstThen(t, x, func() int { return http.StatusBadGateway })
+	dropFirstThenAnswer(t, x, func() int { return http.StatusBadGateway }, `{"code":"send_failed","detail":"provider refused"}`)
 	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 5})
 	id, to := "018f1a00-7b3c-7d4e-8a11-mailheld5xx1", "held5xx@firm.example"
 	queueOutboxMail(t, x, id, to)
@@ -344,25 +345,38 @@ func TestCORE05KeyConflictKeepsHeldMailHeld(t *testing.T) {
 	}
 }
 
-// TestCORE05BareConflictIsAFailureAnswer: a 409 with no in_progress or
-// idempotency_conflict code is a failure answer, so the held mail is released and goes
-// by SMTP once its attempts are used up.
-func TestCORE05BareConflictIsAFailureAnswer(t *testing.T) {
+// TestCORE05AnswersBeforeKeyLookupKeepHeldMailHeld: a 500 from a crash or an
+// unhealthy store, a 401 signature refusal, and a bare 409 or 502 can all come before
+// the module looks up the Idempotency-Key, so none of them shows the module did not send
+// the first request. The held mail stays held through every one, past its attempts, and
+// never goes by SMTP; the admins are told once.
+func TestCORE05AnswersBeforeKeyLookupKeepHeldMailHeld(t *testing.T) {
 	x := newExt(t)
-	dropFirstThenAnswer(t, x, func() int { return http.StatusConflict }, "")
-	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 1})
-	id, to := "018f1a00-7b3c-7d4e-8a11-mailconf4092", "bare409@firm.example"
+	answers := []int{http.StatusInternalServerError, http.StatusUnauthorized, http.StatusConflict, http.StatusBadGateway}
+	var mu sync.Mutex
+	next := 0
+	dropFirstThen(t, x, func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		code := answers[next%len(answers)]
+		next++
+		return code
+	})
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/api.webhook_attempts", map[string]any{"value": 2})
+	id, to := "018f1a00-7b3c-7d4e-8a11-mailpre5001", "prekey@firm.example"
 	queueOutboxMail(t, x, id, to)
 	if _, err := x.app.DeliverMail(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	requireHeld(t, x, id, to, "after the dropped connection")
-	if _, err := x.app.DeliverMail(context.Background()); err != nil {
-		t.Fatal(err)
+	for _, when := range []string{"after a 500 answer", "after a 401 answer", "after a bare 409 answer", "after a bare 502 answer"} {
+		if _, err := x.app.DeliverMail(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		requireHeld(t, x, id, to, when)
 	}
-	sent, _, lastError := outboxRow(t, x, id)
-	if !sent || len(x.smtp.to(to)) != 1 {
-		t.Fatalf("after a bare 409: sent=%v smtp=%d last_error=%q, want sent once by SMTP", sent, len(x.smtp.to(to)), lastError)
+	if got := heldAlerts(t, x, id, to); got != 1 {
+		t.Fatalf("admin held-mail alerts = %d, want 1", got)
 	}
 }
 
