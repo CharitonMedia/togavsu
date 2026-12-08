@@ -195,7 +195,7 @@ func (c panelCell) Key() string { return c.Pg.LayoutID + "/" + c.P.ID }
 
 // Cell pairs a panel with the screen data for the billing-panel template.
 func (pg *page) Cell(p pagelayout.Placed, i, n int) panelCell {
-	return panelCell{P: p, Pg: pg, Top: i == 0, End: i == n-1, Fold: pg.fold[p.ID] && !pg.Layout.Editing}
+	return panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(n - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing}
 }
 
 // panelOp is one Customize button on a panel.
