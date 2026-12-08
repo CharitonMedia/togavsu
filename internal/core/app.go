@@ -334,6 +334,16 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.sysMail = sysMail
+	sysMail.admins = func(ctx context.Context) ([]string, error) {
+		admins, err := usersWithRole(ctx, pool, domain.RoleAdmin)
+		var to []string
+		for _, u := range admins {
+			if u.Email != "" {
+				to = append(to, u.Email)
+			}
+		}
+		return to, err
+	}
 	app.supervisorMailOutbox = cfg.SupervisorMailOutbox
 	if app.supervisorMailOutbox == "" {
 		app.supervisorMailOutbox = SupervisorMailOutboxPath

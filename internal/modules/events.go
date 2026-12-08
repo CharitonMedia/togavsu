@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/api"
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -38,6 +39,73 @@ type EventPayload struct {
 	// BackgroundFileAuthorization is set on file.background_authorized, which goes only
 	// to the module the grant names.
 	BackgroundFileAuthorization json.RawMessage `json:"background_file_authorization,omitempty"`
+	// trust.flag_raised carries the balance that went below zero (API contract
+	// WebhookEvent), read from the committed flag row.
+	ClientID       string `json:"client_id,omitempty"`
+	TrustAccountID string `json:"trust_account_id,omitempty"`
+	BalanceCents   *int64 `json:"balance_cents,omitempty"`
+	TrustEntryID   string `json:"trust_entry_id,omitempty"`
+	BalanceScope   string `json:"balance_scope,omitempty"`
+}
+
+// flagEvent is the below-zero trust warning. Its delivery carries the flag's balance.
+const flagEvent = "trust.flag_raised"
+
+// withFlag fills a trust.flag_raised payload from the core flag row it names, as the
+// trust domain's own event data does: a client or account balance counts only the
+// matters outside every wall (trust_flag_parts), so a walled matter's money never shows
+// through the total. A flag a trust module raised has no core row and goes out without
+// the balance fields.
+func (s *Service) withFlag(ctx context.Context, p *EventPayload, flag domain.ID) error {
+	var account sql.NullString
+	var cents int64
+	err := s.q(ctx).QueryRowContext(ctx, `SELECT client_id, trust_account_id, balance_cents, trust_entry_id, scope FROM core.trust_flags WHERE id = $1`,
+		string(flag)).Scan(&p.ClientID, &account, &cents, &p.TrustEntryID, &p.BalanceScope)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if p.BalanceScope != "matter" {
+		if cents, err = s.unwalledFlagParts(ctx, flag); err != nil {
+			return err
+		}
+	}
+	p.TrustAccountID, p.BalanceCents = account.String, &cents
+	return nil
+}
+
+func (s *Service) unwalledFlagParts(ctx context.Context, flag domain.ID) (int64, error) {
+	rows, err := s.q(ctx).QueryContext(ctx, `SELECT matter_id, balance_cents FROM core.trust_flag_parts WHERE flag_id = $1`, string(flag))
+	if err != nil {
+		return 0, err
+	}
+	parts := map[domain.ID]int64{}
+	for rows.Next() {
+		var matter string
+		var v int64
+		if err := rows.Scan(&matter, &v); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		parts[domain.ID(matter)] = v
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	var total int64
+	for matter, v := range parts {
+		view, err := s.d.Walls.View(ctx, domain.Principal{}, matter)
+		if err != nil {
+			return 0, err
+		}
+		if !view.Walled {
+			total += v
+		}
+	}
+	return total, nil
 }
 
 // grantEvent is the action whose delivery carries a background file publication grant.
@@ -217,47 +285,24 @@ func (s *Service) enqueue(ctx context.Context, mods []*Installed, ev domain.Even
 		case !m.Approved["events:read"] || !Subscribed(m.Manifest.Events, ev.Action):
 			continue
 		}
-		// Payments and their related money events follow the contact's current walls too.
-		if recipient == "" && ev.PaymentEvent() {
-			if s.d.PaymentReadable == nil {
-				continue
-			}
-			visible, err := s.d.PaymentReadable(ctx, m.ID, ev)
+		if recipient == "" {
+			ok, err := s.moduleMayRead(ctx, m, ev)
 			if err != nil {
-				log.Printf("modules: drop event %s for %s: payment visibility: %v", ev.ID, m.ID, err)
-				continue
-			}
-			if !visible {
-				continue
-			}
-		}
-		// Ordinary file events expose file identifiers. Check the same live service
-		// principal read policy before queueing them. Targeted grants stay separate.
-		if recipient == "" && ev.RecordType == "file" && strings.HasPrefix(ev.Action, "file.") {
-			if !m.Approved["files:read"] || s.d.FileReadable == nil {
-				continue
-			}
-			ok, err := s.d.FileReadable(ctx, m.ID, ev.RecordID)
-			if err != nil {
-				log.Printf("modules: drop event %s for %s: file visibility: %v", ev.ID, m.ID, err)
+				log.Printf("modules: drop event %s for %s: visibility: %v", ev.ID, m.ID, err)
 				continue
 			}
 			if !ok {
 				continue
 			}
 		}
-		if m.Approved["books:read"] {
-			drop, err := s.dropBooksEvent(ctx, m.ID, ev)
-			if err != nil {
-				log.Printf("modules: drop event %s for %s: books visibility: %v", ev.ID, m.ID, err)
-				continue
-			}
-			if drop {
-				continue
+		payload := EventPayload{ID: string(ev.ID), Action: ev.Action, RecordType: ev.RecordType, RecordID: string(ev.RecordID),
+			MatterID: string(ev.MatterID), OccurredAt: at.UTC().Format(time.RFC3339Nano), Module: m.ID, BackgroundFileAuthorization: grant}
+		if ev.Action == flagEvent {
+			if err := s.withFlag(ctx, &payload, ev.RecordID); err != nil {
+				return queued, err
 			}
 		}
-		body, err := json.Marshal(EventPayload{ID: string(ev.ID), Action: ev.Action, RecordType: ev.RecordType, RecordID: string(ev.RecordID),
-			MatterID: string(ev.MatterID), OccurredAt: at.UTC().Format(time.RFC3339Nano), Module: m.ID, BackgroundFileAuthorization: grant})
+		body, err := json.Marshal(payload)
 		if err != nil {
 			return queued, err
 		}
@@ -275,6 +320,186 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 		}
 	}
 	return queued, nil
+}
+
+// moduleMayRead reports whether module m may receive ev, or see it in its delivery
+// history: the same rules a module's API read meets. m must hold the read scopes the API
+// contract publishes for the event (x-togavsu-event-scopes; a custom_field.* event takes
+// the read scope of the record type it is on), and an event about a walled
+// matter is withheld, since a module's own service principal is outside every wall.
+// Payments, files and books keep their live record checks. A core action with no scope
+// entry is not delivered. An appended timeline action, which is never a core action
+// (api.CoreReservedAction), needs events:read and the subscription, like reading it from
+// listEvents, plus the same wall and money record checks. A contact event (record type
+// contact, a contact's address, email, phone or tag, or any contact.* action) goes only
+// to a module that could read the contact itself: a contact only on walled matters is
+// hidden, as getContact hides it from the module. Targeted grants
+// (file.background_authorized and the direct events) are not checked here.
+func (s *Service) moduleMayRead(ctx context.Context, m *Installed, ev domain.Event) (bool, error) {
+	return s.mayRead(ctx, m, ev, nil)
+}
+
+// readCache keeps one request's lookups so a long listing makes each once: a module's
+// view of a matter wall, and whether a module may read a contact or a contact's child
+// record. Keys are module id and record.
+type readCache struct {
+	walls    map[[2]string]domain.WallView
+	contacts map[[2]string]bool
+}
+
+func newReadCache() *readCache {
+	return &readCache{walls: map[[2]string]domain.WallView{}, contacts: map[[2]string]bool{}}
+}
+
+// ContactChildReader reads a contact's address, email, phone or tag as p, and fails as
+// getContact does when p may not see the contact. The core contact service implements it.
+type ContactChildReader interface {
+	GetAddress(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactAddress, error)
+	GetEmail(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactEmail, error)
+	GetPhone(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactPhone, error)
+	GetTag(ctx context.Context, p domain.Principal, id domain.ID) (domain.ContactTag, error)
+}
+
+// contactChildren are the record types of a contact's child rows.
+var contactChildren = map[string]bool{"contact_address": true, "contact_email": true, "contact_phone": true, "contact_tag": true}
+
+// contactEvent reports whether ev is about a contact and must follow its visibility.
+func contactEvent(ev domain.Event) bool {
+	return ev.RecordType == "contact" || contactChildren[ev.RecordType] || strings.HasPrefix(ev.Action, "contact.")
+}
+
+// contactReadable reports whether module m may read the contact ev is about, by the read
+// the module's own service call would make (getContact, or getContactAddress and the
+// other child reads, as a staff service principal with no user, so outside every wall).
+// A record that is gone or hidden is not readable.
+func (s *Service) contactReadable(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
+	record := ev.RecordType + ":" + string(ev.RecordID)
+	if !contactChildren[ev.RecordType] {
+		record = "contact:" + string(ev.RecordID)
+	}
+	key := [2]string{m.ID, record}
+	if ok, seen := cache.contacts[key]; seen {
+		return ok, nil
+	}
+	if s.d.Contacts == nil {
+		return false, nil
+	}
+	p := domain.Principal{Source: domain.SourceService, ModuleID: m.ID, Roles: []domain.Role{domain.RoleStaff}}
+	var err error
+	if contactChildren[ev.RecordType] {
+		children, ok := s.d.Contacts.(ContactChildReader)
+		if !ok {
+			return false, nil
+		}
+		switch ev.RecordType {
+		case "contact_address":
+			_, err = children.GetAddress(ctx, p, ev.RecordID)
+		case "contact_email":
+			_, err = children.GetEmail(ctx, p, ev.RecordID)
+		case "contact_phone":
+			_, err = children.GetPhone(ctx, p, ev.RecordID)
+		default:
+			_, err = children.GetTag(ctx, p, ev.RecordID)
+		}
+	} else {
+		_, err = s.d.Contacts.GetContact(ctx, p, ev.RecordID)
+	}
+	if err != nil {
+		var de *domain.APIError
+		if !errors.As(err, &de) || (de.Code != domain.CodeNotFound && de.Code != domain.CodeForbidden) {
+			return false, err
+		}
+	}
+	cache.contacts[key] = err == nil
+	return err == nil, nil
+}
+
+// customFieldReadScopes is the contract's _CUSTOM_FIELD_READ: the scope a module needs
+// to receive a custom_field.* event, by the type of the record the value is on.
+var customFieldReadScopes = map[string][]string{
+	"contact":    {"contacts:read"},
+	"matter":     {"matters:read"},
+	"time_entry": {"time:read"},
+	"expense":    {"expenses:read"},
+}
+
+// mayRead is moduleMayRead with a cache for one request (nil for a single check).
+func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
+	if cache == nil {
+		cache = newReadCache()
+	}
+	scopes, known, err := api.CoreEventReadScopes(ev.Action)
+	if err != nil {
+		return false, err
+	}
+	if strings.HasPrefix(ev.Action, "custom_field.") {
+		// A custom field event takes the read scope of the record it is on, as the
+		// contract's event_read_scopes does. A definition event, or a value on any other
+		// record type, has no read scope and is not delivered.
+		scopes, known = customFieldReadScopes[ev.RecordType], true
+	}
+	switch {
+	case known && len(scopes) == 0:
+		// A core event with no domain read (auth.*, mail.sent) is not delivered.
+		return false, nil
+	case !known && api.CoreReservedAction(ev.Action):
+		// A core action the contract gives no read scope (conflict.checked, county.*,
+		// core.*, calendar.*, trust.entry_reversed, ...) is not delivered. No other
+		// action's or root's scope stands in for it.
+		return false, nil
+	}
+	for _, scope := range scopes {
+		if !m.Approved[scope] {
+			return false, nil
+		}
+	}
+	if !ev.MatterID.IsZero() {
+		if s.d.Walls == nil {
+			return false, nil
+		}
+		key := [2]string{m.ID, string(ev.MatterID)}
+		view, seen := cache.walls[key]
+		if !seen {
+			if view, err = s.d.Walls.View(ctx, domain.Principal{Source: domain.SourceService, ModuleID: m.ID}, ev.MatterID); err != nil {
+				return false, err
+			}
+			cache.walls[key] = view
+		}
+		if view.Walled && !view.Allows {
+			return false, nil
+		}
+	}
+	if contactEvent(ev) {
+		if ok, err := s.contactReadable(ctx, m, ev, cache); err != nil || !ok {
+			return false, err
+		}
+	}
+	// Payments and their related money events follow the contact's current walls too.
+	if ev.PaymentEvent() {
+		if s.d.PaymentReadable == nil {
+			return false, nil
+		}
+		if ok, err := s.d.PaymentReadable(ctx, m.ID, ev); err != nil || !ok {
+			return false, err
+		}
+	}
+	// Ordinary file events expose file identifiers. Check the same live service
+	// principal read policy before queueing them.
+	if ev.RecordType == "file" && strings.HasPrefix(ev.Action, "file.") {
+		if !m.Approved["files:read"] || s.d.FileReadable == nil {
+			return false, nil
+		}
+		if ok, err := s.d.FileReadable(ctx, m.ID, ev.RecordID); err != nil || !ok {
+			return false, err
+		}
+	}
+	if m.Approved["books:read"] {
+		drop, err := s.dropBooksEvent(ctx, m.ID, ev)
+		if err != nil || drop {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // dropBooksEvent reports whether a books:read module must not receive ev (CORE-02):
@@ -514,10 +739,16 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 		if err != nil {
 			return sent, err
 		}
-		derr := s.post(ctx, d.module, secret, grant, d.sender, []byte(d.payload))
+		body, withheld, derr := s.sendable(ctx, d.module, d.sender, d.payload)
+		if derr == nil && !withheld {
+			derr = s.post(ctx, d.module, secret, grant, d.sender, body)
+		}
 		n := d.attempts + 1
 		at := s.now()
 		switch {
+		case withheld:
+			// A wall or a scope change since the event was queued: never send it.
+			_, err = s.q(ctx).ExecContext(ctx, `UPDATE core.module_deliveries SET status = 'failed', attempts = $1, last_error = $2, updated_at = $3 WHERE id = $4`, d.attempts, errWithheld, at.UnixMicro(), d.id)
 		case derr == nil:
 			_, err = s.q(ctx).ExecContext(ctx, `UPDATE core.module_deliveries SET status = 'delivered', attempts = $1, delivered_at = $2, last_error = '', updated_at = $2 WHERE id = $3`, n, at.UnixMicro(), d.id)
 			sent++
@@ -532,6 +763,36 @@ JOIN core.modules m ON m.id = d.module_id WHERE d.status = 'pending' AND d.next_
 		}
 	}
 	return sent, nil
+}
+
+// errWithheld is the last_error of a queued core event the module may no longer read.
+const errWithheld = "withheld: the module may no longer read this event"
+
+// sendable returns the body to send for a queued delivery, or withheld when the module
+// may no longer read the core event (moduleMayRead), for example a wall raised after it
+// was queued. A trust.flag_raised body is rebuilt from the flag now, so a client or
+// account balance counts only the matters outside every wall at send time.
+func (s *Service) sendable(ctx context.Context, module, sender, payload string) (body []byte, withheld bool, err error) {
+	var p EventPayload
+	if err := json.Unmarshal([]byte(payload), &p); err != nil || !coreBroadcast(sender, p.Action) {
+		return []byte(payload), false, nil
+	}
+	in, err := s.Installed(ctx, module)
+	if err != nil {
+		return nil, false, err
+	}
+	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, payload))
+	if err != nil || !ok {
+		return nil, err == nil, err
+	}
+	if p.Action != flagEvent {
+		return []byte(payload), false, nil
+	}
+	if err := s.withFlag(ctx, &p, domain.ID(p.RecordID)); err != nil {
+		return nil, false, err
+	}
+	body, err = json.Marshal(p)
+	return body, false, err
 }
 
 func (s *Service) post(ctx context.Context, module, secret, grant, sender string, body []byte) error {
@@ -593,26 +854,122 @@ type Delivery struct {
 	LastError string `json:"last_error"`
 }
 
-// Deliveries lists a module's deliveries, newest first (admin).
-func (s *Service) Deliveries(ctx context.Context, p domain.Principal, module string) ([]Delivery, error) {
+// DeliveryQuery pages the delivery history: Module narrows it to one module, Cursor is
+// the previous page's next_cursor and Limit the page size.
+type DeliveryQuery struct {
+	Module, Cursor string
+	Limit          int
+}
+
+// Deliveries lists deliveries newest first (admin), one page at a time, and returns the
+// next page's cursor ("" on the last page). A delivery history follows the underlying
+// record: a row about a matter the admin is walled from is left out, and so is a core
+// event the module may not read now (moduleMayRead). Rows are read from the database a
+// page at a time and filtered until the page is full, as the core's event feed does;
+// matter and module lookups are made once per request.
+func (s *Service) Deliveries(ctx context.Context, p domain.Principal, q DeliveryQuery) ([]Delivery, string, error) {
 	if err := requireAdmin(p); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, module_id, event_id, action, status, attempts, last_error FROM core.module_deliveries
-WHERE ($1 = '' OR module_id = $1) ORDER BY created_at DESC, id DESC`, module)
+	if q.Limit < one {
+		q.Limit = one
+	}
+	at, id, err := parseAICursor(q.Cursor)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	defer rows.Close()
+	type row struct {
+		Delivery
+		created         int64
+		payload, sender string
+	}
 	out := []Delivery{}
-	for rows.Next() {
-		var d Delivery
-		if err := rows.Scan(&d.ID, &d.Module, &d.EventID, &d.Action, &d.Status, &d.Attempts, &d.LastError); err != nil {
-			return nil, err
+	mods := map[string]*Installed{}
+	readable := map[domain.ID]bool{}
+	cache := newReadCache()
+	var deliveryCursor string
+	for {
+		rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, module_id, event_id, action, status, attempts, last_error, payload, created_by FROM core.module_deliveries
+WHERE ($1 = '' OR module_id = $1)
+AND (CAST($2 AS bigint) = 0 OR created_at < CAST($2 AS bigint) OR (created_at = CAST($2 AS bigint) AND id < CAST($3 AS text)))
+ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
+		if err != nil {
+			return nil, "", err
 		}
-		out = append(out, d)
+		var batch []row
+		for rows.Next() {
+			var d row
+			if err := rows.Scan(&d.ID, &d.created, &d.Module, &d.EventID, &d.Action, &d.Status, &d.Attempts, &d.LastError, &d.payload, &d.sender); err != nil {
+				rows.Close()
+				return nil, "", err
+			}
+			batch = append(batch, d)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, "", err
+		}
+		for _, d := range batch {
+			at, id = d.created, d.ID
+			ev := deliveryEvent(d.EventID, d.payload)
+			if !ev.MatterID.IsZero() {
+				ok, seen := readable[ev.MatterID]
+				if !seen {
+					dec, err := s.canReadMatter(ctx, p, ev.MatterID)
+					if err != nil {
+						return nil, "", err
+					}
+					ok = dec.Allow
+					readable[ev.MatterID] = ok
+				}
+				if !ok {
+					continue
+				}
+			}
+			if coreBroadcast(d.sender, d.Action) {
+				m, ok := mods[d.Module]
+				if !ok {
+					if m, err = s.Installed(ctx, d.Module); err != nil {
+						var apiErr *domain.APIError
+						if !errors.As(err, &apiErr) || apiErr.Code != domain.CodeNotFound {
+							return nil, "", err
+						}
+						// A removed module holds no scopes now.
+						m = &Installed{ID: d.Module, Approved: map[string]bool{}}
+					}
+					mods[d.Module] = m
+				}
+				// A lookup failure leaves the row out, as enqueue drops the event.
+				if visible, err := s.mayRead(ctx, m, ev, cache); err != nil || !visible {
+					continue
+				}
+			}
+			if len(out) == q.Limit {
+				// A further visible row exists: the page ends at the previous one.
+				return out, deliveryCursor, nil
+			}
+			out = append(out, d.Delivery)
+			deliveryCursor = aiCursor(d.created, d.ID)
+		}
+		if len(batch) <= q.Limit {
+			return out, "", nil
+		}
 	}
-	return out, rows.Err()
+}
+
+// coreBroadcast reports whether a queued delivery is a core event sent to its
+// subscribers, the kind enqueue checks with moduleMayRead. Module-originated rows (a
+// created_by) and targeted grants are not.
+func coreBroadcast(sender, action string) bool {
+	return sender == "" && action != grantEvent && !directEvents[action]
+}
+
+// deliveryEvent reads back the event a queued payload names.
+func deliveryEvent(eventID, payload string) domain.Event {
+	var p EventPayload
+	_ = json.Unmarshal([]byte(payload), &p)
+	return domain.Event{Meta: domain.Meta{ID: domain.ID(eventID)}, Action: p.Action, RecordType: p.RecordType,
+		RecordID: domain.ID(p.RecordID), MatterID: domain.ID(p.MatterID)}
 }
 
 // Run pumps and delivers until ctx ends, every interval. The core starts it beside its

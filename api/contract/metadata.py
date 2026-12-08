@@ -1220,6 +1220,21 @@ REQUIRED_BACKGROUND_EVENTS = {
     "doc_tender.exception_opened": ["doc_tender:read"],
 }
 
+# Core events no operation annotates, that released modules subscribe to through a
+# wildcard (email: matter.*, contact.*; quickbooks: invoice.*). Each takes its record's
+# read scope. Any other unmapped core event is not delivered to modules.
+SUBSCRIBED_EVENT_SCOPES = {
+    **{f"matter.{name}": ["matters:read"] for name in ("marker_removed", "marker_set", "party_added", "party_updated", "wall_set")},
+    **{
+        f"contact.{name}": ["contacts:read"]
+        for name in (
+            "address_added", "address_updated", "email_added", "email_updated", "phone_added",
+            "phone_changed", "phone_updated", "tag_added", "tag_updated",
+        )
+    },
+    **{f"invoice.{name}": ["invoices:read"] for name in ("paid", "send_undone", "viewed")},
+}
+
 def publish_event_scopes(spec: dict) -> None:
     """Map every emitted event to the read scope of the resource that emits it. Unknown events stay unmapped."""
     buckets: dict[str, list[set[str]]] = {}
@@ -1243,6 +1258,8 @@ def publish_event_scopes(spec: dict) -> None:
     registry: dict[str, list[str]] = {}
     for event, groups in buckets.items():
         registry[event] = _event_scope_choice(event, groups)
+    for event, scopes in SUBSCRIBED_EVENT_SCOPES.items():
+        registry.setdefault(event, list(scopes))
     for event, scopes in REQUIRED_BACKGROUND_EVENTS.items():
         current = registry.get(event) or []
         if current != scopes:
@@ -1604,6 +1621,7 @@ __all__ = [
     'PAYMENT_STATUS_GRAPH',
     'PRIVATE_GRANT_FIELDS',
     'REQUIRED_BACKGROUND_EVENTS',
+    'SUBSCRIBED_EVENT_SCOPES',
     'SERVICE_PRINCIPAL_ISSUANCE',
     'SUPPORTED_QUALIFIERS',
     'VERSION_GRANT_FIELDS',
