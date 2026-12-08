@@ -328,10 +328,10 @@ def _platform(api: Contract) -> None:
             "context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's "
             "credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method "
             "except notifications/initialized needs the session cookie or a bearer token, initialize and "
-            "tools/list included; a request with neither gets HTTP 401 unauthenticated before the method is read. "
+            "tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. "
             "A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in "
             "params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a "
-            "tool result with isError true and the problem body in structuredContent. The security list on this "
+            "tool result with isError true and the core's error body in structuredContent. The security list on this "
             "operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; "
             "the running core refuses both."
         ),
@@ -812,7 +812,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/me/settings",
         operation_id="updateMeSettings",
         summary="Update my settings",
-        description="The idle timeout can be any value up to the firm maximum.",
+        description="idle_timeout_seconds runs from 60 seconds up to the firm's idle timeout; a value outside that range returns validation on idle_timeout_seconds.",
         tag="Identity",
         features=["me-settings"],
         roles=ANY,
@@ -1460,7 +1460,7 @@ def _practice(api: Contract) -> None:
         filters=["active"],
     )
     api.spec["paths"]["/api/v1/marker-definitions"]["post"]["description"] += (
-        "Admin only, with settings:write. Modules can't call it: a module registers markers in its own "
+        " Admin only, with settings:write. Modules can't call it: a module registers markers in its own "
         "namespace with createModuleMarker and markers:write, and that scope doesn't make it an admin."
     )
     api.add(
@@ -2301,8 +2301,8 @@ def _billing(api: Contract) -> None:
             "contact, and the selected processor: trust deposits use the configured trust account and deposit "
             "limits, and operating consultation fees use fee_type and the current server fee. A client can't pay "
             "an invoice directly. The core sends processor_authorization in the payment.processor_authorized "
-            "event to that module only. This call creates no payment, posts no trust, and puts no grant in its "
-            "own response. An unregistered module, or any module other than the named processor, gets no grant. A "
+            "event to that module only; the grant never appears in this call's response, and the call writes no "
+            "payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A "
             "walled matter the caller can't see is not_found and issues nothing. An operating destination needs "
             "payments:write on the caller and on the module; a trust destination also needs trust:write on both, "
             "checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. "
@@ -3517,7 +3517,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/lock/renew",
         operation_id="renewEditLock",
         summary="Renew an edit lock",
-        description="Keeps the lock while the editor is open. A lock lapses after editor.lock_timeout_seconds, 5 minutes by default.",
+        description="Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default. The OpenAPI settings list names it editor.lock_timeout_seconds.",
         tag="Editor",
         features=["edit-locks"],
         roles=STAFF,
@@ -3676,7 +3676,7 @@ def _files(api: Contract) -> None:
     storage_move = api.spec["paths"]["/api/v1/storage-moves"]["post"]
     storage_move["description"] = (
         storage_move["description"].rstrip()
-        + "scope matter needs matter_id, and the caller must be on that matter's wall before any byte is "
+        + " scope matter needs matter_id, and the caller must be on that matter's wall before any byte is "
           "copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole "
           "firm."
     )
@@ -3936,7 +3936,8 @@ def _shell(api: Contract) -> None:
         summary="Search",
         description=(
             "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. "
-            "The API needs q of at least search.min_characters; the UI also sends scope. Matter walls and "
+            "The API needs q of at least search.min_chars characters (2 by default) and returns validation on q "
+            "otherwise; the OpenAPI settings list names that key search.min_characters. scope defaults to all. Matter walls and "
             "attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens "
             "/billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown "
             "through the files service and are offered to staff roles only. A matter file hit opens "
@@ -4152,7 +4153,8 @@ def _shell(api: Contract) -> None:
     )
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["x-togavsu-error-codes"] = ["layout_limit"]
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["description"] += (
-        " Saving a named layout past home.saved_layouts_per_user (10 by default) returns layout_limit."
+        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. "
+        "The OpenAPI settings list names that key home.saved_layouts_per_user."
     )
     api.add(
         "post",
@@ -4522,7 +4524,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}",
         operation_id="updateSetting",
         summary="Update a setting",
-        description="Admin only. Applies on the next request, and the audit log stores the old and new values. A locked setting returns validation on value. The OpenAPI document names setting_locked for a locked key and use_provider_endpoint for a secret one; the running core sends validation for a locked key and neither code.",
+        description="Admin only. Applies on the next request, and the audit log stores the old and new values. A locked setting returns validation on value for anything but its default. The OpenAPI document names setting_locked for a locked key and use_provider_endpoint for a secret one; the running core sends validation for a locked key and neither code.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -4537,7 +4539,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/settings/{setting_key}/reset",
         operation_id="resetSetting",
         summary="Reset a setting to its default",
-        description="Admin only. Restores the default and audits the change. A locked setting is refused.",
+        description="Admin only. Restores the default and audits the change. A locked setting resets too, because its default is the one value it accepts.",
         tag="Settings",
         features=["settings"],
         roles=ADMIN,
@@ -5378,8 +5380,8 @@ def _modules(api: Contract) -> None:
         operation_id="createModuleContractLink",
         summary="Approve a module contract link",
         description=(
-            "An admin links a consumer module to a provider for one named contract and module.contract_linked "
-            "fires. Each contract gets one provider per firm unless the provider declares many."
+            "An admin links a consumer module to a provider for one named contract. Emits module.contract_linked. "
+            "Each contract gets one provider per firm unless the provider declares many."
         ),
         tag="Modules",
         features=["modules"],
@@ -5564,7 +5566,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/marketplace/listings",
         operation_id="listMarketplaceListings",
         summary="Browse the marketplace",
-        description="Reads the marketplace through the core. An empty modules.marketplace_url returns marketplace_unconfigured. A pulled listing is left out, and a flagged listing includes the operator's note.",
+        description="Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured (the OpenAPI settings list calls the key modules.marketplace_url). A pulled listing is left out, and a flagged listing includes the operator's note.",
         tag="Modules",
         features=["marketplace"],
         roles=ADMIN,
@@ -5886,5 +5888,5 @@ def _payments(api: Contract) -> None:
         ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
         ("post", "/api/v1/operating/payments/{payment_id}/write-failure", "reportOperatingIntakeWriteFailure", ["payments:write"]),
     ]:
-        api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. It never charges, retries, or changes the stored receipt.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
+        api.add(method, path, operation_id=op, summary="Read an intake operating receipt" if method=="get" else "Report failed module intake recording after an approved charge", description="Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.", tag="Billing", features=["payments"], roles=STAFF, scopes=scopes, body_schema=obj({"error_message":ident}) if method=="post" else None, response_schema=result, extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
     api.add("post", "/hooks/lawpay", operation_id="receiveLawPayWebhook", summary="Log every LawPay webhook", description="Needs the URL token the admin entered. An unset, missing, or wrong token gets 401, and nothing is stored or changed. Only application/json is accepted (415 otherwise), and a body over 1 MiB gets 413. An accepted delivery returns 200. The hook saves the raw payload first. Only a known pending LawPay payment can become completed or failed. Completed, failed and reversed payments remain untouched. An unknown transaction id is logged and nothing more. Never writes the trust ledger or calls LawPay.", tag="Billing", features=["payments"], roles=None, scopes=[], public=True, body_schema=result, response_schema=result, extra_responses={"401":{"description":"Webhook token unset, missing, or wrong. Nothing stored or changed."},"413":{"description":"Body exceeds 1 MiB."},"415":{"description":"Content-Type must be application/json."}}, extra_parameters=[{"name":"token", "in":"query", "required":True, "schema":{"type":"string"}, "description":"Sealed runtime webhook token from Admin > Payments."}])

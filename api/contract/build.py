@@ -93,8 +93,8 @@ def build_marketplace() -> dict:
             "summary": "The read and operator contract for the separate marketplace service.",
             "description": (
                 "The core browses and polls this service. The operator doesn't review modules; the signature "
-                "identifies the publisher. The server below is a placeholder, and the core reads the real host "
-                "from the modules.marketplace_url setting."
+                "identifies the publisher. The server below is a placeholder; the core reads the real host from "
+                "the modules.marketplace_address setting, which the core settings list in the OpenAPI document calls modules.marketplace_url."
             ),
         },
         "servers": [{"url": "https://marketplace.example.invalid", "description": "A placeholder, not a live host."}],
@@ -272,7 +272,7 @@ def build_marketplace() -> dict:
     report = spec["paths"]["/v1/reports"]["post"]
     report["responses"]["202"] = report["responses"].pop("200")
     report["responses"]["429"] = {"description": "rate_limited. One report per IP per module every report_window_days (including closed reports), plus reports_per_ip_per_day and the separate per-address report_requests_per_minute setting.", "content": problem}
-    add("get", "/v1/alerts", "listAlerts", "Flags, pulls, and malware and restore alerts for module ids the core asks about.", auth=True, response="Alert")
+    add("get", "/v1/alerts", "listAlerts", "Flag, pull, malware, and restore alerts for the module ids the core asks about.", auth=True, response="Alert")
     spec["paths"]["/v1/alerts"]["get"]["parameters"] = [
         {"name": "module_id", "in": "query", "required": False, "schema": {"type": "string"}},
         {"name": "since", "in": "query", "required": False, "schema": {"type": "string", "format": "date-time"}},
@@ -412,13 +412,14 @@ def _webhooks() -> dict:
                     + MODULE_SENDER_DESCRIPTION
                     + "X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts "
                     "over api.webhook_window_hours, 8 attempts over 24 hours by default. "
-                    "A grant event carries its grant in the body's task_authorization field and the opaque credential in X-Togavsu-Task-Authorization. "
+                    "A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. "
+                    "The running core never fills the task_authorization field that the WebhookEvent schema lists. "
                     "The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. "
                     "A claim object the caller sends isn't a grant. "
                     "An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. "
                     "A revoked module bearer is unauthenticated. "
                     "A different module id is forbidden, and another matter, file, or version is not_found. "
-                    "An operation outside the grant is forbidden, and a field outside the grant is field_locked. "
+                    "Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. "
                     "An attorney-only field stays not_found. Each operation still needs its approved scopes. "
                     "A grant gives no admin or firm-wide access. "
                     "file.background_authorized delivers background_file_authorization to the installed module that holds files:write. "
@@ -475,7 +476,7 @@ def _webhooks() -> dict:
                         "in": "header",
                         "required": False,
                         "schema": {"type": "string"},
-                        "description": "An opaque credential the core verifies. The issued claim object is in the body's task_authorization field, and a caller can't send that object back as proof. Absent when the event carries no task grant.",
+                        "description": "An opaque credential the core verifies. The grant object rides in the matching body field (processor_authorization or refund_authorization), and a caller can't send that object back as proof. Absent when the event carries no task grant.",
                     },
                 ],
                 "requestBody": {
