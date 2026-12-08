@@ -772,12 +772,53 @@ func (h *Handler) switchDomain(w http.ResponseWriter, r *http.Request, c Caller)
 }
 
 func (h *Handler) deliveries(w http.ResponseWriter, r *http.Request, c Caller) {
-	d, err := h.Svc.Deliveries(r.Context(), c.Principal, r.URL.Query().Get("module_id"))
+	q, err := h.deliveryQuery(r)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": d, "page": map[string]any{"limit": len(d) + 1, "next_cursor": nil}})
+	d, next, err := h.Svc.Deliveries(r.Context(), c.Principal, q)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	page := map[string]any{"limit": q.Limit, "next_cursor": nil}
+	if next != "" {
+		page["next_cursor"] = next
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": d, "page": page})
+}
+
+// deliveryQuery reads listWebhookDeliveries' module_id, cursor and limit. limit defaults
+// to api.page_size and may not exceed api.max_page_size.
+func (h *Handler) deliveryQuery(r *http.Request) (DeliveryQuery, error) {
+	v := r.URL.Query()
+	q := DeliveryQuery{Module: v.Get("module_id"), Cursor: v.Get("cursor")}
+	limit, err := h.pageLimit(r)
+	q.Limit = limit
+	return q, err
+}
+
+// pageLimit is the page size a list request asks for: api.page_size by default, and
+// between 1 and api.max_page_size.
+func (h *Handler) pageLimit(r *http.Request) (int, error) {
+	def, err := h.Svc.intSetting(r.Context(), "api.page_size")
+	if err != nil {
+		return zero, err
+	}
+	max, err := h.Svc.intSetting(r.Context(), "api.max_page_size")
+	if err != nil {
+		return zero, err
+	}
+	raw := r.URL.Query().Get("limit")
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < one || n > max {
+		return zero, invalid("limit", "limit is between 1 and api.max_page_size")
+	}
+	return n, nil
 }
 
 func (h *Handler) aiCall(w http.ResponseWriter, r *http.Request, c Caller) {
@@ -830,23 +871,9 @@ func (h *Handler) aiCallQuery(r *http.Request) (AICallQuery, error) {
 			*f.to = t
 		}
 	}
-	def, err := h.Svc.intSetting(r.Context(), "api.page_size")
-	if err != nil {
-		return q, err
-	}
-	max, err := h.Svc.intSetting(r.Context(), "api.max_page_size")
-	if err != nil {
-		return q, err
-	}
-	q.Limit = def
-	if raw := v.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < one || n > max {
-			return q, invalid("limit", "limit is between 1 and api.max_page_size")
-		}
-		q.Limit = n
-	}
-	return q, nil
+	limit, err := h.pageLimit(r)
+	q.Limit = limit
+	return q, err
 }
 
 // --- frames ---
