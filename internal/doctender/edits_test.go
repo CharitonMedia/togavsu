@@ -1,6 +1,7 @@
 package doctender
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -90,5 +91,34 @@ func TestTextChange(t *testing.T) {
 	}
 	if got := markdownBody("---\nsource: a.txt\n---\n\nBody text"); got != "Body text" {
 		t.Fatalf("body %q", got)
+	}
+}
+
+// A small edit to a recording keeps its summary, and its transcript PDF still follows
+// the new version.
+func TestASmallRecordingEditRefreshesItsTranscript(t *testing.T) {
+	e := newEnv(t)
+	f := e.upload(e.staff, e.open, "call.wav", "audio/wav", toneWAV(onFor(4)))
+	e.drain()
+	docs := e.derivedOf(e.get(e.attorney, f.ID))
+	if docs[roleTranscript].ID == "" {
+		t.Fatalf("setup: derived %v", docs)
+	}
+	before := e.versionCount(docs[roleTranscript])
+	longer := toneWAV(onFor(6))
+	if _, err := e.files.SaveVersion(e.ctx, e.staff, f.ID, bytes.NewReader(longer), int64(len(longer)), files.SaveOptions{How: "upload"}); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.advance(2*minuteUnit + secondUnit)
+	e.drain()
+	if j := e.jobFor(f.ID); j.Status != StatusPublished || j.Reason != reasonEdit {
+		t.Fatalf("edit job %s/%s (%s)", j.Status, j.Reason, j.LastError)
+	}
+	after := e.derivedOf(e.get(e.attorney, f.ID))
+	if after[roleTranscript].ID != docs[roleTranscript].ID {
+		t.Fatalf("a second transcript was made: %v", after)
+	}
+	if n := e.versionCount(after[roleTranscript]); n != before+1 {
+		t.Fatalf("transcript has %d versions after the edit, was %d", n, before)
 	}
 }

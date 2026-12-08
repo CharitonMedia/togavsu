@@ -160,7 +160,10 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			return err
 		}
 		if kept != nil {
-			return s.publish(ctx, w, c, kept, nil)
+			if err := s.publish(ctx, w, c, kept, nil); err != nil {
+				return err
+			}
+			return s.deriveFresh(ctx, w)
 		}
 	}
 	// Steps 3 and 4.
@@ -196,7 +199,13 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 	if err := s.publish(ctx, w, c, byName["label"], byName["categorize"]); err != nil {
 		return err
 	}
-	// The derived documents are named after the recording as it was just published.
+	return s.deriveFresh(ctx, w)
+}
+
+// deriveFresh writes a recording's transcript and write-up PDFs from the version just
+// published, named after the recording as it now stands. Every path that publishes a
+// recording, a small edit included, ends here.
+func (s *Service) deriveFresh(ctx context.Context, w *work) error {
 	if w.kind == typeAudio || w.kind == typeVideo {
 		if f, err := s.d.Files.Get(ctx, s.d.System, w.file.ID); err == nil {
 			w.file = f

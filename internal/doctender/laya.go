@@ -40,6 +40,15 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	if base == "" {
 		return layaAnswer{}, errLayaOff
 	}
+	// The category model gets the AI tab's wait before fallback (ai.timeout), covering
+	// the answer's body too, so a stalled service sends the file to the language model
+	// and never holds the worker.
+	wait, err := s.duration(ctx, "ai.timeout")
+	if err != nil {
+		return layaAnswer{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	if r := []rune(text); len(r) > layaTextChars {
 		text = string(r[:layaTextChars])
 	}

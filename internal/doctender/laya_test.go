@@ -258,3 +258,27 @@ func TestCategoryTrainingFile(t *testing.T) {
 		t.Fatalf("corrected row %+v", r)
 	}
 }
+
+// A category model that answers more slowly than the AI tab's wait is treated as down:
+// the language model picks the category.
+func TestCategoryModelStalls(t *testing.T) {
+	e := newEnv(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(func() { close(release); slow.Close() })
+	e.set("doctender.laya_url", slow.URL)
+	e.set("ai.timeout", "1s")
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	if got := e.get(e.attorney, f.ID); got.CategoryID == nil || *got.CategoryID != "court_filing" {
+		t.Fatalf("category %v", got.CategoryID)
+	}
+	if _, how := e.categoryHow(string(f.ID)); how != "model" {
+		t.Fatalf("decided by %s", how)
+	}
+}
