@@ -35,9 +35,9 @@ func MatterFilesLayout() Page {
 }
 
 // FileStorageLayout declares the storage admin page: backends, moves and alerts, in
-// the main column.
+// the main column. The page is for admins only, so only admins keep layouts of it.
 func FileStorageLayout() Page {
-	return Page{ID: FileStoragePageID, Title: "Files and storage", Panels: []Panel{
+	return Page{ID: FileStoragePageID, Title: "Files and storage", Admin: true, Panels: []Panel{
 		{ID: PanelStorageBackends, Title: "Storage backends"},
 		{ID: PanelStorageMoves, Title: "Move files"},
 		{ID: PanelStorageAlerts, Title: "Storage alerts"},

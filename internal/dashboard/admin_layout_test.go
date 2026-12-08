@@ -138,3 +138,30 @@ func TestAdminPageSetupsSaveApplyDefault(t *testing.T) {
 		}
 	}
 }
+
+// The storage admin page is admin-only: other staff are not offered it and can
+// neither read nor keep layouts of it, and an admin can.
+func TestFileStoragePageIsAdminOnly(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	page := pagelayout.FileStorageLayout()
+	if err := svc.RegisterPage(page); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []domain.Principal{attyP, staffP} {
+		for _, offered := range svc.PagesFor(p) {
+			if offered.ID == page.ID {
+				t.Fatalf("%s is offered the storage page", p.UserID)
+			}
+		}
+		if _, err := svc.LayoutsOn(ctx, p, page.ID); code(err) != domain.CodeNotFound {
+			t.Fatalf("%s lists storage setups: %v", p.UserID, err)
+		}
+		if err := svc.MovePanel(ctx, p, page.ID, pagelayout.PanelStorageMoves, PanelHide); code(err) != domain.CodeNotFound {
+			t.Fatalf("%s arranged the storage page: %v", p.UserID, err)
+		}
+	}
+	if err := svc.MovePanel(ctx, adminP, page.ID, pagelayout.PanelStorageMoves, PanelUp); err != nil {
+		t.Fatalf("admin arranging the storage page: %v", err)
+	}
+}

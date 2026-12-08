@@ -19,6 +19,9 @@ func TestDocumentPagesRegistry(t *testing.T) {
 			t.Fatalf("page id %q", pg.ID)
 		}
 		seen[pg.ID] = true
+		if pg.Admin != (pg.ID == FileStoragePageID) {
+			t.Fatalf("page %q admin %v", pg.ID, pg.Admin)
+		}
 		if pg.Title == "" || len(pg.Tabs) != 0 {
 			t.Fatalf("page %q: title %q, tabs %v", pg.ID, pg.Title, pg.Tabs)
 		}
