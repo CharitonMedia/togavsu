@@ -124,9 +124,9 @@ expect_refusal 'usage:' bash "$signer"
 expect_refusal 'not a release tag' bash "$signer" bogus "$test_work/tags"
 expect_refusal 'module tags file is missing' bash "$signer" "$tag" "$test_work/missing"
 printf 'documents v1.1.0\n' > "$test_work/incomplete"
-expect_refusal '12 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
+expect_refusal '15 alpha modules' bash "$signer" "$tag" "$test_work/incomplete"
 
-# Generate workflow-shaped assets and GitHub-shaped source tarballs for all 12
+# Generate workflow-shaped assets and GitHub-shaped source tarballs for all 15
 # unmodified reference packages. Patch tests compare every byte outside two lines.
 python3 - "$modules_dir" "$test_work" "$tag" <<'PY'
 import hashlib, json, pathlib, re, sys, tarfile, zipfile
@@ -177,7 +177,7 @@ if new != expected:
     sys.exit('patch changed bytes outside container.image/container.digest')
 PY
 done < "$test_work/tags"
-echo "PASS argument checks and minimal manifest patches for 12 reference modules"
+echo "PASS argument checks and minimal manifest patches for 15 reference modules"
 cat > "$test_work/edge.yaml" <<'YAML'
 id: documents
 version: '1.1.0'
@@ -307,8 +307,8 @@ expect_refusal 'Laya build context is missing' bash "$fetcher" "$test_work/no-su
 unset LAYA_MODEL_SHA256
 echo "PASS Laya model fetch: asset mapping, exact file set, model.sha256 copy, optional question.json, committed README.md, readable files, missing/changed file, hashes-file and stale-folder refusals"
 
-# Full offline signing run: 15 dispatches (core, supervisor, togavsu-laya and 12 modules), 12 packages on
-# module releases, the same 12 and one index on the core release.
+# Full offline signing run: 18 dispatches (core, supervisor, togavsu-laya and 15 modules), 15 packages on
+# module releases, the same 15 and one index on the core release.
 WORKDIR=$test_work/requested-work bash "$signer" "$tag" "$test_work/tags" > "$test_work/sign.log" 2>&1 || { cat "$test_work/sign.log" >&2; fail 'full signing run'; }
 [[ ! -e $test_work/requested-work ]] || fail 'WORKDIR was not removed'
 index=$LOCAL_RELEASES_DIR/assets/$ORG/togavsu/$tag/modules.json
@@ -319,8 +319,8 @@ root, index = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 calls = [json.loads(line) for line in (root / 'gh.log').read_text().splitlines()]
 dispatches = [row for row in calls if row[:2] == ['workflow', 'run']]
 uploads = [row for row in calls if row[:2] == ['release', 'upload']]
-if len(dispatches) != 15 or len(uploads) != 25:
-    sys.exit('expected exactly 15 image dispatches and 25 asset uploads')
+if len(dispatches) != 18 or len(uploads) != 31:
+    sys.exit('expected exactly 18 image dispatches and 31 asset uploads')
 core = json.loads((index.parent / 'digests.json').read_text())
 signed = {arg for row in dispatches if row[row.index('--repo') + 1] == 'CharitonMedia/togavsu' for arg in row if arg.startswith('digest=')}
 if signed != {'digest=' + image['digest'] for image in core['images']} or len(core['images']) != 3:
@@ -462,7 +462,7 @@ expect_refusal 'package container.digest mismatch' env TOGAVSU_RELEASE_TAG="$tag
 cp "$test_work/package.good" "$package"
 cp "$test_work/index.good" "$index"
 jq '.modules[1]=.modules[0]' "$test_work/index.good" > "$index"
-expect_refusal '12 alpha modules' env TOGAVSU_RELEASE_TAG="$tag" bash "$verifier"
+expect_refusal '15 alpha modules' env TOGAVSU_RELEASE_TAG="$tag" bash "$verifier"
 cp "$test_work/index.good" "$index"
 echo "PASS package signature, archived container.digest and complete-module-set checks"
 
