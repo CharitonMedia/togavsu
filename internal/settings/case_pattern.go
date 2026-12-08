@@ -20,7 +20,7 @@ const (
 func DeriveCasePattern(example string) (string, error) {
 	ex := strings.TrimSpace(example)
 	if ex == "" {
-		return "", fmt.Errorf("%w: an example is empty; type a real case number", ErrInvalid)
+		return "", fmt.Errorf("%w: one example is empty; remove it or type a case number", ErrInvalid)
 	}
 	// Forty characters is a format bound for one example, not a firm setting.
 	if len(ex) > 40 {
