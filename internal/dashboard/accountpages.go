@@ -71,7 +71,7 @@ func (h *Handler) accounts() (*Accounts, error) {
 // redirectErr sends a screen-rendering POST back to back with the error's message.
 func redirectErr(w http.ResponseWriter, r *http.Request, back string, err error) (string, string, any, error) {
 	var api *domain.APIError
-	msg := "Togavsu hit an unexpected error. Try again. If it happens again, expand the sidebar if it's collapsed and tell the admins with Report a problem."
+	msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
 	if errors.As(err, &api) {
 		msg = api.Message
 	}

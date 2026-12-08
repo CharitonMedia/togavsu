@@ -351,7 +351,7 @@ func (h *Handler) form(fn func(r *http.Request, p domain.Principal) (string, str
 		back, notice, err := fn(r, p)
 		if err != nil {
 			var api *domain.APIError
-			msg := "Togavsu hit an unexpected error. Try again. If it happens again, expand the sidebar if it's collapsed and tell the admins with Report a problem."
+			msg := "Togavsu hit an unexpected error. Try again. If it keeps happening, tell an admin. On a wider screen you can also send a report with Report a problem near the bottom of the sidebar; if the sidebar is collapsed, click the menu button first."
 			if errors.As(err, &api) {
 				msg = api.Message
 			}

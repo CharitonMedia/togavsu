@@ -429,10 +429,12 @@ def _webhooks() -> dict:
                     "createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. "
                     "An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. "
                     "payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. "
-                    "The OpenAPI document also describes a grant on file.version_created for a malware scanner, names "
-                    "webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an "
-                    "attorney-only conflict record is never serialized; the running core issues no file.version_created "
-                    "grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery."
+                    "The running core issues no file.version_created grant, though the OpenAPI document describes one "
+                    "for a malware scanner. The OpenAPI document names webhooks.retry_attempts and "
+                    "webhooks.retry_window_hours as the retry settings; the core reads api.webhook_attempts and "
+                    "api.webhook_window_hours. The OpenAPI document also says an attorney-only conflict record is never "
+                    "serialized. The core makes no separate attorney-only check on delivery, and conflict.checked has no "
+                    "read scope, so no module gets it."
                 ),
                 "x-togavsu-task-delivery": MALWARE_DELIVERY,
                 "x-togavsu-processor-delivery": PAYMENT_PROCESSOR,

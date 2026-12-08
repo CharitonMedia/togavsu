@@ -1491,7 +1491,7 @@ SCHEMAS = _register(
         ),
         "CalendarOccupancyBlock": _obj(
             {"starts_at":_dt(), "ends_at":_dt(), "all_day":{"type":"boolean"}}, ["starts_at", "ends_at", "all_day"],
-            "Firm-wide occupancy for a service call under calendar:read. An event on a walled matter counts only when it has no assigned attendee user; an inactive user doesn't count as assigned. Each block is an event that overlaps the requested interval, with its start, end, and all_day and nothing else: no ids, no video, and no other details.",
+            "Firm-wide occupancy for a service call under calendar:read. An event on a walled matter counts only when it has no assigned attendee user; an inactive user doesn't count as assigned. Each block is an event that overlaps the requested interval and carries only starts_at, ends_at, and all_day.",
         ),
         "CalendarBusyBlock": _obj(
             {"starts_at": _dt(), "ends_at": _dt(), "all_day": {"type": "boolean"}},
@@ -1858,7 +1858,7 @@ SCHEMAS = _register(
                 "matter_id": _null(_uuid()),
                 "contact_id": _null(_uuid()),
             },
-            description="Metadata a person may edit without a new file version. Doc Tender still can't replace a person-locked name, category, matter, or grouping. Name stays on the rename method. Folder stays on the move method.",
+            description="Metadata a person may edit without a new file version. Doc Tender still can't replace a person-locked name, category, matter, or grouping. Change the name with renameFile and the folder with moveFile.",
         ),
         "FileLink": _meta(
             {

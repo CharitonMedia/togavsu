@@ -53,7 +53,7 @@ A contact's SSN or EIN comes through the API only. Anyone who isn't an attorney 
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->
-Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. The Matter id and Author user id boxes narrow it too. A matter's id is the last part of its page address, after /practice/matters/. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
+Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. The Matter id and Author user id boxes narrow it too. A matter's id is the last part of its page address, after /practice/matters/. A user's id is the last part of the address that user's **Edit** link opens on Administrative > Users and roles, so only an admin can look it up. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
 
 ## Activities Feed {#practice-activity}
 <!-- template: practice/activity.html | path: /practice/activity | where: Activity > Activities Feed | keywords: recent activity, clients, staff, agents -->

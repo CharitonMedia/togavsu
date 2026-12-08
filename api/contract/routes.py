@@ -1059,10 +1059,11 @@ def _identity(api: Contract) -> None:
         operation_id="grantClientAccess",
         summary="Grant or refresh client portal access",
         description=(
-            "Creates or finds the client user linked to contact_id, sets a temporary password with "
-            "must_change_password, emails the sign-in address by system mail, and returns {user_id, created, "
-            "email, mail_status}. The password never comes back. The email defaults to the contact's primary "
-            "email; with none, the call returns 400."
+            "Creates or finds the client user linked to contact_id and gives it a temporary password with "
+            "must_change_password. System mail sends the client the sign-in email, that temporary password, and "
+            "the portal sign-in link when the firm domain is set. The response is {user_id, created, email, "
+            "mail_status} and never includes the password. The email defaults to the contact's primary email; "
+            "with none, the call returns 400."
         ),
         tag="Identity",
         features=["client-access"],
@@ -4035,9 +4036,9 @@ def _shell(api: Contract) -> None:
     created["x-togavsu-access"]["recipient"] = "named_on_create"
     created["summary"] = "Create notifications for resolved recipients"
     created["description"] = (
-        "Resolves recipients from user_id, audience, or recipient_roles (service call only), drops users the "
-        "matter wall excludes, creates one notification per recipient, and sends email where the recipient's "
-        "preference has it on. Returns {created, notification_ids}."
+        "Resolves recipients from user_id, audience, or recipient_roles (service call only) and drops users the "
+        "matter wall excludes. Each remaining recipient gets one notification, and an email too where their "
+        "preference has email on. Returns {created, notification_ids}."
     )
     created["responses"]["201"]["content"]["application/json"]["schema"] = {"$ref": "#/components/schemas/CreateNotificationResult"}
     api.add(
@@ -5883,7 +5884,7 @@ def _payments(api: Contract) -> None:
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, accepts a deposit within the Admin > Payments minimum and maximum, charges once, and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. No raw card data, no retries, and no recovery sweeps. If the charge succeeds and the write after it fails, the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
                 tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,
