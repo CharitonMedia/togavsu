@@ -5528,7 +5528,7 @@
         "arrange": "review_confidence on the Doc Tender tab has been changed away from its inventoried default.",
         "action": "Press Reset to default on review_confidence and issue the next request.",
         "expect": [
-          "review_confidence is back to its inventoried default: 0.90."
+          "review_confidence is back to its inventoried default: 0.955."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -5536,6 +5536,46 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-P3-review_confidence",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change category_model_address applies on the next request",
+        "arrange": "Record the process start time. Setting category_model_address on the Doc Tender tab starts at its inventoried default.",
+        "action": "Change category_model_address on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of category_model_address is in effect.",
+          "The audit row for category_model_address has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset category_model_address to its default",
+        "arrange": "category_model_address on the Doc Tender tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on category_model_address and issue the next request.",
+        "expect": [
+          "category_model_address is back to its inventoried default: http://laya:8000."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-category_model_address",
         "criterion": "AC-029",
         "polarity": "positive",
         "expected_exit_code": 0
@@ -5608,7 +5648,7 @@
         "arrange": "retry_schedule on the Doc Tender tab has been changed away from its inventoried default.",
         "action": "Press Reset to default on retry_schedule and issue the next request.",
         "expect": [
-          "retry_schedule is back to its inventoried default: 6 attempts: 2 at once, then 15 minutes, 2 hours, 12 hours, and 24 hours."
+          "retry_schedule is back to its inventoried default: 4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -5663,12 +5703,12 @@
       {
         "phase": 5,
         "kind": "e2e",
-        "title": "Change daily_summary_email applies on the next request",
-        "arrange": "Record the process start time. Setting daily_summary_email on the Doc Tender tab starts at its inventoried default.",
-        "action": "Change daily_summary_email on its admin tab and issue the next request.",
+        "title": "Change needs_attention_email applies on the next request",
+        "arrange": "Record the process start time. Setting needs_attention_email on the Doc Tender tab starts at its inventoried default.",
+        "action": "Change needs_attention_email on its admin tab and issue the next request.",
         "expect": [
-          "The new value of daily_summary_email is in effect.",
-          "The audit row for daily_summary_email has the old value and the new value.",
+          "The new value of needs_attention_email is in effect.",
+          "The audit row for needs_attention_email has the old value and the new value.",
           "The process start time is unchanged."
         ],
         "evidence": [
@@ -5676,7 +5716,7 @@
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-P2-daily_summary_email",
+        "id": "AC-029-P2-needs_attention_email",
         "criterion": "AC-029",
         "polarity": "positive",
         "expected_exit_code": 0
@@ -5684,58 +5724,18 @@
       {
         "phase": 5,
         "kind": "e2e",
-        "title": "Reset daily_summary_email to its default",
-        "arrange": "daily_summary_email on the Doc Tender tab has been changed away from its inventoried default.",
-        "action": "Press Reset to default on daily_summary_email and issue the next request.",
+        "title": "Reset needs_attention_email to its default",
+        "arrange": "needs_attention_email on the Doc Tender tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on needs_attention_email and issue the next request.",
         "expect": [
-          "daily_summary_email is back to its inventoried default: on, 7:00 a.m. firm time."
+          "needs_attention_email is back to its inventoried default: 7:00 a.m. firm time."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-P3-daily_summary_email",
-        "criterion": "AC-029",
-        "polarity": "positive",
-        "expected_exit_code": 0
-      },
-      {
-        "phase": 5,
-        "kind": "e2e",
-        "title": "Change exception_email_bundle applies on the next request",
-        "arrange": "Record the process start time. Setting exception_email_bundle on the Doc Tender tab starts at its inventoried default.",
-        "action": "Change exception_email_bundle on its admin tab and issue the next request.",
-        "expect": [
-          "The new value of exception_email_bundle is in effect.",
-          "The audit row for exception_email_bundle has the old value and the new value.",
-          "The process start time is unchanged."
-        ],
-        "evidence": [
-          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
-        ],
-        "status": "pending",
-        "mocks_accepted": false,
-        "id": "AC-029-P2-exception_email_bundle",
-        "criterion": "AC-029",
-        "polarity": "positive",
-        "expected_exit_code": 0
-      },
-      {
-        "phase": 5,
-        "kind": "e2e",
-        "title": "Reset exception_email_bundle to its default",
-        "arrange": "exception_email_bundle on the Doc Tender tab has been changed away from its inventoried default.",
-        "action": "Press Reset to default on exception_email_bundle and issue the next request.",
-        "expect": [
-          "exception_email_bundle is back to its inventoried default: at most one email every 15 minutes."
-        ],
-        "evidence": [
-          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
-        ],
-        "status": "pending",
-        "mocks_accepted": false,
-        "id": "AC-029-P3-exception_email_bundle",
+        "id": "AC-029-P3-needs_attention_email",
         "criterion": "AC-029",
         "polarity": "positive",
         "expected_exit_code": 0
@@ -9199,7 +9199,7 @@
         "arrange": "review_confidence was changed away from its inventoried default.",
         "action": "Reset review_confidence and read it.",
         "expect": [
-          "A value of review_confidence other than 0.90 fails the criterion."
+          "A value of review_confidence other than 0.955 fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -9207,6 +9207,44 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F3-review_confidence",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change to category_model_address requires a restart",
+        "arrange": "category_model_address on the Doc Tender tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "category_model_address still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-category_model_address",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves category_model_address changed",
+        "arrange": "category_model_address was changed away from its inventoried default.",
+        "action": "Reset category_model_address and read it.",
+        "expect": [
+          "A value of category_model_address other than http://laya:8000 fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-category_model_address",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -9275,7 +9313,7 @@
         "arrange": "retry_schedule was changed away from its inventoried default.",
         "action": "Reset retry_schedule and read it.",
         "expect": [
-          "A value of retry_schedule other than 6 attempts: 2 at once, then 15 minutes, 2 hours, 12 hours, and 24 hours fails the criterion."
+          "A value of retry_schedule other than 4 tries: at once, then 1 minute, 10 minutes, and 1 hour on the fallback model fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -9328,18 +9366,18 @@
       {
         "phase": 5,
         "kind": "e2e",
-        "title": "Change to daily_summary_email requires a restart",
-        "arrange": "daily_summary_email on the Doc Tender tab was changed.",
+        "title": "Change to needs_attention_email requires a restart",
+        "arrange": "needs_attention_email on the Doc Tender tab was changed.",
         "action": "Issue the next request without a restart.",
         "expect": [
-          "daily_summary_email still at its previous value fails the criterion."
+          "needs_attention_email still at its previous value fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-F2-daily_summary_email",
+        "id": "AC-029-F2-needs_attention_email",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -9347,56 +9385,18 @@
       {
         "phase": 5,
         "kind": "e2e",
-        "title": "Reset leaves daily_summary_email changed",
-        "arrange": "daily_summary_email was changed away from its inventoried default.",
-        "action": "Reset daily_summary_email and read it.",
+        "title": "Reset leaves needs_attention_email changed",
+        "arrange": "needs_attention_email was changed away from its inventoried default.",
+        "action": "Reset needs_attention_email and read it.",
         "expect": [
-          "A value of daily_summary_email other than on, 7:00 a.m. firm time fails the criterion."
+          "A value of needs_attention_email other than 7:00 a.m. firm time fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-F3-daily_summary_email",
-        "criterion": "AC-029",
-        "polarity": "failure",
-        "expected_exit_code": 0
-      },
-      {
-        "phase": 5,
-        "kind": "e2e",
-        "title": "Change to exception_email_bundle requires a restart",
-        "arrange": "exception_email_bundle on the Doc Tender tab was changed.",
-        "action": "Issue the next request without a restart.",
-        "expect": [
-          "exception_email_bundle still at its previous value fails the criterion."
-        ],
-        "evidence": [
-          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
-        ],
-        "status": "pending",
-        "mocks_accepted": false,
-        "id": "AC-029-F2-exception_email_bundle",
-        "criterion": "AC-029",
-        "polarity": "failure",
-        "expected_exit_code": 0
-      },
-      {
-        "phase": 5,
-        "kind": "e2e",
-        "title": "Reset leaves exception_email_bundle changed",
-        "arrange": "exception_email_bundle was changed away from its inventoried default.",
-        "action": "Reset exception_email_bundle and read it.",
-        "expect": [
-          "A value of exception_email_bundle other than at most one email every 15 minutes fails the criterion."
-        ],
-        "evidence": [
-          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
-        ],
-        "status": "pending",
-        "mocks_accepted": false,
-        "id": "AC-029-F3-exception_email_bundle",
+        "id": "AC-029-F3-needs_attention_email",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -13000,7 +13000,7 @@
   },
   {
     "id": "AC-041",
-    "requirement": "A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 770a8fab12392485c0c2789fb254da7d9296df4d.",
+    "requirement": "A DOCX opens in the editor, saves as a new version and opens in Word with no repair prompt; a second user sees the edit lock, which frees 5 minutes after the editor closes without saving; New Pleading fills its caption from the matter; the Document editor tab shows commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -13034,7 +13034,7 @@
       "integrate-documents",
       "integrate-extensions"
     ],
-    "note": "LawCraft commit 770a8fab12392485c0c2789fb254da7d9296df4d. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.",
+    "note": "LawCraft commit 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94. A DOCX round-trips through Word with no repair prompt. The lock is visible to the second user and frees 5 minutes after the editor closes without a save. New Pleading fills the caption from the matter.",
     "legacy_failures": [],
     "positive": [
       {
@@ -13104,7 +13104,7 @@
         "arrange": "Admin session.",
         "action": "Open the Document editor tab.",
         "expect": [
-          "The tab shows 770a8fab12392485c0c2789fb254da7d9296df4d."
+          "The tab shows 3b0d76e06eb780ea6c1b70fe42f8a818380a6f94."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13303,7 +13303,7 @@
   },
   {
     "id": "AC-043",
-    "requirement": "A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary, its folder and a saved Markdown copy.",
+    "requirement": "A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary and a saved Markdown copy, in the folder it arrived in.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -13323,14 +13323,16 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -13338,6 +13340,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "modules"
     ],
     "note": "Staff upload, client upload, drop folder, and a sample-module file each finish within 10 minutes with no nightly batch. The pattern name is the only name. The legacy .doc slot is the old binary Word failure. The OLE stand-in in the corpus is not evidence that wordcraft-cli converted it.",
@@ -13354,7 +13357,7 @@
         "expect": [
           "Each job finishes within 10 minutes of arrival.",
           "None waited for a nightly run.",
-          "Each file's only name is the naming pattern, with a category, a summary, a folder, and a saved Markdown copy."
+          "Each file's only name is the naming pattern, with a category, a summary, and a saved Markdown copy, in the folder it arrived in."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13373,7 +13376,7 @@
         "arrange": "Corpus file sources/module/matter-clock.txt written through the sample module.",
         "action": "Wait for the job.",
         "expect": [
-          "It finishes within 10 minutes with the pattern name, category, summary, folder, and Markdown copy."
+          "It finishes within 10 minutes with the pattern name, category, summary, and Markdown copy, in the folder it arrived in."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13388,11 +13391,12 @@
       {
         "phase": 4,
         "kind": "integration",
-        "title": "Legacy .doc converts and checks counts",
+        "title": "Legacy .doc converts and records its counts",
         "arrange": "A .doc that wordcraft-cli opens. Do not use the corpus OLE stand-in hash.",
-        "action": "Process it and compare wordcraft-cli's word count and page count to the document's own counts.",
+        "action": "Process it and read its result.",
         "expect": [
-          "The counts match.",
+          "It is published with a Markdown copy.",
+          "The document's own word and page counts are recorded beside it.",
           "The file is not the structural stand-in."
         ],
         "evidence": [
@@ -13448,11 +13452,12 @@
       {
         "phase": 4,
         "kind": "integration",
-        "title": "High-tier category published on disagreement",
-        "arrange": "Label model says court_filing. Check model says correspondence.",
+        "title": "Unsure category model pick published",
+        "arrange": "The category model says court_filing at 0.950. The categorizing model says correspondence.",
         "action": "Read the published category.",
         "expect": [
-          "court_filing is not published."
+          "court_filing is not published.",
+          "correspondence is published, decided by the categorizing model."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -13506,21 +13511,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Corpus file legacy/scanned-120.pdf has 120 image-only pages. The product injects the failure at page 49 and resumes at page 49. Pages 1 through 48 are not redone.",
     "legacy_failures": [
@@ -13612,21 +13620,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Eight photos: a three-page letter and a five-page lease. Each photo paints LETTER or LEASE and PAGE n OF m. The pass is two PDFs and two Markdown copies, pages in order. The corpus bad-merge and bad-split files are the old wrong outputs, not a pass.",
     "legacy_failures": [
@@ -13737,21 +13748,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "Audio gets a Markdown transcript with timestamps and no unexplained gap over 30 seconds. Video adds what is on screen, on the same timeline. The corpus tone and color frames are the synthetic inputs.",
     "legacy_failures": [],
@@ -13858,14 +13872,16 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -13873,6 +13889,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "practice"
     ],
     "note": "A file on a closed matter makes no model call and is listed as Not processed (matter closed). Reopening the matter processes it.",
@@ -13961,7 +13978,7 @@
   },
   {
     "id": "AC-048",
-    "requirement": "A password-protected PDF, a damaged file and a low-confidence label each land in the review queue, email the admin, and stay listed, viewable and downloadable with a flag.",
+    "requirement": "A password-protected PDF, a damaged file and a file whose matter can't be matched each land in the review queue, are on the next morning's needs-attention email, and stay listed, viewable and downloadable with a flag.",
     "status": "pending",
     "product_acceptance": "pending",
     "in_scope_phases": [
@@ -13980,23 +13997,26 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
-    "note": "Password-protected, damaged, and low-confidence files go to the review queue, email the admin, and stay listed, viewable, and downloadable with a flag. The corpus password PDF is a structural stand-in. Evidence has to come from a file a PDF library reports as encrypted. Score 890 of 1000 queues. Score 900 does not queue for low confidence.",
+    "note": "Password-protected, damaged, and unmatched files go to the review queue, are on the next morning's needs-attention email, and stay listed, viewable, and downloadable with a flag. The corpus password PDF is a structural stand-in. Evidence has to come from a file a PDF library reports as encrypted. A category model pick at the confidence setting (0.955) stands; one just below it goes to the categorizing model, never to the queue.",
     "legacy_failures": [
       "password_pdf"
     ],
@@ -14005,11 +14025,11 @@
         "phase": 4,
         "kind": "e2e",
         "title": "Three exceptions stay available",
-        "arrange": "A PDF the library reports as encrypted, corpus exceptions/damaged.pdf, and a label at 890 thousandths.",
-        "action": "Process each.",
+        "arrange": "A PDF the library reports as encrypted, corpus exceptions/damaged.pdf, and a file with no matter whose parties match none.",
+        "action": "Process each, then let the needs-attention email time pass.",
         "expect": [
           "Each is in the review queue.",
-          "Each emails the admin.",
+          "Each is on one needs-attention email to the admin.",
           "Each is listed, viewable, and downloadable.",
           "Each shows a flag naming the failure."
         ],
@@ -14047,12 +14067,13 @@
       {
         "phase": 4,
         "kind": "integration",
-        "title": "Threshold boundary",
-        "arrange": "One result at 900 thousandths and one at 899.",
-        "action": "Read the review queue.",
+        "title": "Category model threshold boundary",
+        "arrange": "One category model pick at 0.955 and one at 0.954.",
+        "action": "Read each published category and the review queue.",
         "expect": [
-          "900 is not queued for low confidence.",
-          "899 is queued."
+          "The 0.955 pick is published as the category model's.",
+          "The 0.954 file's category is the categorizing model's.",
+          "Neither is in the review queue."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14106,21 +14127,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "A person-set name, category, or matter stays put on reprocess. Grouping is locked the same way. Reprocess adds a Markdown version and keeps the old one.",
     "legacy_failures": [],
@@ -14245,7 +14269,8 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
@@ -14253,7 +14278,8 @@
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
@@ -14262,6 +14288,7 @@
       "doc-tender",
       "integrate-documents",
       "integrate-extensions",
+      "alpha-doc-tender",
       "platform"
     ],
     "note": "The Markdown copy uses the original base name plus .md. It follows the original's walls. Files search matches it. Phase 7 checks that the backup contains it. The arrival name is not the search name.",
@@ -14390,21 +14417,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "The Doc Tender tab edits the pattern and the categories. A status token is refused and the saved pattern stays. A new category is used on the next file. received-date is allowed. received, draft, and file-status are not.",
     "legacy_failures": [],
@@ -14437,7 +14467,7 @@
         "action": "Process a file the model places in that category.",
         "expect": [
           "The file's category is the new one.",
-          "It is filed in the mapped folder."
+          "It stays in the folder it arrived in."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
@@ -14515,21 +14545,24 @@
       "integrate-documents",
       "integrate-extensions",
       "release",
-      "release-final"
+      "release-final",
+      "alpha-doc-tender"
     ],
     "implementing_domains": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "pending_dependencies": [
       "integrate-practice",
       "integrate-finance",
       "doc-tender",
       "integrate-documents",
-      "integrate-extensions"
+      "integrate-extensions",
+      "alpha-doc-tender"
     ],
     "note": "With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.",
     "legacy_failures": [],

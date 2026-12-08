@@ -1,8 +1,7 @@
-# Security problems
+# Report security problems privately
 
-Report security problems privately through GitHub's private vulnerability reporting.
-Open this repository's **Security** tab and choose **Report a vulnerability**.
-Never report a security problem in a public issue.
+Open this repository's **Security** tab and choose **Report a vulnerability**. Don't open a public issue for it. Anyone can read those, attackers included.
 
-Only the latest alpha release is supported.
-You can expect an acknowledgement and a fix in a later release.
+Say which Togavsu version you run and how to make the problem happen. Use made-up client data in anything you send.
+
+Only the latest alpha release gets security fixes. You'll get an acknowledgement. A confirmed problem is fixed in a later release.

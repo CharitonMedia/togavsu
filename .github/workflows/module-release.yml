@@ -151,7 +151,7 @@ jobs:
           cat "$RUNNER_TEMP/digests.json" >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$MODULE_ID $TAG" \
-              --notes "Image unsigned until the integration lead attaches the release signature."
+              --notes "Don't use this image until its release signature is attached. Check that signature with cosign against the Togavsu release key, deploy/release/cosign.pub in CharitonMedia/togavsu."
           fi
           gh release upload "$TAG" "$RUNNER_TEMP/digests.json" --repo "$GITHUB_REPOSITORY"
 
