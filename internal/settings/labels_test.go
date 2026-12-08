@@ -162,6 +162,7 @@ var expectedLabels = map[string]string{
 	"doctender.audio_max_gap":                  "Largest Transcript Gap",
 	"doctender.audio_check_window":             "Transcript Check Window",
 	"doctender.video_frame_interval":           "Video Frame Interval",
+	"doctender.video_segment":                  "Video Segment Length",
 	"doctender.provider_down_threshold":        "Provider Outage Threshold",
 	"home.max_saved_layouts":                   "Saved Layouts per User",
 	"search.min_chars":                         "Search Start",

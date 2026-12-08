@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http/httptest"
 	"strings"
@@ -367,8 +368,8 @@ func TestNoMatterPhotosAreNeverGroupedAcrossContacts(t *testing.T) {
 		}
 	}
 	// The no-contact photo was labeled on its own, without waiting for a grouping call.
-	if n := e.ai.callCount("grouping"); n != 4 {
-		t.Fatalf("%d grouping calls, want 4 (model and check, once per contact)", n)
+	if n := e.ai.callCount("grouping"); n != 2 {
+		t.Fatalf("%d grouping calls, want 2 (one read per contact)", n)
 	}
 }
 
@@ -403,10 +404,11 @@ func TestGroupedFileRefusesMixedScopes(t *testing.T) {
 type fakeDocs struct {
 	md           string
 	words, pages int
+	err          error
 }
 
 func (f fakeDocs) ToMarkdown(context.Context, string, []byte) (string, int, int, error) {
-	return f.md, f.words, f.pages, nil
+	return f.md, f.words, f.pages, f.err
 }
 
 // cfb builds a version 3 compound file holding one \x05SummaryInformation stream with
@@ -576,10 +578,10 @@ func TestDocAndRTFCountsAreTheDocumentsOwn(t *testing.T) {
 	}
 }
 
-// A DOC or RTF passes only when the converter agrees with the document's own counts;
-// with none to check against, it goes to review rather than being published as
-// checked.
-func TestWordFamilyChecksAreIndependent(t *testing.T) {
+// A Word-family conversion that works is accepted, as in the staff portal. The
+// document's own word and page counts are kept as a note on the unit and never fail it,
+// even when they differ from the conversion. A conversion that fails is an exception.
+func TestWordFamilyConversionIsAcceptedCountsAreNotes(t *testing.T) {
 	e := newEnv(t)
 	e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
 	e.svc.d.Docs = fakeDocs{md: "Dear counsel the hearing moved", words: 5, pages: 1}
@@ -590,31 +592,34 @@ func TestWordFamilyChecksAreIndependent(t *testing.T) {
 	rtfText := e.upload(e.staff, e.open, "plain.rtf", "application/rtf", []byte(`{\rtf1\ansi Dear counsel the hearing moved\par}`))
 	rtfOff := e.upload(e.staff, e.open, "longer.rtf", "application/rtf", []byte(`{\rtf1\ansi Dear counsel the hearing moved to Monday\par}`))
 	e.drain()
-	for _, f := range []files.FileView{good, rtfInfo, rtfText} {
-		u := e.unitsFor(e.jobFor(f.ID).ID)[0]
-		if u.Status != unitPassed || !strings.Contains(u.CheckResult, "document says 5") {
-			t.Fatalf("%s: %s %q", f.Name, u.Status, u.CheckResult)
-		}
-		if ex := e.openExceptions(f.ID); len(ex) != 0 {
-			t.Fatalf("%s: %+v", f.Name, ex)
-		}
-	}
 	for _, c := range []struct {
 		f    files.FileView
-		want string
-	}{{off, "document says 9"}, {none, "no word count of its own"}, {rtfOff, "document says 7"}} {
+		note string
+	}{{good, "document says 5"}, {rtfInfo, "document says 5"}, {rtfText, "document says 5"}, {off, "document says 9"}, {none, ""}, {rtfOff, "document says 7"}} {
 		u := e.unitsFor(e.jobFor(c.f.ID).ID)[0]
-		if u.Status != unitFailed || !strings.Contains(u.CheckResult, c.want) {
-			t.Fatalf("%s: %s %q", c.f.Name, u.Status, u.CheckResult)
+		if u.Status != unitPassed || u.CheckMethod != "converted" || !strings.Contains(u.CheckResult, "converted: words 5") {
+			t.Fatalf("%s: %s %s %q", c.f.Name, u.Status, u.CheckMethod, u.CheckResult)
 		}
-		ex := e.openExceptions(c.f.ID)
-		if len(ex) != 1 || ex[0].Kind != "extraction_failed" {
+		if c.note != "" && !strings.Contains(u.CheckResult, c.note) || c.note == "" && strings.Contains(u.CheckResult, "document says") {
+			t.Fatalf("%s: note %q", c.f.Name, u.CheckResult)
+		}
+		if ex := e.openExceptions(c.f.ID); len(ex) != 0 {
 			t.Fatalf("%s: %+v", c.f.Name, ex)
 		}
-		_, md := e.markdown(e.attorney, c.f.ID)
-		if !strings.Contains(md, "[unresolved: document]") {
-			t.Fatalf("%s published as checked:\n%s", c.f.Name, md)
+		if _, md := e.markdown(e.attorney, c.f.ID); strings.Contains(md, "[unresolved: document]") {
+			t.Fatalf("%s marked unresolved:\n%s", c.f.Name, md)
 		}
+	}
+	// A conversion that does not work fails, and the file goes to the review queue.
+	e.svc.d.Docs = fakeDocs{err: errors.New("wordcraft-cli could not open it")}
+	bad := e.upload(e.staff, e.open, "broken.doc", "application/msword", cfb(t, 5, 1, true))
+	e.drain()
+	u := e.unitsFor(e.jobFor(bad.ID).ID)[0]
+	if u.Status != unitFailed || !strings.Contains(u.LastError, "could not open it") {
+		t.Fatalf("broken.doc: %s %q", u.Status, u.LastError)
+	}
+	if ex := e.openExceptions(bad.ID); len(ex) != 1 || ex[0].Kind != "extraction_failed" {
+		t.Fatalf("broken.doc: %+v", ex)
 	}
 }
 
@@ -751,20 +756,12 @@ func TestParseModelPrices(t *testing.T) {
 	}
 }
 
-// Opus checkpoint P2: when the grouping models disagree, the photos wait for a person.
-// A photo the person sets on its own is then labeled and filed, and photos the person
-// groups are marked grouped, not left in the review queue's exception state.
-func TestPersonGroupingAfterDisagreementFinishesEveryPhoto(t *testing.T) {
+// A person may group photos before the quiet time ends. A photo the person sets on its
+// own is then labeled and filed, and photos the person groups are marked grouped.
+func TestPersonGroupingBeforeTheQuietTimeFinishesEveryPhoto(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(f *fakeAI) { f.splitGroups = map[string]bool{"gpt-test-fast": true} })
 	photos := uploadPhotos(e)
 	e.drain()
-	// The grouping unit retries on disagreement, then tries the check method, then
-	// sends the photos to the review queue.
-	for k := 0; k < 12; k++ {
-		e.clock.advance(24 * 60 * minuteUnit)
-		e.drain()
-	}
 	latest := func(file domain.ID) (string, string) {
 		t.Helper()
 		var status, stage string
@@ -772,11 +769,6 @@ func TestPersonGroupingAfterDisagreementFinishesEveryPhoto(t *testing.T) {
 			t.Fatal(err)
 		}
 		return status, stage
-	}
-	for _, p := range photos[:3] {
-		if status, stage := latest(p.ID); status != StatusException || stage != stageAwaitingGroup {
-			t.Fatalf("%s before a person groups it: %s at %s, want the models' disagreement to wait for a person", p.Name, status, stage)
-		}
 	}
 	spec := string(photos[0].ID) + ";" + string(photos[1].ID) + "," + string(photos[2].ID)
 	if err := e.svc.PersonGrouping(e.ctx, e.attorney, spec); err != nil {
@@ -789,6 +781,11 @@ func TestPersonGroupingAfterDisagreementFinishesEveryPhoto(t *testing.T) {
 	for _, p := range photos[1:3] {
 		if status, stage := latest(p.ID); status != StatusPublished || stage != stageGrouped {
 			t.Fatalf("%s grouped by a person: %s at %s, want grouped", p.Name, status, stage)
+		}
+	}
+	for _, p := range photos[:3] {
+		if g, err := e.svc.groupOf(e.ctx, p.ID); err != nil || g.How != "person" {
+			t.Fatalf("%s: group %+v %v", p.Name, g, err)
 		}
 	}
 }

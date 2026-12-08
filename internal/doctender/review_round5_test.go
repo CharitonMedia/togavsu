@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
 
@@ -49,26 +48,43 @@ func TestDocTenderNamesAFileOnce(t *testing.T) {
 	}
 }
 
-// Opus checkpoint P2: Retry on a grouping disagreement is refused, as Accept is, since
-// the photo's job waits on its group and a retry would leave it unpublished.
-func TestRetryOnAGroupingDisagreementIsRefused(t *testing.T) {
+// A grouping answer that is never a valid grouping is retried, then asked of the
+// fallback model; when that fails too, each photo is filed on its own, as the staff
+// portal does. No photo waits in the review queue.
+func TestAnUnusableGroupingFilesEachPhotoAlone(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(f *fakeAI) { f.splitGroups = map[string]bool{"gpt-test-fast": true} })
+	e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
+	e.ai.set(func(f *fakeAI) {
+		f.badGrouping = map[string]bool{"gpt-test-strong": true, "gpt-test-fast": true}
+	})
 	photos := uploadPhotos(e)
 	e.drain()
-	for k := 0; k < 12; k++ {
+	for k := 0; k < 3; k++ {
 		e.clock.advance(24 * 60 * minuteUnit)
 		e.drain()
 	}
-	items := e.openExceptions(photos[0].ID)
-	if len(items) != 1 || !items[0].Grouping() {
-		t.Fatalf("items %+v, want one grouping disagreement", items)
+	groups, err := e.svc.jobsWhere(e.ctx, `kind = ?`, kindGroup)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("group jobs %v %v", groups, err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "retry"}); !isCode(err, domain.CodeValidation) {
-		t.Fatalf("Retry on a grouping disagreement: %v, want refused", err)
+	if groups[0].Status != StatusPublished {
+		t.Fatalf("group job %s %s", groups[0].Status, groups[0].LastError)
 	}
-	if left := e.openExceptions(photos[0].ID); len(left) != 1 || left[0].ID != items[0].ID {
-		t.Fatalf("the grouping item did not stay open: %+v", left)
+	u := e.unitsFor(groups[0].ID)[0]
+	if u.Status != unitPassed || u.CheckMethod != "each_photo_alone" || !strings.HasPrefix(u.Method, methodCheckFallback) || u.Attempts < 2 {
+		t.Fatalf("grouping unit %s %s %s after %d attempts", u.Status, u.Method, u.CheckMethod, u.Attempts)
+	}
+	for _, p := range photos {
+		g, err := e.svc.groupOf(e.ctx, p.ID)
+		if err != nil || g.How != "single" || len(g.Members) != 1 {
+			t.Fatalf("%s: group %+v %v, want on its own", p.Name, g, err)
+		}
+		if j := e.jobFor(p.ID); j.Status != StatusPublished || j.Stage != stageDone {
+			t.Fatalf("%s: %s at %s, want labeled and published on its own", p.Name, j.Status, j.Stage)
+		}
+		if items := e.openExceptions(p.ID); len(items) != 0 {
+			t.Fatalf("%s has review items %+v", p.Name, items)
+		}
 	}
 }
 

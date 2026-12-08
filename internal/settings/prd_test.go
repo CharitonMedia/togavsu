@@ -87,6 +87,7 @@ func TestPRDDefaults(t *testing.T) {
 		"doctender.audio_max_gap":                              "30s",
 		"doctender.audio_check_window":                         "5m0s",
 		"doctender.video_frame_interval":                       "1s",
+		"doctender.video_segment":                              "2m0s",
 		"doctender.provider_down_threshold":                    "1h0m0s",
 		"home.max_saved_layouts":                               "10",
 		"search.min_chars":                                     "2",

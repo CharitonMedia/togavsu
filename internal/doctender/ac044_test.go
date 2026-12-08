@@ -87,7 +87,8 @@ func TestAC044ScannedPDFResumesAtPage49(t *testing.T) {
 		if !strings.Contains(u.Text, fmt.Sprintf("PAGE %d OF 120", k+1)) {
 			t.Fatalf("%s reads %q", u.Name, u.Text)
 		}
-		if u.Method != "ocr" || u.CheckMethod != e.deps.Second.Name() || !strings.HasPrefix(u.CheckResult, "agreement ") {
+		// A scan is accepted on one usable read; no second reader has to agree.
+		if u.Method != "ocr" || u.CheckMethod != "answered" || u.CheckModel != "" {
 			t.Fatalf("%s: method %s check %s %s", u.Name, u.Method, u.CheckMethod, u.CheckResult)
 		}
 		// Each unit is stored before the next page starts.

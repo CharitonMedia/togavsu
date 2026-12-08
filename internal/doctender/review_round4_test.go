@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
 
@@ -144,36 +143,41 @@ func TestPixelBombPhotoIsDamaged(t *testing.T) {
 	}
 }
 
-// Opus checkpoint P2: Accept on a grouping disagreement is refused (there is no single
-// answer), and a person's grouping closes the photos' items.
-func TestGroupingDisagreementNeedsAPersonsGrouping(t *testing.T) {
+// Grouping is one model read, accepted when it is a valid grouping of the photos. A
+// check model that would group differently is never asked, and nothing goes to the
+// review queue.
+func TestGroupingIsOneReadWithNoSecondModel(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) { f.splitGroups = map[string]bool{"gpt-test-fast": true} })
 	photos := uploadPhotos(e)
 	e.drain()
-	for k := 0; k < 12; k++ {
-		e.clock.advance(24 * 60 * minuteUnit)
-		e.drain()
+	e.clock.advance(10 * minuteUnit)
+	e.drain()
+	if n := e.ai.callCount("grouping"); n != 1 {
+		t.Fatalf("%d grouping calls, want 1", n)
 	}
-	items := e.openExceptions(photos[0].ID)
-	if len(items) != 1 || !items[0].Grouping() {
-		t.Fatalf("items %+v, want one grouping disagreement", items)
-	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); !isCode(err, domain.CodeValidation) {
-		t.Fatalf("Accept on a grouping disagreement: %v, want refused", err)
-	}
-	var all []domain.ID
-	for _, p := range photos {
-		all = append(all, p.ID)
-	}
-	spec := strings.Join(idStrings(all[:3]), ",") + ";" + strings.Join(idStrings(all[3:]), ",")
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "correct", Grouping: spec}); err != nil {
+	letter, err := e.svc.groupOf(e.ctx, photos[0].ID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	e.drain()
+	lease, err := e.svc.groupOf(e.ctx, photos[7].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if letter.ID == lease.ID || len(letter.Members) < 2 || len(lease.Members) < 2 {
+		t.Fatalf("want two document groups, got %+v and %+v", letter, lease)
+	}
+	groups, err := e.svc.jobsWhere(e.ctx, `kind = ?`, kindGroup)
+	if err != nil || len(groups) != 1 {
+		t.Fatalf("group jobs %v %v", groups, err)
+	}
+	u := e.unitsFor(groups[0].ID)[0]
+	if u.Status != unitPassed || u.CheckMethod != "valid_partition" || u.CheckModel != "" || strings.HasPrefix(u.Method, methodCheckFallback) {
+		t.Fatalf("grouping unit %+v", u)
+	}
 	for _, p := range photos {
-		if left := e.openExceptions(p.ID); len(left) != 0 {
-			t.Fatalf("%s keeps open items after a person grouped it: %+v", p.Name, left)
+		if items := e.openExceptions(p.ID); len(items) != 0 {
+			t.Fatalf("%s has review items %+v", p.Name, items)
 		}
 	}
 }

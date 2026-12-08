@@ -125,13 +125,13 @@ func TestAC045PhotosBecomeTwoDocumentsInOrder(t *testing.T) {
 			t.Fatalf("photo not downloadable: %v", err)
 		}
 	}
-	// Each grouping was decided once, by two agreeing models.
-	if n := e.ai.callCount("grouping"); n != 2 {
-		t.Fatalf("%d grouping calls, want 2 (model and check)", n)
+	// Each grouping was decided once, by one model read accepted as a valid grouping.
+	if n := e.ai.callCount("grouping"); n != 1 {
+		t.Fatalf("%d grouping calls, want 1", n)
 	}
 	e.clock.advance(10 * minuteUnit)
 	e.drain()
-	if n := e.ai.callCount("grouping"); n != 2 {
+	if n := e.ai.callCount("grouping"); n != 1 {
 		t.Fatalf("grouping redone: %d calls", n)
 	}
 }
@@ -152,7 +152,7 @@ func TestAC045QuietTimeWaitsForTheLastPhoto(t *testing.T) {
 	}
 	e.clock.advance(9 * minuteUnit)
 	e.drain()
-	if e.ai.callCount("grouping") != 2 {
+	if e.ai.callCount("grouping") != 1 {
 		t.Fatalf("grouping calls %d", e.ai.callCount("grouping"))
 	}
 }
@@ -184,7 +184,8 @@ func TestAC046AudioTranscriptCoversTheRecording(t *testing.T) {
 		t.Fatalf("long transcript misses the second part:\n%s", md)
 	}
 	units := e.unitsFor(e.jobFor(long.ID).ID)
-	if !strings.Contains(units[0].CheckMethod, "second_transcription") || !strings.Contains(units[0].CheckResult, "covered 00:01:30 of 00:01:30") {
+	// One transcription, accepted because it covers the recording; no second one is compared.
+	if units[0].CheckMethod != "coverage" || units[0].CheckModel != "" || !strings.Contains(units[0].CheckResult, "covered 00:01:30 of 00:01:30") {
 		t.Fatalf("check %s %s", units[0].CheckMethod, units[0].CheckResult)
 	}
 }
@@ -221,8 +222,9 @@ func TestAC046UnexplainedGapFailsTheCheck(t *testing.T) {
 	}
 }
 
-// AC-046 P2 and F2: the video's report puts the transcript and what's on screen on one
-// timeline.
+// AC-046 P2 and F2: a video is read a segment at a time (one frame a second, every
+// frame of a segment in one vision call), then written up in one account with the
+// transcript. The Markdown copy carries the write-up and the timeline.
 func TestAC046VideoReportAddsWhatIsOnScreen(t *testing.T) {
 	e := newEnv(t)
 	f := e.upload(e.staff, e.open, "frames.avi", "video/x-msvideo", framesAVI([]color.RGBA{{255, 0, 0, 255}, {0, 255, 0, 255}, {0, 0, 255, 255}}))
@@ -230,19 +232,55 @@ func TestAC046VideoReportAddsWhatIsOnScreen(t *testing.T) {
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("job %s %s %+v", j.Status, j.LastError, e.openExceptions(f.ID))
 	}
+	if n := e.ai.callCount("segment"); n != 1 {
+		t.Fatalf("%d segment calls, want the three frames in one", n)
+	}
 	_, md := e.markdown(e.attorney, f.ID)
-	for _, want := range []string{"## Timeline: transcript and what's on screen", "- **00:00:00** Said: Speaker 1: steady tone",
-		"- **00:00:00** On screen: a solid red frame", "- **00:00:01** On screen: a solid green frame", "- **00:00:02** On screen: a solid blue frame"} {
+	for _, want := range []string{"## Overview\n\nA short test video of colored frames, first 0:00: a solid red frame.",
+		"## Chronological account\n\n0:00-0:02: the frames change color. Heard: [00:00:00] Speaker 1: steady tone",
+		"## Key moments", "## Gaps and inconsistencies",
+		"## Timeline: transcript and what's on screen", "- **00:00:00** Said: Speaker 1: steady tone",
+		"- **00:00:00** On screen: Segment 1 (0:00 to 0:03)", "0:00: a solid red frame\n0:01: a solid green frame\n0:02: a solid blue frame"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("report misses %q:\n%s", want, md)
 		}
 	}
-	// A Zoom recording gets the transcript only.
+	units := e.unitsFor(e.jobFor(f.ID).ID)
+	names := []string{}
+	for _, u := range units {
+		names = append(names, u.Name)
+	}
+	if strings.Join(names[:3], ",") != "transcript,frames 00:00:00,write-up" {
+		t.Fatalf("units %v", names)
+	}
+	// A Zoom recording gets the transcript only: no frames and no write-up.
+	before := e.ai.callCount("writeup")
 	z := e.uploadFrom(e.staff, e.open, "zoom.avi", "video/x-msvideo", "zoom", framesAVI([]color.RGBA{{255, 0, 0, 255}}))
 	e.drain()
 	_, zmd := e.markdown(e.attorney, z.ID)
-	if strings.Contains(zmd, "On screen") || !strings.Contains(zmd, "Said:") {
+	if strings.Contains(zmd, "On screen") || strings.Contains(zmd, "## Overview") || !strings.Contains(zmd, "Said:") {
 		t.Fatalf("zoom report:\n%s", zmd)
 	}
+	if e.ai.callCount("writeup") != before {
+		t.Fatal("a Zoom recording was written up")
+	}
 	_ = domain.ID("")
+}
+
+// A write-up that never comes back is an exception; the segments and transcript stay
+// in the Markdown copy, and the write-up is marked unresolved.
+func TestAC046VideoWriteUpFailureIsAnException(t *testing.T) {
+	e := newEnv(t)
+	e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
+	e.ai.set(func(f *fakeAI) { f.failWriteUp = true })
+	f := e.upload(e.staff, e.open, "frames.avi", "video/x-msvideo", framesAVI([]color.RGBA{{255, 0, 0, 255}, {0, 255, 0, 255}}))
+	e.drain()
+	ex := e.openExceptions(f.ID)
+	if len(ex) != 1 || ex[0].Kind != "extraction_failed" || !strings.Contains(ex[0].Detail, "write-up") {
+		t.Fatalf("exceptions %+v", ex)
+	}
+	_, md := e.markdown(e.attorney, f.ID)
+	if !strings.Contains(md, "[unresolved: write-up]") || !strings.Contains(md, "0:00: a solid red frame") {
+		t.Fatalf("markdown:\n%s", md)
+	}
 }
