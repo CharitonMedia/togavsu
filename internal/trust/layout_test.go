@@ -120,9 +120,32 @@ func TestTrustScreensDrawPanels(t *testing.T) {
 			if strings.Contains(body, `id="customize-hint"`) != edit || strings.Contains(body, `id="hidden-panels"`) != edit {
 				t.Fatalf("%s edit=%v: customize hint or hidden list", s.file, edit)
 			}
+			// Every drawn panel's body scrolls on its own, so a wide table never widens
+			// the page on a phone, in either mode.
+			if got, want := strings.Count(body, `<div class="panel-body">`), strings.Count(body, `data-panel="`); got != want {
+				t.Fatalf("%s edit=%v: %d panel bodies for %d panels", s.file, edit, got, want)
+			}
 			if edit && !strings.Contains(body, `name="back" value="/trust/x?status=open"`) {
 				t.Fatalf("%s: panel forms do not return to the screen", s.file)
 			}
+		}
+	}
+}
+
+// The trust area's stylesheet keeps panels inside a phone screen: grid children may
+// shrink, a panel body scrolls sideways, and the setup bar wraps.
+func TestTrustPanelsFitPhoneWidth(t *testing.T) {
+	raw, err := os.ReadFile("../../web/static/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(raw)
+	for _, rule := range []string{
+		".area-trust .matter-grid>*,", ".area-trust .panel-body{min-width:0;max-width:100%;overflow-x:auto}",
+		".area-trust .panel-head{flex-wrap:wrap", ".area-trust .page-setups .setup-picker{flex-wrap:wrap",
+	} {
+		if !strings.Contains(css, rule) {
+			t.Fatalf("app.css lacks %q", rule)
 		}
 	}
 }

@@ -70,6 +70,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
     {{else if eq $id "matter-ledger"}}<a class="panel-link" href="/api/v1/reports/trust-client-ledger?client_id={{$v.Matter.Client}}&amp;matter_id={{$v.Matter.ID}}&amp;format=csv">Download CSV</a>
     {{end}}
   </div>
+  <div class="panel-body">
   {{if eq $id "new-entry"}}{{template "panel-new-entry" $v}}
   {{else if eq $id "entries"}}<div class="table-wrap">{{template "entries" $v}}</div>{{if $v.OlderEntries}}<p class="panel-foot"><a href="{{$v.OlderEntries}}">Older entries</a></p>{{end}}
   {{else if or (eq $id "balance-filter") (eq $id "recon-filter")}}{{template "report-filter" $v}}
@@ -88,6 +89,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
   {{else if eq $id "post-entry"}}{{template "panel-post-entry" $v}}
   {{else if eq $id "matter-ledger"}}<div class="table-wrap">{{template "entries" $v}}</div>
   {{end}}
+  </div>
 </section>{{end}}
 
 {{define "panel-new-entry"}}
