@@ -112,7 +112,7 @@ func (a *App) eventWriter(ctx context.Context, p domain.Principal) error {
 // reservedAction prevents impersonating emitted core actions while preserving
 // module timeline actions under shared domain roots (for example signing milestones).
 func reservedAction(action string) bool {
-	return api.CoreEventAction(action) || strings.HasPrefix(action, "core.") || strings.HasPrefix(action, "calendar.")
+	return api.CoreReservedAction(action)
 }
 
 // validID is a UUIDv7.

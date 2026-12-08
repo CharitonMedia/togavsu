@@ -131,3 +131,25 @@ func TestCoreEventRegistryCoversEmitSites(t *testing.T) {
 		check(name)
 	}
 }
+
+// Module event delivery requires the read scopes the contract publishes for each event.
+func TestCoreEventReadScopes(t *testing.T) {
+	for action, want := range map[string]string{
+		"trust.flag_raised":     "trust:read",
+		"payment.created":       "payments:read",
+		"matter.created":        "matters:read",
+		"contact.address_added": "contacts:read", // subscribed by a module: entered in the contract
+		"invoice.paid":          "invoices:read",
+	} {
+		scopes, known, err := CoreEventReadScopes(action)
+		if err != nil || !known || strings.Join(scopes, ",") != want {
+			t.Errorf("%s: scopes=%v known=%v err=%v, want %s", action, scopes, known, err, want)
+		}
+	}
+	// Unregistered actions, core or not, take no scopes from their root.
+	for _, action := range []string{"trust.entry_reversed", "conflict.checked", "conflict.no_go", "county.created", "calendar.synced", "nobody.knows"} {
+		if scopes, known, err := CoreEventReadScopes(action); err != nil || known || len(scopes) != 0 {
+			t.Errorf("%s: scopes=%v known=%v err=%v, want unknown", action, scopes, known, err)
+		}
+	}
+}

@@ -397,7 +397,7 @@ func TestPGWebhookRetries(t *testing.T) {
 	if n, _ := e.svc.Deliver(e.ctx); n != 0 || fails != 1 {
 		t.Fatalf("first attempt: sent %d, module hit %d", n, fails)
 	}
-	ds, _ := e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ := e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	if len(ds) != 1 || ds[0].Status != "pending" || ds[0].Attempts != 1 || !strings.Contains(ds[0].LastError, "503") {
 		t.Fatalf("after one failure (unsubscribed matter.updated must not be queued): %+v", ds)
 	}
@@ -413,7 +413,7 @@ func TestPGWebhookRetries(t *testing.T) {
 	if _, err := later.Deliver(e.ctx); err != nil || fails != 2 {
 		t.Fatalf("retry: %v, module hit %d", err, fails)
 	}
-	ds, _ = e.svc.Deliveries(e.ctx, e.admin, "matter-clock")
+	ds, _, _ = e.svc.Deliveries(e.ctx, e.admin, modules.DeliveryQuery{Module: "matter-clock", Limit: 200})
 	if ds[0].Status != "failed" || ds[0].Attempts != 2 {
 		t.Fatalf("after the last attempt: %+v", ds[0])
 	}
