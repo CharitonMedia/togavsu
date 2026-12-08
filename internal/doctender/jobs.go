@@ -650,7 +650,7 @@ func (s *Service) holdForProvider(ctx context.Context, j *Job, down *ProviderDow
 }
 
 // holdForSetup holds a job whose AI route can't be built from the AI tab: a model
-// left empty, for instance. The job waits
+// left empty, or labeling sent to a local endpoint (ErrLocalRefused). The job waits
 // on the retry schedule, so a fixed setting picks it up, and the file goes to the
 // review queue with the reason, so the firm sees why it is not processed. The item
 // closes itself once the route works (autoResolve on provider_down).

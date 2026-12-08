@@ -78,7 +78,6 @@ func TestPRDDefaults(t *testing.T) {
 		"doctender.naming_pattern":                             "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
 		"doctender.review_confidence":                          "0.955",
 		"doctender.laya_url":                                   "http://laya:8000",
-		"doctender.court_email_domains":                        "",
 		"doctender.photo_quiet":                                "10m0s",
 		"doctender.retry_schedule":                             `["0s","1m0s","10m0s","1h0m0s"]`,
 		"doctender.review_recipients":                          "admins",

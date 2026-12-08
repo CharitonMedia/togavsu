@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -88,40 +87,17 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 
 var errLayaOff = fmt.Errorf("the category model is turned off")
 
-// courtDomains reads doctender.court_email_domains: the court email domains the firm
-// lists, such as courts.mo.gov, separated by commas, spaces or new lines. Empty by
-// default, so no state's courts are built in.
-func courtDomains(raw string) []string {
-	var out []string
-	for _, d := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ';' || unicode.IsSpace(r) }) {
-		d = strings.ToLower(strings.Trim(d, "@."))
-		if d != "" {
-			out = append(out, d)
-		}
-	}
-	return out
-}
-
-// fromCourt is mail sent from one of the domains, or a subdomain of one: the address
-// ends in the domain and closes with > or a quote, as a sender's address does.
-func fromCourt(head string, domains []string) bool {
-	low := strings.ToLower(head)
-	for _, d := range domains {
-		if regexp.MustCompile(`[@.]` + regexp.QuoteMeta(d) + `[>"]`).MatchString(low) {
-			return true
-		}
-	}
-	return false
-}
+// reCourtMail is mail from the Missouri Courts e-filing system or Case.net.
+var reCourtMail = regexp.MustCompile(`courts\.mo\.gov[>"]`)
 
 // ruleCategory is a category decided without a model, as the staff portal does: a Zoom
-// recording is a call or meeting, and mail from one of the firm's court email domains
-// is a court notice. Empty when no rule applies.
-func ruleCategory(source, head string, domains []string) string {
+// recording is a call or meeting, and mail from the courts' e-filing system is a court
+// notice. Empty when no rule applies.
+func ruleCategory(source, head string) string {
 	switch {
 	case strings.EqualFold(source, "zoom"):
 		return "call_meeting"
-	case strings.EqualFold(source, "email") && fromCourt(head, domains):
+	case strings.EqualFold(source, "email") && reCourtMail.MatchString(head):
 		return "court_notice"
 	}
 	return ""

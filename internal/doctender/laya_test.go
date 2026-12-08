@@ -158,25 +158,17 @@ func TestCategoryModelOffOrDown(t *testing.T) {
 }
 
 // The staff portal's rules come first: a Zoom recording is a call or meeting and mail
-// from one of the firm's court email domains is a court notice. No model is asked. The
-// list is empty by default, so no state's courts are built in.
+// from the courts' e-filing system is a court notice. No model is asked.
 func TestCategoryRules(t *testing.T) {
 	e := newEnv(t)
 	mail := "From: Missouri Courts <noreply@courts.mo.gov>\nSubject: Notice of filing\n\nA MOTION TO WITHDRAW was filed in 23AR-CV00825.\n"
-	before := e.uploadFrom(e.staff, e.open, "filing before.txt", "text/plain", "email", []byte(mail))
-	e.drain()
-	if _, how := e.categoryHow(string(before.ID)); how == "rule" {
-		t.Fatal("court mail matched a rule with no court email domains set")
-	}
-	e.set("doctender.court_email_domains", "ecf.uscourts.gov, courts.mo.gov")
-	before2, lm := e.laya.count(), e.ai.callCount("categorizing:")
 	f := e.uploadFrom(e.staff, e.open, "filing.txt", "text/plain", "email", []byte(mail))
 	e.drain()
 	if key, how := e.categoryHow(string(f.ID)); key != "court_notice" || how != "rule" {
 		t.Fatalf("court mail: %s by %s", key, how)
 	}
-	if e.laya.count() != before2 || e.ai.callCount("categorizing:") != lm {
-		t.Fatalf("a model was asked for court mail: category model %d, language model %d", e.laya.count()-before2, e.ai.callCount("categorizing:")-lm)
+	if e.laya.count() != 0 || e.ai.callCount("categorizing:") != 0 {
+		t.Fatalf("a model was asked: category model %d, language model %d", e.laya.count(), e.ai.callCount("categorizing:"))
 	}
 	// The same text from another source is not a rule match.
 	g := e.uploadFrom(e.staff, e.open, "filing copy.txt", "text/plain", "upload", []byte(mail))
@@ -187,26 +179,14 @@ func TestCategoryRules(t *testing.T) {
 }
 
 func TestRuleCategory(t *testing.T) {
-	mo := courtDomains("courts.mo.gov,  @ECF.uscourts.gov\nexample.test")
-	if len(mo) != 3 || mo[1] != "ecf.uscourts.gov" {
-		t.Fatalf("domains %q", mo)
-	}
-	for _, tc := range []struct {
-		source, head string
-		domains      []string
-		want         string
-	}{
-		{"zoom", "", nil, "call_meeting"},
-		{"email", `From: "Case.net" <casenet@courts.mo.gov>`, mo, "court_notice"},
-		{"email", `From: <noreply@efile.courts.mo.gov>`, mo, "court_notice"},
-		{"email", `From: "Clerk" <clerk@ECF.USCOURTS.GOV>`, mo, "court_notice"},
-		{"email", `From: "Case.net" <casenet@courts.mo.gov>`, nil, ""},
-		{"email", `From: <someone@notcourts.mo.gov>`, mo, ""},
-		{"email", `see https://www.courts.mo.gov/page`, mo, ""},
-		{"upload", `<noreply@courts.mo.gov>`, mo, ""},
+	for _, tc := range []struct{ source, head, want string }{
+		{"zoom", "", "call_meeting"},
+		{"email", `From: "Case.net" <casenet@courts.mo.gov>`, "court_notice"},
+		{"email", `see https://www.courts.mo.gov/page`, ""},
+		{"upload", `<noreply@courts.mo.gov>`, ""},
 	} {
-		if got := ruleCategory(tc.source, tc.head, tc.domains); got != tc.want {
-			t.Errorf("%s %q %v: %q, want %q", tc.source, tc.head, tc.domains, got, tc.want)
+		if got := ruleCategory(tc.source, tc.head); got != tc.want {
+			t.Errorf("%s %q: %q, want %q", tc.source, tc.head, got, tc.want)
 		}
 	}
 }

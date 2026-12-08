@@ -107,7 +107,7 @@ func (DocCategory) TableName() string { return "doc_categories" }
 func DefaultDocCategories() []DocCategory {
 	return []DocCategory{
 		{Name: "court_filing", Description: "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing", Tier: "high", Folder: "Pleadings", Active: true},
-		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
+		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
 		{Name: "discovery", Description: "Interrogatories, requests for production or admission, responses, depositions", Tier: "high", Folder: "Discovery", Active: true},
 		{Name: "correspondence", Description: "Letter or email to or from the client, counsel or a third party, including plea offers", Tier: "standard", Folder: "Correspondence", Active: true},
 		{Name: "agency_notice", Description: "Letter from a government agency, such as child support, IRS, DOR, Children's Division or MSPD", Tier: "high", Folder: "Correspondence", Active: true},

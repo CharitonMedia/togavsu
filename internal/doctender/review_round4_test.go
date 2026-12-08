@@ -76,12 +76,13 @@ func TestNextWaitIgnoresWorkClaimWillNotTake(t *testing.T) {
 	_ = photos
 }
 
-// Opus checkpoint P2: a route the AI tab can't build (here labeling with no model set)
-// holds the job on the retry schedule and puts the file in the review queue
+// Opus checkpoint P2: a route the AI tab can't build (here labeling sent to a local
+// endpoint) holds the job on the retry schedule and puts the file in the review queue
 // with the reason; once the setting is fixed the file finishes and the item closes.
 func TestAISetupErrorReachesTheReviewQueue(t *testing.T) {
 	e := newEnv(t)
-	e.set("ai.labeling_model", "")
+	e.set("ai.local_base_url", e.ai.srv.URL)
+	e.set("ai.task_overrides", `{"labeling": {"provider": "local", "model": "llama-local"}}`)
 	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	e.drain()
 	j := e.jobFor(f.ID)
@@ -89,10 +90,10 @@ func TestAISetupErrorReachesTheReviewQueue(t *testing.T) {
 		t.Fatalf("job %s next %v lease %q, want held for AI setup on the retry schedule with no lease", j.Status, j.NextAttempt, j.LeaseOwner)
 	}
 	items := e.openExceptions(f.ID)
-	if len(items) != 1 || items[0].Kind != "provider_down" || !strings.Contains(items[0].Detail, "no model is set for labeling") {
-		t.Fatalf("review items %+v, want one naming the missing labeling model", items)
+	if len(items) != 1 || items[0].Kind != "provider_down" || !strings.Contains(items[0].Detail, "local endpoint") {
+		t.Fatalf("review items %+v, want one naming the local endpoint", items)
 	}
-	e.set("ai.labeling_model", "gpt-6.1-sol")
+	e.set("ai.task_overrides", `{}`)
 	e.clock.advance(e.svc.waitDelay(e.ctx))
 	e.drain()
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
