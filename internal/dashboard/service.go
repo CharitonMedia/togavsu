@@ -96,10 +96,13 @@ type ModuleNotifyKind struct {
 }
 
 // Deps wires the service. Store and Settings are required.
+type QuickCreate struct{ Title, Path string }
+
 type Deps struct {
-	Store    Store
-	Settings *settings.Registry
-	Users    Users
+	ModuleQuickCreates func(context.Context, domain.Principal) []QuickCreate
+	Store              Store
+	Settings           *settings.Registry
+	Users              Users
 	// Staff lists active staff users (seat count, problem report recipients).
 	Staff    func(ctx context.Context) ([]domain.User, error)
 	Catalog  *Catalog
@@ -799,4 +802,8 @@ func (s *Service) Widgets(ctx context.Context, p domain.Principal) ([]WidgetDef,
 		return nil, err
 	}
 	return s.d.Catalog.For(p), nil
+}
+
+func (s *Service) SetModuleQuickCreates(fn func(context.Context, domain.Principal) []QuickCreate) {
+	s.d.ModuleQuickCreates = fn
 }

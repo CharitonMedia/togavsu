@@ -206,14 +206,15 @@ type MatterItem struct {
 // Section, Subgroup, Icon, Order and Badge are CORE-08 sidebar placement fields;
 // they apply only to sidebar entries (validated in Validate).
 type Link struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Path     string `json:"path"`
-	Section  string `json:"section,omitempty"`
-	Subgroup string `json:"subgroup,omitempty"`
-	Icon     string `json:"icon,omitempty"`
-	Order    *int   `json:"order,omitempty"`
-	Badge    *Badge `json:"badge,omitempty"`
+	Roles    []domain.Role `json:"roles,omitempty"`
+	ID       string        `json:"id"`
+	Title    string        `json:"title"`
+	Path     string        `json:"path"`
+	Section  string        `json:"section,omitempty"`
+	Subgroup string        `json:"subgroup,omitempty"`
+	Icon     string        `json:"icon,omitempty"`
+	Order    *int          `json:"order,omitempty"`
+	Badge    *Badge        `json:"badge,omitempty"`
 }
 
 // Badge is a sidebar count the core fetches from the module (CORE-08).
@@ -926,6 +927,18 @@ func (m Manifest) validatePages(ok func(error) bool) bool {
 			}
 			if !ok(modulePath(f+".path", l.Path)) {
 				return false
+			}
+			for _, role := range l.Roles {
+				if role != domain.RoleAdmin && role != domain.RoleAttorney && role != domain.RoleStaff && role != domain.RoleAccountant {
+					if !ok(invalid(f+".roles", "choose staff roles")) {
+						return false
+					}
+				}
+			}
+			if len(l.Roles) > 0 && list.name != "quick_create" {
+				if !ok(invalid(f+".roles", "roles apply to quick_create entries")) {
+					return false
+				}
 			}
 			if list.name != "sidebar" {
 				if l.Section != "" || l.Subgroup != "" || l.Icon != "" || l.Order != nil || l.Badge != nil {

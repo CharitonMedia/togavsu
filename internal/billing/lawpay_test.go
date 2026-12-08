@@ -31,7 +31,7 @@ func pmsFixture(t *testing.T) (*fx, *fake.LawPay, domain.Principal, domain.ID, d
 	f := newFxStore(t, st)
 	m, contact := f.matter("PMS deposit", "hourly", 0, 0)
 	client := f.clientUser(contact)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.core_trust_account": string(f.account)})
+	restore := overrideSettings(f.svc, settingOverride{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr", "lawpay.core_trust_account": string(f.account)})
 	t.Cleanup(restore)
 	g := fake.NewLawPay()
 	f.svc.SetLawPay(LawPayDeps{Gateway: func(string, string) adapters.LawPay { return g }, SigningKey: []byte("synthetic-signing-key"), TrustAccount: func(context.Context, domain.ID) error { return nil }})
@@ -167,7 +167,7 @@ func TestPMSWebhookLogsEveryPayloadAndNeverPostsTrust(t *testing.T) {
 }
 func TestPMSOperatingFeeIsServerAuthoritative(t *testing.T) {
 	f, g, _, _, _, _ := pmsFixture(t)
-	restore := overrideSettings(f.svc, settingOverride{"lawpay.consult_fee_cents": "19123", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
+	restore := overrideSettings(f.svc, settingOverride{"lawpay.consult_fee_enabled": "true", "lawpay.emergency_fee_cents": "50000", "lawpay.consult_fee_cents": "19100", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "op", "lawpay.trust_account": "tr"})
 	defer restore()
 	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "standard_consultation"); err != nil {
 		t.Fatal(err)
@@ -175,7 +175,7 @@ func TestPMSOperatingFeeIsServerAuthoritative(t *testing.T) {
 	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.staff, fake.CardToken, "emergency_consultation"); err != nil {
 		t.Fatal(err)
 	}
-	if g.Charges[0].AccountID != "op" || g.Charges[0].AmountCents != 19123 || g.Charges[1].AmountCents != 50000 {
+	if g.Charges[0].AccountID != "op" || g.Charges[0].AmountCents != 19100 || g.Charges[1].AmountCents != 50000 {
 		t.Fatalf("fees %+v", g.Charges)
 	}
 	if _, err := f.svc.CreateOperatingCharge(f.ctx, f.accountant, fake.CardToken, "standard_consultation"); err == nil {
@@ -235,7 +235,7 @@ func TestGenericPaymentRejectsReservedLawPaySource(t *testing.T) {
 func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 	f, g, client, m, _, _ := pmsFixture(t)
 	reg := f.svc.d.Settings
-	for key, value := range map[string]string{"lawpay.min_deposit_cents": "250", "lawpay.max_deposit_cents": "800", "lawpay.consult_fee_cents": "21234", "lawpay.emergency_fee_cents": "65432", "lawpay.pay_session_minutes": "2"} {
+	for key, value := range map[string]string{"lawpay.min_deposit_cents": "250", "lawpay.max_deposit_cents": "800", "lawpay.consult_fee_cents": "21200", "lawpay.emergency_fee_cents": "65400", "lawpay.pay_session_minutes": "2"} {
 		if _, err := reg.Set(f.ctx, key, value, f.admin); err != nil {
 			t.Fatal(err)
 		}
@@ -263,7 +263,7 @@ func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if g.Charges[2].AmountCents != 21234 || g.Charges[3].AmountCents != 65432 {
+	if g.Charges[2].AmountCents != 21200 || g.Charges[3].AmountCents != 65400 {
 		t.Fatalf("fees %+v", g.Charges)
 	}
 	f.now = f.now.Add(3 * time.Minute)

@@ -1,0 +1,110 @@
+# Collect a consultation card
+
+Module pages keep an opaque origin. Their iframe and CSP sandbox never receive
+`allow-same-origin`. LawPay Hosted Fields runs in a core-owned popup, opened from
+a click on either a staff module page or a public `/p/<module>/` page. The popup
+escapes the module sandbox through the existing `allow-popups-to-escape-sandbox`
+permission. This works for public pages without introducing a second public shell.
+The module loads only the core helper. It never loads LawPay's script.
+
+Include `/payments/module-card.js`, or serve `modulekit.CardCaptureJS` as
+`text/javascript` from your own module. Call directly from a click handler:
+
+```js
+const card = await TogavsuCard.collect({
+  coreOrigin: 'https://firm.example',
+  module: 'intake',
+  purpose: 'standard_consultation', // or emergency_consultation
+  context: viewerContextToken,    // staff: current frame context token
+  // step: publicStepToken,       // public: X-Togavsu-Public-Step from the proxy
+});
+// card contains only {token_id}. Submit it once through your intake payment API.
+```
+
+Refresh an expired staff context token with the existing frame context bridge.
+Pass the core-issued public step token to the public page from the module's
+proxied request header. Never use a module API token in browser code. A public
+module must declare `getPaymentHostedFields` and `chargeOperatingFee` in
+`public_operations`. All modules need approved `payments:read` and
+`payments:write`. Public use also requires `public_pages:serve`.
+
+The core validates the capability's module, enabled installation and current
+approvals before rendering. Staff context requires an admin, attorney or staff
+viewer. Public context requires a valid core-signed public step. Only built-in
+LawPay and the two consultation purposes are supported. The current fee must be
+on and set. The demo does not collect real cards.
+
+The helper opens `/payments/card/<module>` with `request_id`, `purpose`, and
+`context` or `step`. Treat these URLs as credentials. The core sends no-referrer
+and no-store headers. Its CSP refuses framing and permits the configured HTTPS
+Hosted Fields script and nested card fields. Credentials, account ids and the
+LawPay secret key are never in this page.
+
+The message format is strict, with no additional properties:
+
+| Direction | Message |
+| --- | --- |
+| Popup to module | `{type: "togavsu:card.ready", request_id}` |
+| Module to popup | `{type: "togavsu:card.collect", request_id, purpose}` with one transferred MessagePort |
+| Popup over the bound port | `{type: "togavsu:card.token", request_id, token_id}` |
+| Popup over the bound port | `{type: "togavsu:card.cancel", request_id}` |
+| Module over the bound port | `{type: "togavsu:card.received", request_id}` |
+
+`request_id` is a fresh 16–128 character ASCII identifier using letters, digits,
+underscore or hyphen. The helper uses 128 random bits from `crypto.getRandomValues`, which is available
+in opaque origins without requiring `crypto.randomUUID`. The popup accepts only its
+exact opener WindowProxy, browser origin `null`, matching request and purpose,
+the exact three keys above, and exactly one transferred MessagePort. The helper accepts only its exact popup
+WindowProxy, the configured core origin and matching request id. The helper
+sends to the exact core origin. The ready message uses `*` because the receiving module has an opaque origin.
+The helper transfers a fresh MessagePort only after validating that ready message.
+The popup closes after the helper acknowledges receipt.
+Token and cancel replies use that port, so navigation of the opener cannot deliver
+a token to its next document. A sibling module,
+parent shell, forged request, extra field or different origin is refused. No
+card details are sent through this bridge. LawPay's additional token properties
+are discarded. Closing, cancelling or blocking the popup rejects the helper
+promise. After closing a configuration error page, show the rejection beside
+the intake form and let the person try again.
+
+Capture does not charge. Keep the returned single-use token in memory and send
+it once to the intake payment action. The core determines the amount at charge
+time. A lost charge response must not trigger another tokenization or charge.
+
+# Fees and receipts
+
+Read `GET /api/v1/payments/consult-fees` with `settings:read` for every payment
+method and channel. Declare `getConsultFees` in `public_operations` for public
+steps. It returns `enabled`, nullable `standard_cents` and `emergency_cents`, and
+`currency: "usd"`. An off fee returns `consult_fee_off` on operating charges. A
+blank needed fee returns `consult_fee_unset` and
+"Set the consultation fee in Admin > Payments." Do not substitute module fees.
+
+After making the contact, matter and client party, call
+`POST /api/v1/operating/payments/<receipt_id>/attach` with
+`{matter_id, contact_id}` and an `Idempotency-Key`. The core allows only the module
+that created the approved operating receipt. It preserves the receipt id, amount
+and gateway transaction, creates the same matter payment as a consultation on an
+existing matter, and emits the usual payment events. Repeating an attachment
+returns that payment; a different matter or contact returns 409. Public flows using
+a step credential must list `attachOperatingIntakePayment` in `public_operations`. Matter walls
+and client-party checks still apply. This operation never calls LawPay.
+
+# Test support
+
+`c.LawPay.Configure()` points a `coretest.Core` at its local TLS LawPay stand-in.
+The core trusts that server's certificate through its injected adapter. Set the
+fee toggle and amounts through the admin API, just as an install does. Call
+`c.LawPay.Decline()` or `c.LawPay.Approve()` to change the response; inspect
+`c.LawPay.Charges()` for requests. No real account or network service is used.
+
+The browser regression uses the dashboard QC harness dependencies. Run:
+
+```sh
+TOGAVSU_UI_QC_NODE_MODULES=/path/to/node_modules CHROME=/path/to/chromium \
+  go test -count=1 -timeout 0 ./internal/core -run TestModuleCardAccessAndBrowser -v
+```
+
+The core image cases in CI include this regression and require it to pass without
+skips. Its local Hosted Fields script refuses an opaque origin, creates real nested
+frames and returns a synthetic token. It tests staff and public module pages.

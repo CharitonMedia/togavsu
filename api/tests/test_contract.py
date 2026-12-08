@@ -955,8 +955,8 @@ class ContractTest(unittest.TestCase):
                 continue
             if operation["x-togavsu-mcp"]["parity"] == "transport":
                 continue
-            names = [_param_name(parameter) for parameter in operation["parameters"]]
-            self.assertIn("idempotencyKey", names, f"{method} {path}")
+            parameters = [self.spec["components"]["parameters"][parameter["$ref"].rsplit("/", 1)[1]] if "$ref" in parameter else parameter for parameter in operation["parameters"]]
+            self.assertTrue(any(parameter.get("in") == "header" and parameter.get("name") == "Idempotency-Key" for parameter in parameters), f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
         for _method, path, operation in _ops(self.spec):

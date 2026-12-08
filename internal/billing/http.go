@@ -169,6 +169,11 @@ func (h *Handler) principal(r *http.Request) (domain.Principal, error) {
 }
 
 func writeErr(w http.ResponseWriter, err error) {
+	var payment *PaymentError
+	if errors.As(err, &payment) {
+		writeJSON(w, payment.HTTPStatus, map[string]any{"code": payment.Code, "message": payment.Message, "error": payment.Message})
+		return
+	}
 	var api *domain.APIError
 	if errors.As(err, &api) {
 		w.Header().Set("Content-Type", "application/problem+json")

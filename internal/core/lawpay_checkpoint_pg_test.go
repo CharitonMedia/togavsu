@@ -197,7 +197,7 @@ func TestCheckpointIntakeOperatingReceiptAndFailureMail(t *testing.T) {
 	x.approveOnTab("final-portal")
 	bot := newClient(t, x.srv.URL)
 	bot.bearer = x.rt.Last("final-portal").Secrets["togavsu_api_token"]
-	for k, v := range map[string]string{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.missed_charge_email_extra": "extra@example.test"} {
+	for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.missed_charge_email_extra": "extra@example.test"} {
 		x.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 	_, contact := x.matter("Contact intake", "intake@example.test", nil)

@@ -27,7 +27,7 @@ func pmsCore(t *testing.T) (*fin, *fake.LawPay) {
 		c.NoBackground = true
 		c.LawPayGateway = func(string, string) adapters.LawPay { return g }
 	})
-	for k, v := range map[string]string{"lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+	for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
 		f.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 	return f, g

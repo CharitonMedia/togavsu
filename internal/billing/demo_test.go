@@ -27,6 +27,11 @@ func TestPublicDemoPaymentNoGateway(t *testing.T) {
 	if err := mem.Put(f.ctx, "lawpay.core_trust_account", string(f.account), f.now, f.admin.UserID); err != nil {
 		t.Fatal(err)
 	}
+	for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "15000", "lawpay.emergency_fee_cents": "40000"} {
+		if err := mem.Put(f.ctx, k, v, f.now, f.admin.UserID); err != nil {
+			t.Fatal(err)
+		}
+	}
 	reg, err := settings.New(mem, quiet{})
 	if err != nil {
 		t.Fatal(err)

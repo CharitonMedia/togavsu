@@ -1143,7 +1143,7 @@ SCHEMAS = _register(
             "A payment. Amount, destination, and trust account do not change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+            "description": "Records a payment. Standard and emergency consultation fee_type values on operating payments use the current consult-fees setting for every method, unless is_pro_bono. Off or unset consultation fees are refused. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
             "oneOf": [
                 _obj(
                     {

@@ -21,6 +21,11 @@ var shellMarks = []string{`<body class="shell`, `<aside class="sidebar"`, `<head
 // HTMX swaps into a screen. A new GET route must be listed in staffScreens below or here,
 // so a page added without the shell fails this test.
 var notScreens = map[string]string{
+	"/modules/{module_id}/quick/{item}":               "requires an installed module; coretest TestIntakeModuleSettingsFormAndQuickCreateOnPostgres checks the composed shell and sandbox",
+	"/modules/{module_id}/quick/{item}/context-token": "JSON context refresh for the quick-create frame bridge; coretest covers role checks",
+	"/payments/card/{module_id}":                      "standalone staff/public card popup; TestModuleCardAccessAndBrowser checks capability access and renders its form",
+	"/payments/card.js":                               "static core card capture script",
+	"/payments/module-card.js":                        "static modulekit card capture helper",
 	"/modules/{module_id}/contact-phone-items/{item}": "requires an installed module and phone; TestCoreUpdate2DReadsWallsMailSettingsAndPhone verifies the composed shell and sandbox",
 	"/{$}":            "the home screen, checked as /",
 	"/home":           "redirects to /",

@@ -225,8 +225,8 @@ Clients make trust deposits in the portal through a LawPay Hosted Fields dialog.
 
 If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the responsible attorney, plus any extra missed-charge addresses on this tab. It names the client and matter, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
 
-### Staff take a $175 or $500 consultation fee by card
-Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Both amounts are defaults you can change on this tab. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
+### Set consultation fees for intake
+Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Turn on Charge a consultation fee at intake and set the standard and emergency fees here. Both start blank. Use whole dollars, at least $1. Every intake channel reads these settings. When a needed fee is blank, set it here before charging. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.
 
 ### A conflict No-Go refunds a card-paid consultation
 Staff handle refunds in the LawPay console. The one refund Togavsu starts on its own comes with a conflict No-Go.
@@ -247,4 +247,4 @@ Togavsu doesn't retry a No-Go on its own. When something goes wrong:
 The conflict audit seal is separate from the trust ledger seal. Once sealed, a conflict audit record can only gain new login attempts, and no conflict audit record can be deleted.
 
 ### Modules and agents read the LawPay public key from the API
-The Hosted Fields public key comes only from `GET /api/v1/payments/hosted-fields`, with a `payments:read` token; pay pages don't carry it. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
+The Hosted Fields public key is available through `GET /api/v1/payments/hosted-fields`, with `payments:read`, and in the core's card window for approved modules. The window checks the module and its staff context or public step. The other pay pages don't carry the key. The LawPay secret key stays sealed. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
@@ -83,6 +84,8 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /api/v1/portal/pay/client-error", a.paymentClientErrorJSON)
 	m.HandleFunc("POST /api/v1/operating/pay", a.operatingPayJSON)
 	m.HandleFunc("GET /api/v1/payments/hosted-fields", a.hostedFieldsJSON)
+	m.HandleFunc("GET /api/v1/payments/consult-fees", a.consultFeesJSON)
+	m.HandleFunc("POST /api/v1/operating/payments/{payment_id}/attach", a.attachIntakePaymentJSON)
 	m.HandleFunc("GET /api/v1/invoices/{invoice_id}/payability", a.invoicePayabilityJSON)
 	m.HandleFunc("GET /api/v1/matters/{matter_id}/payability", a.matterPayabilityJSON)
 	m.HandleFunc("POST /hooks/lawpay", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +123,7 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	a.payPageRoutes(m)
+	a.moduleCardRoutes(m)
 }
 func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal, error) {
 	p, err := a.principal(r)
@@ -134,7 +138,7 @@ func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal
 func writePaymentError(w http.ResponseWriter, err error) {
 	var e *billing.PaymentError
 	if errors.As(err, &e) {
-		writeJSON(w, e.HTTPStatus, map[string]any{"error": e.Message, "code": e.Code, "lawpay_transaction_id": e.TransactionID})
+		writeJSON(w, e.HTTPStatus, map[string]any{"message": e.Message, "error": e.Message, "code": e.Code, "lawpay_transaction_id": e.TransactionID})
 		return
 	}
 	writeErr(w, err)
@@ -241,7 +245,7 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 		if processor != billing.BuiltinLawPay {
 			fee, err := a.Billing.OperatingFee(r.Context(), in.FeeType)
 			if err != nil {
-				writeErr(w, err)
+				writePaymentError(w, err)
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": fee})
@@ -316,7 +320,8 @@ func (a *App) hostedFieldsJSON(w http.ResponseWriter, r *http.Request) {
 	standard, _ := a.Billing.OperatingFee(r.Context(), "standard_consultation")
 	emergency, _ := a.Billing.OperatingFee(r.Context(), "emergency_consultation")
 	w.Header().Set("Cache-Control", "no-store")
-	config := map[string]any{"processor": processor, "public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}}
+	enabled, _ := a.Settings.Get(r.Context(), "lawpay.consult_fee_enabled")
+	config := map[string]any{"consult_fee_enabled": enabled == "true", "processor": processor, "public_key": public, "hosted_fields_url": script, "fees": map[string]domain.Cents{"standard_consultation": standard, "emergency_consultation": emergency}}
 	if demo.Enabled {
 		config["demo"] = true
 	}
@@ -350,4 +355,67 @@ func (a *App) intakeWriteFailureJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writePaymentError(w, a.Billing.ReportIntakeWriteFailure(r.Context(), p, domain.ID(r.PathValue("payment_id")), in.ErrorMessage))
+}
+
+func (a *App) consultFeesJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "settings:read")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if p.ModuleID == "" && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) && !p.HasRole(domain.RoleAccountant) {
+		writeErr(w, domain.Forbidden("staff access required"))
+		return
+	}
+	var standard, emergency *int64
+	for key, target := range map[string]**int64{"lawpay.consult_fee_cents": &standard, "lawpay.emergency_fee_cents": &emergency} {
+		raw, err := a.Settings.Get(r.Context(), key)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		if raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil {
+				writeErr(w, err)
+				return
+			}
+			*target = &n
+		}
+	}
+	enabled, err := a.Settings.Get(r.Context(), "lawpay.consult_fee_enabled")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": enabled == "true", "standard_cents": standard, "emergency_cents": emergency, "currency": "usd"})
+}
+func (a *App) attachIntakePaymentJSON(w http.ResponseWriter, r *http.Request) {
+	p, err := a.paymentCaller(r, "payments:write")
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	var in struct {
+		MatterID  domain.ID `json:"matter_id"`
+		ContactID domain.ID `json:"contact_id"`
+	}
+	raw, err := readStrict(w, r, &in)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if r.Header.Get("Idempotency-Key") == "" {
+		writeErr(w, domain.Invalid("Idempotency-Key", "an idempotency key is required"))
+		return
+	}
+	a.idempotentCharge(w, r, p, "attachOperatingIntakePayment:"+r.PathValue("payment_id"), raw, func(w http.ResponseWriter) {
+		v, err := a.Billing.AttachIntakePayment(r.Context(), p, domain.ID(r.PathValue("payment_id")), in.MatterID, in.ContactID)
+		if err != nil {
+			writePaymentError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
+	})
 }

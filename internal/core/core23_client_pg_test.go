@@ -20,6 +20,9 @@ import (
 func TestCORE23ClientProcessorPayment(t *testing.T) {
 	var skew atomic.Int64
 	x := newExt(t, func(c *Config) { c.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load())) } })
+	for k, v := range map[string]any{"lawpay.consult_fee_enabled": true, "lawpay.consult_fee_cents": 17500} {
+		x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
+	}
 	ctx := context.Background()
 	inbox := &processorInbox{}
 	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))

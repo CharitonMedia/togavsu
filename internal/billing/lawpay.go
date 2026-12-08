@@ -368,13 +368,22 @@ func (s *Service) recordChargedPayment(ctx context.Context, p domain.Principal, 
 // OperatingFee is the server-authoritative online intake fee. Phone-intake modules
 // may use this same call; conversion and booking remain the module's responsibility.
 func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, error) {
+	if s.setting(ctx, "lawpay.consult_fee_enabled") != "true" {
+		return 0, &PaymentError{Code: "consult_fee_off", Message: "Consultation fees are off in Admin > Payments.", HTTPStatus: http.StatusUnprocessableEntity}
+	}
+	var key string
 	switch fee {
 	case "standard_consultation":
-		return domain.Cents(s.settingInt(ctx, "lawpay.consult_fee_cents")), nil
+		key = "lawpay.consult_fee_cents"
 	case "emergency_consultation":
-		return domain.Cents(s.settingInt(ctx, "lawpay.emergency_fee_cents")), nil
+		key = "lawpay.emergency_fee_cents"
+	default:
+		return noCents, domain.Invalid("fee_type", "Invalid fee type")
 	}
-	return noCents, domain.Invalid("fee_type", "Invalid fee type")
+	if s.setting(ctx, key) == "" {
+		return 0, &PaymentError{Code: "consult_fee_unset", Message: "Set the consultation fee in Admin > Payments.", HTTPStatus: http.StatusUnprocessableEntity}
+	}
+	return domain.Cents(s.settingInt(ctx, key)), nil
 }
 func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal, token, fee string) (adapters.Transaction, error) {
 	serviceModule := p.ModuleID != "" && p.Source == domain.SourceService

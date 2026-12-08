@@ -130,6 +130,13 @@ func (s *Service) buildPayment(ctx context.Context, p domain.Principal, in Payme
 	if err := viewerless(p); err != nil {
 		return Payment{}, err
 	}
+	if in.Destination == DestOperating && !in.IsProBono && (in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
+		amount, err := s.OperatingFee(ctx, in.FeeType)
+		if err != nil {
+			return Payment{}, err
+		}
+		in.AmountCents = amount
+	}
 	if err := amountField("amount_cents", in.AmountCents); err != nil {
 		return Payment{}, err
 	}

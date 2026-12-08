@@ -1198,3 +1198,18 @@ id. Show that message and don't charge again. These receipt routes also accept a
 signed staff viewer context; client context is refused. When an admin has selected a
 processor module instead of built-in LawPay (Administrative > Payments), operating pay
 returns that processor's id and the server-priced fee and doesn't charge LawPay.
+
+## Consultation payments
+
+Use the [core card capture helper](CARD-CAPTURE.md) on staff and public intake
+pages. Read `getConsultFees` with `settings:read` for the firm's one fee source.
+`getPaymentHostedFields` supports delegated viewers and module service principals
+with `payments:read`; it returns public configuration only. Attach an approved
+pre-matter receipt with `attachOperatingIntakePayment` and `payments:write` after
+creating the matter and client party.
+
+`quick_create` entries appear in the shell's New menu and open their declared
+module page in the usual sandboxed frame. Optional `roles: [admin, attorney,
+staff, accountant]` restricts an entry to those roles; omitting it allows all
+staff roles. Core checks the role again on the frame route. Disabling a module
+removes its entries on the next page request.

@@ -489,8 +489,9 @@ SETTINGS: list[dict] = [
 
 SETTINGS.extend([
     _s("lawpay.hosted_fields_url", "string", "payments", "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", "LawPay hosted fields script address."),
-    _s('lawpay.consult_fee_cents', 'integer', 'payments', 17500, 'Server-authoritative standard consultation fee in cents.'),
-    _s('lawpay.emergency_fee_cents', 'integer', 'payments', 50000, 'Server-authoritative emergency consultation fee in cents.'),
+    _s('lawpay.consult_fee_enabled', 'boolean', 'payments', False, 'Charge a consultation fee at intake.'),
+    _s('lawpay.consult_fee_cents', 'integer', 'payments', None, 'Admin-set standard consultation fee in whole-dollar cents. Blank until set.'),
+    _s('lawpay.emergency_fee_cents', 'integer', 'payments', None, 'Admin-set emergency consultation fee in whole-dollar cents. Blank until set.'),
     _s('lawpay.min_deposit_cents', 'integer', 'payments', 100, 'Smallest client trust deposit in cents.'),
     _s('lawpay.max_deposit_cents', 'integer', 'payments', 5000000, 'Largest client trust deposit in cents.'),
     _s('lawpay.pay_session_minutes', 'integer', 'payments', 30, 'Minutes a signed pay session remains valid.'),

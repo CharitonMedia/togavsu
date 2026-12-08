@@ -27,8 +27,9 @@ var definitions = []Definition{
 	{Key: "lawpay.core_trust_account", Label: "Togavsu trust account", Kind: KindString, Default: "", Tab: TabPayments, Help: "Active Togavsu trust account that receives LawPay trust deposits.", Optional: true, Special: "file_id"},
 	{Key: "lawpay.api_url", Label: "LawPay API address", Kind: KindString, Default: "https://api.8am.com/v1", Tab: TabPayments, Help: "LawPay API address. Requires HTTPS.", Special: "https_url"},
 
-	{Key: "lawpay.consult_fee_cents", Label: "Consultation fee", Kind: KindCents, Default: "17500", Tab: TabPayments, Help: "Server-authoritative standard consultation fee.", Min: 1, HasMin: true, CentsWhole: true},
-	{Key: "lawpay.emergency_fee_cents", Label: "Emergency consultation fee", Kind: KindCents, Default: "50000", Tab: TabPayments, Help: "Server-authoritative emergency consultation fee.", Min: 1, HasMin: true, PRD: true, CentsWhole: true},
+	{Key: "lawpay.consult_fee_enabled", Label: "Charge a consultation fee at intake", Kind: KindBool, Default: "false", Tab: TabPayments, Help: "Use the fees below for intake payments in every channel."},
+	{Key: "lawpay.consult_fee_cents", Label: "Consultation fee", Kind: KindCents, Default: "", Optional: true, Tab: TabPayments, Help: "Standard consultation fee in whole dollars, at least $1. Blank until set.", Min: 100, HasMin: true, CentsWhole: true, Special: "whole_dollars"},
+	{Key: "lawpay.emergency_fee_cents", Label: "Emergency consultation fee", Kind: KindCents, Default: "", Optional: true, Tab: TabPayments, Help: "Emergency consultation fee in whole dollars, at least $1. Blank until set.", Min: 100, HasMin: true, PRD: true, CentsWhole: true, Special: "whole_dollars"},
 	{Key: "lawpay.min_deposit_cents", Label: "Minimum deposit", Kind: KindCents, Default: "100", Tab: TabPayments, Help: "Smallest client trust deposit.", Min: 1, HasMin: true, PRD: true, CentsWhole: true},
 	{Key: "lawpay.max_deposit_cents", Label: "Maximum deposit", Kind: KindCents, Default: "5000000", Tab: TabPayments, Help: "Largest client trust deposit.", Min: 1, HasMin: true, PRD: true, CentsWhole: true},
 	{Key: "lawpay.pay_session_minutes", Label: "Pay session length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "Minutes a signed pay session remains valid.", Min: 1, HasMin: true, PRD: true, Suffix: "minutes"},

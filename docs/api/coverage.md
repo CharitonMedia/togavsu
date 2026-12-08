@@ -497,9 +497,11 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `GET` | `/api/v1/payments/hosted-fields` | `getPaymentHostedFields` | required:getPaymentHostedFields | admin, attorney, staff, accountant, client | payments:read |
 | payments | `GET` | `/api/v1/invoices/{invoice_id}/payability` | `getInvoicePayability` | required:getInvoicePayability | admin, attorney, staff, accountant, client | invoices:read |
 | payments | `GET` | `/api/v1/matters/{matter_id}/payability` | `getMatterPayability` | required:getMatterPayability | admin, attorney, staff, client | matters:read |
+| payments | `GET` | `/api/v1/payments/consult-fees` | `getConsultFees` | required:getConsultFees | admin, attorney, staff, accountant | settings:read |
+| payments | `POST` | `/api/v1/operating/payments/{payment_id}/attach` | `attachOperatingIntakePayment` | required:attachOperatingIntakePayment | admin, attorney, staff | payments:write |
 | conflicts | `GET` | `/api/v1/matters/{matter_id}/conflict-audit-records` | `listConflictAuditRecords` | required:listConflictAuditRecords | admin, attorney, staff | conflicts:read, matters:read |
 | payments | `GET` | `/api/v1/operating/payments/{payment_id}` | `getOperatingIntakePayment` | required:getOperatingIntakePayment | admin, attorney, staff | payments:read |
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 496.
+Operations: 498.

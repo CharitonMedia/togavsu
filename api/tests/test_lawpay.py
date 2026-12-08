@@ -38,7 +38,7 @@ class LawPayContractTest(unittest.TestCase):
             operation = spec['paths'][path][method]
             self.assertEqual(operation['x-togavsu-access']['scopes'], scopes)
             self.assertEqual(operation['x-togavsu-access']['client'], 'own')
-            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal' if path == '/api/v1/operating/pay' else 'delegated_viewer')
+            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal' if path in {'/api/v1/operating/pay', '/api/v1/payments/hosted-fields'} else 'delegated_viewer')
             self.assertNotEqual(operation['security'], [])
 
 
@@ -79,5 +79,18 @@ class LawPayContractTest(unittest.TestCase):
         self.assertTrue(token['required'])
         self.assertIn('Completed, failed and reversed payments remain untouched', hook['description'])
         settings = {s['key']: s for s in spec['x-togavsu-settings']}
-        for key, default in {'emergency_fee_cents': 50000, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
+        for key, default in {'consult_fee_enabled': False, 'consult_fee_cents': None, 'emergency_fee_cents': None, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
             self.assertEqual(settings['lawpay.' + key]['default'], default)
+
+    def test_intake_fee_read_and_attach_contract(self):
+        spec = build_spec()
+        read = spec['paths']['/api/v1/payments/consult-fees']['get']
+        self.assertEqual(read['x-togavsu-access']['scopes'], ['settings:read'])
+        self.assertEqual(read['x-togavsu-access']['roles'], ['admin', 'attorney', 'staff', 'accountant'])
+        self.assertEqual(read['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal')
+        fields = read['responses']['200']['content']['application/json']['schema']['properties']
+        self.assertEqual(fields['standard_cents']['type'], ['integer', 'null'])
+        attach = spec['paths']['/api/v1/operating/payments/{payment_id}/attach']['post']
+        self.assertEqual(attach['x-togavsu-access']['scopes'], ['payments:write'])
+        self.assertTrue(next(p for p in attach['parameters'] if p.get('name') == 'Idempotency-Key')['required'])
+        self.assertEqual(attach['requestBody']['content']['application/json']['schema']['required'], ['matter_id', 'contact_id'])

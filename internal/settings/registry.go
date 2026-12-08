@@ -777,6 +777,11 @@ func validateSpecial(def Definition, value string) error {
 	switch def.Special {
 	case "":
 		return nil
+	case "whole_dollars":
+		n, ok := centsOf(def, value)
+		if !ok || n%100 != 0 {
+			return fmt.Errorf("%w: %s requires whole dollars", ErrInvalid, def.Key)
+		}
 	case "https_url":
 		u, err := url.Parse(value)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {

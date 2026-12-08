@@ -236,7 +236,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 		}
 		x.approveOnTab(id)
 	}
-	for key, value := range map[string]string{"lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "final-public-key", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": x.account} {
+	for key, value := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "final-public-key", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": x.account} {
 		x.admin.must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 	}
 	matter, contact := x.matter("Final portal", "final-portal@example.test", nil)
@@ -275,7 +275,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	if config := c.must(200, "GET", "/api/v1/payments/hosted-fields", nil); config.json["public_key"] != "final-public-key" {
 		t.Fatal(config.body)
 	}
-	// Real, scoped module tokens without viewer context are refused.
+	// Service principals may read public Hosted Fields configuration; the other routes still require their viewer or intake context.
 	for _, route := range []struct {
 		method, path string
 		body         any
@@ -284,6 +284,9 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 		if route.path == "/api/v1/operating/pay" {
 			want = 400
 		} // pre-matter service calls require a contact/intake reference
+		if route.path == "/api/v1/payments/hosted-fields" {
+			want = 200
+		}
 		if r := bot.do(route.method, route.path, route.body); r.code != want {
 			t.Fatalf("viewerless %s: %d %s", route.path, r.code, r.body)
 		}

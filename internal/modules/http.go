@@ -100,6 +100,8 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("POST /api/v1/ai/calls", h.write("ai:use", h.aiCall))
 	m.HandleFunc("GET /api/v1/ai/calls", h.scoped("ai:admin", h.aiCalls))
 	m.HandleFunc("GET /modules/{module_id}/navigate", h.scoped("", h.navigate))
+	m.HandleFunc("GET /modules/{module_id}/quick/{item}", h.scoped("", h.quickPage))
+	m.HandleFunc("GET /modules/{module_id}/quick/{item}/context-token", h.scoped("", h.staffQuickContextToken))
 	m.HandleFunc("GET /modules/{module_id}/tabs/{tab}", h.scoped("", h.tabPage))
 	m.HandleFunc("GET /modules/{module_id}/tabs/{tab}/context-token", h.scoped("", h.staffTabContextToken))
 	m.HandleFunc("GET /modules/{module_id}/widgets/{widget}", h.scoped("", h.widgetPage))
@@ -1182,6 +1184,10 @@ func (h *Handler) widgetPage(w http.ResponseWriter, r *http.Request, c Caller) {
 }
 
 // staff frame context-token routes (CORE-09): same user, module and matter as the frame.
+func (h *Handler) staffQuickContextToken(w http.ResponseWriter, r *http.Request, c Caller) {
+	h.staffFrameContextToken(w, r, c, "quick", r.PathValue("item"))
+}
+
 func (h *Handler) staffTabContextToken(w http.ResponseWriter, r *http.Request, c Caller) {
 	h.staffFrameContextToken(w, r, c, "tab", r.PathValue("tab"))
 }
@@ -1206,6 +1212,18 @@ func (h *Handler) staffFrameContextToken(w http.ResponseWriter, r *http.Request,
 	}
 	var matter domain.ID
 	switch kind {
+	case "quick":
+		found := false
+		for _, link := range in.Manifest.QuickCreate {
+			if link.ID == id && quickAllowed(c.Principal, link) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeErr(w, domain.NotFound("quick create"))
+			return
+		}
 	case "tab":
 		tab, ok := in.Manifest.Tab(id)
 		if !ok || tab.Placement == "client" {
