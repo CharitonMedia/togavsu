@@ -273,3 +273,20 @@ func TestMediaItems(t *testing.T) {
 		t.Fatalf("CSP and image sources disagree: %s", CSP)
 	}
 }
+
+// A fenced block is kept line for line and escaped, so a prompt can be copied whole.
+func TestMarkdownFencedBlock(t *testing.T) {
+	got := RenderMarkdown("Paste this:\n\n```\n1. Keep **these** lines.\n<script>x</script>\n```\nAfter.")
+	want := "<p>Paste this:</p>\n<pre><code>1. Keep **these** lines.\n&lt;script&gt;x&lt;/script&gt;</code></pre>\n<p>After.</p>\n"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	// An unclosed fence stays ordinary text instead of swallowing the page.
+	got = RenderMarkdown("Before.\n\n```\n### Heading\nAfter.")
+	if strings.Contains(got, "<pre>") || !strings.Contains(got, "<h4>Heading</h4>") {
+		t.Fatalf("unclosed fence: %q", got)
+	}
+	if p := PlainText("Line one.\n```\nkept **bold**\n```"); p != "Line one.\nkept bold" {
+		t.Fatalf("plain text: %q", p)
+	}
+}

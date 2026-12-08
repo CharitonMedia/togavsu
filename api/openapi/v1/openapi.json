@@ -51702,7 +51702,7 @@
       "get": {
         "operationId": "getDocTenderModelChoices",
         "summary": "Doc Tender model choices",
-        "description": "The models the AI tab offers for each Doc Tender task, keyed by task. Labeling and categorizing never offer a local endpoint.",
+        "description": "The models the AI tab offers for each Doc Tender task, keyed by task. Every task, labeling and categorizing included, can use a local endpoint.",
         "tags": [
           "Doc Tender"
         ],
@@ -96017,7 +96017,7 @@
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
-      "help": "Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider. Labeling never runs on a local endpoint."
+      "help": "Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included."
     },
     {
       "key": "ai.doc_tender.labeling_check_model",
@@ -96035,7 +96035,7 @@
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
-      "help": "Model that sorts documents into categories. With gpt-6.1-sol, categorizing goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider. Categorizing never runs on a local endpoint."
+      "help": "Model that sorts documents into categories. With gpt-6.1-sol, categorizing goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included."
     },
     {
       "key": "ai.doc_tender.categorizing_check_model",
@@ -96916,7 +96916,7 @@
         "key": "court_notice",
         "tier": "high",
         "folder_name": "Pleadings",
-        "description": "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link."
+        "description": "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link."
       },
       {
         "key": "discovery",

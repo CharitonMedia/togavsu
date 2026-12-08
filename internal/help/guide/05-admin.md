@@ -91,6 +91,7 @@ The LawCraft version in this build shows here, read only. A file left open in a 
 Doc Tender is on by default. The defaults on this tab:
 - Category model confidence: 0.955. Below it, the categorizing model on the AI tab picks the category.
 - Category model address: http://laya:8000, the one that ships with Togavsu. Leave it empty to have the categorizing model pick every category.
+- Court email domains: none. Email from a domain on this list is filed as a court notice without asking a model. Add your courts' domains, separated by commas, such as courts.mo.gov for Missouri state courts.
 - Photos wait 10 quiet minutes before they're grouped.
 - Retries: a failed step runs again after 1 minute and after 10 minutes, then one last time on the fallback model an hour later.
 - The daily email of files that need attention goes to the admins at 7:00 a.m., only on days when something is open.
@@ -128,7 +129,7 @@ Every AI call in Togavsu gets its model and key from this tab.
 - Per-task overrides and Doc Tender's models.
 - Model prices, in cents per million tokens, for the AI call log. A model with no price logs at 0 cents.
 
-By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Neither ever runs on a local model. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
+By default, Doc Tender's labeling and categorizing use gpt-6.1-sol once an OpenAI key is set, and the primary strong model otherwise. Either can run on a local model instead. The **AI call log** at the bottom filters by task and provider. It leaves out calls on walled matters you're not on.
 
 ## Help {#admin-help}
 <!-- tab: help | path: /admin?tab=help | where: Administrative > Help | keywords: help sections, help items, video, image -->

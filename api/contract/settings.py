@@ -303,7 +303,7 @@ SETTINGS: list[dict] = [
         "string",
         "ai_and_inference",
         "gpt-6.1-sol",
-        "Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider. Labeling never runs on a local endpoint.",
+        "Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included.",
     ),
     _s("ai.doc_tender.labeling_check_model", "string", "ai_and_inference", "", "Model that checks Doc Tender's labels."),
     _s(
@@ -311,7 +311,7 @@ SETTINGS: list[dict] = [
         "string",
         "ai_and_inference",
         "gpt-6.1-sol",
-        "Model that sorts documents into categories. With gpt-6.1-sol, categorizing goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider. Categorizing never runs on a local endpoint.",
+        "Model that sorts documents into categories. With gpt-6.1-sol, categorizing goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included.",
     ),
     _s("ai.doc_tender.categorizing_check_model", "string", "ai_and_inference", "", "Model that checks Doc Tender's categories."),
     _s("updates.window_start_local", "string", "updates", "02:00", "The updater doesn't read this setting. The update window starts at 2:00 a.m. UTC, and there's no tested way to change it. In Central time that's 8 p.m. in winter and 9 p.m. in summer."),

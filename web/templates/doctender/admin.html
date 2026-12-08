@@ -1,5 +1,5 @@
 {{template "subnav" .}}
-<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Pick its models on the <a href="/admin/settings?tab=ai">AI tab</a>. Labeling and categorizing offer {{join (index .Choices "labeling") ", "}}, never a local endpoint.</p>
+<p>Doc Tender is <strong>{{if .Enabled}}on{{else}}off{{end}}</strong>. Its models are on the <a href="/admin/settings?tab=ai">AI tab</a>; labeling and categorizing can run on {{join (index .Choices "labeling") ", "}}.</p>
 <section aria-labelledby="naming-h">
   <h2 id="naming-h">Naming pattern</h2>
   <form method="post" action="/admin/doc-tender/naming">

@@ -76,6 +76,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | doctender.naming_pattern | File naming pattern |
 | doctender.review_confidence | Category model confidence |
 | doctender.laya_url | Category model address |
+| doctender.court_email_domains | Court email domains |
 | doctender.photo_quiet | Photo grouping wait |
 | doctender.retry_schedule | Retry schedule |
 | doctender.review_recipients | Review queue recipients |
@@ -133,8 +134,6 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | ai.speech_to_text_model | Speech-to-text model |
 | ai.labeling_model | Labeling model |
 | ai.categorizing_model | Categorizing model |
-| ai.labeling_allow_local | Allow local labeling |
-| ai.categorizing_allow_local | Allow local categorizing |
 | ai.model_prices | Model prices |
 | ai.task_overrides | Per-task model overrides |
 | modules.marketplace_address | Marketplace address |

@@ -3981,8 +3981,8 @@ def _doc_tender(api: Contract) -> None:
         operation_id="getDocTenderModelChoices",
         summary="Doc Tender model choices",
         description=(
-            "The models the AI tab offers for each Doc Tender task, keyed by task. Labeling and categorizing "
-            "never offer a local endpoint."
+            "The models the AI tab offers for each Doc Tender task, keyed by task. "
+            "Every task, labeling and categorizing included, can use a local endpoint."
         ),
         tag="Doc Tender",
         features=["doc-tender"],

@@ -8,7 +8,7 @@ Togavsu is the from-scratch successor to the practice software Patrick Nolan bui
 
 ## File naming waits for an AI provider key
 
-Enter an OpenAI or Anthropic key, or the address and key of an OpenAI-compatible service, under Administrative > AI and inference. Until then, files are stored and listed while their jobs wait. Doc Tender sends each file's contents to that provider. A local model can't stand in for the key.
+Enter an OpenAI or Anthropic key, the address and key of an OpenAI-compatible service, or the address of a local model picked as the primary provider under Administrative > AI and inference. Until then, files are stored and listed while their jobs wait. Doc Tender sends each file's contents to the model the firm picks for each step; on a local model, they stay on the firm's own equipment.
 
 Doc Tender keeps a PDF page's own text layer when it's usable and sends scanned pages to the OCR model. Phone photos of one multi-page document become a single PDF once the matter goes 10 minutes (by default) without a new photo. Files on a closed matter wait until it reopens.
 
