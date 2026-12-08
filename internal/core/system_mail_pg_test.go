@@ -333,6 +333,9 @@ func TestCORE05SupervisorOutboxRetrySameKey(t *testing.T) {
 	if err != nil || len(left) != 1 || left[0].ID != wantKey {
 		t.Fatalf("after 5xx outbox=%+v err=%v want id %q", left, err, wantKey)
 	}
+	if left[0].Attempts != 1 || left[0].LastError == "" {
+		t.Fatalf("after 5xx notice attempts=%d last_error=%q, want the try recorded", left[0].Attempts, left[0].LastError)
+	}
 
 	if _, err := x.app.DeliverMail(context.Background()); err != nil {
 		t.Fatal(err)
