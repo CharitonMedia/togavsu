@@ -144,7 +144,8 @@ func TestFilesSearchReadOnlyTargets(t *testing.T) {
 				}
 				page := d.staff.must(http.StatusOK, "GET", target, nil)
 				if tc.matter != "" {
-					if !strings.Contains(html.UnescapeString(page.body), `<span class="name">`+tc.name+`</span>`) || strings.Contains(page.body, `<span class="name">unrelated.txt</span>`) {
+					// Each row's name links to the file page (and carries its summary).
+					if !strings.Contains(html.UnescapeString(page.body), `">`+tc.name+`</a>`) || strings.Contains(page.body, `">unrelated.txt</a>`) {
 						t.Error("file target did not list only the matched file")
 					}
 				} else if page.body != content {

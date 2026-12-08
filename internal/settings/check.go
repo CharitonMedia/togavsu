@@ -508,9 +508,10 @@ func fixedSite(path, fn string) bool {
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/db/goose_store.go"):
-		// Ledger baseline version is the integer zero row, not a percent.
+		// Ledger baseline version is the integer zero row, not a percent; moved migration
+		// version numbers and the "no row yet" count are schema history, not settings.
 		switch fn {
-		case "ensureBaseline", "Insert", "TableExists", "check":
+		case "ensureBaseline", "Insert", "TableExists", "check", "knownMovedMigrations", "carryMoved":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/db/setup.go"):

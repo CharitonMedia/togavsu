@@ -38,6 +38,7 @@ const (
 	reasonSweep         = "sweep"
 	reasonReopen        = "reopen"
 	reasonReprocess     = "reprocess"
+	reasonRerun         = "rerun"
 	methodCheckFallback = "check_method"
 )
 
@@ -244,12 +245,19 @@ VALUES (?,?,?,?,?,?,?,0,?,'','',0,?,?,?,?) ON CONFLICT DO NOTHING`, id, at, at, 
 
 // OnVersion is files.Config.OnVersion: file.version_created queues the version's job
 // at once (PRD 8.21 "each file as it arrives"). A grouped PDF Doc Tender made is queued
-// by the grouping step itself, with its pages already read.
+// by the grouping step itself, with its pages already read, and a report or transcript
+// it derived from a recording is not read again. A new version of a file Doc Tender
+// already published is an edit: it waits for the file to settle (enqueueEdit).
 func (s *Service) OnVersion(ctx context.Context, ev files.VersionCreated) {
-	if ev.How == "grouping" || ev.Library {
+	if derivedVersion(ev) || ev.How == "grouping" || ev.Library {
 		return
 	}
-	_, _ = s.Enqueue(context.WithoutCancel(ctx), ev.FileID, ev.VersionID, ev.MatterID, reasonArrival)
+	ctx = context.WithoutCancel(ctx)
+	if done, err := s.published(ctx, ev.FileID); err == nil && done {
+		_ = s.enqueueEdit(ctx, ev)
+		return
+	}
+	_, _ = s.Enqueue(ctx, ev.FileID, ev.VersionID, ev.MatterID, reasonArrival)
 }
 
 // errDeferred stops a job until its next attempt time; it is not a failure.
@@ -361,7 +369,7 @@ func (s *Service) Drain(ctx context.Context) error {
 }
 
 // Run is the background worker: it processes jobs as they arrive (Wake), sleeps until
-// the next due attempt, runs the nightly sweep and sends the daily summary.
+// the next due attempt, runs the nightly sweep and sends the daily needs-attention notice.
 func (s *Service) Run(ctx context.Context) error {
 	for {
 		if err := s.Drain(ctx); err != nil && ctx.Err() == nil {
@@ -805,6 +813,79 @@ func (s *Service) Reprocess(ctx context.Context, p domain.Principal, fileID doma
 			return err
 		}
 		return s.appendEvent(ctx, "doc_tender.retry_scheduled", "doc_tender_job", id, matter, "Doc Tender reprocess requested")
+	})
+	s.signal()
+	return id, err
+}
+
+// Rerun is the viewer's Re-run naming and category: a new job for the file's current
+// version that keeps every read of the last published job for it (pages, photos,
+// sheets, transcript), so only the label and category steps run again and the file is
+// published again with what they find. A version with no published job is reprocessed
+// in full.
+func (s *Service) Rerun(ctx context.Context, p domain.Principal, fileID domain.ID) (domain.ID, error) {
+	if !reviewer(p) {
+		return "", domain.Forbidden("only admins and attorneys reprocess files")
+	}
+	f, err := s.d.Files.Get(ctx, p, fileID)
+	if err != nil {
+		return "", err
+	}
+	if f.Library {
+		return "", domain.Invalid("file_id", "library files are not processed by Doc Tender")
+	}
+	if f.CurrentVersionID == nil {
+		return "", domain.Invalid("file_id", "the file has no version")
+	}
+	matter := domain.ID("")
+	if f.MatterID != nil {
+		matter = *f.MatterID
+	}
+	var id domain.ID
+	err = s.tx(ctx, func(ctx context.Context) error {
+		// A version already being worked on is not re-run on top of: its reads would land
+		// in a job that is running.
+		var open string
+		err := s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status NOT IN ('published', 'exception') LIMIT 1`,
+			string(*f.CurrentVersionID), kindFile).Scan(&open)
+		if err == nil {
+			return domain.Conflict("Doc Tender is already working on this file; re-run it when that finishes")
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var last string
+		err = s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status = ?
+ORDER BY finished_at DESC, id DESC LIMIT 1`, string(*f.CurrentVersionID), kindFile, StatusPublished).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		reason := reasonRerun
+		var keep []Unit
+		if last != "" {
+			all, err := s.units(ctx, domain.ID(last))
+			if err != nil {
+				return err
+			}
+			for _, u := range all {
+				if u.Name != "label" && u.Name != "categorize" {
+					keep = append(keep, u)
+				}
+			}
+		}
+		if len(keep) == zero {
+			reason = reasonReprocess
+		}
+		if id, err = s.Enqueue(ctx, f.ID, *f.CurrentVersionID, matter, reason); err != nil {
+			return err
+		}
+		for _, u := range keep {
+			preset := u
+			if err := s.insertUnit(ctx, id, u.Name, u.Ordinal, &preset); err != nil {
+				return err
+			}
+		}
+		return s.appendEvent(ctx, "doc_tender.retry_scheduled", "doc_tender_job", id, matter, "Doc Tender re-run of naming and category requested")
 	})
 	s.signal()
 	return id, err
