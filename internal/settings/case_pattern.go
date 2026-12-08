@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -16,21 +17,27 @@ const (
 // DeriveCasePattern turns one real case number into the stored regexp form.
 // Digit runs become \d{n}, except the last digit run which becomes \d+; letter
 // runs become [A-Z]{n}; every other character is matched literally; the result
-// is anchored with ^ and $.
+// is anchored with ^ and $. Letters and digits must be ASCII; lengths count
+// characters.
 func DeriveCasePattern(example string) (string, error) {
 	ex := strings.TrimSpace(example)
 	if ex == "" {
 		return "", fmt.Errorf("%w: one example is empty; remove it or type a case number", ErrInvalid)
 	}
 	// Forty characters is a format bound for one example, not a firm setting.
-	if len(ex) > 40 {
+	if utf8.RuneCountInString(ex) > 40 {
 		return "", fmt.Errorf("%w: example %q is longer than 40 characters; shorten it", ErrInvalid, ex)
 	}
+	// The derived pattern uses \d and [A-Z], which match ASCII only, so a letter or
+	// digit outside A to Z and 0 to 9 would give a pattern that never matches its
+	// own example.
 	hasDigit := false
 	for _, r := range ex {
+		if (unicode.IsDigit(r) || unicode.IsLetter(r)) && r > unicode.MaxASCII {
+			return "", fmt.Errorf("%w: example %q has a letter or digit other than A to Z and 0 to 9; retype it with plain letters and digits", ErrInvalid, ex)
+		}
 		if unicode.IsDigit(r) {
 			hasDigit = true
-			break
 		}
 	}
 	if !hasDigit {
@@ -77,10 +84,10 @@ func DeriveCasePattern(example string) (string, error) {
 			if i == lastDigit {
 				b.WriteString(`\d+`)
 			} else {
-				fmt.Fprintf(&b, `\d{%d}`, len(r.text))
+				fmt.Fprintf(&b, `\d{%d}`, utf8.RuneCountInString(r.text))
 			}
 		case "letter":
-			fmt.Fprintf(&b, `[A-Z]{%d}`, len(r.text))
+			fmt.Fprintf(&b, `[A-Z]{%d}`, utf8.RuneCountInString(r.text))
 		default:
 			b.WriteString(regexp.QuoteMeta(r.text))
 		}
