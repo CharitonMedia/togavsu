@@ -253,9 +253,10 @@ td.nowrap{white-space:nowrap}
 .field-edit textarea{width:100%}
 .panel-foot{margin:10px 0 0;font-size:.8rem}
 .big-figure{font-family:var(--font-head);font-size:1.5rem;font-weight:600;margin:0 0 8px}
-ul.rows,ol.rows{list-style:none;margin:0;padding:0}
-ul.rows li,ol.rows li{padding:6px 0;border-bottom:1px solid var(--line)}
-.rows .when{color:var(--muted);font-size:.85rem;margin-right:6px}
+/* Scoped to the practice area: Home widgets use .rows too and keep their own spacing. */
+.area-practice ul.rows,.area-practice ol.rows{list-style:none;margin:0;padding:0}
+.area-practice ul.rows li,.area-practice ol.rows li{padding:6px 0;border-bottom:1px solid var(--line)}
+.area-practice .rows .when{color:var(--muted);font-size:.85rem;margin-right:6px}
 .hidden-panels ul{list-style:none;padding:0;margin:0}
 .hidden-panels li{padding:4px 0}
 .find-person{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}

@@ -371,7 +371,9 @@ func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 }
 
 func (h *Handler) applyLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, pageParam(r), domain.ID(r.PathValue("layout_id")))
+	// page= names the page the layout must be of; without it the id alone decides.
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
