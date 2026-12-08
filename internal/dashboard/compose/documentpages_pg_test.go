@@ -127,8 +127,12 @@ func TestDocumentPagesArrangeAndNamedSetups(t *testing.T) {
 	lacks(t, storage, `data-panel="backends"`)
 	before(t, storage, `<aside class="matter-side"`, `data-panel="alerts"`)
 
-	// Agents read both pages' panels through the API.
+	// Agents read the pages' panels through the API. The storage page is admin-only,
+	// so only an admin is offered it.
 	pages := e.atty.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
+	has(t, pages, `"id":"matter-files"`, `"id":"upload"`)
+	lacks(t, pages, `"id":"file-storage"`)
+	pages = e.admin.must(http.StatusOK, "GET", "/api/v1/layout-pages", nil).body
 	has(t, pages, `"id":"matter-files"`, `"id":"file-storage"`, `"id":"upload"`, `"id":"alerts"`)
 }
 
