@@ -86,7 +86,8 @@ func demoModuleRoute(method, path string) bool {
 		return false
 	}
 	if rest, ok := strings.CutPrefix(path, "/api/v1/marketplace/listings"); ok {
-		return method == http.MethodGet && (rest == "" || (strings.HasPrefix(rest, "/") && !strings.Contains(rest[1:], "/")))
+		id, one := strings.CutPrefix(rest, "/")
+		return method == http.MethodGet && (rest == "" || (one && !strings.Contains(id, "/")))
 	}
 	if path == "/api/v1/modules" {
 		return method == http.MethodGet
