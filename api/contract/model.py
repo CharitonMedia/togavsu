@@ -800,7 +800,7 @@ def _skeleton() -> dict:
                 "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
                 "The running core sends error bodies with code, message, and, when one field is at fault, field, "
                 "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
-                "running core sends validation, except on the backup restore and destination test routes. "
+                "running core sends validation; only the backup, backup destination, upload, and restore routes send validation_failed. "
                 "docs/api/conventions.md describes what the running core does."
             ),
         },

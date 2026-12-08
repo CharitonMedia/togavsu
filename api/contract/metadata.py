@@ -1009,8 +1009,8 @@ EVENT_EXEMPTIONS = {
         "activity-stream event."
     ),
     "callModuleContract": (
-        "Proxies a consumer's contract call to a linked provider. Linking emits module.contract_linked and "
-        "unlinking emits module.contract_unlinked; the proxy emits nothing."
+        "Proxies a consumer's contract call to a linked provider and emits no event of its own. The link "
+        "events come from createModuleContractLink and deleteModuleContractLink."
     ),
     "pushModuleContractEvent": (
         "Queues a provider's contract event for linked consumers. Delivery goes through the module webhook "
@@ -1577,7 +1577,7 @@ def publish_page_sizes(spec: dict) -> None:
             }
             if override:
                 parameter["description"] = (
-                    f"Page size. The default is {override} ({bounds['default']} by default). "
+                    f"Page size. Defaults to the {override} setting, which is {bounds['default']} on a new install. "
                     f"The published maximum is that setting's registry ceiling, {bounds['schema_maximum']}. "
                     "An admin change applies on the next request, and the size can't go past that ceiling."
                 )
@@ -1586,7 +1586,7 @@ def publish_page_sizes(spec: dict) -> None:
                 parameter["description"] = (
                     "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. "
                     "The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; "
-                    "file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, "
+                    "file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, "
                     "and can't go past the active cap. An admin change applies on the next request."
                 )
                 operation["x-togavsu-access"]["page_size_setting"] = "api.page_size"
