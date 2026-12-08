@@ -238,8 +238,16 @@ const (
 )
 
 // MovePanel changes one panel of p's working layout of page: hide or show it, move it
-// up or down among the panels of its tab and column, or to the other column.
+// up or down among the shown panels of its tab and column, or to the other column.
 func (s *Service) MovePanel(ctx context.Context, p domain.Principal, page, panel, op string) error {
+	return s.MovePanelPast(ctx, p, page, panel, op, "")
+}
+
+// MovePanelPast is MovePanel for a page that names the neighbor its viewer sees: up or
+// down swaps with that panel, skipping panels between them that are hidden or that this
+// viewer is not shown. With no neighbor, or one not in the same tab and column, up and
+// down swap with the next shown panel there.
+func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, panel, op, past string) error {
 	if page == HomePage {
 		return domain.Invalid("page", "home places widgets on its grid")
 	}
@@ -314,11 +322,24 @@ func (s *Service) MovePanel(ctx context.Context, p domain.Principal, page, panel
 		if op == PanelDown {
 			step = -step
 		}
+		peer := func(j int) bool {
+			return isSide(ws[j]) == isSide(cur) && def.tabOf(ws[j].WidgetID) == tab && !ws[j].Hidden
+		}
+		var swap int
+		found := false
 		for j := at + step; uint(j) < uint(len(ws)); j += step {
-			if isSide(ws[j]) == isSide(cur) && def.tabOf(ws[j].WidgetID) == tab {
-				ws[at].Y, ws[j].Y = ws[j].Y, ws[at].Y
+			if ws[j].WidgetID == past && peer(j) {
+				swap, found = j, true
 				break
 			}
+		}
+		for j := at + step; !found && uint(j) < uint(len(ws)); j += step {
+			if peer(j) {
+				swap, found = j, true
+			}
+		}
+		if found {
+			ws[at].Y, ws[swap].Y = ws[swap].Y, ws[at].Y
 		}
 	default:
 		return domain.Invalid("op", "unknown panel change")
@@ -463,7 +484,7 @@ func (h *Handler) panelPost(r *http.Request, p domain.Principal) (string, string
 	page := r.PathValue("page")
 	back := withQuery(backFor(r, page), "edit", "1")
 	op := r.PathValue("op")
-	if err := h.Svc.MovePanel(r.Context(), p, page, r.PathValue("panel"), op); err != nil {
+	if err := h.Svc.MovePanelPast(r.Context(), p, page, r.PathValue("panel"), op, r.FormValue("past")); err != nil {
 		return back, "", err
 	}
 	notices := map[string]string{PanelHide: "Panel hidden.", PanelShow: "Panel shown.", PanelUp: "Panel moved up.",
