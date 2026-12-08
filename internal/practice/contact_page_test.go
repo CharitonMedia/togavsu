@@ -812,3 +812,191 @@ func TestClearingEmailLabelFromPage(t *testing.T) {
 		t.Fatalf("history grew from %d to %d", len(history), len(again))
 	}
 }
+
+// A new email ends the old row today and adds a current row with the label and primary
+// flag, so the history keeps both (PRD 5). A label change alone edits the row in place.
+func TestEditEmailVersionsTheRow(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Lia", FamilyName: "Moss"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := f.svc.AddEmail(ctx, f.staff, row.ID, "home", "lia@old.example", "2020-01-01", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.svc.AddEmail(ctx, f.staff, row.ID, "work", "lia@work.example", "2020-01-01", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := f.svc.today()
+	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/emails/"+string(old.ID),
+		url.Values{"email": {"lia@new.example"}, "label": {"home"}, "primary": {"1"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("%d %s %s", code, location, body)
+	}
+	ended, err := f.svc.GetEmail(ctx, f.staff, old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Email != "lia@old.example" || ended.EffectiveFrom != "2020-01-01" || ended.EffectiveTo != today || ended.Primary {
+		t.Fatalf("old row not ended as it was: %+v", ended)
+	}
+	emails, err := f.svc.CurrentEmails(ctx, f.staff, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(emails) != 2 || emails[0].ID == old.ID || emails[0].Email != "lia@new.example" || emails[0].Label != "home" ||
+		!emails[0].Primary || emails[0].EffectiveFrom != today || emails[0].EffectiveTo != "" || emails[1].ID != other.ID || emails[1].Primary {
+		t.Fatalf("no new current primary row: %+v", emails)
+	}
+	if page := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)); !strings.Contains(page, "lia@new.example") {
+		t.Fatal("contact page lacks the new email")
+	}
+
+	// A new email on the non-primary row moves the primary flag to its new row.
+	moved, err := f.svc.EditEmail(ctx, f.staff, other.ID, "lia@job.example", "work", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emails, _ = f.svc.CurrentEmails(ctx, f.staff, row.ID)
+	if len(emails) != 2 || emails[0].ID != moved.ID || !emails[0].Primary || emails[1].Email != "lia@new.example" || emails[1].Primary {
+		t.Fatalf("primary did not move to the new row: %+v", emails)
+	}
+
+	// A label change alone keeps the row.
+	relabeled, err := f.svc.EditEmail(ctx, f.staff, moved.ID, "lia@job.example", "office", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := f.svc.ListEmails(ctx, f.staff, row.ID)
+	if relabeled.ID != moved.ID || relabeled.Label != "office" || relabeled.EffectiveTo != "" || !relabeled.Primary || len(all) != 4 {
+		t.Fatalf("label edit did not stay in place: %+v of %d rows", relabeled, len(all))
+	}
+}
+
+// A changed address ends the old row today and adds a current row, so the contact is not
+// shown as living at the new address since the old one's start. A label or primary
+// change alone edits the row in place.
+func TestEditAddressVersionsTheRow(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Rex", FamilyName: "Dale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := f.svc.AddAddress(ctx, f.staff, domain.ContactAddress{ContactID: row.ID, Label: "home", Line1: "4 Elm St", City: "Kirksville",
+		Region: "MO", PostalCode: "63501", Country: "US", Primary: true, EffectiveFrom: "2020-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	office, err := f.svc.AddAddress(ctx, f.staff, domain.ContactAddress{ContactID: row.ID, Label: "office", Line1: "1 Main St", City: "Macon",
+		Region: "MO", PostalCode: "63552", Country: "US", EffectiveFrom: "2020-01-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := f.svc.today()
+	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/addresses/"+string(old.ID),
+		url.Values{"address_label": {"home"}, "line1": {"9 Oak St"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}, "primary": {"1"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("%d %s %s", code, location, body)
+	}
+	ended, err := f.svc.GetAddress(ctx, f.staff, old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ended.Line1 != "4 Elm St" || ended.EffectiveFrom != "2020-01-01" || ended.EffectiveTo != today || ended.Primary {
+		t.Fatalf("old row not ended as it was: %+v", ended)
+	}
+	addresses, err := f.svc.CurrentAddresses(ctx, f.staff, row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(addresses) != 2 || addresses[0].ID == old.ID || addresses[0].Line1 != "9 Oak St" || addresses[0].Label != "home" ||
+		addresses[0].Country != "US" || !addresses[0].Primary || addresses[0].EffectiveFrom != today || addresses[0].EffectiveTo != "" ||
+		addresses[1].ID != office.ID || addresses[1].Primary {
+		t.Fatalf("no new current primary row: %+v", addresses)
+	}
+	current := addresses[0]
+	history, err := f.svc.History(ctx, f.staff, "contact", row.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endedSeen := false
+	for _, h := range history {
+		if h.EntityID == old.ID && h.Field == "effective_to" && h.New == today {
+			endedSeen = true
+		}
+	}
+	if !endedSeen {
+		t.Fatalf("no history row ends the old address: %+v", history)
+	}
+
+	// Only the ZIP changes: still a new row.
+	zip, err := f.svc.EditAddress(ctx, f.staff, office.ID, domain.ContactAddress{Label: "office", Line1: "1 Main St", City: "Macon", Region: "MO", PostalCode: "63553"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if zip.ID == office.ID || zip.PostalCode != "63553" || zip.Country != "US" {
+		t.Fatalf("ZIP change edited in place: %+v", zip)
+	}
+
+	// The label and primary flag alone keep the row, and the primary flag moves.
+	moved, err := f.svc.EditAddress(ctx, f.staff, zip.ID, domain.ContactAddress{Label: "work", Line1: "1 Main St", City: "Macon", Region: "MO", PostalCode: "63553", Primary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.ID != zip.ID || moved.Label != "work" || !moved.Primary || moved.EffectiveTo != "" {
+		t.Fatalf("label edit did not stay in place: %+v", moved)
+	}
+	addresses, _ = f.svc.CurrentAddresses(ctx, f.staff, row.ID)
+	all, _ := f.svc.ListAddresses(ctx, f.staff, row.ID)
+	if len(addresses) != 2 || addresses[0].ID != zip.ID || addresses[1].ID != current.ID || addresses[1].Primary || len(all) != 4 {
+		t.Fatalf("primary did not move in place: %+v of %d rows", addresses, len(all))
+	}
+}
+
+// Matter picker suggestions go only to a user who may write contacts, stop at
+// api.max_page_size, and a matter past the cap still links when typed in full.
+func TestMatterChoicesAreGatedAndBounded(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	accountant := person(tid(4), domain.RoleAccountant)
+	putUser(t, f.db, accountant, "Al Accountant")
+	if got, err := f.svc.MatterChoices(ctx, accountant); err != nil || len(got) != 0 {
+		t.Fatalf("a user who may not write contacts got matter choices: %+v %v", got, err)
+	}
+	if form := getHTML(t, f.svc, accountant, "/practice/contacts/new"); strings.Contains(form, "contact-matter-choices") {
+		t.Fatal("new contact form offers a matter picker to a user who may not write contacts")
+	}
+	if got, _ := f.svc.MatterChoices(ctx, f.staff); len(got) != 2 {
+		t.Fatalf("staff choices: %+v", got)
+	}
+	if _, err := f.svc.settings.Set(ctx, "api.max_page_size", "1", f.admin); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.MatterChoices(ctx, f.staff)
+	if err != nil || len(got) != 1 {
+		t.Fatalf("cap not applied: %+v %v", got, err)
+	}
+	past := f.matter
+	if got[0].ID == f.matter.ID {
+		past = f.other
+	}
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Tess", FamilyName: "Hale"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/practice/contacts/" + string(row.ID)
+	if page := getHTML(t, f.svc, f.staff, base); strings.Contains(page, `<option value="`+matterLabel(past)) {
+		t.Fatal("picker suggests a matter past the cap")
+	}
+	code, location, body := postPage(t, f.svc, f.staff, base+"/matters", url.Values{"matter": {past.Name}, "role": {"witness"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("matter past the cap did not link: %d %s %s", code, location, body)
+	}
+	if parties, err := f.svc.ListParties(ctx, f.staff, past.ID, row.ID); err != nil || len(parties) != 1 {
+		t.Fatal(err, parties)
+	}
+}

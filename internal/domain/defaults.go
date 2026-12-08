@@ -41,6 +41,7 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	APIMaxPageSize              = 200
 )
 
 // Fixed API bounds, not firm settings: the contract's Idempotency-Key maxLength, and the

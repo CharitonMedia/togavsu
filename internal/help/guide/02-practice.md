@@ -47,7 +47,7 @@ For a person, type the name parts you have: prefix, first, middle, and last name
 
 Under Identity, the form also shows the firm's custom fields for contacts. Details such as gender, marital status, or employer show up there once an admin sets them up as custom fields.
 
-Add an email, a phone with its label, and an address if you have them. **Add phone** opens a second phone; pick which phone is primary. To put the contact on a matter now, open **Attach to a matter with a role**, search for the matter by name or number, and pick the role.
+Add an email, a phone with its label, and an address if you have them. **Add phone** opens a second phone; pick which phone is primary. To put the contact on a matter now, open **Attach to a matter with a role**, search for the matter by name or number, and pick the role. The list suggests your newest open matters. For an older one, type its full number or name.
 
 Attorneys and admins can type the SSN or EIN here. Togavsu encrypts it and never shows it again.
 
@@ -61,9 +61,9 @@ The Identity panel lists the name and the other identity fields. A person's incl
 
 The firm's contact custom fields show under Details in the Identity panel, each with its own **Edit**. To change them all at once, open **Edit all custom fields** in the Custom fields panel and click **Save custom fields**.
 
-The Contact info panel lists emails, phones, and addresses. Click **Add email**, **Add phone**, or **Add address** to add one, and tick Primary to make it the main one. **Edit** changes a row and **Remove** takes it off. A removed row ends today and stays in the edit history.
+The Contact info panel lists emails, phones, and addresses. Click **Add email**, **Add phone**, or **Add address** to add one, and tick Primary to make it the main one. **Edit** changes a row and **Remove** takes it off. A removed row ends today and stays in the edit history. When you change the number, email, or address itself, the old row ends today and a new row starts, so the edit history keeps both. Changing only the label or the Primary tick edits the row as it is.
 
-The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. You won't see a matter you're walled off from.
+The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 
 The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees Attorney only.
 

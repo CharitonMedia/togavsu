@@ -138,11 +138,8 @@ func (h *Handler) createContactPost(w http.ResponseWriter, r *http.Request) {
 		in.Phones = append(in.Phones, NewPhone{Phone: f.Get("phone_" + n), Label: f.Get("phone_" + n + "_label"), Primary: primary == n || primary == "" && n == "1"})
 	}
 	if strings.TrimSpace(f.Get("matter")) != "" {
-		choices, err := h.Svc.MatterChoices(r.Context(), p)
-		if err == nil {
-			in.MatterID, err = ResolveMatterChoice(choices, f.Get("matter"))
-		}
-		if err != nil {
+		var err error
+		if in.MatterID, err = h.Svc.MatchMatter(r.Context(), p, f.Get("matter")); err != nil {
 			h.newContactFailed(w, r, p, kind, f, err)
 			return
 		}
@@ -577,11 +574,7 @@ func (h *Handler) contactMatterPost(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	id := domain.ID(r.PathValue("contact_id"))
-	choices, err := h.Svc.MatterChoices(ctx, p)
-	var matter domain.ID
-	if err == nil {
-		matter, err = ResolveMatterChoice(choices, r.PostForm.Get("matter"))
-	}
+	matter, err := h.Svc.MatchMatter(ctx, p, r.PostForm.Get("matter"))
 	if err == nil && matter.IsZero() {
 		err = domain.Invalid("matter", "pick a matter from the list")
 	}

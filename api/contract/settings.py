@@ -316,7 +316,7 @@ SETTINGS: list[dict] = [
         "integer",
         "agents_and_api",
         200,
-        "Maximum rows per API page for lists using general pagination. Default 200. A change applies on the next read and is audited.",
+        "Maximum rows per API page for lists using general pagination, and the most matters the contact matter picker suggests. Default 200. A change applies on the next read and is audited.",
         minimum=1,
         maximum=10000,
     ),

@@ -288,51 +288,57 @@ func (s *Service) EndPhone(ctx context.Context, p domain.Principal, id domain.ID
 	return row, s.record(ctx, p, changes)
 }
 
-// EditEmail changes an email's address, label and primary flag in place.
+// EditEmail changes an email's address, label and primary flag. A new address ends the
+// old row today and adds a new one with the label and primary flag, so the history keeps
+// both (PRD 5); a label or primary change alone edits the row in place.
 func (s *Service) EditEmail(ctx context.Context, p domain.Principal, id domain.ID, email, label string, primary bool) (_ domain.ContactEmail, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
-	if strings.TrimSpace(email) == "" {
+	email = strings.TrimSpace(email)
+	if email == "" {
 		return domain.ContactEmail{}, domain.Invalid("email", "enter an email address")
 	}
-	prev, err := s.GetEmail(ctx, p, id)
+	row, err := s.GetEmail(ctx, p, id)
 	if err != nil {
 		return domain.ContactEmail{}, err
 	}
-	if !current(prev.EffectiveTo, s.today()) {
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
+		return domain.ContactEmail{}, err
+	}
+	today := s.today()
+	if !current(row.EffectiveTo, today) {
 		return domain.ContactEmail{}, domain.Invalid("email", "this email was removed; add it again instead")
 	}
+	// On this form a blank label means clear it.
 	label = strings.TrimSpace(label)
-	row, err := s.ReviseEmail(ctx, p, id, email, label)
-	if err != nil {
-		return domain.ContactEmail{}, err
-	}
-	// ReviseEmail keeps the old label when the new one is blank; on this form a
-	// blank label means clear it.
-	var changes []change
-	if label == "" && row.Label != "" {
-		changes = append(changes, change{
-			ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID, Field: "label",
-			Old: row.Label, New: "", Kind: "update", Action: "contact.email_updated", Summary: "Updated an email",
-		})
-		row.Label = ""
-	}
-	if row.Primary != primary {
-		if primary {
-			if err := s.clearPrimaryEmail(ctx, p, row.ContactID); err != nil {
-				return domain.ContactEmail{}, err
-			}
+	if email != row.Email {
+		if !validEmail(email) {
+			return domain.ContactEmail{}, domain.Invalid("email", "enter an email address")
 		}
-		ch := change{
-			ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID, Field: "primary",
-			Old: boolText(!primary), New: boolText(primary), Kind: "update", Action: "contact.email_updated", Summary: "Updated an email",
+		oldTo, wasPrimary, oldEmail := row.EffectiveTo, row.Primary, row.Email
+		row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
+		if err := s.db.UpdateEmail(ctx, row); err != nil {
+			return domain.ContactEmail{}, err
 		}
-		if len(changes) != 0 {
-			ch.Action, ch.Summary, ch.SkipEvent = "", "", true
+		if err := s.record(ctx, p, endChanges(change{
+			ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID,
+			Action: "contact.email_updated", Summary: "Replaced email " + oldEmail,
+		}, oldTo, today, wasPrimary)); err != nil {
+			return domain.ContactEmail{}, err
 		}
-		changes = append(changes, ch)
-		row.Primary = primary
+		return s.AddEmail(ctx, p, row.ContactID, label, email, today, primary)
 	}
+	if primary && !row.Primary {
+		if err := s.clearPrimaryEmail(ctx, p, row.ContactID); err != nil {
+			return domain.ContactEmail{}, err
+		}
+	}
+	prev := row
+	row.Label, row.Primary = label, primary
+	changes := changedFields("contact_email", row.ID, row.ContactID, "contact.email_updated", "Updated an email", [][3]string{
+		{"label", prev.Label, row.Label},
+		{"primary", boolText(prev.Primary), boolText(row.Primary)},
+	})
 	if len(changes) == 0 {
 		return row, nil
 	}
@@ -369,7 +375,10 @@ func (s *Service) EndEmail(ctx context.Context, p domain.Principal, id domain.ID
 	return row, s.record(ctx, p, changes)
 }
 
-// EditAddress changes every part of an address in place, including its primary flag.
+// EditAddress changes an address, its label and its primary flag. A change to any part
+// of the address ends the old row today and adds a new one with the label and primary
+// flag, so the history keeps where the contact lived before (PRD 5); a label or primary
+// change alone edits the row in place.
 func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain.ID, next domain.ContactAddress) (_ domain.ContactAddress, err error) {
 	ctx, done := s.unit(ctx)
 	defer func() { err = done(err) }()
@@ -380,11 +389,36 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactAddress{}, err
 	}
-	if !current(row.EffectiveTo, s.today()) {
+	today := s.today()
+	if !current(row.EffectiveTo, today) {
 		return domain.ContactAddress{}, domain.Invalid("line1", "this address was removed; add it again instead")
 	}
 	if !addressGiven(next) {
 		return domain.ContactAddress{}, domain.Invalid("line1", "enter a street, city or ZIP")
+	}
+	next.Label, next.Line1, next.Line2 = strings.TrimSpace(next.Label), strings.TrimSpace(next.Line1), strings.TrimSpace(next.Line2)
+	next.City, next.Region, next.PostalCode = strings.TrimSpace(next.City), strings.TrimSpace(next.Region), strings.TrimSpace(next.PostalCode)
+	if next.Country = strings.TrimSpace(next.Country); next.Country == "" {
+		next.Country = row.Country
+	}
+	if next.Line1 != row.Line1 || next.Line2 != row.Line2 || next.City != row.City || next.Region != row.Region ||
+		next.PostalCode != row.PostalCode || next.Country != row.Country {
+		oldTo, wasPrimary := row.EffectiveTo, row.Primary
+		row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
+		if err := s.db.UpdateAddress(ctx, row); err != nil {
+			return domain.ContactAddress{}, err
+		}
+		if err := s.record(ctx, p, endChanges(change{
+			ContactID: row.ContactID, Entity: "contact_address", EntityID: row.ID,
+			Action: "contact.address_updated", Summary: "Replaced an address",
+		}, oldTo, today, wasPrimary)); err != nil {
+			return domain.ContactAddress{}, err
+		}
+		return s.AddAddress(ctx, p, domain.ContactAddress{
+			ContactID: row.ContactID, Label: next.Label, Primary: next.Primary,
+			Line1: next.Line1, Line2: next.Line2, City: next.City, Region: next.Region,
+			PostalCode: next.PostalCode, Country: next.Country, EffectiveFrom: today,
+		})
 	}
 	if next.Primary && !row.Primary {
 		if err := s.clearPrimaryAddress(ctx, p, row.ContactID); err != nil {
@@ -392,22 +426,19 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 		}
 	}
 	prev := row
-	row.Label, row.Line1, row.Line2 = strings.TrimSpace(next.Label), strings.TrimSpace(next.Line1), strings.TrimSpace(next.Line2)
-	row.City, row.Region, row.PostalCode = strings.TrimSpace(next.City), strings.TrimSpace(next.Region), strings.TrimSpace(next.PostalCode)
-	row.Primary = next.Primary
-	if c := strings.TrimSpace(next.Country); c != "" {
-		row.Country = c
+	row.Label, row.Primary = next.Label, next.Primary
+	changes := changedFields("contact_address", row.ID, row.ContactID, "contact.address_updated", "Updated an address", [][3]string{
+		{"label", prev.Label, row.Label},
+		{"primary", boolText(prev.Primary), boolText(row.Primary)},
+	})
+	if len(changes) == 0 {
+		return row, nil
 	}
 	row.UpdatedAt = s.clock()
 	if err := s.db.UpdateAddress(ctx, row); err != nil {
 		return domain.ContactAddress{}, err
 	}
-	return row, s.record(ctx, p, changedFields("contact_address", row.ID, row.ContactID, "contact.address_updated", "Updated an address", [][3]string{
-		{"label", prev.Label, row.Label}, {"line1", prev.Line1, row.Line1}, {"line2", prev.Line2, row.Line2},
-		{"city", prev.City, row.City}, {"region", prev.Region, row.Region}, {"postal_code", prev.PostalCode, row.PostalCode},
-		{"country", prev.Country, row.Country},
-		{"primary", boolText(prev.Primary), boolText(row.Primary)},
-	}))
+	return row, s.record(ctx, p, changes)
 }
 
 // EndAddress removes an address from the contact by ending it today. The row stays in history.
@@ -577,12 +608,49 @@ type MatterChoice struct {
 	Label string
 }
 
-// MatterChoices lists the matters p can read and write, for the matter picker. Closed
-// and archived matters are left out.
+// MatterChoices lists open matters p can read and write, for the matter picker's
+// suggestions. Only a user who may write contacts gets any, since only they can link one.
+// ponytail: ceiling: the suggestions stop at api.max_page_size readable open matters in
+// list order (newest opened first), so an older matter is not suggested; MatchMatter still
+// finds it when its number or name is typed in full. Upgrade path: a search-as-you-type
+// matter lookup endpoint behind the picker. Trigger: a firm reports a matter it cannot
+// find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) ([]MatterChoice, error) {
-	rows, _, err := s.ListMattersPage(ctx, p, MatterQuery{Bare: true, Keep: func(m domain.Matter) bool {
-		return !m.Archived && m.Status != StatusClosed && m.Status != StatusConflictNoGo
+	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
+		return nil, nil
+	}
+	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
+	return s.writableMatters(ctx, p, MatterQuery{Bare: true, Max: max, Keep: pickableMatter})
+}
+
+// MatchMatter finds the open matter p can read and write that the picker's text names: its
+// full label, its number or its name, as ResolveMatterChoice reads it. It looks through
+// every matter, not only the suggestions, so a matter past the picker's cap still resolves.
+func (s *Service) MatchMatter(ctx context.Context, p domain.Principal, text string) (domain.ID, error) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return domain.ID(""), nil
+	}
+	choices, err := s.writableMatters(ctx, p, MatterQuery{Bare: true, Keep: func(m domain.Matter) bool {
+		if !pickableMatter(m) {
+			return false
+		}
+		exact, fits := choiceFits(matterLabel(m), text)
+		return exact || fits
 	}})
+	if err != nil {
+		return domain.ID(""), err
+	}
+	return ResolveMatterChoice(choices, text)
+}
+
+// pickableMatter leaves closed, archived and no-go matters out of the picker.
+func pickableMatter(m domain.Matter) bool {
+	return !m.Archived && m.Status != StatusClosed && m.Status != StatusConflictNoGo
+}
+
+func (s *Service) writableMatters(ctx context.Context, p domain.Principal, q MatterQuery) ([]MatterChoice, error) {
+	rows, _, err := s.ListMattersPage(ctx, p, q)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +671,19 @@ func matterLabel(m domain.Matter) string {
 	return m.Number + " · " + m.Name
 }
 
+// choiceFits reports whether text is a choice's full label (exact) or its number or name
+// alone (fits), case aside.
+func choiceFits(label, text string) (exact, fits bool) {
+	if strings.EqualFold(label, text) {
+		return true, true
+	}
+	number, name, _ := strings.Cut(label, " · ")
+	if name == "" {
+		name = number
+	}
+	return false, strings.EqualFold(number, text) || strings.EqualFold(name, text)
+}
+
 // ResolveMatterChoice finds the matter the picker's text names: its full label, its
 // number or its name. Text that fits no matter, or more than one, is refused.
 func ResolveMatterChoice(choices []MatterChoice, text string) (domain.ID, error) {
@@ -612,14 +693,11 @@ func ResolveMatterChoice(choices []MatterChoice, text string) (domain.ID, error)
 	}
 	var hits []domain.ID
 	for _, c := range choices {
-		number, name, _ := strings.Cut(c.Label, " · ")
-		if name == "" {
-			name = number
-		}
-		if strings.EqualFold(c.Label, text) {
+		exact, fits := choiceFits(c.Label, text)
+		if exact {
 			return c.ID, nil
 		}
-		if strings.EqualFold(number, text) || strings.EqualFold(name, text) {
+		if fits {
 			hits = append(hits, c.ID)
 		}
 	}
