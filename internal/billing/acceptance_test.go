@@ -22,7 +22,9 @@ func TestAC008InvoiceLifecycle(t *testing.T) {
 	// 3 increments of 6 min at the attorney's 250.00/h = 75.00; 7 at 333.33/h = 233.33 (233.331).
 	t1 := f.logTime(f.attorney, m.ID, "2026-06-01", 3, nil)
 	t2 := f.logTime(f.staff, m.ID, "2026-06-03", 7, cents(333_33))
+	restore := markupOn(f.svc)       // this firm marks up expenses
 	ex := f.expense(m.ID, 10_01, 15) // 11.5115 rounds to 11.51
+	restore()
 	if t1.RateCents != 250_00 || t1.IncrementMinutes != 6 {
 		t.Fatalf("default rate or increment: %+v", t1)
 	}

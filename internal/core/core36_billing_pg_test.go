@@ -103,6 +103,8 @@ func TestCORE36BillingRowsBackfill(t *testing.T) {
 
 	expType := str(t, x.admin.must(http.StatusCreated, "POST", "/api/v1/expense-types", map[string]any{"name": "Backfill courier"}).json, "id")
 	markup := 10
+	// This firm marks up expenses; markup is off unless the admin turns it on.
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/billing.expense_markup_enabled", map[string]any{"value": true})
 	exp := x.staff.must(http.StatusCreated, "POST", "/api/v1/expenses", map[string]any{
 		"matter_id": open, "incurred_on": "2026-03-01", "description": "courier",
 		"amount_cents": 50_00, "expense_type_id": expType, "billable": true, "markup_percent": markup,

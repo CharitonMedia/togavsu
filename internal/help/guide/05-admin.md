@@ -42,7 +42,9 @@ The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
 - Timers per person: 3 running or paused at once. You can set 1 to 20.
 - Default hourly rate: $0. A time entry uses it only when neither the matter nor the user has a rate.
-- Expense markup: 0 percent.
+- Mark Up Expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
+- Expense Markup: 0 percent. A new expense gets this markup while Mark Up Expenses is on, unless its expense type has its own.
+- Show Expense Markup on Invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
 - Invoice number format and the starting invoice number.
 - Payment terms: 30 days.
 - Grace period before late interest: 15 days.

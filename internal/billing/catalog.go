@@ -148,10 +148,33 @@ func applyFeeItem(row *FeeItem, in FeeItemInput) error {
 	return nil
 }
 
-// TypeInput creates or patches an activity or expense type.
+// TypeInput creates or patches an activity or expense type. SetMarkup applies
+// MarkupPercent, an expense type's own default markup; a nil MarkupPercent clears it.
 type TypeInput struct {
-	Name   *string
-	Active *bool
+	Name          *string
+	Active        *bool
+	SetMarkup     bool
+	MarkupPercent *int
+}
+
+// typeMarkup applies in.MarkupPercent to an expense type. Activity types carry no markup.
+func typeMarkup(expense bool, row *NamedType, in TypeInput) error {
+	if !in.SetMarkup {
+		return nil
+	}
+	if !expense {
+		return domain.Invalid("markup_percent", "applies to expense types only")
+	}
+	if in.MarkupPercent != nil {
+		if err := checkMarkup(*in.MarkupPercent); err != nil {
+			return err
+		}
+		n := *in.MarkupPercent
+		row.MarkupPercent = &n
+		return nil
+	}
+	row.MarkupPercent = nil
+	return nil
 }
 
 func typeKind(expense bool) (string, string) {
@@ -213,6 +236,9 @@ func (s *Service) CreateType(ctx context.Context, p domain.Principal, expense bo
 		return NamedType{}, err
 	}
 	row := NamedType{Meta: meta, Name: strings.TrimSpace(*in.Name), Active: in.Active == nil || *in.Active}
+	if err := typeMarkup(expense, &row, in); err != nil {
+		return NamedType{}, err
+	}
 	kind, entity := typeKind(expense)
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.put(kind, row.ID, row); err != nil {
@@ -228,37 +254,73 @@ func (s *Service) CreateType(ctx context.Context, p domain.Principal, expense bo
 
 // UpdateType patches an activity or expense type.
 func (s *Service) UpdateType(ctx context.Context, p domain.Principal, expense bool, id domain.ID, in TypeInput) (NamedType, error) {
-	if err := s.settingsWrite(ctx, p); err != nil {
+	out, err := s.UpdateTypes(ctx, p, expense, []TypeEdit{{ID: id, In: in}})
+	if err != nil {
 		return NamedType{}, err
 	}
+	return out[0], nil
+}
+
+// TypeEdit is one type's patch in an UpdateTypes call.
+type TypeEdit struct {
+	ID domain.ID
+	In TypeInput
+}
+
+// UpdateTypes patches several activity or expense types in one write: every type changes,
+// or, when any patch fails, none does.
+func (s *Service) UpdateTypes(ctx context.Context, p domain.Principal, expense bool, edits []TypeEdit) ([]NamedType, error) {
+	if err := s.settingsWrite(ctx, p); err != nil {
+		return nil, err
+	}
 	kind, entity := typeKind(expense)
-	var out NamedType
+	var out []NamedType
 	err := s.write(ctx, p, func(t *txn) error {
-		before, err := s.namedType(t.ctx, expense, id)
-		if err != nil {
-			return err
-		}
-		after := before
-		if in.Name != nil {
-			if strings.TrimSpace(*in.Name) == "" {
-				return domain.Invalid("name", "is required")
+		out = out[:0]
+		for _, e := range edits {
+			after, err := s.updateType(t, kind, entity, expense, e.ID, e.In)
+			if err != nil {
+				return err
 			}
-			after.Name = strings.TrimSpace(*in.Name)
+			out = append(out, after)
 		}
-		if in.Active != nil {
-			after.Active = *in.Active
-		}
-		after.UpdatedAt = s.now()
-		if err := t.put(kind, id, after); err != nil {
-			return err
-		}
-		out = after
-		if err := t.diff(entity, id, before, after, ""); err != nil {
-			return err
-		}
-		return t.event("setting.updated", entity, id, "", entity+" "+after.Name+" updated", false)
+		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (s *Service) updateType(t *txn, kind, entity string, expense bool, id domain.ID, in TypeInput) (NamedType, error) {
+	before, err := s.namedType(t.ctx, expense, id)
+	if err != nil {
+		return NamedType{}, err
+	}
+	after := before
+	if in.Name != nil {
+		if strings.TrimSpace(*in.Name) == "" {
+			return NamedType{}, domain.Invalid("name", "is required")
+		}
+		after.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Active != nil {
+		after.Active = *in.Active
+	}
+	if err := typeMarkup(expense, &after, in); err != nil {
+		return NamedType{}, err
+	}
+	after.UpdatedAt = s.now()
+	if err := t.put(kind, id, after); err != nil {
+		return NamedType{}, err
+	}
+	if err := t.diff(entity, id, before, after, ""); err != nil {
+		return NamedType{}, err
+	}
+	if err := t.event("setting.updated", entity, id, "", entity+" "+after.Name+" updated", false); err != nil {
+		return NamedType{}, err
+	}
+	return after, nil
 }
 
 // activeType checks that a time entry or expense names an active type.
