@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 )
 
 // Handler serves the files, uploads, folders, storage-backend and storage-move
@@ -37,6 +38,10 @@ type Handler struct {
 	// is Not processed (matter closed)). The core sets it to Doc Tender's Status; files
 	// cannot import Doc Tender, which builds on files.
 	DocStatus func(ctx context.Context, p domain.Principal, fileID domain.ID) (DocStatus, error)
+	// Layouts keeps each user's arrangement and named setups of the Files tab and the
+	// storage page (the dashboard's layout store). Nil draws each page's declared
+	// arrangement with no setup bar.
+	Layouts pagelayout.Layouts
 }
 
 // DocStatus is what the Files tab shows beside a file for Doc Tender.
