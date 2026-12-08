@@ -148,10 +148,33 @@ func applyFeeItem(row *FeeItem, in FeeItemInput) error {
 	return nil
 }
 
-// TypeInput creates or patches an activity or expense type.
+// TypeInput creates or patches an activity or expense type. SetMarkup applies
+// MarkupPercent, an expense type's own default markup; a nil MarkupPercent clears it.
 type TypeInput struct {
-	Name   *string
-	Active *bool
+	Name          *string
+	Active        *bool
+	SetMarkup     bool
+	MarkupPercent *int
+}
+
+// typeMarkup applies in.MarkupPercent to an expense type. Activity types carry no markup.
+func typeMarkup(expense bool, row *NamedType, in TypeInput) error {
+	if !in.SetMarkup {
+		return nil
+	}
+	if !expense {
+		return domain.Invalid("markup_percent", "applies to expense types only")
+	}
+	if in.MarkupPercent != nil {
+		if err := checkMarkup(*in.MarkupPercent); err != nil {
+			return err
+		}
+		n := *in.MarkupPercent
+		row.MarkupPercent = &n
+		return nil
+	}
+	row.MarkupPercent = nil
+	return nil
 }
 
 func typeKind(expense bool) (string, string) {
@@ -213,6 +236,9 @@ func (s *Service) CreateType(ctx context.Context, p domain.Principal, expense bo
 		return NamedType{}, err
 	}
 	row := NamedType{Meta: meta, Name: strings.TrimSpace(*in.Name), Active: in.Active == nil || *in.Active}
+	if err := typeMarkup(expense, &row, in); err != nil {
+		return NamedType{}, err
+	}
 	kind, entity := typeKind(expense)
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.put(kind, row.ID, row); err != nil {
@@ -247,6 +273,9 @@ func (s *Service) UpdateType(ctx context.Context, p domain.Principal, expense bo
 		}
 		if in.Active != nil {
 			after.Active = *in.Active
+		}
+		if err := typeMarkup(expense, &after, in); err != nil {
+			return err
 		}
 		after.UpdatedAt = s.now()
 		if err := t.put(kind, id, after); err != nil {

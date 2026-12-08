@@ -3,10 +3,12 @@ package billing
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // ExpenseInput creates or patches an expense. Nil fields stay as they are on a patch.
@@ -105,7 +107,6 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 			return Expense{}, domain.Invalid("expense", "matter_id, incurred_on, description, amount_cents and expense_type_id are required")
 		}
 		row.Billable = true
-		row.MarkupPercent = s.settingInt(ctx, "billing.expense_markup_percent")
 		row.Source = sourceOf(p, "")
 	} else if !before.InvoiceID.IsZero() {
 		return Expense{}, domain.Conflict("a billed expense changes only after its invoice is voided")
@@ -137,11 +138,21 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 	if in.Billable != nil {
 		row.Billable = *in.Billable
 	}
-	if in.MarkupPercent != nil {
+	switch {
+	case in.MarkupPercent != nil:
 		if negative(int64(*in.MarkupPercent)) {
 			return Expense{}, domain.Invalid("markup_percent", "must be zero or greater")
 		}
+		if !isZero(int64(*in.MarkupPercent)) && !s.markupOn(ctx) {
+			return Expense{}, domain.Invalid("markup_percent", "expense markup is turned off in the firm's billing settings; send 0 or leave it out")
+		}
 		row.MarkupPercent = *in.MarkupPercent
+	case create && s.markupOn(ctx):
+		m, err := s.defaultMarkup(ctx, domain.ID(row.ExpenseType))
+		if err != nil {
+			return Expense{}, err
+		}
+		row.MarkupPercent = m
 	}
 	receiptChanged := false
 	if in.ReceiptFileID != nil {
@@ -305,6 +316,50 @@ func (s *Service) checkReceipt(ctx context.Context, p domain.Principal, matterID
 			return domain.Invalid("receipt_file_id", "is not a receipt file on this matter that you can read")
 		}
 		return err
+	}
+	return nil
+}
+
+// Expense markup is the firm's option (decision 2026-12-08): off by default, and no expense
+// type is barred from it. An expense keeps the markup stored on it, so turning markup off
+// later does not change what an expense already recorded with a markup bills.
+const (
+	markupOnKey      = "billing.expense_markup_enabled"
+	markupPercentKey = "billing.expense_markup_percent"
+	markupShownKey   = "billing.expense_markup_show_on_invoice"
+)
+
+// markupOn reports whether the firm marks up expenses.
+func (s *Service) markupOn(ctx context.Context) bool { return s.setting(ctx, markupOnKey) == "true" }
+
+// markupShown reports whether invoice lines show an expense's cost and markup percent.
+func (s *Service) markupShown(ctx context.Context) bool {
+	return s.setting(ctx, markupShownKey) == "true"
+}
+
+// defaultMarkup is a new expense's markup while markup is on: its type's own percent, else
+// the firm default.
+func (s *Service) defaultMarkup(ctx context.Context, typeID domain.ID) (markup int, err error) {
+	t, err := s.namedType(ctx, true, typeID)
+	switch {
+	case err != nil:
+	case t.MarkupPercent != nil:
+		markup = *t.MarkupPercent
+	default:
+		markup = s.settingInt(ctx, markupPercentKey)
+	}
+	return markup, err
+}
+
+// checkMarkup refuses a percent outside the firm default's range.
+func checkMarkup(n int) error {
+	for _, def := range settings.Definitions() {
+		if def.Key != markupPercentKey {
+			continue
+		}
+		if (def.HasMin && int64(n) < def.Min) || (def.HasMax && int64(n) > def.Max) {
+			return domain.Invalid("markup_percent", fmt.Sprintf("must be a whole percent from %d to %d", def.Min, def.Max))
+		}
 	}
 	return nil
 }

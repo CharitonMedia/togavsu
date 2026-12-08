@@ -237,6 +237,20 @@ type typeJSON struct {
 
 func typeView(t NamedType) typeJSON { return typeJSON{metaOf(t.Meta), t.Name, t.Active} }
 
+// expenseTypeJSON adds the type's own markup percent; null means the firm default.
+type expenseTypeJSON struct {
+	typeJSON
+	MarkupPercent *int `json:"markup_percent"`
+}
+
+// typeViewOf is the view for activity types, or for expense types when expense is true.
+func typeViewOf(expense bool) func(NamedType) any {
+	if expense {
+		return func(t NamedType) any { return expenseTypeJSON{typeView(t), t.MarkupPercent} }
+	}
+	return func(t NamedType) any { return typeView(t) }
+}
+
 type auditJSON struct {
 	ID         domain.ID  `json:"id"`
 	At         string     `json:"at"`

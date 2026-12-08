@@ -363,6 +363,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "settings-plain-labels",
                 "settings-case-number-examples",
                 "settings-password-optional",
+                "expense-markup-option",
             },
         )
 

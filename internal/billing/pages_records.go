@@ -151,9 +151,16 @@ func (h *Handler) expensesPage(_ http.ResponseWriter, r *http.Request, p domain.
 	if pg.CanWrite {
 		pg.Matters = h.writableMatters(ctx, p, domain.ResExpense)
 	}
-	pg.Markup = h.Svc.settingInt(ctx, "billing.expense_markup_percent")
+	pg.MarkupOn = h.Svc.markupOn(ctx)
+	pg.MarkupColumn = pg.MarkupOn
 	for _, e := range rows {
 		h.names(r, pg, e.MatterID)
+		pg.MarkupColumn = pg.MarkupColumn || !isZero(int64(e.MarkupPercent))
+	}
+	if pg.MarkupOn && h.Svc.settingsWrite(ctx, p) == nil {
+		if pg.MarkupTypes, err = h.Svc.Types(ctx, p, true, nil); err != nil {
+			return "", err
+		}
 	}
 	return "expenses.html", nil
 }
@@ -169,6 +176,7 @@ func (h *Handler) expensePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	}
 	pg.Title, pg.Cost = "Expense", e
 	pg.ExpenseTypes = h.typeNames(ctx, p, true, pg)
+	pg.MarkupOn = h.Svc.markupOn(ctx)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResExpense, domain.ActionWrite, e.MatterID) == nil
 	if pg.CanWrite {
 		pg.Matters = h.editMatters(ctx, p, domain.ResExpense, e.MatterID)
@@ -316,6 +324,7 @@ func (h *Handler) recordRoutes(post func(string, func(*http.Request, domain.Prin
 		_, err = h.Svc.UpdateExpense(r.Context(), p, id, in)
 		return back, "Expense saved.", err
 	})
+	post("POST /billing/expense-types/markup", h.typeMarkupPost)
 	post("POST /billing/expenses/{expense_id}/receipt", func(r *http.Request, p domain.Principal) (string, string, error) {
 		id := domain.ID(r.PathValue("expense_id"))
 		back := "/billing/expenses/" + string(id)
@@ -428,4 +437,52 @@ func draftEdit(r *http.Request) (DraftEdit, error) {
 		in.IssuedOn = &issued
 	}
 	return in, nil
+}
+
+// typeMarkupPost saves each expense type's own markup percent from the expenses screen. A
+// blank box clears it, so the type uses the firm default. Every box is checked before any
+// type changes.
+func (h *Handler) typeMarkupPost(r *http.Request, p domain.Principal) (string, string, error) {
+	const back = "/billing/expenses"
+	ctx := r.Context()
+	types, err := h.Svc.Types(ctx, p, true, nil)
+	if err != nil {
+		return back, "", err
+	}
+	type edit struct {
+		id domain.ID
+		in TypeInput
+	}
+	var edits []edit
+	for _, t := range types {
+		v, ok := r.PostForm["markup."+string(t.ID)]
+		if !ok || len(v) == 0 {
+			continue
+		}
+		in := TypeInput{SetMarkup: true}
+		if text := strings.TrimSpace(v[0]); text != "" {
+			n, err := strconv.Atoi(text)
+			if err != nil {
+				return back, "", domain.Invalid("markup_percent", t.Name+": enter a whole percent or leave it blank")
+			}
+			if err := checkMarkup(n); err != nil {
+				return back, "", err
+			}
+			in.MarkupPercent = &n
+		}
+		if samePercent(t.MarkupPercent, in.MarkupPercent) {
+			continue
+		}
+		edits = append(edits, edit{t.ID, in})
+	}
+	for _, e := range edits {
+		if _, err := h.Svc.UpdateType(ctx, p, true, e.id, e.in); err != nil {
+			return back, "", err
+		}
+	}
+	return back, "Expense type markups saved.", nil
+}
+
+func samePercent(a, b *int) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
