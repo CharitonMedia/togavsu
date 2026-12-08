@@ -54,6 +54,11 @@ func TestBillingLayoutRegistry(t *testing.T) {
 				t.Fatalf("fold names unknown panel %s/%s", s.Page.ID, id)
 			}
 		}
+		for id, class := range s.class {
+			if !strings.Contains(string(src), s.Page.ID+"/"+id) || class == "" {
+				t.Fatalf("class names unknown panel %s/%s", s.Page.ID, id)
+			}
+		}
 	}
 	for _, tpl := range []string{"billing-panels", "billing-panel", "billing-panel-op", "bp-history"} {
 		if h.Templates.Lookup(tpl) == nil {
@@ -104,5 +109,25 @@ func TestBillingScreenDefaultArrangement(t *testing.T) {
 	}
 	if strings.Contains(body, `data-panel="draft"`) || strings.Contains(body, "panel-ops") {
 		t.Fatalf("sent invoice drew a draft panel or Customize buttons:\n%s", body)
+	}
+}
+
+// The Overdue panel draws as the warning card the screen had before panels.
+func TestBillingOverduePanelIsWarning(t *testing.T) {
+	h, err := NewHandler(nil, os.DirFS("../../web/templates/billing"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pg := &page{Path: "/billing/invoices", Staff: true, Overdue: []Invoice{{Invoice: domain.Invoice{Meta: domain.Meta{ID: "late"}, Status: StatusSent, Number: "INV-0009"}}}}
+	if err := h.arrange(httptest.NewRequest("GET", "/billing/invoices", nil), domain.Principal{}, pg, "invoices.html"); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	if err := h.Templates.ExecuteTemplate(&b, "invoices.html", pg); err != nil {
+		t.Fatal(err)
+	}
+	body := b.String()
+	if !strings.Contains(body, `<section class="card panel warn" id="panel-overdue" data-panel="overdue">`) || !strings.Contains(body, `<section class="card panel" id="panel-invoices"`) {
+		t.Fatalf("overdue panel lost its warning card:\n%s", body)
 	}
 }

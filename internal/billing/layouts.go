@@ -24,22 +24,25 @@ const (
 )
 
 // screenLayout is the arranged part of a billing screen's page data: the viewer's
-// arrangement of the screen's panels, the screen's layout page id, and the panels drawn
-// folded.
+// arrangement of the screen's panels, the screen's layout page id, the panels drawn
+// folded, and the extra card classes some panels carry.
 type screenLayout struct {
 	Layout   pagelayout.Arrangement
 	LayoutID string
 	fold     map[string]bool
+	class    map[string]string
 }
 
 // screenDecl is one arrangeable billing screen: its declared panels, the template
-// that draws it, which panels the screen has for this page view, and the panels drawn
-// folded (closed until opened) outside Customize.
+// that draws it, which panels the screen has for this page view, the panels drawn
+// folded (closed until opened) outside Customize, and extra card classes by panel (the
+// Overdue panel keeps today's warning card).
 type screenDecl struct {
-	Page pagelayout.Page
-	tpl  string
-	has  func(pg *page, id string) bool
-	fold map[string]bool
+	Page  pagelayout.Page
+	tpl   string
+	has   func(pg *page, id string) bool
+	fold  map[string]bool
+	class map[string]string
 }
 
 func panel(id, title string) pagelayout.Panel { return pagelayout.Panel{ID: id, Title: title} }
@@ -65,6 +68,8 @@ var screenDecls = []screenDecl{
 		tpl: "invoices.html",
 		// Overdue shows only while an invoice is overdue, as it always has.
 		has: func(pg *page, id string) bool { return id != "overdue" || len(pg.Overdue) > 0 },
+		// Overdue keeps the warning card it has always had.
+		class: map[string]string{"overdue": "warn"},
 	},
 	{
 		Page: pagelayout.Page{ID: LayoutInvoice, Title: "Invoice", Panels: []pagelayout.Panel{
@@ -168,7 +173,7 @@ func (h *Handler) arrange(r *http.Request, p domain.Principal, pg *page, tpl str
 		}
 	}
 	back := screenBack(r)
-	pg.LayoutID, pg.fold = s.Page.ID, s.fold
+	pg.LayoutID, pg.fold, pg.class = s.Page.ID, s.fold, s.class
 	if h.Layouts == nil || ClientOnly(p) {
 		pg.Layout = pagelayout.Default(view, back)
 		return nil
@@ -188,6 +193,8 @@ type panelCell struct {
 	Top  bool
 	End  bool
 	Fold bool
+	// Class is the panel's extra card class, such as warn.
+	Class string
 	// Prev and Next are the shown panels above and below in the same column.
 	Prev, Next string
 }
@@ -198,7 +205,7 @@ func (c panelCell) Key() string { return c.Pg.LayoutID + "/" + c.P.ID }
 // Cell pairs a panel with the screen data for the billing-panel template; col is the
 // panel's column (or the hidden list) and i its place there.
 func (pg *page) Cell(p pagelayout.Placed, i int, col []pagelayout.Placed) panelCell {
-	c := panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(len(col) - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing}
+	c := panelCell{P: p, Pg: pg, Top: isZero(int64(i)), End: isZero(int64(len(col) - i - 1)), Fold: pg.fold[p.ID] && !pg.Layout.Editing, Class: pg.class[p.ID]}
 	if !c.Top {
 		c.Prev = col[i-1].ID
 	}

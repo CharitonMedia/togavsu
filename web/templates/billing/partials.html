@@ -37,8 +37,8 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 {{define "billing-panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
 
 {{define "billing-panel"}}{{$id := .P.ID}}{{$k := .Key}}
-{{if .Fold}}<details class="card panel fold" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
-{{else}}<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
+{{if .Fold}}<details class="card panel fold{{with .Class}} {{.}}{{end}}" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
+{{else}}<section class="card panel{{with .Class}} {{.}}{{end}}" id="panel-{{$id}}" data-panel="{{$id}}">
   <div class="panel-head">
     <h2>{{.P.Title}}</h2>
     {{if .Pg.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "billing-panel-op" .Up}}{{end}}{{if not .End}}{{template "billing-panel-op" .Down}}{{end}}{{template "billing-panel-op" .Move}}{{template "billing-panel-op" .Hide}}</div>{{end}}

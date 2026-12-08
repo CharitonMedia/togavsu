@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -205,4 +206,25 @@ func TestBillingPanelsFitPhoneWidth(t *testing.T) {
 	css := e.atty.must(http.StatusOK, "GET", "/ui/static/app.css", nil).body
 	has(t, css, ".area-billing .billing-grid fieldset{min-width:0;max-width:100%;box-sizing:border-box}",
 		".area-billing .billing-grid td[data-label]::before{content:attr(data-label)")
+}
+
+// The Overdue panel keeps the warning card it had before panels (a red border and
+// heading), in the standard setup and in Customize.
+func TestBillingOverduePanelKeepsWarning(t *testing.T) {
+	e := newEnv(t)
+	id, _, _ := e.matter("Estate of Quill", nil)
+	old := time.Now().UTC().AddDate(0, 0, -120).Format("2006-01-02")
+	e.atty.must(http.StatusCreated, "POST", "/api/v1/time-entries", map[string]any{
+		"matter_id": id, "worked_on": old, "increments": 10,
+		"description": "Synthetic drafting", "activity_type_id": e.activityID, "billable": true, "rate_cents": 300_00})
+	inv := items(t, e.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": id}))[0]["id"].(string)
+	e.atty.must(http.StatusOK, "PATCH", "/api/v1/invoices/"+inv, map[string]any{"issued_on": old})
+	e.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/approve", nil)
+	e.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/send", map[string]any{"deliver": "file"})
+	for _, path := range []string{"/billing/invoices", "/billing/invoices?edit=1"} {
+		body := e.atty.must(http.StatusOK, "GET", path, nil).body
+		has(t, body, `<section class="card panel warn" id="panel-overdue" data-panel="overdue">`, `href="/billing/invoices/`+inv+`"`)
+		// Only Overdue carries the warning.
+		lacks(t, body, `class="card panel warn" id="panel-invoices"`)
+	}
 }
