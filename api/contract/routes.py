@@ -1883,7 +1883,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/reset",
         operation_id="resetTimer",
         summary="Reset a timer",
-        description="Sets the timer's counted time back to zero. A running timer keeps running from zero. The matter wall applies.",
+        description="Sets the timer's accumulated_seconds back to zero and keeps its matter and description. A running timer keeps running from zero; a paused one stays paused at zero. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1898,7 +1898,7 @@ def _billing(api: Contract) -> None:
         "/api/v1/timers/{timer_id}/save",
         operation_id="saveTimer",
         summary="Save a timer as a time entry",
-        description="Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
+        description="Stops the timer and creates one finished time entry from it, with needs_review false. The body is the review. The matter, description, and activity type are required; a field the body leaves out comes from the timer. Returns 409 when the timer is already stopped. The matter wall applies.",
         tag="Billing",
         features=["timers"],
         roles=STAFF,
@@ -1939,7 +1939,7 @@ def _billing(api: Contract) -> None:
         extra_access=WALL,
     )
     api.spec["paths"]["/api/v1/timers"]["post"]["description"] = (
-        "Starts a timer for the caller, on a matter or with no matter yet. A timer with no matter can't be stopped until a matter is picked. "
+        "Starts a timer for the caller, on a matter or with no matter yet. stopTimer refuses a timer with no matter; set one with PATCH or pass matter_id to saveTimer. "
         "If that user already has a paused timer on the matter, that timer resumes with its accumulated_seconds, and no second timer is created. "
         "Starting a timer past the firm's billing.timers_active_max setting (default 3) returns 409."
     )

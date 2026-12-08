@@ -510,7 +510,7 @@ func (s *Service) StopTimer(ctx context.Context, p domain.Principal, id domain.I
 			return domain.Conflict("This timer is already stopped.")
 		}
 		if before.MatterID.IsZero() {
-			return domain.Invalid("matter_id", "pick a matter before stopping the timer; the timer keeps its time")
+			return domain.Invalid("matter_id", "Pick a matter before you stop this timer. It keeps its time.")
 		}
 		m, err := s.matter(t.ctx, before.MatterID)
 		if err != nil {
@@ -590,7 +590,7 @@ func (s *Service) UpdateTimer(ctx context.Context, p domain.Principal, id domain
 			return err
 		}
 		if before.StoppedAt != nil {
-			return domain.Conflict("timer is stopped")
+			return domain.Conflict("This timer is stopped.")
 		}
 		after := before
 		if in.MatterID != nil && *in.MatterID != before.MatterID && !in.MatterID.IsZero() {
@@ -606,7 +606,7 @@ func (s *Service) UpdateTimer(ctx context.Context, p domain.Principal, id domain
 			}
 			for _, r := range rows {
 				if r.ID != id && r.UserID == p.UserID && r.MatterID == *in.MatterID && r.StoppedAt == nil {
-					return domain.Conflict("you already have a timer on that matter")
+					return domain.Conflict("You already have a timer on that matter.")
 				}
 			}
 			after.MatterID = *in.MatterID
@@ -696,7 +696,7 @@ func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.I
 			return err
 		}
 		if before.StoppedAt != nil {
-			return domain.Conflict("timer is already stopped")
+			return domain.Conflict("This timer is already stopped.")
 		}
 		if in.Description == nil {
 			in.Description = &before.Description
@@ -706,7 +706,7 @@ func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.I
 			in.ActivityTypeID = &act
 		}
 		if strings.TrimSpace(*in.Description) == "" {
-			return domain.Invalid("description", "describe the work before saving the timer")
+			return domain.Invalid("description", "Describe the work before you save the timer.")
 		}
 		if in.ActivityTypeID == nil || in.ActivityTypeID.IsZero() {
 			return domain.Invalid("activity_type_id", "pick an activity type")
@@ -780,7 +780,7 @@ func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.
 			return err
 		}
 		if !before.InvoiceID.IsZero() {
-			return domain.Conflict("a billed time entry changes only after its invoice is voided")
+			return domain.Conflict("This time entry is on an invoice. It can be deleted only after that invoice is voided.")
 		}
 		if err := s.d.Store.Delete(t.ctx, kindTime, string(id)); err != nil {
 			return err

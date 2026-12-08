@@ -48,7 +48,7 @@
 <h2>Review timer entry</h2>
 <form method="post" action="/billing/time/{{.ID}}/review" class="grid">
   {{template "csrf" $.CSRF}}
-  <p>{{index $.MatterNames .MatterID}} · {{.WorkedOn}} · {{hours .}} h. It is not invoiced until saved with a description.</p>
+  <p>{{index $.MatterNames .MatterID}} · {{.WorkedOn}} · {{hours .}} h. It won't go on an invoice until you save it with a description.</p>
   <label>Activity <select name="activity_type_id" required>{{range $.Activities}}<option value="{{.ID}}" {{if eq (print .ID) $act}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
   <label class="wide">Description <input name="description" value="{{.Description}}" required></label>
   <button type="submit">Save time entry</button>
@@ -78,7 +78,7 @@
 <summary>Bulk entry</summary>
 <form method="post" action="/billing/time/bulk">
   {{template "csrf" .CSRF}}
-  <p class="muted">Fill as many rows as you need; blank rows are skipped. Every row saves, or none do.</p>
+  <p class="muted">Fill in the rows you need and leave the rest blank. If any row has an error, no rows save.</p>
   <div class="scroll"><table>
   <thead><tr><th>Matter</th><th>Date</th><th>Minutes</th><th>Activity</th><th>Description</th><th>Billable</th></tr></thead>
   <tbody>{{range $i := rows 5}}{{$p := printf "items.%d." $i}}<tr>

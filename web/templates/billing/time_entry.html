@@ -21,7 +21,7 @@
   <label><input type="checkbox" name="billable" value="1" {{if $e.Billable}}checked{{end}}> Billable</label>
   <button type="submit">Save time entry</button>
 </form>
-<form method="post" action="/billing/time/{{$e.ID}}/delete" class="inline" data-confirm="Delete this {{hours $e}} hr entry? This is logged and cannot be undone.">
+<form method="post" action="/billing/time/{{$e.ID}}/delete" class="inline" data-confirm="Delete this {{hours $e}} hr entry? You can't undo this. The audit log keeps a copy.">
   {{template "csrf" .CSRF}}
   <button type="submit" class="danger">Delete time entry</button>
 </form>

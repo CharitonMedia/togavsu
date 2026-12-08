@@ -25745,7 +25745,7 @@
       "post": {
         "operationId": "createTimer",
         "summary": "Create a timer",
-        "description": "Starts a timer for the caller, on a matter or with no matter yet. A timer with no matter can't be stopped until a matter is picked. If that user already has a paused timer on the matter, that timer resumes with its accumulated_seconds, and no second timer is created. Starting a timer past the firm's billing.timers_active_max setting (default 3) returns 409.",
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. stopTimer refuses a timer with no matter; set one with PATCH or pass matter_id to saveTimer. If that user already has a paused timer on the matter, that timer resumes with its accumulated_seconds, and no second timer is created. Starting a timer past the firm's billing.timers_active_max setting (default 3) returns 409.",
         "tags": [
           "Billing"
         ],
@@ -26286,7 +26286,7 @@
       "post": {
         "operationId": "resetTimer",
         "summary": "Reset a timer",
-        "description": "Sets the timer's counted time back to zero. A running timer keeps running from zero. The matter wall applies.",
+        "description": "Sets the timer's accumulated_seconds back to zero and keeps its matter and description. A running timer keeps running from zero; a paused one stays paused at zero. The matter wall applies.",
         "tags": [
           "Billing"
         ],
@@ -26414,7 +26414,7 @@
       "post": {
         "operationId": "saveTimer",
         "summary": "Save a timer as a time entry",
-        "description": "Stops the timer and creates one reviewed time entry in a single step; the body is the review, so the entry does not need review. Matter, description and activity type are required, from the body or the timer. The matter wall applies.",
+        "description": "Stops the timer and creates one finished time entry from it, with needs_review false. The body is the review. The matter, description, and activity type are required; a field the body leaves out comes from the timer. Returns 409 when the timer is already stopped. The matter wall applies.",
         "tags": [
           "Billing"
         ],
@@ -75303,7 +75303,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "The timer's matter. Null until one is picked; saving needs a matter."
+                "description": "The timer's matter. Null until one is set; saveTimer and stopTimer need one."
               },
               {
                 "type": "null"
@@ -75334,14 +75334,14 @@
           },
           "description": {
             "type": "string",
-            "description": "What the work is. Copied to the time entry when the timer is saved or stopped."
+            "description": "What the work is. Saving or stopping the timer copies it to the time entry."
           },
           "activity_type_id": {
             "anyOf": [
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "Activity type chosen for the time entry, if any."
+                "description": "The activity type for the time entry, or null if none is set yet."
               },
               {
                 "type": "null"
@@ -75426,13 +75426,14 @@
           "matter_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Optional. A timer may start with no matter; the matter is picked before it saves."
+            "description": "Optional. Leave it out to start a timer with no matter; set the matter before the timer is saved."
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional. What the work is. On a resumed timer, a non-empty value replaces the old one."
           }
         },
-        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If the caller has a paused timer on that matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer; a running one there is a 409 conflict. A start with no matter always makes a new timer. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict."
       },
       "TimerPatch": {
         "type": "object",
@@ -75443,7 +75444,7 @@
               {
                 "type": "string",
                 "format": "uuid",
-                "description": "The new matter, or null to clear it; the timer then keeps running with no matter until one is picked before it saves."
+                "description": "The new matter, or null to clear it. The clock doesn't change either way."
               },
               {
                 "type": "null"
@@ -75459,7 +75460,7 @@
             "description": "UUIDv7."
           }
         },
-        "description": "Changes the timer's matter, description or activity type. Omitted fields stay as they are; matter_id null clears the matter. Moving to a matter that already has the caller's active timer is a conflict."
+        "description": "Changes the timer's matter, description, or activity type without touching its clock. Omitted fields stay as they are; matter_id null clears the matter. Moving the timer to a matter where the caller already has an active timer is a 409 conflict, and so is a stopped timer."
       },
       "TimerSave": {
         "type": "object",
@@ -75483,7 +75484,7 @@
           "increments": {
             "type": "integer",
             "minimum": 1,
-            "description": "Defaults to the timed seconds rounded up to the firm's increment, at least one increment."
+            "description": "Defaults to the timed seconds rounded up to whole firm increments, at least one."
           },
           "description": {
             "type": "string",
@@ -75495,10 +75496,11 @@
             "description": "Defaults to the timer's activity type. Required one way or the other."
           },
           "billable": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Defaults to true."
           }
         },
-        "description": "Stops the timer and saves one reviewed time entry from it: this body is the review (the Timers popout's save form sends it), so the entry is finished and needs_review is false. stopTimer, which stops without a review, creates a draft that needs review."
+        "description": "The review saveTimer takes. Every field is optional; each says what it defaults to. The saved entry has needs_review false. stopTimer takes no review and leaves a draft with needs_review true."
       },
       "TimerStopResult": {
         "type": "object",
@@ -90935,13 +90937,14 @@
           "matter_id": {
             "type": "string",
             "format": "uuid",
-            "description": "Optional. A timer may start with no matter; the matter is picked before it saves."
+            "description": "Optional. Leave it out to start a timer with no matter; set the matter before the timer is saved."
           },
           "description": {
-            "type": "string"
+            "type": "string",
+            "description": "Optional. What the work is. On a resumed timer, a non-empty value replaces the old one."
           }
         },
-        "description": "Starts a timer for the caller, on a matter or with no matter yet. If a paused timer already exists for that user and matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer. One timer per matter. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict. Patch: every field is optional."
+        "description": "Starts a timer for the caller, on a matter or with no matter yet. If the caller has a paused timer on that matter, the server resumes it and keeps accumulated_seconds instead of creating a second timer; a running one there is a 409 conflict. A start with no matter always makes a new timer. Starting a timer past billing.timers_active_max (default 3) is a 409 conflict. Patch: every field is optional."
       },
       "ExpenseWritePatch": {
         "type": "object",

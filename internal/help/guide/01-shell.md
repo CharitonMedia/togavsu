@@ -36,9 +36,9 @@ You see only your own notifications. They cover trust flags, deadline reminders,
 
 ## Timers {#timers}
 <!-- template: dashboard/timers.html | path: /timers | where: Header > Timers | keywords: start, pause, stop, running timer -->
-**Timers** in the header opens the Timers panel at the side of any screen; the [Timers panel](/help/topics/billing-timers) topic covers it. **Open timers** on this page opens the same panel.
+**Timers** in the header opens the Timers panel on the right side of the screen. The [Timers panel](/help/topics/billing-timers) topic covers it.
 
-This page lists your running and paused timers with the matter and the minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses the timer and opens its save review. A timer becomes a time entry only when you save it.
+This page lists your running and paused timers, each with its matter and minutes so far. Click **Pause** or **Resume** next to a timer. **Stop and save** pauses it and opens the save review. **Open timers** opens the Timers panel. A timer becomes a time entry only when you save it.
 
 ## My settings {#my-settings}
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
@@ -64,4 +64,4 @@ My API tokens lists the tokens you own. Click **Revoke** to stop one. Admins can
 
 ## Quick create {#quick-create}
 <!-- template: dashboard/quick_create.html | path: /quick-create | where: Header > Quick create | keywords: new matter, new person, log time -->
-Click **New** in the header on any screen. Pick New matter or New person to open a blank form. If you can log time, you'll also see Log time, which opens the Log time panel at the side of the screen.
+Click **New** in the header on any screen. It lists New matter, New person, and Log time, minus any your role can't open. New matter and New person open a blank form. Log time opens the Log time panel on the right side of the screen.
