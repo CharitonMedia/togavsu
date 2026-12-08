@@ -1,9 +1,9 @@
 ---
 name: togavsu-setup
-description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core and supervisor image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
+description: Install and set up Togavsu, the law practice management system, for a firm on Windows or Linux with Docker. On a release it checks the core, supervisor and Laya image signatures before anything starts. It ends with a backup that passed a test restore. Use when someone asks to install or set up Togavsu, or to finish its first-run setup, modules, mail, AI provider, or backups.
 ---
 
-# Install Togavsu: check the core and supervisor signatures by digest before the first start
+# Install Togavsu: check the core, supervisor and Laya signatures by digest before the first start
 
 Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) before the first API call. The install guide for the version you install is at `https://github.com/CharitonMedia/togavsu/blob/$TAG/docs/release/INSTALL.md` (use `main` in place of `$TAG` on the source route).
 
@@ -90,13 +90,13 @@ Empty output with no curl error means no release is published; use the source ro
 With a release (tag `$TAG`):
 
 1. Download `https://github.com/CharitonMedia/togavsu/releases/download/$TAG/togavsu-install-$TAG.zip` and unzip it (`unzip`, or `Expand-Archive` in PowerShell). Work in the `togavsu` folder it makes. That folder holds the release's pinned `compose.yaml` and the `deploy/` files it needs, release keys included. A clone works too: `git clone --depth 1 --branch "$TAG" https://github.com/CharitonMedia/togavsu .`, then download the release's `compose.yaml` asset over the cloned one.
-2. List the images it will run: `docker compose config --images`. The core and supervisor lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins both this way. If either line lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
-3. Pull the images, then check the core and supervisor signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
+2. List the images it will run: `docker compose config --images`. The core, supervisor and Laya (Doc Tender's category model) lines must end in `@sha256:<digest>`: `ghcr.io/charitonmedia/togavsu-core:<tag>@sha256:<digest>`, `ghcr.io/charitonmedia/togavsu-supervisor:<tag>@sha256:<digest>` and `ghcr.io/charitonmedia/togavsu-laya:<tag>@sha256:<digest>`, where `<tag>` keeps its leading `v` (for example `v1.0.0-alpha.1`). Every published release's `compose.yaml` pins all three this way. If any of those lines lacks `@sha256:` (for example `togavsu-core:local`), there's nothing signed to check: stop and tell the person. Build that tag from source only if they say so, from a clone of the tag; tell them, and say in the report, that no signatures were checked.
+3. Pull the images, then check the core, supervisor and Laya signatures against the pinned digests, with the release key in `deploy/release/cosign.pub`. Cosign runs in Docker; there's nothing to install.
 
    ```sh
    docker compose pull
    n=0
-   for ref in $(docker compose config --images | sort -u | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor)[:@]'); do
+   for ref in $(docker compose config --images | sort -u | grep -E '^ghcr.io/charitonmedia/togavsu-(core|supervisor|laya)[:@]'); do
      case "$ref" in
        *@sha256:*) ;;
        *) echo "NOT PINNED TO A DIGEST: $ref"; exit 1 ;;
@@ -106,14 +106,14 @@ With a release (tag `$TAG`):
        "${ref%%[:@]*}@${ref#*@}" > /dev/null || { echo "SIGNATURE CHECK FAILED: $ref"; exit 1; }
      n=$((n+1))
    done
-   [ "$n" -eq 2 ] || { echo "EXPECTED 2 SIGNED IMAGES, CHECKED $n"; exit 1; }
+   [ "$n" -eq 3 ] || { echo "EXPECTED 3 SIGNED IMAGES, CHECKED $n"; exit 1; }
    ```
 
    Step 5 starts the stack with `--pull never`; nothing new comes down after this check. Postgres (`postgres:17`) and Caddy (`caddy:2-alpine`) come from Docker Hub by tag with no Togavsu signature; the check above doesn't cover them.
 
    In PowerShell:
 
-   - take each core and supervisor line from `docker compose config --images`, and stop on any line without `@sha256:`;
+   - take each core, supervisor and Laya line from `docker compose config --images`, and stop on any line without `@sha256:`;
    - mount the key with `"${PWD}\deploy\release\cosign.pub:/cosign.pub:ro"`;
    - keep the cosign image pinned to the same digest;
    - check `$LASTEXITCODE` after each run.
