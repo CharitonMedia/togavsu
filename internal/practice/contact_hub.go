@@ -277,8 +277,10 @@ func (s *Service) EndPhone(ctx context.Context, p domain.Principal, id domain.ID
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
-	changes := endChanges("contact_phone", row.ID, row.ContactID, row.EffectiveTo, today, row.Primary,
-		"contact.phone_removed", "Removed phone "+row.PhoneE164)
+	changes := endChanges(change{
+		ContactID: row.ContactID, Entity: "contact_phone", EntityID: row.ID,
+		Action: "contact.phone_removed", Summary: "Removed phone " + row.PhoneE164,
+	}, row.EffectiveTo, today, row.Primary)
 	row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
 	if err := s.db.UpdatePhone(ctx, row); err != nil {
 		return domain.ContactPhone{}, err
@@ -356,8 +358,10 @@ func (s *Service) EndEmail(ctx context.Context, p domain.Principal, id domain.ID
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
-	changes := endChanges("contact_email", row.ID, row.ContactID, row.EffectiveTo, today, row.Primary,
-		"contact.email_removed", "Removed email "+row.Email)
+	changes := endChanges(change{
+		ContactID: row.ContactID, Entity: "contact_email", EntityID: row.ID,
+		Action: "contact.email_removed", Summary: "Removed email " + row.Email,
+	}, row.EffectiveTo, today, row.Primary)
 	row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
 	if err := s.db.UpdateEmail(ctx, row); err != nil {
 		return domain.ContactEmail{}, err
@@ -421,8 +425,10 @@ func (s *Service) EndAddress(ctx context.Context, p domain.Principal, id domain.
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
-	changes := endChanges("contact_address", row.ID, row.ContactID, row.EffectiveTo, today, row.Primary,
-		"contact.address_removed", "Removed an address")
+	changes := endChanges(change{
+		ContactID: row.ContactID, Entity: "contact_address", EntityID: row.ID,
+		Action: "contact.address_removed", Summary: "Removed an address",
+	}, row.EffectiveTo, today, row.Primary)
 	row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
 	if err := s.db.UpdateAddress(ctx, row); err != nil {
 		return domain.ContactAddress{}, err
@@ -430,15 +436,16 @@ func (s *Service) EndAddress(ctx context.Context, p domain.Principal, id domain.
 	return row, s.record(ctx, p, changes)
 }
 
-func endChanges(entity string, id, contact domain.ID, oldTo, today string, wasPrimary bool, action, summary string) []change {
-	out := []change{{
-		ContactID: contact, Entity: entity, EntityID: id, Field: "effective_to", Old: oldTo, New: today,
-		Kind: "update", Action: action, Summary: summary,
-	}}
+// endChanges records ending a phone, email or address row. ended names the row and
+// carries the removal event's Action and Summary; the action is written as an
+// Action: literal at each caller so the contract's event registry finds it.
+func endChanges(ended change, oldTo, today string, wasPrimary bool) []change {
+	ended.Field, ended.Old, ended.New, ended.Kind = "effective_to", oldTo, today, "update"
+	out := []change{ended}
 	if wasPrimary {
 		out = append(out, change{
-			ContactID: contact, Entity: entity, EntityID: id, Field: "primary", Old: "true", New: "false",
-			Kind: "update", SkipEvent: true,
+			ContactID: ended.ContactID, Entity: ended.Entity, EntityID: ended.EntityID, Field: "primary",
+			Old: "true", New: "false", Kind: "update", SkipEvent: true,
 		})
 	}
 	return out

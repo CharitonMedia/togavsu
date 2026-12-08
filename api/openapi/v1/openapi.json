@@ -93307,10 +93307,16 @@
     "contact.address_added": [
       "contacts:read"
     ],
+    "contact.address_removed": [
+      "contacts:read"
+    ],
     "contact.address_updated": [
       "contacts:read"
     ],
     "contact.email_added": [
+      "contacts:read"
+    ],
+    "contact.email_removed": [
       "contacts:read"
     ],
     "contact.email_updated": [
@@ -93320,6 +93326,9 @@
       "contacts:read"
     ],
     "contact.phone_changed": [
+      "contacts:read"
+    ],
+    "contact.phone_removed": [
       "contacts:read"
     ],
     "contact.phone_updated": [
@@ -95929,14 +95938,17 @@
     "conflict_record.created",
     "conflict_record.updated",
     "contact.address_added",
+    "contact.address_removed",
     "contact.address_updated",
     "contact.archived",
     "contact.created",
     "contact.email_added",
+    "contact.email_removed",
     "contact.email_updated",
     "contact.merged",
     "contact.phone_added",
     "contact.phone_changed",
+    "contact.phone_removed",
     "contact.phone_updated",
     "contact.tag_added",
     "contact.tag_updated",

@@ -383,6 +383,46 @@ func TestContactPageEditsPhonesEmailsAndAddresses(t *testing.T) {
 	}
 }
 
+// The person identity panel shows the date of death and edits it inline, like the date of birth.
+func TestContactPageEditsDateOfDeathInline(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Ivo", FamilyName: "Lark", DateOfBirth: "1940-05-06"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/practice/contacts/" + string(row.ID)
+	identity := func() string {
+		page := getHTML(t, f.svc, f.staff, base)
+		start := strings.Index(page, `id="panel-contact-identity"`)
+		end := strings.Index(page, `id="panel-contact-info"`)
+		if start < 0 || end < start {
+			t.Fatal("identity panel not found")
+		}
+		return page[start:end]
+	}
+	panel := identity()
+	if !strings.Contains(panel, "<dt>Date of death</dt>") || !strings.Contains(panel, `name="date_of_death"`) ||
+		!strings.Contains(panel, `<span class="sr-only"> date of death</span>`) {
+		t.Fatal("no date of death row with an inline edit:\n" + panel)
+	}
+	code, location, body := postPage(t, f.svc, f.staff, base, url.Values{"date_of_death": {"2025-11-30"}})
+	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
+		t.Fatalf("%d %s %s", code, location, body)
+	}
+	got, err := f.svc.GetContact(ctx, f.staff, row.ID)
+	if err != nil || got.DateOfDeath != "2025-11-30" || got.DateOfBirth != "1940-05-06" || got.FullName != "Ivo Lark" {
+		t.Fatal(err, got)
+	}
+	if panel = identity(); !strings.Contains(panel, "2025-11-30") || !strings.Contains(panel, `value="2025-11-30"`) {
+		t.Fatal("saved date of death not shown:\n" + panel)
+	}
+	code, location, _ = postPage(t, f.svc, f.staff, base, url.Values{"date_of_death": {"11/30/2025"}})
+	if code != http.StatusSeeOther || !strings.Contains(location, "error=") {
+		t.Fatalf("bad date %d %s", code, location)
+	}
+}
+
 func TestContactPageLinksMatterWithRole(t *testing.T) {
 	f := newContactFixture(t)
 	ctx := context.Background()

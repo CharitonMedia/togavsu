@@ -68,6 +68,11 @@ contact.custom_fields and contact.history. Each block takes the page data.
       <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
         <label><span class="sr-only">Date of birth</span><input type="date" name="date_of_birth" value="{{$c.DateOfBirth}}"></label>
         <button type="submit" class="primary">Save</button></form></details></dd></div>
+    <div class="id-row"><dt>Date of death</dt><dd><span>{{if $c.DateOfDeath}}{{$c.DateOfDeath}}{{else}}{{template "contact_unset"}}{{end}}</span>
+      <details class="inline-edit"><summary>Edit<span class="sr-only"> date of death</span></summary>
+      <form method="post" action="{{$act}}"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+        <label><span class="sr-only">Date of death</span><input type="date" name="date_of_death" value="{{$c.DateOfDeath}}"></label>
+        <button type="submit" class="primary">Save</button></form></details></dd></div>
   {{end}}
     <div class="id-row"><dt>{{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</dt><dd>
       {{if $s.IdentifierShown}}<span>{{if $s.IdentifierSet}}On file{{else}}<span class="muted">Not on file</span>{{end}}</span>
