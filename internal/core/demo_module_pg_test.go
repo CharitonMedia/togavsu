@@ -369,7 +369,7 @@ func TestPublicDemoMarketplace(t *testing.T) {
 
 	// Without the catalog folder the tab says the marketplace can't be reached.
 	t.Setenv("TOGAVSU_DEMO_CATALOG", "")
-	if w := demoRequest(a, "GET", "/admin?tab=modules", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "isn&#39;t reachable") {
+	if w := demoRequest(a, "GET", "/admin?tab=modules", "", adminCookies, ""); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hasn't set up its catalog folder") {
 		t.Fatal("tab without catalog", w.Code, w.Body.String())
 	}
 	t.Setenv("TOGAVSU_DEMO_CATALOG", dir)

@@ -62,6 +62,8 @@ type modulesPanel struct {
 	Unreachable bool
 	// ComposeHTTP is true when Address is plain http to togavsu-marketplace.
 	ComposeHTTP bool
+	// Demo is true on a demo build, which browses the host's catalog folder.
+	Demo bool
 }
 
 // Panel opens the tab. Opening it runs the marketplace flag and pull check (PRD 10.5);
@@ -138,7 +140,7 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	v.ComposeHTTP = marketplace.IsComposeMarketplaceHTTP(v.Address)
 	if demo.Enabled {
 		// A demo build browses its own catalog folder, not the address.
-		v.Address, v.ComposeHTTP = demoCatalogAddress, false
+		v.Address, v.ComposeHTTP, v.Demo = demoCatalogAddress, false, true
 	} else if _, err := marketplace.BaseURL(v.Address); err != nil {
 		v.Unreachable = true
 		return v, nil
