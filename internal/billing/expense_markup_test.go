@@ -145,7 +145,7 @@ func TestExpenseMarkupInvoiceLineText(t *testing.T) {
 		want string
 	}{
 		{"false", "2026-06-02 Courier"},
-		{"true", "2026-06-02 Courier (20.00 plus 10%)"},
+		{"true", "2026-06-02 Courier ($20.00 plus 10%)"},
 	} {
 		f := newFx(t)
 		m, _ := f.matter("Invoice text "+tc.show, "hourly", 0, 0)

@@ -324,8 +324,19 @@ func (s *Service) timeLine(ctx context.Context, e TimeEntry) (Line, error) {
 	if err != nil {
 		return Line{}, err
 	}
-	desc := fmt.Sprintf("%s %s: %s (%s h at %s/h)", e.WorkedOn, s.userName(ctx, e.UserID), e.Description, hours(e.Minutes()), money(e.RateCents))
-	return Line{Kind: LineTime, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
+	by := s.userName(ctx, e.UserID)
+	return Line{Kind: LineTime, SourceID: e.ID, Description: timeText(e.WorkedOn, by, e.Description, e.Minutes(), e.RateCents),
+		AmountCents: amount, On: e.WorkedOn, By: by, Minutes: e.Minutes(), RateCents: e.RateCents}, nil
+}
+
+// timeText is a time line's description: date, person, the work, then hours and rate.
+func timeText(on, by, work string, minutes int64, rate domain.Cents) string {
+	return on + " " + by + ": " + work + timeSuffix(minutes, rate)
+}
+
+// timeSuffix is the hours-and-rate tail of a time line's description.
+func timeSuffix(minutes int64, rate domain.Cents) string {
+	return " (" + hours(minutes) + " h at " + money(rate) + "/h)"
 }
 
 // expenseLine bills an expense at its cost plus its stored markup. The line shows only the
@@ -338,9 +349,9 @@ func expenseLine(e Expense, showMarkup bool) (Line, error) {
 	}
 	desc := e.IncurredOn + " " + e.Description
 	if showMarkup && !isZero(int64(e.MarkupPercent)) {
-		desc += fmt.Sprintf(" (%s plus %d%%)", money(e.AmountCents), e.MarkupPercent)
+		desc += fmt.Sprintf(" (%s plus %d%%)", dollars(e.AmountCents), e.MarkupPercent)
 	}
-	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount}, nil
+	return Line{Kind: LineExpense, SourceID: e.ID, Description: desc, AmountCents: amount, On: e.IncurredOn}, nil
 }
 
 // flatFeeBilled reports a non-void invoice on the matter that already bills the flat fee.
@@ -698,6 +709,7 @@ func (s *Service) draftLine(t *txn, inv Invoice, li LineInput, held map[domain.I
 			line.Description = computed.Description
 		}
 		line.AmountCents = computed.AmountCents
+		line.On, line.By, line.Minutes, line.RateCents = computed.On, computed.By, computed.Minutes, computed.RateCents
 	case LineFlatFee:
 		if !li.FeeItemID.IsZero() {
 			item, err := s.feeItem(t.ctx, li.FeeItemID)

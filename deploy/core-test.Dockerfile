@@ -2,7 +2,7 @@
 # cases run against the image's own wordcraft-cli, browser editor build and pinned
 # Tesseract (scripts/ci/test-core-image-cases.sh). A CI image only: nothing ships it.
 ARG CORE_IMAGE=togavsu-core:local
-FROM golang:1.22-bookworm AS go
+FROM golang:1.27-bookworm AS go
 
 FROM ${CORE_IMAGE}
 USER root

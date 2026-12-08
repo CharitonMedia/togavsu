@@ -140,6 +140,13 @@ type Line struct {
 	// MatterFee marks the line that bills the matter's own flat fee. A fee-catalog item is
 	// also kind flat_fee but never carries this mark.
 	MatterFee bool `json:"matter_fee,omitempty"`
+	// On, By, Minutes and RateCents snapshot the billed time entry (On alone for an expense)
+	// when the line is drafted, so the invoice PDF's date, person, Unit and Rate never follow a
+	// later edit of the source. Lines drafted before the snapshot and imported lines have none.
+	On        string       `json:"on,omitempty"`
+	By        string       `json:"by,omitempty"`
+	Minutes   int64        `json:"minutes,omitempty"`
+	RateCents domain.Cents `json:"rate_cents,omitempty"`
 }
 
 // WriteOff is one dated write-off on an invoice.

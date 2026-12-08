@@ -2,12 +2,16 @@ package billing
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"image"
 	"image/color"
 	"image/jpeg"
+	"image/png"
 	"strings"
 	"sync"
 	"unicode"
@@ -18,30 +22,35 @@ import (
 // pdfLayout is the invoice page design in PDF points on US Letter: margins, columns, line
 // spacing and font sizes. It is a fixed page design shipped with the code, like the app stylesheet,
 // not a firm setting; the firm's name, contact lines, logo and terms come from the registry.
+// UnitX, RateX and Right are the right edges of the Unit, Rate and Total columns (Total is
+// inset by Inset); ItemWidth is the width the billing item text wraps to.
 type pdfLayout struct {
 	Top           float64 `json:"top"`
 	Margin        float64 `json:"margin"`
 	Right         float64 `json:"right"`
-	LogoTop       float64 `json:"logo_top"`
+	Inset         float64 `json:"inset"`
 	LogoMaxWidth  float64 `json:"logo_max_width"`
 	LogoMaxHeight float64 `json:"logo_max_height"`
 	HeaderX       float64 `json:"header_x"`
-	AmountX       float64 `json:"amount_x"`
+	MatterX       float64 `json:"matter_x"`
+	UnitX         float64 `json:"unit_x"`
+	RateX         float64 `json:"rate_x"`
+	ItemWidth     float64 `json:"item_width"`
 	TotalsX       float64 `json:"totals_x"`
-	LinesBottom   float64 `json:"lines_bottom"`
-	TotalsBottom  float64 `json:"totals_bottom"`
+	BodyBottom    float64 `json:"body_bottom"`
 	FooterY       float64 `json:"footer_y"`
 	Line          float64 `json:"line"`
-	TitleGap      float64 `json:"title_gap"`
+	SmallLine     float64 `json:"small_line"`
 	Gap           float64 `json:"gap"`
 	Section       float64 `json:"section"`
-	RuleGap       float64 `json:"rule_gap"`
+	RowGap        float64 `json:"row_gap"`
 	TitleSize     float64 `json:"title_size"`
+	FirmSize      float64 `json:"firm_size"`
 	HeadingSize   float64 `json:"heading_size"`
 	BodySize      float64 `json:"body_size"`
 	SmallSize     float64 `json:"small_size"`
-	WrapLines     int     `json:"wrap_lines"`
-	WrapMessage   int     `json:"wrap_message"`
+	HeadingDrop   float64 `json:"heading_drop"`
+	BalanceGap    float64 `json:"balance_gap"`
 }
 
 //go:embed pdf_layout.json
@@ -57,11 +66,21 @@ var loadLayout = sync.OnceValues(func() (pdfLayout, error) {
 	return l, nil
 })
 
-// renderPDF draws the invoice on US Letter pages with the firm's name, address, logo and terms.
-// ponytail: ceiling: a built-in text PDF writer with the standard Helvetica font; characters
-// outside Latin-1 print as "?", and only a JPEG logo is drawn. Upgrade path: a PDF
-// library with embedded fonts and PNG logos. Trigger: a firm name or client name outside
-// Latin-1, or a PNG logo upload.
+// Colors of the page: body text, labels and meta lines, the header band and row rules.
+var (
+	inkColor    = rgb{0.13, 0.15, 0.19}
+	mutedColor  = rgb{0.42, 0.45, 0.50}
+	accentColor = rgb{0.12, 0.23, 0.37}
+	bandColor   = rgb{0.94, 0.95, 0.96}
+	ruleColor   = rgb{0.84, 0.86, 0.88}
+)
+
+// renderPDF draws the invoice on US Letter pages: the firm's logo and contact details, the
+// invoice block, the matter and client, the lines in headed Time, Expenses, Flat fees and
+// Adjustments sections with subtotals, the totals, and the payment terms on every page.
+// ponytail: ceiling: a built-in text PDF writer with the standard Helvetica fonts; characters
+// outside Latin-1 print as "?". The logo is drawn when it is a JPEG or PNG. Upgrade path: a PDF
+// library with embedded fonts. Trigger: a firm name or client name outside Latin-1.
 func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	L, err := loadLayout()
 	if err != nil {
@@ -71,120 +90,268 @@ func (s *Service) renderPDF(ctx context.Context, inv Invoice) ([]byte, error) {
 	if firm == "" {
 		firm = "Invoice"
 	}
-	var logo *jpegInfo
-	if id := domain.ID(s.setting(ctx, "firm.logo_file_id")); !id.IsZero() && s.d.Logo != nil {
-		if raw, err := s.d.Logo(ctx, id); err == nil {
-			if info, err := parseJPEG(raw); err == nil {
-				logo = &info
-			}
-		}
-	}
+	logo := s.firmLogo(ctx)
 	doc := &pdfDoc{}
 	page := doc.page()
-	y := L.Top
+
+	// Firm block, top left: logo, name, then each contact line the firm has filled in.
+	y := L.Top - L.FirmSize
 	if logo != nil {
 		h := L.LogoMaxHeight
 		w := h * float64(logo.width) / float64(logo.height)
 		if w > L.LogoMaxWidth {
 			w, h = L.LogoMaxWidth, L.LogoMaxWidth*float64(logo.height)/float64(logo.width)
 		}
-		page.imageAt(w, h, L.Margin, L.LogoTop-h)
-		y = L.Top - h
+		page.imageAt(w, h, L.Margin, L.Top-h)
+		y = L.Top - h - L.Gap - L.FirmSize
 	}
-	page.text(L.Margin, y, L.TitleSize, firm)
-	y -= L.TitleSize
-	for _, line := range []string{s.setting(ctx, "firm.address"), s.setting(ctx, "firm.phone"), s.setting(ctx, "firm.email"), s.setting(ctx, "firm.website")} {
-		if strings.TrimSpace(line) != "" {
-			page.text(L.Margin, y, L.BodySize, line)
-			y -= L.Line
+	page.text(L.Margin, y, fontBold, L.FirmSize, inkColor, firm)
+	y -= L.Line + 2
+	var contact []string
+	for _, key := range []string{"firm.address", "firm.phone", "firm.email", "firm.website"} {
+		v := s.setting(ctx, key)
+		if key == "firm.phone" {
+			v = usPhone(v)
+		}
+		for _, line := range strings.Split(v, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				contact = append(contact, line)
+			}
 		}
 	}
-	hy := L.Top
-	page.text(L.HeaderX, hy, L.TitleSize, "INVOICE")
-	hy -= L.TitleGap
-	for _, line := range []string{"Number: " + inv.Number, "Date: " + inv.IssuedOn, "Due: " + inv.DueOn, "Status: " + inv.Status} {
-		page.text(L.HeaderX, hy, L.BodySize, line)
+	for _, line := range contact {
+		page.text(L.Margin, y, fontRegular, L.SmallSize+0.5, mutedColor, line)
+		y -= L.SmallLine
+	}
+
+	// Invoice block, top right.
+	hy := L.Top - L.TitleSize*0.75
+	page.textRight(L.Right, hy, fontBold, L.TitleSize, accentColor, "INVOICE")
+	hy -= L.TitleSize*0.5 + L.Line
+	for _, kv := range []struct{ label, value string }{{"Number", inv.Number}, {"Date", longDate(inv.IssuedOn)}, {"Due", longDate(inv.DueOn)}, {"Status", statusLabel(inv.Status)}} {
+		page.text(L.HeaderX, hy, fontRegular, L.SmallSize, mutedColor, kv.label)
+		page.textRight(L.Right, hy, fontBold, L.BodySize, inkColor, kv.value)
 		hy -= L.Line
 	}
-	y -= L.Gap
-	page.text(L.Margin, y, L.HeadingSize, "Matter "+inv.MatterNum+" "+inv.MatterName)
-	for _, c := range s.clientParties(inv.MatterID) {
-		if contact, err := s.d.Practice.Contact(ctx, c); err == nil {
-			y -= L.Line
-			page.text(L.Margin, y, L.BodySize, "Bill to: "+contact.FullName)
+	y = min(y, hy) - L.Gap
+	page.rule(L.Margin, y, L.Right, 0.75, ruleColor)
+	y -= L.Section
+
+	// Bill to, left; matter, right.
+	by, my := y, y
+	clients := s.clientParties(inv.MatterID)
+	today := s.today(ctx)
+	if len(clients) > 0 {
+		page.text(L.Margin, by, fontBold, L.SmallSize, mutedColor, "BILL TO")
+		by -= L.Line + 1
+		width := L.MatterX - L.Margin - L.Gap
+		for _, c := range clients {
+			contact, err := s.d.Practice.Contact(ctx, c)
+			if err != nil {
+				continue
+			}
+			for _, part := range wrapText(contact.FullName, fontBold, L.BodySize, width) {
+				page.text(L.Margin, by, fontBold, L.BodySize, inkColor, part)
+				by -= L.Line
+			}
+			for _, line := range mailingLines(s.d.Practice.Addresses(c), today) {
+				for _, part := range wrapText(line, fontRegular, L.BodySize, width) {
+					page.text(L.Margin, by, fontRegular, L.BodySize, inkColor, part)
+					by -= L.Line
+				}
+			}
 		}
 	}
-	y -= L.Section
+	page.text(L.MatterX, my, fontBold, L.SmallSize, mutedColor, "MATTER")
+	my -= L.Line + 1
+	page.text(L.MatterX, my, fontBold, L.BodySize, inkColor, inv.MatterNum)
+	my -= L.Line
+	for _, part := range wrapText(inv.MatterName, fontRegular, L.BodySize, L.Right-L.MatterX) {
+		page.text(L.MatterX, my, fontRegular, L.BodySize, inkColor, part)
+		my -= L.Line
+	}
+	y = min(by, my) - L.Section + 4
+
+	// Line table. A new page repeats the column header and the section heading.
+	totalX := L.Right - L.Inset
+	itemX := L.Margin + L.Inset
 	header := func() {
-		page.text(L.Margin, y, L.BodySize, "Description")
-		page.text(L.AmountX, y, L.BodySize, "Amount")
-		y -= L.RuleGap
-		page.rule(L.Margin, y, L.Right)
-		y -= L.Gap
+		page.rect(L.Margin, y-5, L.Right-L.Margin, L.Line+6, bandColor)
+		page.text(itemX, y, fontBold, L.SmallSize, inkColor, "Billing item")
+		page.textRight(L.UnitX, y, fontBold, L.SmallSize, inkColor, "Unit")
+		page.textRight(L.RateX, y, fontBold, L.SmallSize, inkColor, "Rate")
+		page.textRight(totalX, y, fontBold, L.SmallSize, inkColor, "Total")
+		y -= L.Line + L.Gap + 4
 	}
 	newPage := func() {
 		page = doc.page()
-		y = L.Top
+		y = L.Top - L.SmallSize
+		page.text(L.Margin, y, fontRegular, L.SmallSize, mutedColor, firm+" · Invoice "+inv.Number+" (continued)")
+		y -= L.Section
+	}
+	heading := func(title string) {
+		page.text(itemX, y, fontBold, L.HeadingSize, accentColor, title)
+		y -= L.HeadingDrop
+		page.rule(L.Margin, y, L.Right, 0.75, accentColor)
+		y -= L.Line + 1
 	}
 	header()
-	for _, l := range inv.Lines {
-		parts := wrap(l.Description, L.WrapLines)
-		if y-L.Line*float64(len(parts)) < L.LinesBottom {
+	for _, sec := range pdfSections(inv) {
+		if y-(L.Line*3+L.Section) < L.BodyBottom {
 			newPage()
 			header()
 		}
-		page.textRight(L.Right, y, L.BodySize, money(l.AmountCents))
-		for _, part := range parts {
-			page.text(L.Margin, y, L.BodySize, part)
-			y -= L.Line
+		heading(sec.title)
+		ruled := false
+		for _, row := range sec.rows {
+			meta := strings.Join(nonEmpty(row.date, row.who), " · ")
+			lines := wrapText(row.text, fontRegular, L.BodySize, L.ItemWidth)
+			var metaLines []string
+			if meta != "" {
+				metaLines = wrapText(meta, fontRegular, L.SmallSize, L.ItemWidth)
+			}
+			// A row that fits on a fresh page moves there whole; a longer one starts here
+			// and continues on the next page line by line.
+			height := float64(len(lines))*L.Line + float64(len(metaLines))*L.SmallLine + L.RowGap
+			continued := func() {
+				newPage()
+				header()
+				heading(sec.title + " (continued)")
+			}
+			if y-height < L.BodyBottom && height <= L.Top-L.BodyBottom-L.Section*3 {
+				continued()
+			} else if y-L.Line < L.BodyBottom {
+				continued()
+			} else if ruled {
+				page.rule(itemX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
+			}
+			page.textRight(L.UnitX, y, fontRegular, L.BodySize, inkColor, row.unit)
+			page.textRight(L.RateX, y, fontRegular, L.BodySize, inkColor, row.rate)
+			page.textRight(totalX, y, fontRegular, L.BodySize, inkColor, row.total)
+			for _, part := range lines {
+				if y-L.Line < L.BodyBottom {
+					continued()
+				}
+				page.text(itemX, y, fontRegular, L.BodySize, inkColor, part)
+				y -= L.Line
+			}
+			for _, part := range metaLines {
+				if y-L.SmallLine < L.BodyBottom {
+					continued()
+				}
+				page.text(itemX, y-1, fontRegular, L.SmallSize, mutedColor, part)
+				y -= L.SmallLine
+			}
+			y -= L.RowGap
+			ruled = true
 		}
+		page.rule(L.TotalsX, y+L.Line-2, L.Right-L.Inset, 0.4, ruleColor)
+		page.textRight(L.RateX, y, fontBold, L.SmallSize+0.5, mutedColor, sec.title+" subtotal")
+		page.textRight(totalX, y, fontBold, L.BodySize, inkColor, dollars(sec.subtotal))
+		y -= L.Section + L.Gap
 	}
-	y -= L.RuleGap
-	page.rule(L.TotalsX, y, L.Right)
-	y -= L.Gap
-	type total struct{ label, amount string }
-	totals := []total{{"Subtotal", money(inv.SubtotalCents)}}
+
+	// Totals.
+	type total struct {
+		label, amount string
+		strong        bool
+	}
+	totals := []total{{"Subtotal", dollars(inv.SubtotalCents), false}}
 	if !isZero(int64(inv.AdjustmentCents)) {
-		totals = append(totals, total{"Adjustment", money(inv.AdjustmentCents)})
+		totals = append(totals, total{"Adjustment", dollars(inv.AdjustmentCents), false})
 	}
 	if !isZero(int64(inv.InterestCents)) {
-		totals = append(totals, total{"Late interest", money(inv.InterestCents)})
+		totals = append(totals, total{"Late interest", dollars(inv.InterestCents), false})
 	}
-	totals = append(totals, total{"Total", money(inv.TotalCents)}, total{"Paid", money(inv.AmountPaidCents)})
+	totals = append(totals, total{"Total", dollars(inv.TotalCents), true}, total{"Paid", dollars(inv.AmountPaidCents), false})
 	if !isZero(int64(inv.WriteOffCents)) {
-		totals = append(totals, total{"Written off", money(inv.WriteOffCents)})
+		totals = append(totals, total{"Written off", dollars(inv.WriteOffCents), false})
 	}
-	totals = append(totals, total{"Balance due", money(inv.BalanceDueCents)})
+	if y-float64(len(totals)+2)*L.Line < L.BodyBottom {
+		newPage()
+	}
+	y += L.Gap
 	for _, row := range totals {
-		if y < L.TotalsBottom {
-			newPage()
+		f := fontRegular
+		if row.strong {
+			page.rule(L.TotalsX, y+L.Line-2, L.Right-L.Inset, 0.75, ruleColor)
+			f = fontBold
 		}
-		page.text(L.TotalsX, y, L.BodySize, row.label)
-		page.textRight(L.Right, y, L.BodySize, row.amount)
-		y -= L.Line
+		page.text(L.TotalsX+L.Inset, y, f, L.BodySize, inkColor, row.label)
+		page.textRight(totalX, y, f, L.BodySize, inkColor, row.amount)
+		y -= L.Line + 2
 	}
+	y -= L.BalanceGap
+	page.rect(L.TotalsX, y-7, L.Right-L.TotalsX, L.HeadingSize+12, bandColor)
+	page.text(L.TotalsX+L.Inset, y, fontBold, L.HeadingSize+0.5, accentColor, "Balance due")
+	page.textRight(totalX, y, fontBold, L.HeadingSize+0.5, accentColor, dollars(inv.BalanceDueCents))
+	y -= L.Section + L.Gap
+
 	if inv.ClientMessage != "" {
-		y -= L.Gap
-		for _, part := range wrap(inv.ClientMessage, L.WrapMessage) {
-			if y < L.TotalsBottom {
+		for _, part := range wrapText(inv.ClientMessage, fontRegular, L.BodySize, L.Right-L.Margin) {
+			if y < L.BodyBottom {
 				newPage()
 			}
-			page.text(L.Margin, y, L.BodySize, part)
+			page.text(L.Margin, y, fontRegular, L.BodySize, inkColor, part)
 			y -= L.Line
 		}
 	}
-	terms := s.settingInt(ctx, "billing.payment_terms_days")
-	page.text(L.Margin, L.FooterY, L.SmallSize, fmt.Sprintf("Payment is due within %d days of the invoice date.", terms))
+
+	// Footer on every page: the payment terms and the page count.
+	terms := fmt.Sprintf("Payment is due within %d days of the invoice date.", s.settingInt(ctx, "billing.payment_terms_days"))
+	for i, p := range doc.pages {
+		p.rule(L.Margin, L.FooterY+L.Line, L.Right, 0.5, ruleColor)
+		p.text(L.Margin, L.FooterY, fontRegular, L.SmallSize, mutedColor, terms)
+		p.textRight(L.Right, L.FooterY, fontRegular, L.SmallSize, mutedColor, fmt.Sprintf("Invoice %s · Page %d of %d", inv.Number, i+1, len(doc.pages)))
+	}
 	return doc.bytes(logo), nil
 }
 
-func wrap(s string, width int) []string {
+// firmLogo loads the logo file named by firm.logo_file_id. No setting, no reader, or a file
+// that is not a JPEG or PNG prints no logo.
+func (s *Service) firmLogo(ctx context.Context) *pdfImage {
+	id := domain.ID(strings.TrimSpace(s.setting(ctx, "firm.logo_file_id")))
+	if id.IsZero() || s.d.Logo == nil {
+		return nil
+	}
+	raw, err := s.d.Logo(ctx, id)
+	if err != nil {
+		return nil
+	}
+	img, err := parseLogo(raw)
+	if err != nil {
+		return nil
+	}
+	return &img
+}
+
+func nonEmpty(parts ...string) []string {
+	out := parts[:0]
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// wrapText breaks s into lines no wider than width at the font and size. A word wider than
+// the line is broken by character.
+func wrapText(s string, f pdfFont, size, width float64) []string {
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
-		words := strings.Fields(para)
 		line := ""
-		for _, w := range words {
-			if line != "" && len(line)+1+len(w) > width {
+		for _, w := range strings.Fields(para) {
+			for textWidth(w, f, size) > width {
+				cut := fitPrefix(w, f, size, width)
+				if line != "" {
+					out = append(out, line)
+					line = ""
+				}
+				out = append(out, w[:cut])
+				w = w[cut:]
+			}
+			if line != "" && textWidth(line+" "+w, f, size) > width {
 				out = append(out, line)
 				line = ""
 			}
@@ -196,6 +363,77 @@ func wrap(s string, width int) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+type rgb struct{ r, g, b float64 }
+
+type pdfFont int
+
+const (
+	fontRegular pdfFont = iota
+	fontBold
+)
+
+// pdfFonts holds the advance widths, in 1/1000 em, of Helvetica and Helvetica-Bold for ASCII
+// space to tilde, from the standard Adobe font metrics, plus the width used for the middle dot
+// and for other Latin-1 characters (the digit width). Font metrics, not firm settings.
+type pdfFonts struct {
+	Regular   []int `json:"regular"`
+	Bold      []int `json:"bold"`
+	Other     int   `json:"other"`
+	MiddleDot int   `json:"middle_dot"`
+}
+
+//go:embed pdf_fonts.json
+var pdfFontsJSON []byte
+
+var loadFonts = sync.OnceValue(func() pdfFonts {
+	var f pdfFonts
+	dec := json.NewDecoder(bytes.NewReader(pdfFontsJSON))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&f); err != nil || len(f.Regular) != len(f.Bold) || len(f.Regular) <= int('~'-' ') {
+		panic(fmt.Sprintf("billing: pdf font metrics: %v", err))
+	}
+	return f
+})
+
+// fitPrefix is the byte length of the longest prefix of w, at least one character, that fits
+// in width. It measures each character once.
+func fitPrefix(w string, f pdfFont, size, width float64) int {
+	var cut int
+	var used float64
+	first := true
+	for i, r := range w {
+		used += textWidth(string(r), f, size)
+		if used > width && !first {
+			return cut
+		}
+		first = false
+		cut = i + len(string(r))
+	}
+	return cut
+}
+
+// textWidth is the printed width of s in points.
+func textWidth(s string, f pdfFont, size float64) float64 {
+	fonts := loadFonts()
+	widths := fonts.Regular
+	if f == fontBold {
+		widths = fonts.Bold
+	}
+	var units int
+	for _, r := range s {
+		switch {
+		case r >= ' ' && r <= '~':
+			units += widths[r-' ']
+		case r == '·':
+			units += fonts.MiddleDot
+		case unicode.IsControl(r):
+		default:
+			units += fonts.Other
+		}
+	}
+	return float64(units) * size / 1000
 }
 
 type pdfDoc struct{ pages []*pdfPage }
@@ -231,17 +469,24 @@ func latin1(s string) string {
 	return b.String()
 }
 
-func (p *pdfPage) text(x, y, size float64, s string) {
-	fmt.Fprintf(&p.buf, "BT /F1 %.1f Tf %.2f %.2f Td (%s) Tj ET\n", size, x, y, latin1(s))
+func (p *pdfPage) text(x, y float64, f pdfFont, size float64, c rgb, s string) {
+	if s == "" {
+		return
+	}
+	fmt.Fprintf(&p.buf, "BT %.3f %.3f %.3f rg /F%d %.1f Tf %.2f %.2f Td (%s) Tj ET\n", c.r, c.g, c.b, int(f)+1, size, x, y, latin1(s))
 }
 
-// textRight right-aligns s at x using Helvetica's 0.556 em digit width as the estimate.
-func (p *pdfPage) textRight(x, y, size float64, s string) {
-	p.text(x-float64(len(s))*size*0.556, y, size, s)
+// textRight right-aligns s at x by its measured width.
+func (p *pdfPage) textRight(x, y float64, f pdfFont, size float64, c rgb, s string) {
+	p.text(x-textWidth(s, f, size), y, f, size, c, s)
 }
 
-func (p *pdfPage) rule(x1, y, x2 float64) {
-	fmt.Fprintf(&p.buf, "0.5 w %.2f %.2f m %.2f %.2f l S\n", x1, y, x2, y)
+func (p *pdfPage) rule(x1, y, x2, width float64, c rgb) {
+	fmt.Fprintf(&p.buf, "%.3f %.3f %.3f RG %.2f w %.2f %.2f m %.2f %.2f l S\n", c.r, c.g, c.b, width, x1, y, x2, y)
+}
+
+func (p *pdfPage) rect(x, y, w, h float64, c rgb) {
+	fmt.Fprintf(&p.buf, "%.3f %.3f %.3f rg %.2f %.2f %.2f %.2f re f\n", c.r, c.g, c.b, x, y, w, h)
 }
 
 func (p *pdfPage) imageAt(w, h, x, y float64) {
@@ -249,42 +494,57 @@ func (p *pdfPage) imageAt(w, h, x, y float64) {
 	fmt.Fprintf(&p.buf, "q %.2f 0 0 %.2f %.2f %.2f cm /Im1 Do Q\n", w, h, x, y)
 }
 
-func (d *pdfDoc) bytes(logo *jpegInfo) []byte {
+func (d *pdfDoc) bytes(logo *pdfImage) []byte {
 	var out bytes.Buffer
 	var offsets []int
 	obj := func(body string) {
 		offsets = append(offsets, out.Len())
 		fmt.Fprintf(&out, "%d 0 obj\n%s\nendobj\n", len(offsets), body)
 	}
+	stream := func(dict string, data []byte) {
+		offsets = append(offsets, out.Len())
+		fmt.Fprintf(&out, "%d 0 obj\n<< %s /Length %d >>\nstream\n", len(offsets), dict, len(data))
+		out.Write(data)
+		out.WriteString("\nendstream\nendobj\n")
+	}
 	out.WriteString("%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
-	// 1 catalog, 2 pages, 3 font, 4 image (or a placeholder), then content+page pairs.
+	// 1 catalog, 2 pages, 3 and 4 fonts, 5 image and 6 its alpha mask (or placeholders),
+	// then content+page pairs.
 	n := len(d.pages)
 	kids := make([]string, n)
 	for i := range d.pages {
-		kids[i] = fmt.Sprintf("%d 0 R", 7+2*i)
+		kids[i] = fmt.Sprintf("%d 0 R", 8+2*i)
 	}
 	obj("<< /Type /Catalog /Pages 2 0 R >>")
 	obj(fmt.Sprintf("<< /Type /Pages /Kids [%s] /Count %d >>", strings.Join(kids, " "), n))
 	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+	obj("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
 	if logo != nil {
-		offsets = append(offsets, out.Len())
-		fmt.Fprintf(&out, "4 0 obj\n<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8 /Filter /DCTDecode /Length %d >>\nstream\n",
-			logo.width, logo.height, logo.space, len(logo.data))
-		out.Write(logo.data)
-		out.WriteString("\nendstream\nendobj\n")
+		mask := ""
+		if logo.alpha != nil {
+			mask = " /SMask 6 0 R"
+		}
+		stream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /%s /BitsPerComponent 8 /Filter /%s%s",
+			logo.width, logo.height, logo.space, logo.filter, mask), logo.data)
+		if logo.alpha != nil {
+			stream(fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode",
+				logo.width, logo.height), logo.alpha)
+		} else {
+			obj("null")
+		}
 	} else {
 		obj("null")
+		obj("null")
 	}
-	obj("<< /ProcSet [/PDF /Text /ImageC] >>")
 	for _, p := range d.pages {
 		content := p.buf.Bytes()
 		offsets = append(offsets, out.Len())
 		fmt.Fprintf(&out, "%d 0 obj\n<< /Length %d >>\nstream\n", len(offsets), len(content))
 		out.Write(content)
 		out.WriteString("endstream\nendobj\n")
-		res := "/Font << /F1 3 0 R >>"
+		res := "/Font << /F1 3 0 R /F2 4 0 R >>"
 		if p.image && logo != nil {
-			res += " /XObject << /Im1 4 0 R >>"
+			res += " /XObject << /Im1 5 0 R >>"
 		}
 		obj(fmt.Sprintf("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << %s >> /Contents %d 0 R >>", res, len(offsets)))
 	}
@@ -297,25 +557,80 @@ func (d *pdfDoc) bytes(logo *jpegInfo) []byte {
 	return out.Bytes()
 }
 
-type jpegInfo struct {
+// pdfImage is a logo ready to embed: a JPEG's own bytes under DCTDecode, or a PNG's pixels
+// under FlateDecode with an alpha mask when it has transparency.
+type pdfImage struct {
 	width, height int
-	space         string
-	data          []byte
+	space, filter string
+	data, alpha   []byte
 }
 
-// parseJPEG reads the frame size and colour model of a JPEG with the standard library decoder.
-// The PDF embeds the original bytes with DCTDecode.
-func parseJPEG(b []byte) (jpegInfo, error) {
-	cfg, err := jpeg.DecodeConfig(bytes.NewReader(b))
+// maxLogoPixels bounds the PNG a logo decodes, so a huge upload cannot exhaust memory.
+const maxLogoPixels = 4096 * 4096
+
+// parseLogo reads a JPEG or PNG logo with the standard library decoders.
+func parseLogo(b []byte) (pdfImage, error) {
+	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(b)); err == nil {
+		space := "DeviceRGB"
+		switch cfg.ColorModel {
+		case color.GrayModel:
+			space = "DeviceGray"
+		case color.CMYKModel:
+			space = "DeviceCMYK"
+		}
+		return pdfImage{width: cfg.Width, height: cfg.Height, space: space, filter: "DCTDecode", data: b}, nil
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
 	if err != nil {
-		return jpegInfo{}, err
+		return pdfImage{}, errors.New("billing: logo is not a JPEG or PNG")
 	}
-	space := "DeviceRGB"
-	switch cfg.ColorModel {
-	case color.GrayModel:
-		space = "DeviceGray"
-	case color.CMYKModel:
-		space = "DeviceCMYK"
+	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > maxLogoPixels {
+		return pdfImage{}, errors.New("billing: logo is too large")
 	}
-	return jpegInfo{width: cfg.Width, height: cfg.Height, space: space, data: b}, nil
+	img, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		return pdfImage{}, err
+	}
+	return flateImage(img)
+}
+
+// flateImage writes an image's pixels as zlib-compressed RGB, with a gray alpha mask when any
+// pixel is not opaque.
+func flateImage(img image.Image) (pdfImage, error) {
+	r := img.Bounds()
+	w, h := r.Dx(), r.Dy()
+	pix := make([]byte, 0, w*h*3)
+	alpha := make([]byte, 0, w*h)
+	opaque := true
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			pix = append(pix, c.R, c.G, c.B)
+			alpha = append(alpha, c.A)
+			opaque = opaque && c.A == 0xff
+		}
+	}
+	data, err := deflate(pix)
+	if err != nil {
+		return pdfImage{}, err
+	}
+	out := pdfImage{width: w, height: h, space: "DeviceRGB", filter: "FlateDecode", data: data}
+	if !opaque {
+		if out.alpha, err = deflate(alpha); err != nil {
+			return pdfImage{}, err
+		}
+	}
+	return out, nil
+}
+
+func deflate(b []byte) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	if _, err := zw.Write(b); err != nil {
+		return nil, err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
