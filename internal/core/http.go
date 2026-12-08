@@ -951,7 +951,7 @@ func (a *App) admin(r *http.Request) (domain.Principal, error) {
 func settingJSON(e settings.Entry) map[string]any {
 	out := map[string]any{
 		"key": e.Key, "label": e.Label, "type": e.Kind, "tab": e.Tab, "default": e.Default, "configured": e.Overridden,
-		"locked": e.Locked, "help": e.Help,
+		"locked": e.Locked, "help": settingHelp(e),
 	}
 	if e.Secret {
 		out["value"] = nil
@@ -963,6 +963,20 @@ func settingJSON(e settings.Entry) map[string]any {
 		out["allowed"] = e.Allowed
 	}
 	return out
+}
+
+// settingHelp is the full help an API or agent client reads: the short
+// line, the longer note the settings page shows beside it, and the unit for
+// money settings, which are stored and patched in cents.
+func settingHelp(e settings.Entry) string {
+	parts := []string{e.Help}
+	if e.More != "" {
+		parts = append(parts, e.More)
+	}
+	if e.Kind == settings.KindCents {
+		parts = append(parts, "The value is in cents.")
+	}
+	return strings.Join(parts, " ")
 }
 
 func (a *App) entry(ctx context.Context, key string) (settings.Entry, error) {
