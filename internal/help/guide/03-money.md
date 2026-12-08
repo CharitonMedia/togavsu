@@ -29,22 +29,38 @@ The Collections panel handles the balance. Apply trust, Apply late interest, and
 Only an attorney or admin can void an invoice. Reverse any payments on it first; the [Payments](/help/topics/billing-payments) topic says how. Then click **Void this invoice** near the bottom of the page to open the form. Type a reason and click **Void invoice**. Its time and expenses go back to unbilled.
 
 ## Time Entries {#billing-time}
-<!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, bulk entry, increments -->
-Click **New time entry**. Pick the matter, date, and activity. Type a description and the minutes; that box starts at 6. Billable comes ticked. Click **Log time**. Togavsu rounds up to the firm's billing increment, 6 minutes by default. At that setting, 7 minutes bills as 12.
+<!-- template: billing/time.html | path: /billing/time | where: Money > Time Entries | keywords: log time, timers, filters, unbilled wip, delete time, bulk entry, increments -->
+Money > Time Entries lists time entries, newest first. Pick the staff, matter, From and To dates, billable, or status (unbilled or billed) and click **Apply**. **Clear** drops the filters. The Total in view row adds up the hours and value of the entries shown. Unbilled WIP at the top adds up the billable time in view that isn't on an invoice yet. The table shows the newest 500 entries; narrow the filters to see older ones.
 
-Under Timers, pick a matter and click **Start timer**. The **Pause**, **Resume**, and **Stop** buttons work here or from Timers in the header.
+Click **+ Log time** to add an entry. Pick the matter, who it's for, the date, and the activity. Type the hours, as in 1.5, and a description; clients read it on the invoice. Billable comes ticked. Click **Save entry**. Togavsu rounds up to the firm's billing increment, 6 minutes by default. At that setting, 0.15 hours bills as 0.2.
 
-A stopped timer shows up under Review timer entry. Fill in its activity and description and click **Save time entry**. Until you do, it stays marked "timer draft: needs review" and won't go on an invoice.
+Click **Edit** on an unbilled row to change it right in the table, then click **Save**. **Delete** removes an unbilled entry once you confirm, and the deletion is logged. A billed row shows Locked; it can change only after its invoice is voided.
 
-For several entries at once, open **Bulk entry**. It has five rows, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
+**Timers** at the top opens the Timers panel. A timer stopped without the save review, through the API for example, shows up under Review timer entry. Fill in its activity and description and click **Save time entry**. Until you do, it stays marked "timer draft: needs review" and won't go on an invoice.
 
-Recent time at the bottom lists the latest entries. Click a date to open one.
+For several entries at once, open **Bulk entry**. It has five rows, with the time in minutes, and Togavsu skips blank ones. Click **Log all rows**. If one row fails, none of them save.
+
+## Log time {#billing-time-log}
+<!-- template: billing/time_log.html | path: /billing/time/log | where: Header > New > Log time | keywords: log time, hours, logged for, description -->
+**New** > Log time in the header opens the Log time panel at the side of any screen. Pick the matter, who it's for, the date, and the activity. Type the hours and a description; clients read it on the invoice. Billable comes ticked. Click **Save time entry**. The hours round up to the firm's billing increment, the same as on Money > Time Entries.
+
+## Timers {#billing-timers}
+<!-- template: billing/timers.html | path: /billing/timers | where: Header > Timers | keywords: start timer, pause, reset, discard, stop and save -->
+Click **Timers** in the header to open the Timers panel at the side of any screen. You can run as many timers at once as the firm's Timers per Person setting allows, 3 by default. Once you reach it, save or discard a timer to add another.
+
+To start one, pick the matter or leave it at No matter yet, and type what you're working on. Click **Add timer**. You can pick the matter later, before you save.
+
+Each timer shows its clock, matter, and description. Change the matter or description and it saves as you go. **Pause** stops the clock and keeps the time; **Resume** starts it again. **Reset** sets the clock back to 0:00. **Discard** throws the timer away and logs no time.
+
+Click **Stop and save** to pause the timer and open its save review. Pick the matter if it has none, then check who it's for, the date, the activity, the hours, and the description. Billable comes ticked, except on a flat-fee matter. Click **Save time entry**. **Back to timer** returns to the timer, still paused. A timer becomes a time entry only when you save it.
 
 ## Time entry {#billing-time-entry}
 <!-- template: billing/time_entry.html | path: /billing/time/{time_entry_id} | where: Money > Time Entries > an entry | keywords: edit time, activity type, billable -->
-Open an entry from Recent time on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
+Click an entry's date on Money > Time Entries. Under **Edit time entry**, change the matter, date, minutes, rate, activity, description, or the billable box, then click **Save time entry**.
 
-Once an entry is on an invoice, it's marked billed and the form goes away. It can change only after that invoice is voided.
+**Delete time entry** removes it once you confirm, and the deletion is logged.
+
+Once an entry is on an invoice, it's marked billed and the form goes away. It can change or be deleted only after that invoice is voided.
 
 ## Expenses {#billing-expenses}
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->

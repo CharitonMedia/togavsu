@@ -25,6 +25,7 @@ DEFAULTS = (
     {"key": "expense_markup_enabled", "value": "off", "tab": "Time and billing", "setting": True, "anchor": "expense markup on or off (default off)"},
     {"key": "expense_markup", "value": "0 percent", "tab": "Time and billing", "setting": True, "anchor": "default 0 percent"},
     {"key": "expense_markup_show_on_invoice", "value": "off", "tab": "Time and billing", "setting": True, "anchor": "whether invoices show an expense's cost and markup (default off)"},
+    {"key": "timers_per_person", "value": "3", "tab": "Time and billing", "setting": True, "anchor": "timers per person (how many timers one person runs at once; default 3"},
     {"key": "payment_terms", "value": "due in 30 days", "tab": "Time and billing", "setting": True, "anchor": "default due in 30 days"},
     {"key": "grace_period", "value": "15 days", "tab": "Time and billing", "setting": True, "anchor": "grace period (default 15 days)"},
     {"key": "late_interest", "value": "off", "tab": "Time and billing", "setting": True, "anchor": "late interest (default off"},

@@ -199,15 +199,15 @@ func (h *Handler) expensePage(_ http.ResponseWriter, r *http.Request, p domain.P
 }
 
 // timeForm reads one time row. prefix is "" for a single form or "items.N." for a bulk row.
-// minutes are rounded up to whole firm increments.
+// The duration is hours or minutes (formMinutes), rounded up to whole firm increments.
 func (h *Handler) timeForm(r *http.Request, prefix string) (TimeInput, error) {
 	matter, act := domain.ID(r.FormValue(prefix+"matter_id")), domain.ID(r.FormValue(prefix+"activity_type_id"))
 	date, desc := r.FormValue(prefix+"worked_on"), r.FormValue(prefix+"description")
-	minutes, err := strconv.Atoi(strings.TrimSpace(r.FormValue(prefix + "minutes")))
-	if err != nil || !positive(int64(minutes)) {
-		return TimeInput{}, domain.Invalid(prefix+"minutes", "enter the minutes worked")
+	minutes, err := formMinutes(r, prefix)
+	if err != nil {
+		return TimeInput{}, err
 	}
-	inc := incrementsFor(int64(minutes)*60, h.Svc.incrementMinutes(r.Context()))
+	inc := incrementsFor(minutes*60, h.Svc.incrementMinutes(r.Context()))
 	billable := r.FormValue(prefix+"billable") != ""
 	return TimeInput{MatterID: &matter, WorkedOn: &date, Increments: &inc, Description: &desc, ActivityTypeID: &act, Billable: &billable}, nil
 }
@@ -264,31 +264,6 @@ func (h *Handler) recordRoutes(post func(string, func(*http.Request, domain.Prin
 		}
 		rows, err := h.Svc.BulkTime(r.Context(), p, items)
 		return "/billing/time", strconv.Itoa(len(rows)) + " time entries logged.", err
-	})
-	post("POST /billing/time/{time_entry_id}", func(r *http.Request, p domain.Principal) (string, string, error) {
-		ctx := r.Context()
-		id := domain.ID(r.PathValue("time_entry_id"))
-		back := "/billing/time/" + string(id)
-		before, err := h.Svc.TimeEntry(ctx, p, id)
-		if err != nil {
-			return back, "", err
-		}
-		in, err := h.timeForm(r, "")
-		if err != nil {
-			return back, "", err
-		}
-		if minutes, _ := strconv.Atoi(strings.TrimSpace(r.FormValue("minutes"))); int64(minutes) == before.Minutes() {
-			in.Increments = nil // unchanged duration keeps the increment it was written in
-		}
-		if rate := strings.TrimSpace(r.FormValue("rate")); rate != "" {
-			c, err := formCents(r, "rate")
-			if err != nil {
-				return back, "", err
-			}
-			in.RateCents = &c
-		}
-		_, err = h.Svc.UpdateTime(ctx, p, id, in)
-		return back, "Time entry saved.", err
 	})
 	post("POST /billing/expenses", func(r *http.Request, p domain.Principal) (string, string, error) {
 		in, err := expenseForm(r, "")

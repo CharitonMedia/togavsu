@@ -115,6 +115,7 @@ var expectedLabels = map[string]string{
 	"billing.expense_markup_percent":           "Expense Markup",
 	"billing.expense_markup_enabled":           "Mark Up Expenses",
 	"billing.expense_markup_show_on_invoice":   "Show Expense Markup on Invoices",
+	"billing.timers_active_max":                "Timers per Person",
 	"billing.payment_terms_days":               "Payment Terms",
 	"billing.processor_authorization_lifetime": "Payment Authorization Lifetime",
 	"billing.grace_period_days":                "Grace Period",

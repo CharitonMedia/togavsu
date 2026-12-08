@@ -125,6 +125,7 @@ SETTINGS: list[dict] = [
         False,
         "Off: an expense's invoice line shows only the billed amount. On: a marked-up expense's line also shows its cost and markup percent.",
     ),
+    _s("billing.timers_active_max", "integer", "time_and_billing", 3, "How many timers one person can run at once. Default 3, as in the staff portal.", minimum=1, maximum=20),
     _s(
         "billing.invoice_number_format",
         "string",

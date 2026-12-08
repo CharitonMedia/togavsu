@@ -4623,6 +4623,46 @@
       {
         "phase": 5,
         "kind": "e2e",
+        "title": "Change timers_per_person applies on the next request",
+        "arrange": "Record the process start time. Setting timers_per_person on the Time and billing tab starts at its inventoried default.",
+        "action": "Change timers_per_person on its admin tab and issue the next request.",
+        "expect": [
+          "The new value of timers_per_person is in effect.",
+          "The audit row for timers_per_person has the old value and the new value.",
+          "The process start time is unchanged."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P2-timers_per_person",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset timers_per_person to its default",
+        "arrange": "timers_per_person on the Time and billing tab has been changed away from its inventoried default.",
+        "action": "Press Reset to default on timers_per_person and issue the next request.",
+        "expect": [
+          "timers_per_person is back to its inventoried default: 3."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P3-timers_per_person",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
         "title": "Change payment_terms applies on the next request",
         "arrange": "Record the process start time. Setting payment_terms on the Time and billing tab starts at its inventoried default.",
         "action": "Change payment_terms on its admin tab and issue the next request.",
@@ -8333,6 +8373,44 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F3-expense_markup_show_on_invoice",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Change to timers_per_person requires a restart",
+        "arrange": "timers_per_person on the Time and billing tab was changed.",
+        "action": "Issue the next request without a restart.",
+        "expect": [
+          "timers_per_person still at its previous value fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F2-timers_per_person",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "e2e",
+        "title": "Reset leaves timers_per_person changed",
+        "arrange": "timers_per_person was changed away from its inventoried default.",
+        "action": "Reset timers_per_person and read it.",
+        "expect": [
+          "A value of timers_per_person other than 3 fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F3-timers_per_person",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0

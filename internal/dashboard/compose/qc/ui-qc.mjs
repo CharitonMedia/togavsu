@@ -58,8 +58,9 @@ for (const pg of plan.pages) {
       await page.click(".bell summary");
       await page.waitForSelector("#notify-panel .notifications, #notify-panel .hint", { timeout: 5000 });
     } else if (pg.action === "timers") {
-      await page.click(".timers summary");
-      await page.waitForSelector("#timer-panel .timers, #timer-panel .hint", { timeout: 5000 });
+      // The Timers button opens the timers popout (the same panel as /billing/timers).
+      await page.click("a.icon-btn.timers");
+      await page.waitForSelector("#popout:not([hidden]) #timers-panel", { timeout: 5000 });
     } else if (pg.action === "ctrlk") {
       await page.keyboard.down("Control"); await page.keyboard.press("k"); await page.keyboard.up("Control");
       const focused = await page.evaluate(() => document.activeElement && document.activeElement.id);
