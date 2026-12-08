@@ -1,0 +1,91 @@
+package doctender
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// The category model (Laya, a decision model that comes with Togavsu as the laya
+// service) picks a document's category from the text Doc Tender already read. When it
+// is at least doctender.review_confidence sure, its pick is applied; otherwise, or
+// when it cannot be reached, the language model picks (PRD 8.21 step 4).
+
+// layaAnswer is the category model's answer.
+type layaAnswer struct {
+	Category   string  `json:"category"`
+	Confidence float64 `json:"confidence"`
+	Model      string  `json:"model"`
+	Device     string  `json:"device"`
+}
+
+// layaTextChars is how much of the document the model reads.
+const layaTextChars = domain.DocTenderLayaTextChars
+
+// askLaya asks the category model. An empty doctender.laya_url means the firm turned it
+// off, and the answer is errLayaOff.
+func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, error) {
+	base, err := s.setting(ctx, "doctender.laya_url")
+	if err != nil {
+		return layaAnswer{}, err
+	}
+	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	if base == "" {
+		return layaAnswer{}, errLayaOff
+	}
+	if r := []rune(text); len(r) > layaTextChars {
+		text = string(r[:layaTextChars])
+	}
+	body, _ := json.Marshal(map[string]string{"name": name, "text": text})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/categorize", bytes.NewReader(body))
+	if err != nil {
+		return layaAnswer{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	client := s.d.Laya
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return layaAnswer{}, err
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return layaAnswer{}, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return layaAnswer{}, fmt.Errorf("category model answered %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var a layaAnswer
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return layaAnswer{}, fmt.Errorf("unreadable category model answer: %w", err)
+	}
+	return a, nil
+}
+
+var errLayaOff = fmt.Errorf("the category model is turned off")
+
+// reCourtMail is mail from the Missouri Courts e-filing system or Case.net.
+var reCourtMail = regexp.MustCompile(`courts\.mo\.gov[>"]`)
+
+// ruleCategory is a category decided without a model, as the staff portal does: a Zoom
+// recording is a call or meeting, and mail from the courts' e-filing system is a court
+// notice. Empty when no rule applies.
+func ruleCategory(source, head string) string {
+	switch {
+	case strings.EqualFold(source, "zoom"):
+		return "call_meeting"
+	case strings.EqualFold(source, "email") && reCourtMail.MatchString(head):
+		return "court_notice"
+	}
+	return ""
+}

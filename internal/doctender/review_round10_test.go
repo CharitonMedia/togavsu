@@ -141,23 +141,20 @@ func TestGroupingFallsBackToTheCheckModel(t *testing.T) {
 // its job out of review, so the file reads as processed.
 func TestSettlingTheLastItemMarksTheFileProcessed(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(fa *fakeAI) {
-		lowName(fa)
-		fa.categoryConfidence = 0.3
-	})
-	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	f := e.upload(e.staff, e.open, "hearing.txt", "text/plain", []byte("NOTICE OF HEARING\nCase 24JE-DR01234 on 2026-12-01 for Morgan Testperson.\n"))
 	e.drain()
 	items := e.openExceptions(f.ID)
-	if len(items) != 1 || items[0].Kind != "low_confidence" {
-		t.Fatalf("items %+v, want one low-confidence item", items)
+	if len(items) != 1 || items[0].Kind != "unmatched_matter" {
+		t.Fatalf("items %+v, want one unmatched-matter item", items)
 	}
 	st, err := e.svc.Status(e.ctx, e.attorney, f.ID)
 	if err != nil || st.Label != "Needs attention" {
 		t.Fatalf("status before review %+v %v, want Needs attention", st, err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
+	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "keep"}); err != nil {
 		t.Fatal(err)
 	}
+	e.drain() // Keep confirms the matter and names the file from it.
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("job status %q after the last item was settled, want %q", j.Status, StatusPublished)
 	}
@@ -208,11 +205,7 @@ func TestSettlingAnUnresolvedPartLeavesTheFileInReview(t *testing.T) {
 // newest job too, so the file reads as processed.
 func TestSettlingAfterAReprocessMarksTheFileProcessed(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(fa *fakeAI) {
-		lowName(fa)
-		fa.categoryConfidence = 0.3
-	})
-	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	f := e.upload(e.staff, e.open, "hearing.txt", "text/plain", []byte("NOTICE OF HEARING\nCase 24JE-DR01234 on 2026-12-01 for Morgan Testperson.\n"))
 	e.drain()
 	first := e.jobFor(f.ID)
 	if _, err := e.svc.Reprocess(e.ctx, e.attorney, f.ID); err != nil {
@@ -224,12 +217,13 @@ func TestSettlingAfterAReprocessMarksTheFileProcessed(t *testing.T) {
 		t.Fatalf("reprocess: newest job %s %q, first %s", newest.ID, newest.Status, first.ID)
 	}
 	items := e.openExceptions(f.ID)
-	if len(items) != 1 || items[0].Kind != "low_confidence" {
-		t.Fatalf("items %+v, want one low-confidence item", items)
+	if len(items) != 1 || items[0].Kind != "unmatched_matter" {
+		t.Fatalf("items %+v, want one unmatched-matter item", items)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
+	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "keep"}); err != nil {
 		t.Fatal(err)
 	}
+	e.drain() // Keep confirms the matter and names the file from it.
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("newest job %q after the item was settled, want %q", j.Status, StatusPublished)
 	}

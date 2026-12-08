@@ -454,6 +454,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	m.HandleFunc("POST /admin/doc-tender/naming", h.namingForm)
 	m.HandleFunc("POST /admin/doc-tender/categories", h.categoryForm)
 	m.HandleFunc("GET /doc-tender/guide", h.guidePage)
+	m.HandleFunc("GET /admin/doc-tender/category-training.jsonl", h.trainingFile)
 	m.HandleFunc("POST /doc-tender/files/{file_id}/run", h.runForm)
 	return m
 }
@@ -738,6 +739,26 @@ func (h *Handler) resolveForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/doc-tender/review?notice="+url.QueryEscape("Resolved"), http.StatusSeeOther)
+}
+
+// trainingFile downloads the category training file (CategoryTraining).
+func (h *Handler) trainingFile(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.who(w, r)
+	if !ok {
+		return
+	}
+	if err := adminOnly(p); err != nil {
+		h.pageErr(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="category-training.jsonl"`)
+	w.Header().Set("Cache-Control", "no-store")
+	if _, err := h.Svc.CategoryTraining(r.Context(), p, w); err != nil {
+		// The file is already streaming: drop the connection so the download fails
+		// instead of ending as a short file that looks complete.
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request) {

@@ -1181,7 +1181,9 @@ func testDocTenderArrival(t *testing.T) {
 		if f["name"] != want || f["source"] != wantSource[k] || f["arrived_as"] == f["name"] || f["origin"] != wantOrigin[k] {
 			t.Fatalf("%s file: name %v (want %s), source %v, arrived as %v, origin %v", wantSource[k], f["name"], want, f["source"], f["arrived_as"], f["origin"])
 		}
-		if f["category_id"] != "court_filing" || f["folder_id"] == nil || d.folderName(d.atty, matter, f["folder_id"].(string)) != "Pleadings" {
+		// Doc Tender renames in place: the category is set and the file is not moved
+		// into the category's folder.
+		if f["category_id"] != "court_filing" || (f["folder_id"] != nil && d.folderName(d.atty, matter, f["folder_id"].(string)) == "Pleadings") {
 			t.Fatalf("%s file: category %v, folder %v", wantSource[k], f["category_id"], f["folder_id"])
 		}
 		if wantBy[k] != "" {
@@ -1251,7 +1253,7 @@ func (d *docs) adminCaller() identity.Caller {
 // unitRows are a job's units (name, status, attempts) in order, read from Postgres.
 func (d *docs) unitRows(file string) []map[string]any {
 	d.t.Helper()
-	rows, err := d.app.Pool.Query(`SELECT u.unit, u.status, u.attempts, u.text, u.check_method, u.check_result FROM doc_tender_units u
+	rows, err := d.app.Pool.Query(`SELECT u.unit, u.status, u.attempts, u.text, u.check_method, u.check_result, u.last_error FROM doc_tender_units u
 JOIN doc_tender_jobs j ON j.id = u.job_id WHERE j.file_id = $1 AND j.kind = 'file' ORDER BY j.created_at DESC, u.ordinal`, file)
 	if err != nil {
 		d.t.Fatal(err)
@@ -1259,12 +1261,12 @@ JOIN doc_tender_jobs j ON j.id = u.job_id WHERE j.file_id = $1 AND j.kind = 'fil
 	defer rows.Close()
 	var out []map[string]any
 	for rows.Next() {
-		var name, status, text, method, result string
+		var name, status, text, method, result, lastErr string
 		var attempts int
-		if err := rows.Scan(&name, &status, &attempts, &text, &method, &result); err != nil {
+		if err := rows.Scan(&name, &status, &attempts, &text, &method, &result, &lastErr); err != nil {
 			d.t.Fatal(err)
 		}
-		out = append(out, map[string]any{"unit": name, "status": status, "attempts": attempts, "text": text, "check_method": method, "check_result": result})
+		out = append(out, map[string]any{"unit": name, "status": status, "attempts": attempts, "text": text, "check_method": method, "check_result": result, "last_error": lastErr})
 	}
 	return out
 }
@@ -1408,8 +1410,8 @@ func testDocTenderCorpus(t *testing.T) {
 			t.Fatalf("%v before the failure", u)
 		}
 	}
-	if pages[48]["status"] != "pending" || pages[48]["attempts"] != 2 {
-		t.Fatalf("page 49 after the injected failures: %v", pages[48])
+	if pages[48]["status"] != "pending" || pages[48]["attempts"] != 1 {
+		t.Fatalf("page 49 after the first injected failure: %v", pages[48])
 	}
 	for _, u := range pages[49:] {
 		if u["attempts"] != 0 {
@@ -1417,6 +1419,13 @@ func testDocTenderCorpus(t *testing.T) {
 		}
 	}
 	readsBefore := len(prov.OCRReads())
+	// The retry schedule waits 1 minute, then 10: the second try fails as injected and
+	// the third reads page 49.
+	clk.advance(2 * time.Minute)
+	d.drain()
+	if u := d.unitRows(scan)[48]; u["status"] != "pending" || u["attempts"] != 2 {
+		t.Fatalf("page 49 after the injected failures: %v", u)
+	}
 	clk.advance(15 * time.Minute)
 	d.drain()
 	after := prov.OCRReads()[readsBefore:]
@@ -1585,16 +1594,20 @@ func testDocTenderCorpus(t *testing.T) {
 		t.Fatalf("after reopening: %v", st)
 	}
 
-	// --- AC-048: password-protected, damaged and low-confidence files ---
+	// --- AC-048: password-protected and damaged files; a low-confidence answer is published ---
 	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/mail.smtp_from", map[string]any{"value": "doctender@firm.example"})
 	mailBefore := len(d.smtp.to(adminEmail))
 	prov.Label("UNCERTAIN SCRIBBLE", "maybe a note", 0.42, "")
 	bad := map[string]string{
 		"password_protected": str(t, d.upload(d.staff, matter, "settlement.pdf", "application/pdf", EncryptedPDF("open-sesame"), nil), "id"),
 		"damaged":            str(t, d.upload(d.staff, matter, "cut-off.pdf", "application/pdf", DamagedPDF(), nil), "id"),
-		"low_confidence":     str(t, d.upload(d.staff, matter, "scribble.txt", "text/plain", []byte("UNCERTAIN SCRIBBLE\nsomething about the case\n"), nil), "id"),
 	}
+	scribble := str(t, d.upload(d.staff, matter, "scribble.txt", "text/plain", []byte("UNCERTAIN SCRIBBLE\nsomething about the case\n"), nil), "id")
 	d.drain()
+	// A usable answer is published whatever confidence the model gave it (PRD 8.21).
+	if st := d.dtStatus(d.atty, scribble); st["status"] != "published" {
+		t.Fatalf("low-confidence file: %v", st)
+	}
 	// One needs-attention notice a day, at doctender.daily_notice_time, in place of the
 	// old 15-minute bundles. Clearing today's mark stands in for the next day (moving the
 	// clock a day would end every session); with the time at midnight the worker's next
@@ -1624,7 +1637,7 @@ func testDocTenderCorpus(t *testing.T) {
 		}
 		// The flag is on the screen too: the matter's Files tab names what failed beside
 		// the file, for the attorney and for staff, and the row keeps Open and Download.
-		label := map[string]string{"password_protected": "Password-protected", "damaged": "Damaged file", "low_confidence": "Low confidence"}[kind]
+		label := map[string]string{"password_protected": "Password-protected", "damaged": "Damaged file"}[kind]
 		for _, c := range []*client{d.atty, d.staff} {
 			row := d.filesTabRow(c, matter, id)
 			for _, want := range []string{"Needs attention", `flag-` + kind + `"`, ">Needs attention: " + label + "<", "disposition=inline", "/download"} {

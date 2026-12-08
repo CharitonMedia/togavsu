@@ -3851,7 +3851,7 @@ def _doc_tender(api: Contract) -> None:
     api.add(
         "get",
         "/api/v1/doc-tender/summaries",
-        operation_id="listDocTenderSummaries",
+        operation_id="getDocTenderSummaries",
         summary="Read Doc Tender summaries for files",
         description=(
             "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. "

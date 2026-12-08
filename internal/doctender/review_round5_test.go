@@ -26,6 +26,8 @@ func TestDocTenderNamesAFileOnce(t *testing.T) {
 	if _, err := e.files.SaveVersion(e.ctx, e.staff, f.ID, strings.NewReader(body), int64(len(body)), files.SaveOptions{How: "editor"}); err != nil {
 		t.Fatal(err)
 	}
+	// An edit is read once the file has sat unchanged for doctender.edit_settle.
+	e.clock.advance(2*minuteUnit + secondUnit)
 	e.drain()
 	if _, err := e.svc.Reprocess(e.ctx, e.attorney, f.ID); err != nil {
 		t.Fatal(err)
@@ -112,11 +114,10 @@ func TestDocTenderNameAlreadyInPlaceCountsAsSet(t *testing.T) {
 
 // Opus checkpoint P2: Accept on a category item never renames a file Doc Tender already
 // named, whether the name took a clash suffix or a later label proposed another one.
+// Doc Tender no longer opens category items itself; one carried over from an earlier
+// version, or a category_failed item, is still resolved this way.
 func TestAcceptOnACategoryItemKeepsThePublishedName(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(f *fakeAI) {
-		f.category["MOTION TO WITHDRAW"] = map[string]string{"gpt-6.1-sol": "court_filing", "gpt-test-fast": "correspondence"}
-	})
 	first := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
 	e.drain()
 	second := e.upload(e.staff, e.open, "motion again.txt", "text/plain", []byte(motion))
@@ -127,12 +128,13 @@ func TestAcceptOnACategoryItemKeepsThePublishedName(t *testing.T) {
 	}
 	accept := func(f files.FileView) {
 		t.Helper()
+		j := e.jobFor(f.ID)
+		if err := e.svc.openException(e.ctx, &j, "check_disagreement", "carried over", map[string]any{"category": "correspondence"}); err != nil {
+			t.Fatal(err)
+		}
 		items := e.openExceptions(f.ID)
 		if len(items) != 1 || items[0].Kind != "check_disagreement" {
-			t.Fatalf("%s: items %+v, want one category disagreement", f.Name, items)
-		}
-		if _, ok := items[0].BestAnswer["name"]; ok {
-			t.Fatalf("%s: the category item offers a name: %+v", f.Name, items[0].BestAnswer)
+			t.Fatalf("%s: items %+v, want one category item", f.Name, items)
 		}
 		if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
 			t.Fatal(err)
@@ -140,16 +142,11 @@ func TestAcceptOnACategoryItemKeepsThePublishedName(t *testing.T) {
 	}
 	// Case 1: the clash-suffixed file keeps its own name.
 	accept(b)
-	if got := e.get(e.attorney, second.ID); got.Name != b.Name {
-		t.Fatalf("Accept renamed %q to %q (the first file is %q)", b.Name, got.Name, a.Name)
+	if got := e.get(e.attorney, second.ID); got.Name != b.Name || got.CategoryID == nil || *got.CategoryID != "correspondence" {
+		t.Fatalf("Accept: name %q (was %q), category %v", got.Name, b.Name, got.CategoryID)
 	}
-	// Case 2: the first file's item is kept as is; a reprocess with another label opens a
-	// new category item, and Accept keeps the name Doc Tender published first.
-	for _, it := range e.openExceptions(first.ID) {
-		if _, err := e.svc.ResolveException(e.ctx, e.attorney, it.ID, Resolve{Action: "keep"}); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// Case 2: after a reprocess with another label, Accept keeps the name Doc Tender
+	// published first.
 	e.ai.set(func(fa *fakeAI) {
 		fa.label["MOTION TO WITHDRAW"] = Label{WhatItIs: "something else entirely", WhatItIsConfidence: 0.99, DocDate: "2026-01-01", DocDateConfidence: 0.99, Summary: "Different."}
 	})

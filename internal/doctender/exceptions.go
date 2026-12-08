@@ -25,6 +25,8 @@ var exceptionKinds = map[string]string{
 	"damaged":            "Damaged file",
 	"unsupported_format": "Unsupported format",
 	"provider_down":      "AI provider down",
+	"label_failed":       "Labeling failed",
+	"category_failed":    "Category not decided",
 }
 
 // Exception is one review-queue item (DocTenderException).

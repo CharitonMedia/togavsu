@@ -71,7 +71,8 @@ Use these labels exactly, in Title Case as written.
 | editor.pdf_previews | PDF Previews |
 | doctender.enabled | Doc Tender On |
 | doctender.naming_pattern | File Naming Pattern |
-| doctender.review_confidence | Review Confidence Threshold |
+| doctender.review_confidence | Category Model Confidence |
+| doctender.laya_url | Category Model Address |
 | doctender.photo_quiet | Photo Grouping Wait |
 | doctender.retry_schedule | Retry Schedule |
 | doctender.review_recipients | Review Queue Recipients |
@@ -79,7 +80,8 @@ Use these labels exactly, in Title Case as written.
 | doctender.daily_summary_time | Daily Summary Time |
 | doctender.exception_email_interval | Exception Email Spacing |
 | doctender.lease_timeout | Worker Lease Length |
-| doctender.max_attempts | Attempts Before Exception |
+| doctender.max_attempts | Tries Before the Fallback Model |
+| doctender.edit_settle | Edit Settle Time |
 | doctender.audio_max_gap | Largest Transcript Gap |
 | doctender.audio_check_window | Transcript Check Window |
 | doctender.video_frame_interval | Video Frame Interval |

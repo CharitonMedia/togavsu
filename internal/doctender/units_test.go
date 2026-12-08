@@ -22,7 +22,7 @@ func TestRetriesThenCheckMethodThenException(t *testing.T) {
 	e.drain()
 	units := e.unitsFor(e.jobFor(f.ID).ID)
 	p2 := units[1]
-	if p2.Status != unitPassed || p2.Attempts != 7 || !strings.HasPrefix(p2.Method, methodCheckFallback) {
+	if p2.Status != unitPassed || p2.Attempts != 4 || !strings.HasPrefix(p2.Method, methodCheckFallback) {
 		t.Fatalf("page 2: %s attempts %d method %s", p2.Status, p2.Attempts, p2.Method)
 	}
 	// With the check model failing too, the page is an exception.
@@ -235,7 +235,8 @@ func TestSimilarityAndCitations(t *testing.T) {
 	if p := checkLabel(Label{Fields: []CitedField{{Name: "case_number", Value: "23AR-CV00825", Citation: Citation{Page: &other}}}}, c); len(p) != 1 {
 		t.Fatal("a wrong page citation passed")
 	}
-	if p := checkLabel(Label{DocDate: "2026-13-45"}, c); len(p) != 1 {
+	bad := Label{WhatItIs: "memo", Summary: "A memo.", DocDate: "2026-13-45"}
+	if p := normalizeLabel(&bad); len(p) != 1 {
 		t.Fatal("an impossible date passed")
 	}
 }

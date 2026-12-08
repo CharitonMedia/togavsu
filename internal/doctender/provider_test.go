@@ -235,7 +235,7 @@ func (f *fakeAI) chat(w http.ResponseWriter, r *http.Request) {
 		if answer == "" {
 			answer = fakeWriteUp(body)
 		}
-	case strings.HasPrefix(system, labelPrompt[:30]):
+	case strings.Contains(system, "You are a filing assistant for a law firm"):
 		task = "labeling"
 		answer = jsonText(f.labelFor(body))
 	case strings.HasPrefix(system, "You file documents"):

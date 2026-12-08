@@ -14955,7 +14955,7 @@
       }
     },
     {
-      "name": "listDocTenderSummaries",
+      "name": "getDocTenderSummaries",
       "method": "GET",
       "path": "/api/v1/doc-tender/summaries",
       "features": [

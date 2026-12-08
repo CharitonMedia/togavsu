@@ -244,12 +244,19 @@ VALUES (?,?,?,?,?,?,?,0,?,'','',0,?,?,?,?) ON CONFLICT DO NOTHING`, id, at, at, 
 
 // OnVersion is files.Config.OnVersion: file.version_created queues the version's job
 // at once (PRD 8.21 "each file as it arrives"). A grouped PDF Doc Tender made is queued
-// by the grouping step itself, with its pages already read.
+// by the grouping step itself, with its pages already read, and a report or transcript
+// it derived from a recording is not read again. A new version of a file Doc Tender
+// already published is an edit: it waits for the file to settle (enqueueEdit).
 func (s *Service) OnVersion(ctx context.Context, ev files.VersionCreated) {
-	if ev.How == "grouping" || ev.Library {
+	if derivedVersion(ev) || ev.How == "grouping" || ev.Library {
 		return
 	}
-	_, _ = s.Enqueue(context.WithoutCancel(ctx), ev.FileID, ev.VersionID, ev.MatterID, reasonArrival)
+	ctx = context.WithoutCancel(ctx)
+	if done, err := s.published(ctx, ev.FileID); err == nil && done {
+		_ = s.enqueueEdit(ctx, ev)
+		return
+	}
+	_, _ = s.Enqueue(ctx, ev.FileID, ev.VersionID, ev.MatterID, reasonArrival)
 }
 
 // errDeferred stops a job until its next attempt time; it is not a failure.

@@ -50580,7 +50580,7 @@
     },
     "/api/v1/doc-tender/summaries": {
       "get": {
-        "operationId": "listDocTenderSummaries",
+        "operationId": "getDocTenderSummaries",
         "summary": "Read Doc Tender summaries for files",
         "description": "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. Name up to 200 files with file_id, repeated or comma separated. Each file's matter wall, role rules and attorney-only flag apply: a file the caller cannot read, and a file with no summary yet, is left out of data.",
         "tags": [
@@ -50702,7 +50702,7 @@
         "x-togavsu-writes": false,
         "x-togavsu-mcp": {
           "parity": "required",
-          "tool": "listDocTenderSummaries",
+          "tool": "getDocTenderSummaries",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",
@@ -80691,7 +80691,9 @@
               "password_protected",
               "damaged",
               "unsupported_format",
-              "provider_down"
+              "provider_down",
+              "label_failed",
+              "category_failed"
             ]
           },
           "detail": {

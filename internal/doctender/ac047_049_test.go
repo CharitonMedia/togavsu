@@ -81,9 +81,9 @@ func download(t *testing.T, e *env, p domain.Principal, f files.FileView) []byte
 	return b
 }
 
-// AC-048 P1 and F1: a password-protected PDF, a damaged file and a low-confidence label
-// each land in the review queue, go on the admins' daily notice, and stay listed, viewable and
-// downloadable with a flag naming the failure.
+// AC-048 P1 and F1: a password-protected PDF and a damaged file each land in the review
+// queue, go on the admins' daily notice, and stay listed, viewable and downloadable with a
+// flag naming the failure. A label the model is unsure of is still published.
 func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	e := newEnv(t)
 	e.set("doctender.daily_notice_time", "23:00")
@@ -100,9 +100,9 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	}
 	before := e.ai.callCount("")
 	e.drain()
-	kinds := []string{"password_protected", "damaged", "low_confidence"}
-	bodies := [][]byte{locked, damaged, low}
-	for k, f := range fs {
+	kinds := []string{"password_protected", "damaged"}
+	bodies := [][]byte{locked, damaged}
+	for k, f := range fs[:2] {
 		ex := e.openExceptions(f.ID)
 		if len(ex) != 1 || ex[0].Kind != kinds[k] {
 			t.Fatalf("%s: exceptions %+v", f.Name, ex)
@@ -139,9 +139,12 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 		t.Fatalf("%d model calls on unreadable files", got)
 	}
 	_ = before
-	// The low-confidence name was not published.
-	if got := e.get(e.attorney, fs[2].ID); got.Name != "note.txt" {
-		t.Fatalf("low-confidence name published: %q", got.Name)
+	// The low-confidence name was published, with nothing to review.
+	if got := e.get(e.attorney, fs[2].ID); !strings.Contains(got.Name, "handwritten-note") {
+		t.Fatalf("low-confidence name held back: %q", got.Name)
+	}
+	if ex := e.openExceptions(fs[2].ID); len(ex) != 0 {
+		t.Fatalf("low-confidence label queued: %+v", ex)
 	}
 	// No item is mailed on its own: each raised an in-app notification, and the day's
 	// notice at doctender.daily_notice_time (23:00 here) lists every file at once.
@@ -155,15 +158,15 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 		}
 	}
 	mail := e.mail.all()
-	if len(mail) != 1 || !strings.HasPrefix(mail[0], "admins|Doc Tender: 3 files need attention") {
+	if len(mail) != 1 || !strings.HasPrefix(mail[0], "admins|Doc Tender: 2 files need attention") {
 		t.Fatalf("daily notice %q", mail)
 	}
-	for _, want := range []string{"Password-protected", "Damaged file", "Low confidence", "Matter 2026-0001: password.pdf", "since 2026-11-10 15:00"} {
+	for _, want := range []string{"Password-protected", "Damaged file", "Matter 2026-0001: password.pdf", "since 2026-11-10 15:00"} {
 		if !strings.Contains(mail[0], want) {
 			t.Fatalf("daily notice lacks %q:\n%s", want, mail[0])
 		}
 	}
-	if e.notes.count != 3 {
+	if e.notes.count != 2 {
 		t.Fatalf("%d notifications", e.notes.count)
 	}
 	// Staff don't get the review queue.
@@ -172,8 +175,9 @@ func TestAC048ExceptionsStayAvailableWithAFlag(t *testing.T) {
 	}
 }
 
-// AC-048-F2: confidence 0.900 is not queued for low confidence; 0.899 is.
-func TestAC048ThresholdBoundary(t *testing.T) {
+// AC-048-F2 (rebuilt): no confidence threshold holds a usable label back. Labels at
+// 0.900 and 0.899 are both published, and neither opens a review item.
+func TestAC048LowConfidenceIsPublished(t *testing.T) {
 	e := newEnv(t)
 	e.ai.set(func(f *fakeAI) {
 		f.label["AT THE LINE"] = Label{WhatItIs: "boundary memo", WhatItIsConfidence: 0.900, Summary: "At the line."}
@@ -182,11 +186,13 @@ func TestAC048ThresholdBoundary(t *testing.T) {
 	at := e.upload(e.staff, e.open, "at.txt", "text/plain", []byte("AT THE LINE\n"))
 	under := e.upload(e.staff, e.open, "under.txt", "text/plain", []byte("UNDER THE LINE\n"))
 	e.drain()
-	if ex := e.openExceptions(at.ID); len(ex) != 0 {
-		t.Fatalf("0.900 queued: %+v", ex)
-	}
-	if ex := e.openExceptions(under.ID); len(ex) != 1 || ex[0].Kind != "low_confidence" {
-		t.Fatalf("0.899 not queued: %+v", ex)
+	for _, f := range []files.FileView{at, under} {
+		if ex := e.openExceptions(f.ID); len(ex) != 0 {
+			t.Fatalf("%s queued: %+v", f.Name, ex)
+		}
+		if got := e.get(e.attorney, f.ID); !strings.Contains(got.Name, "boundary-memo") {
+			t.Fatalf("%s not named: %q", f.Name, got.Name)
+		}
 	}
 }
 

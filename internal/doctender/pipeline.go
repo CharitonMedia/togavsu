@@ -151,8 +151,23 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 		return err
 	}
 	c.Tolerance = tolerance.Seconds()
+	// An edit keeps its name and category; it gets a new summary only when the text
+	// changed by more than a tenth.
+	if j.Reason == reasonEdit {
+		w.edit = true
+		kept, err := s.editLabel(ctx, w, c)
+		if err != nil {
+			return err
+		}
+		if kept != nil {
+			return s.publish(ctx, w, c, kept, nil)
+		}
+	}
 	// Steps 3 and 4.
 	stepUnits := []unitSpec{s.labelUnit(w, c), s.categorizeUnit(w, c)}
+	if w.edit {
+		stepUnits = stepUnits[:one]
+	}
 	for k, sp := range stepUnits {
 		if byName[sp.Name] == nil {
 			if err := s.insertUnit(ctx, j.ID, sp.Name, len(specs)+k, nil); err != nil {
@@ -178,7 +193,16 @@ func (s *Service) runFile(ctx context.Context, j Job) error {
 			return err
 		}
 	}
-	return s.publish(ctx, w, c, byName["label"], byName["categorize"])
+	if err := s.publish(ctx, w, c, byName["label"], byName["categorize"]); err != nil {
+		return err
+	}
+	// The derived documents are named after the recording as it was just published.
+	if w.kind == typeAudio || w.kind == typeVideo {
+		if f, err := s.d.Files.Get(ctx, s.d.System, w.file.ID); err == nil {
+			w.file = f
+		}
+	}
+	return s.deriveMedia(ctx, w)
 }
 
 const methodGrouped = "grouped_photo"
@@ -401,10 +425,6 @@ type NameParts struct {
 // with Doc Tender's best answer.
 func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU *Unit) error {
 	j := w.job
-	threshold, err := s.threshold(ctx)
-	if err != nil {
-		return err
-	}
 	var l Label
 	labelOK := labelU != nil && labelU.Status == unitPassed && json.Unmarshal([]byte(labelU.Text), &l) == nil
 	var cat categoryOutcome
@@ -461,46 +481,11 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		return err
 	}
 	categorized := earlierCat != ""
-	applyName := labelOK && j.MatterID != "" && !match.Review && !named
-	applyCat := catOK && cat.Agree && category != nil && !categorized
-	if labelOK && !named {
-		var low []string
-		if l.WhatItIsConfidence < threshold {
-			low = append(low, fmt.Sprintf("what it is %.3f", l.WhatItIsConfidence))
-		}
-		if l.DocDate != "" && l.DocDateConfidence < threshold {
-			low = append(low, fmt.Sprintf("document date %.3f", l.DocDateConfidence))
-		}
-		if len(low) > zero {
-			applyName = false
-			// Accept on a name item applies the name only. The name is built from the
-			// matter's tokens, so it is offered only once the matter is settled, and
-			// never once Doc Tender has named the file (clash suffix included).
-			nameBest := withField(best, "", nil)
-			if j.MatterID != "" && !match.Review {
-				nameBest = withField(best, "name", proposed)
-			}
-			reviews = append(reviews, pending{"low_confidence", "low confidence on the name: " + strings.Join(low, ", "), nameBest})
-		}
-	}
-	// Accept on a category item applies the category only, and no category item opens
-	// once a category is settled, so a later pass never offers a different one.
-	catBest := withField(best, "category", cat.Answer.Category)
-	if catOK && cat.Agree && cat.Answer.Confidence < threshold && !categorized {
-		applyCat = false
-		detail := fmt.Sprintf("low confidence on the category %s: %.3f", cat.Answer.Category, cat.Answer.Confidence)
-		if k := len(reviews) - one; k >= zero && reviews[k].kind == "low_confidence" {
-			// One low-confidence item per version: both held-back decisions share it, and
-			// its Accept applies the two it names.
-			reviews[k].detail += "; " + detail
-			reviews[k].best["category"] = cat.Answer.Category
-		} else {
-			reviews = append(reviews, pending{"low_confidence", detail, catBest})
-		}
-	}
-	if catOK && !cat.Agree && !categorized {
-		reviews = append(reviews, pending{"check_disagreement", catU.CheckResult, catBest})
-	}
+	// A passed unit is published as it is (PRD 8.21): no confidence threshold and no
+	// second-model vote holds a usable answer back. Only a matter Doc Tender could not
+	// settle goes to the review queue from here.
+	applyName := labelOK && j.MatterID != "" && !match.Review && !named && !w.edit
+	applyCat := catOK && cat.Agree && category != nil && !categorized && !w.edit
 	if match.Review {
 		reviews = append(reviews, pending{"unmatched_matter", match.Reason, best})
 	}
@@ -509,6 +494,12 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 	source := w.file.Name
 	if applyName && !contains(w.file.LockedFields, "name") {
 		source = proposed
+	}
+	// A recording's summary is its write-up's, so the hover and the record agree.
+	if sum, err := s.mediaSummary(ctx, w); err != nil {
+		return err
+	} else if sum != "" {
+		l.Summary = sum
 	}
 	md := markdownCopy(source, w.version, c, labelU, catU)
 	var rendition files.RenditionView
@@ -521,24 +512,19 @@ func (s *Service) publish(ctx context.Context, w *work, c *content, labelU, catU
 		if applyName {
 			upd.Name = proposed
 		}
+		// Doc Tender renames in place: the category is recorded, the file stays in the
+		// folder it arrived in.
 		resultCat, how := "", ""
 		if applyCat {
-			upd.Category, upd.Folder = category.Key, category.Folder
+			upd.Category = category.Key
 			resultCat, how = category.Key, cat.How
 		} else if categorized {
-			// The category stays as it was decided; a file that had no matter then is
-			// filed now into that category's folder (files keeps a settled folder).
 			resultCat, how = earlierCat, earlierHow
 			if w.file.CategoryID != nil {
 				resultCat = *w.file.CategoryID
 			}
 			if contains(w.file.LockedFields, "category") {
 				how = "person"
-			}
-			for k := range cats {
-				if cats[k].Key == resultCat {
-					upd.Folder = cats[k].Folder
-				}
 			}
 		}
 		var applied files.TenderResult
@@ -616,6 +602,9 @@ func (s *Service) insertResult(ctx context.Context, w *work, l Label, labelOK bo
 	}
 	conf := map[string]any{"what_it_is": l.WhatItIsConfidence, "doc_date": l.DocDateConfidence, "category": cat.Answer.Confidence,
 		"category_proposed": cat.Answer.Category, "label_published": labelOK}
+	if cat.Laya != nil {
+		conf["category_laya"], conf["category_laya_confidence"] = cat.Laya.Category, cat.Laya.Confidence
+	}
 	if cat.Check != nil {
 		conf["category_check"] = cat.Check.Category
 	}
@@ -628,10 +617,27 @@ func (s *Service) insertResult(ctx context.Context, w *work, l Label, labelOK bo
 		fields = []CitedField{}
 	}
 	_, err = s.exec(ctx, `INSERT INTO doc_tender_results (id, created_at, updated_at, created_by, file_version_id, name_parts, summary, category, category_how,
-critical_fields, matter_id, file_id, job_id, confidences, markdown_rendition_id, suggested_matter_id, name_set) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+critical_fields, matter_id, file_id, job_id, confidences, markdown_rendition_id, suggested_matter_id, name_set, labels) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, at, at, string(s.d.System.UserID), w.version.ID, jsonText(parts), l.Summary, category, how, jsonText(fields), nullID(m.Keep),
-		w.file.ID, w.job.ID, jsonText(conf), nullID(rendition), nullID(m.Best), nameSet)
+		w.file.ID, w.job.ID, jsonText(conf), nullID(rendition), nullID(m.Best), nameSet, jsonText(labelTags(l)))
 	return err
+}
+
+// labelTags is what the label says about the document beyond its name: the discovery
+// module and search read it from the result's labels column.
+func labelTags(l Label) map[string]any {
+	parties := l.Parties
+	if parties == nil {
+		parties = []string{}
+	}
+	out := map[string]any{"status": l.Status, "provenance": l.Provenance, "parties": parties, "doc_type": l.DocType, "discovery": nil}
+	if l.Discovery != nil {
+		out["discovery"] = l.Discovery
+	}
+	if len(l.Unverified) > zero {
+		out["unverified"] = l.Unverified
+	}
+	return out
 }
 
 // safePlan opens the file for its units; a file that makes a reader panic is damaged.

@@ -275,7 +275,7 @@
     "listDocCategory",
     "listDocTenderException",
     "listDocTenderJobs",
-    "listDocTenderSummaries",
+    "getDocTenderSummaries",
     "listDomainHandlers",
     "listEditorCommands",
     "listEvents",

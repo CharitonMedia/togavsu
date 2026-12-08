@@ -84,6 +84,9 @@ type work struct {
 	kind    string
 	pdf     *pdfDoc
 	matter  MatterInfo
+	// edit is a new version of a file Doc Tender already published: it is never renamed
+	// or recategorized (PRD 8.21 "Edits").
+	edit bool
 	// tmp is a copy of the file on disk for ffmpeg, made once per run (mediaPath)
 	// and removed when the run ends (cleanup).
 	tmp  string
