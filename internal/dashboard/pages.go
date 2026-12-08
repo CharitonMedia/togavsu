@@ -41,9 +41,15 @@ type Chrome struct {
 	Scopes      []struct{ ID, Label string }
 	IdleSeconds int
 	CanTime     bool
-	Notice      string
-	Error       string
-	Active      string
+	// CanCalendar, CanNewMatter and CanNewPerson gate the shell's Calendar tab and New
+	// menu links on the role check each linked screen's service makes, so a role never
+	// sees a link that answers 403. The routes still check.
+	CanCalendar  bool
+	CanNewMatter bool
+	CanNewPerson bool
+	Notice       string
+	Error        string
+	Active       string
 	// Area and Scripts come from a framed area screen (frame.Page): main's area-<Area>
 	// class and the deferred scripts its content needs.
 	Area    string
@@ -166,6 +172,11 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 		Title: title, Path: r.URL.Path, Nav: nav, Theme: h.Svc.ThemeFor(ctx, p), Unread: h.Svc.UnreadCount(ctx, p),
 		SearchDelay: h.Svc.SearchDelayMS(ctx), MinChars: h.Svc.intSetting(ctx, "search.min_chars"),
 		Scopes: Scopes, RoleLabel: roleLabel(p.Roles), CanTime: roleReads(p, domain.ResTime),
+		// calendar.Service.ListEvents reads the calendar; practice.Service.ListAreas (the
+		// New matter form) reads settings or matters; CreateContact writes a contact.
+		CanCalendar:  roleReads(p, domain.ResCalendar),
+		CanNewMatter: roleReads(p, domain.ResSettings) || roleReads(p, domain.ResMatter),
+		CanNewPerson: roleWrites(p, domain.ResContact),
 	}
 	c.Active = activeEntry(nav, r.URL.Path)
 	if h.CSRF != nil {

@@ -65,12 +65,12 @@
   <details class="menu bell"><summary class="icon-btn" aria-label="Notifications, {{.Unread}} unread" hx-get="/ui/notifications" hx-target="#notify-panel" hx-trigger="click once">{{template "icon" "bell"}}{{if .Unread}}<span class="count" data-unread="{{.Unread}}">{{.Unread}}</span>{{end}}</summary>
     <div class="panel" id="notify-panel"><a href="/notifications">Open notifications</a></div></details>
   <a class="icon-btn" href="/help" aria-label="Help">{{template "icon" "help"}}<span class="label">Help</span></a>
-  <details class="menu quick"><summary class="icon-btn" aria-label="Quick create">{{template "icon" "plus"}}<span class="label">New</span></summary>
+  {{if or .CanNewMatter .CanNewPerson .CanTime}}<details class="menu quick"><summary class="icon-btn" aria-label="Quick create">{{template "icon" "plus"}}<span class="label">New</span></summary>
     <div class="panel"><ul class="menu-list">
-      <li><a href="/practice/matters/new">New matter</a></li>
-      <li><a href="/practice/contacts/new">New person</a></li>
+      {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
+      {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
       {{if .CanTime}}<li><a href="/billing/time?new=1#new-time">Log time</a></li>{{end}}
-    </ul></div></details>
+    </ul></div></details>{{end}}
   <details class="menu user"><summary class="chip" aria-label="Account menu for {{.UserName}}">{{if .Picture}}<img class="avatar" src="{{.Picture}}" alt="" width="32" height="32">{{else}}{{.Initials}}{{end}}</summary>
     <div class="panel"><ul class="menu-list">
       <li><a href="/me/profile">My profile</a></li>
@@ -97,7 +97,7 @@
 <nav class="tabbar" aria-label="Phone tabs">
   <a href="/">{{template "icon" "home"}}<span>Home</span></a>
   <a href="/search?scope=matters">{{template "icon" "briefcase"}}<span>Matters</span></a>
-  <a href="/calendar">{{template "icon" "calendar"}}<span>Calendar</span></a>
+  {{if .CanCalendar}}<a href="/calendar">{{template "icon" "calendar"}}<span>Calendar</span></a>{{end}}
   <a href="/billing/time">{{template "icon" "clock"}}<span>Time</span></a>
 </nav>
 </body>
