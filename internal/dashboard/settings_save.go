@@ -147,14 +147,25 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 	return "", "", nil, nil
 }
 
-// savedNotice names what one Save changed, with each old and new value.
+// savedNotice names what one Save changed, with each old and new value written the
+// way the page shows it ("$175.00 → $200.00", "12 hours"). A secret keeps its
+// redacted text, and a JSON setting is named without its values, which can be long.
 func savedNotice(changes []settings.Change) string {
 	if len(changes) == 0 {
 		return "No changes to save."
 	}
 	parts := make([]string, len(changes))
 	for i, c := range changes {
-		parts[i] = fmt.Sprintf("%s: %s → %s", settings.MessageLabel(c.Key), c.Old, c.New)
+		label := settings.MessageLabel(c.Key)
+		def, ok := definitionOf(c.Key)
+		switch {
+		case !ok || def.Kind == settings.KindJSON:
+			parts[i] = label + " changed"
+		case c.Redacted:
+			parts[i] = fmt.Sprintf("%s: %s → %s", label, c.Old, c.New)
+		default:
+			parts[i] = fmt.Sprintf("%s: %s → %s", label, settings.DisplayPlain(def, c.Old), settings.DisplayPlain(def, c.New))
+		}
 	}
 	return "Saved " + strings.Join(parts, "; ") + "."
 }

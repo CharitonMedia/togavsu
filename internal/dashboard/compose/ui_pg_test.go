@@ -963,7 +963,7 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	v.Set("billing.time_increment_minutes:value", "15")
 	v.Set("billing.default_hourly_rate_cents:value", "$350")
 	r := e.admin.form("/admin/settings", v)
-	if notice := queryParam(r.loc, "notice"); !strings.HasPrefix(notice, "Saved ") || !strings.Contains(notice, "Payment terms: 30 → 45") || !strings.Contains(notice, "Time increment: 6 → 15") || !strings.Contains(notice, "Default hourly rate: 0.00 → 350.00") {
+	if notice := queryParam(r.loc, "notice"); !strings.HasPrefix(notice, "Saved ") || !strings.Contains(notice, "Payment terms: 30 → 45") || !strings.Contains(notice, "Time increment: 6 → 15") || !strings.Contains(notice, "Default hourly rate: $0.00 → $350.00") {
 		t.Fatalf("save notice: %q (error %q)", notice, queryParam(r.loc, "error"))
 	}
 	for key, want := range map[string]string{"billing.payment_terms_days": "45", "billing.time_increment_minutes": "15", "billing.default_hourly_rate_cents": "350.00"} {
@@ -1049,7 +1049,9 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	}
 	v = settingsFormValues(pay)
 	v.Set("lawpay.consult_fee_cents:value", "200")
-	e.admin.form("/admin/settings", v)
+	if notice := queryParam(e.admin.form("/admin/settings", v).loc, "notice"); notice != "Saved Consultation fee: $175.00 → $200.00." {
+		t.Fatalf("whole-cent save notice: %q", notice)
+	}
 	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "20000" {
 		t.Fatalf("consultation fee stored %s, want 20000 cents", got)
 	}
@@ -1057,6 +1059,18 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": "175.00"})
 	if got := fmt.Sprint(e.admin.must(http.StatusOK, "GET", "/api/v1/settings/lawpay.consult_fee_cents", nil).json["value"]); got != "17500" {
 		t.Fatalf("PATCH 175.00 stored %s, want 17500 cents", got)
+	}
+	// Durations read as the page shows them; JSON settings are named without values.
+	sec := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=time_billing", nil).body)
+	sec.Set("billing.processor_authorization_lifetime:amount", "2")
+	sec.Set("billing.processor_authorization_lifetime:unit", "hours")
+	if notice := queryParam(e.admin.form("/admin/settings", sec).loc, "notice"); notice != "Saved Payment authorization lifetime: 30 minutes → 2 hours." {
+		t.Fatalf("duration save notice: %q", notice)
+	}
+	practice := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=practice", nil).body)
+	practice.Set("practice.case_number_examples:value", "23AR-CV00825\n2026-CV-1")
+	if r := e.admin.form("/admin/settings", practice); !strings.Contains(queryParam(r.loc, "notice"), "Case number formats changed") || strings.Contains(r.loc, "23AR") {
+		t.Fatalf("JSON save notice: %q (error %q)", queryParam(r.loc, "notice"), queryParam(r.loc, "error"))
 	}
 	// A secret left blank keeps what is stored.
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/lawpay.webhook_token", map[string]any{"value": "synthetic-token-value"})

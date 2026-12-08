@@ -1357,7 +1357,7 @@ func (h *Handler) settingPost(r *http.Request, p domain.Principal) (string, stri
 	if err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, fmt.Sprintf("Saved %s: %s → %s.", settings.LabelOf(key), ch.Old, ch.New), nil
+	return back, savedNotice([]settings.Change{ch}), nil
 }
 
 func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string, string, error) {
