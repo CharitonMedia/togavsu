@@ -74,16 +74,16 @@ Click **Storage backends** to see each backend, test it, or move files between b
 The LawCraft version in this build shows here, read only. A file left open in a closed tab stays locked for up to 5 minutes by default. Two editor runs can go at once by default, each capped at 60 seconds and 1 GB of memory. Unless you turn previews off, every saved version gets a PDF preview.
 
 ## Doc Tender {#admin-doc_tender}
-<!-- tab: doc_tender | path: /admin?tab=doc_tender | where: Administrative > Doc Tender | keywords: naming pattern, categories, confidence, quiet time, daily summary -->
+<!-- tab: doc_tender | path: /admin?tab=doc_tender | where: Administrative > Doc Tender | keywords: naming pattern, categories, confidence, category model, quiet time, daily email, needs attention -->
 Doc Tender is on by default. The defaults on this tab:
-- Review confidence: 0.90. Anything below it goes to review.
+- Category model confidence: 0.955. Below it, the categorizing model on the AI tab picks the category.
+- Category model address: http://laya:8000, the one that ships with Togavsu. Leave it empty to have the categorizing model pick every category.
 - Photos wait 10 quiet minutes before they're grouped.
-- Retries: six tries over about 38 hours.
-- Review emails go to the admins, no more than one every 15 minutes.
-- The daily summary goes out at 7:00 a.m.
+- Retries: a failed step runs again after 1 minute and after 10 minutes, then one last time on the fallback model an hour later.
+- The daily email of files that need attention goes to the admins at 7:00 a.m., only on days when something is open.
 - Once an AI provider has been down for 1 hour, its waiting files go to review.
 
-Click **Doc Tender rules and folders** at the top of this tab to open the [Doc Tender settings page](/admin/doc-tender), where you edit the naming pattern and the categories. A pattern with a status token is refused. Doc Tender's models are on the AI tab. See [Doc Tender](/help/topics/doc-tender) for how it reads and names files and how to clear the review queue.
+Click **Doc Tender rules and folders** at the top of this tab to open the [Doc Tender settings page](/admin/doc-tender), where you edit the naming pattern and the categories and download the training file. A pattern with a status token is refused. Doc Tender's models are on the AI tab. See [Doc Tender](/help/topics/doc-tender) for how it reads and names files and how to clear the review queue.
 
 ## Home screen {#admin-home_screen}
 <!-- tab: home_screen | path: /admin?tab=home_screen | where: Administrative > Home screen | keywords: role default layout, saved layouts per user -->

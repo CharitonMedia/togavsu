@@ -76,7 +76,21 @@ func testDB(t *testing.T) *sql.DB {
 	if err := files.Migrate(ctx, plain); err != nil {
 		t.Fatalf("files migrations: %v", err)
 	}
-	if err := Migrate(ctx, plain); err != nil {
+	// Doc Tender's own migrations are split around the core ones below so
+	// schema_migrations stays ordered: its 800-range first, later ones after.
+	dtAll, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dtEarly, dtLate []db.Migration
+	for _, m := range dtAll {
+		if m.Version < 1302 {
+			dtEarly = append(dtEarly, m)
+		} else {
+			dtLate = append(dtLate, m)
+		}
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtEarly}); err != nil {
 		t.Fatalf("doc tender migrations: %v", err)
 	}
 	// CORE-17 library column (module-core 1300-1399) after Doc Tender's 800-range so
@@ -105,6 +119,9 @@ func testDB(t *testing.T) *sql.DB {
 		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtLate}); err != nil {
+		t.Fatalf("doc tender migrations: %v", err)
 	}
 
 	_ = plain.Close()
@@ -268,6 +285,7 @@ type env struct {
 	// proposes); Doc Tender reads them through the overlay.
 	extra  map[string]string
 	ai     *fakeAI
+	laya   *fakeLaya
 	router *Router
 
 	admin, attorney, staff, outsider, system domain.Principal
@@ -385,6 +403,8 @@ VALUES (?,?,?,?,?,?,?,?,'',?,'','','','','','','hourly',0,0,?)`, m, at, at, sys,
 	e.set("ai.primary_strong_model", "gpt-test-strong")
 	e.set("ai.primary_fast_model", "gpt-test-fast")
 	e.set("ai.speech_to_text_model", "whisper-test")
+	e.laya = newFakeLaya(t)
+	e.set("doctender.laya_url", e.laya.srv.URL)
 	e.router = &Router{Settings: reg, BaseURLs: map[string]string{ProviderOpenAI: e.ai.srv.URL, ProviderAnthropic: e.ai.srv.URL}}
 	e.extra = map[string]string{}
 	e.deps = Deps{Pool: pool, Files: e.files, Settings: overlay{reg: reg, extra: e.extra}, Models: e.router, Matters: e.dir, Walls: e.dir, Mail: e.mail, Notify: e.notes, Audit: aud,

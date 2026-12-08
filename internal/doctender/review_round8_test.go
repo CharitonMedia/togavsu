@@ -75,15 +75,17 @@ func TestSparseXLSXRowsKeepTheirPlace(t *testing.T) {
 	}
 }
 
-func TestXLSXThatDisagreesWithItsDimensionFailsItsCheck(t *testing.T) {
+// A sheet whose rows differ from its own <dimension> is still a usable read: the
+// counts are kept as a note on the unit, and the sheet is published.
+func TestXLSXThatDisagreesWithItsDimensionIsANote(t *testing.T) {
 	e := newEnv(t)
 	ws := `<worksheet><dimension ref="A1:C9"/><sheetData>` +
 		`<row r="1">` + inline("A1", "Item") + inline("B1", "Amount") + `</row>` +
 		`<row r="2">` + inline("A2", "Rent") + `<c r="B2"><v>1250</v></c></row>` +
 		`</sheetData></worksheet>`
-	u, _ := sheetUnit(t, e, "short.xlsx", sheetMIME, xlsxWith(t, ws), false)
-	if u.CheckResult != "rows 2/9 columns 2/3" || u.Status == unitPassed {
-		t.Fatalf("mismatched check %q status %s", u.CheckResult, u.Status)
+	u, md := sheetUnit(t, e, "short.xlsx", sheetMIME, xlsxWith(t, ws), true)
+	if u.CheckResult != "rows 2/9 columns 2/3" || u.Status != unitPassed || !strings.Contains(md, "| Rent | 1250 |") {
+		t.Fatalf("mismatched check %q status %s:\n%s", u.CheckResult, u.Status, md)
 	}
 	// A sheet with no dimension is counted from a second, token-by-token read: a row
 	// with no r follows the row before it, and a jump to r="4" still counts four rows.
