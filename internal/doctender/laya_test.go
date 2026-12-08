@@ -2,6 +2,7 @@ package doctender
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
@@ -280,5 +282,38 @@ func TestCategoryModelStalls(t *testing.T) {
 	}
 	if _, how := e.categoryHow(string(f.ID)); how != "model" {
 		t.Fatalf("decided by %s", how)
+	}
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("client went away") }
+
+// The training export is on the audit log before any text leaves, so a stream that breaks
+// partway is still recorded, and each row carries no more text than the model reads.
+func TestCategoryTrainingAuditedFirstAndCut(t *testing.T) {
+	e := newEnv(t)
+	e.upload(e.staff, e.open, "long.txt", "text/plain", []byte("MOTION TO WITHDRAW\n"+strings.Repeat("word ", 4000)))
+	e.drain()
+	if _, err := e.svc.CategoryTraining(e.ctx, e.admin, brokenWriter{}); err == nil {
+		t.Fatal("a broken stream reported success")
+	}
+	var n int
+	if err := e.pool.QueryRowContext(e.ctx, db.Rebind(`SELECT COUNT(*) FROM audit_log WHERE entity = ? AND field = ?`, "postgres"), "doc_tender_training_export", "started").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("%d start records", n)
+	}
+	var buf strings.Builder
+	if _, err := e.svc.CategoryTraining(e.ctx, e.admin, &buf); err != nil {
+		t.Fatal(err)
+	}
+	var r TrainingRow
+	if err := json.Unmarshal([]byte(strings.TrimSpace(buf.String())), &r); err != nil {
+		t.Fatal(err)
+	}
+	if got := len([]rune(r.Text)); got > layaTextChars {
+		t.Fatalf("row text %d runes", got)
 	}
 }
