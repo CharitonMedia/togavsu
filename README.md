@@ -52,7 +52,7 @@ Follow [the install guide](docs/release/INSTALL.md), or have Claude Code or Code
 - Codex: open this repository and ask it to install Togavsu. [AGENTS.md](AGENTS.md) points it at the skill.
 - Any other agent: give it the `skills/togavsu-setup` folder from this repository.
 
-## Twelve modules, all free and signed
+## Fifteen modules, all free and signed
 
 Modules add features such as email, a client portal, intake, and QuickBooks sync. Each signed release of the core carries every module's signed package as `<id>.signed.json`, matched to that core version. Each package is also attached to its own release in its `CharitonMedia/togavsu-<module>` repository. A source build has no signed packages, so it runs without modules until a signed release is out.
 
