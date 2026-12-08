@@ -1,5 +1,9 @@
 {{template "subnav" .}}
-{{with .Data}}
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+<p><a href="/calendar/deadlines?status=open&amp;include_overdue=true">All open deadlines</a></p>
+
+{{define "deadline-panel"}}{{$csrf := .V.CSRF}}{{if eq .P.ID "details"}}{{with .V.Data}}
 <dl class="facts">
   <dt>Due</dt><dd>{{.DueOn}}{{if .Overdue}} <strong class="late">overdue</strong>{{end}}</dd>
   <dt>Status</dt><dd>{{.Status}}{{if .DoneAt}} by {{.DoneBy}} on {{.DoneAt}}{{end}}</dd>
@@ -9,11 +13,10 @@
 </dl>
 <div class="actions">
   {{if eq .Status "open"}}
-  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="status" value="done"><button type="submit">Mark done</button></form>
-  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="status" value="waived"><button type="submit">Waive</button></form>
+  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="status" value="done"><button type="submit">Mark done</button></form>
+  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="status" value="waived"><button type="submit">Waive</button></form>
   {{else}}
-  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="status" value="open"><button type="submit">Reopen</button></form>
+  <form method="post" action="/calendar/deadlines/{{.ID}}/status"><input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="status" value="open"><button type="submit">Reopen</button></form>
   {{end}}
 </div>
-{{end}}
-<p><a href="/calendar/deadlines?status=open&amp;include_overdue=true">All open deadlines</a></p>
+{{end}}{{end}}{{end}}

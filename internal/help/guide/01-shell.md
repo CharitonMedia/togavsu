@@ -1,7 +1,7 @@
 # Home screen, sidebar, and header
 
 ## Home screen {#home}
-<!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout -->
+<!-- template: dashboard/home.html | path: /, /home | where: Sidebar > Home | keywords: widgets, layout, edit layout, save as, reset, default layout, page setups, named setups -->
 Home is a grid of widgets, 12 columns wide. A widget shows only what your role can read. A matter you're walled off from never shows up here.
 
 Click a widget's title to open its full page with the same filters. Upcoming deadlines, for example, opens the deadlines page. Click a row to open that record. To get back to Home from anywhere, click **Home** in the sidebar or the firm's short name at the top of it.
@@ -11,6 +11,8 @@ Click **Edit layout**. Drag a widget to move it, or drag its bottom-right corner
 **Save as** keeps the current layout under a name, up to 10 by default. Type the name and click **Save layout**. To make it your default, tick Make this my default before you save. The Saved layouts table at the bottom of Home lists each one with **Restore**, **Make default**, **Overwrite**, **Rename**, and **Delete** buttons. Your current default has no **Make default** button.
 
 **Reset** lists your default saved layout first, then your other saved layouts, then your role's starting layout. Pick one and Home goes back to it exactly.
+
+Most other staff pages, the matter screen among them, show their parts as panels that you arrange the same way. Each page keeps its own arrangement and its own named setups, so a setup saved on a matter never changes Home. On those pages, **Customize**, **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker sit at the top. The [Matter screen](/help/topics/practice-matter) topic says how each one works.
 
 ## Sidebar {#sidebar}
 <!-- path: /api/v1/nav/context | where: Every staff screen > left edge | keywords: collapse, sections, badges, report a problem -->
