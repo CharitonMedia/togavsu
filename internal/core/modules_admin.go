@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/marketplace"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -30,7 +31,8 @@ type adminModule struct {
 // update / installed state for the firm's current modules.
 type marketListing struct {
 	marketplace.Listing
-	// Action is install, update, installed or installed_newer.
+	// Action is install, update, installed or installed_newer; in the public demo,
+	// browse for a listing a visitor can look at but not install.
 	Action           string
 	InstalledVersion string
 }
@@ -60,6 +62,8 @@ type modulesPanel struct {
 	Unreachable bool
 	// ComposeHTTP is true when Address is plain http to togavsu-marketplace.
 	ComposeHTTP bool
+	// Demo is true on a demo build, which browses the host's catalog folder.
+	Demo bool
 }
 
 // Panel opens the tab. Opening it runs the marketplace flag and pull check (PRD 10.5);
@@ -134,7 +138,10 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	v.Query = strings.TrimSpace(r.URL.Query().Get("q"))
 	v.Address = strings.TrimSpace(m.x.Market.Address(ctx))
 	v.ComposeHTTP = marketplace.IsComposeMarketplaceHTTP(v.Address)
-	if _, err := marketplace.BaseURL(v.Address); err != nil {
+	if demo.Enabled {
+		// A demo build browses its own catalog folder, not the address.
+		v.Address, v.ComposeHTTP, v.Demo = demoCatalogAddress, false, true
+	} else if _, err := marketplace.BaseURL(v.Address); err != nil {
 		v.Unreachable = true
 		return v, nil
 	}
@@ -152,6 +159,9 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	}
 	for _, l := range ls {
 		row := marketListing{Listing: l, Action: "install"}
+		if demo.Enabled && !demo.VisitorInstallable(l.ID) {
+			row.Action = "browse"
+		}
 		if ver, ok := installed[l.ID]; ok {
 			row.InstalledVersion = ver
 			switch {
@@ -168,6 +178,9 @@ func (m modulesAdmin) Panel(r *http.Request, p domain.Principal) (any, error) {
 	}
 	return v, nil
 }
+
+// demoCatalogAddress stands in for the marketplace address on a demo build's tab.
+const demoCatalogAddress = "the public demo's own catalog (no internet)"
 
 func marketplaceUnreachable(err error) bool {
 	var me *marketplace.Error
