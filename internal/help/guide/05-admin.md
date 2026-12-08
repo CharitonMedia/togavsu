@@ -40,13 +40,15 @@ Conflict checks show matches that score 60 out of 100 or higher. A check takes u
 <!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
-- Default hourly rate for new users.
+- Default hourly rate: $0. A time entry uses it only when neither the matter nor the user has a rate.
 - Expense markup: 0 percent.
 - Invoice number format and the starting invoice number.
 - Payment terms: 30 days.
 - Grace period before late interest: 15 days.
 - Late interest: off. Turn it on and set the yearly percent.
-- The default message on invoices, and the activity and expense types offered on entries.
+- The default message on invoices.
+
+The Activity Types and Expense Types settings on this tab aren't read. The types offered on time entries and expenses come from `/api/v1/activity-types` and `/api/v1/expense-types`, where an admin adds and edits them.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
@@ -130,11 +132,11 @@ Installed modules are checked for marketplace alerts daily by default; hourly an
 
 Under **Replaced domains**, a module can take over time and billing, trust, or calendar from the core. Pick the module beside the domain and click **Switch**; pick Core to hand it back.
 
-**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or points at this same computer, keys the marketplace publishes are trusted without being listed. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
+**Trusted signing keys** starts with Chariton Media's key, trusted by default. You can remove it and restore it, and add other Ed25519 public keys by name. When the marketplace address starts with https, or uses a loopback address such as localhost or 127.0.0.1, keys the marketplace publishes are trusted without being listed. In a Docker install, localhost is the core's own container, not the computer it runs on. The marketplace address is on this tab. So are the links between modules that call each other and the order of module banners on staff pages.
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Set the window here, in firm time. Turn on **Pause Automatic Updates** to hold updates.
+A release install updates its core each night between 2 and 4 a.m. by default; a source build never updates itself. Those hours are UTC, because `compose.yaml` sets the supervisor's `FIRM_TIMEZONE` to UTC. Togavsu doesn't read the settings on this tab, **Pause Automatic Updates** included. The supervisor takes the window and the pause from its own environment variables when it starts: `UPDATE_WINDOW_START`, `UPDATE_WINDOW_END`, and `UPDATES_PAUSED`.
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
@@ -142,7 +144,7 @@ Starting an update now and reading the update history have no screen. Use the AP
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-A backup runs every night at 1:00 a.m. firm time, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, the test-restore day, and both keep periods are defaults you can change on this tab.
+A backup runs every night at 1:00 a.m. UTC, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, the test-restore day, and both keep periods come from the supervisor's environment variables `BACKUP_TIME`, `TEST_RESTORE_DAY`, `BACKUP_RETENTION_DAYS`, and `LOG_RETENTION_DAYS`, read when it starts. The matching settings on this tab aren't read.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 
