@@ -28,6 +28,10 @@ Read-only iCal feeds for you and the firm with revocable secret links.
 <!-- template: files/matter_files.html | path: /practice/matters/{matter_id}/files | where: Matter screen > Files | keywords: upload, folders, versions, download, zip, status -->
 Upload by drag and drop (8 MB chunks that resume), move files between folders, mark draft, final, executed or filed, download one file, a version, or a zip, and restore an older version as a new one. Each file shows its Doc Tender status: Doc Tender reads, names, categorizes and files every new file as it arrives, and anything it can't settle goes to its review queue with the file still available. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how names are made.
 
+## A file {#files-file}
+<!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
+One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
+
 ## Storage {#files-storage}
 <!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption -->
 Storage backends with a Test button each, the default backend and Move files between backends.

@@ -468,6 +468,11 @@ def write_stage1_documents() -> None:
                 "files": ["api/openapi/v1/openapi.json"],
                 "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password.",
             },
+            {
+                "id": "doc-tender-summaries",
+                "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
+                "change": "listDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to 200 files named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies.",
+            },
         ],
         "intentional_corrections": [
             {

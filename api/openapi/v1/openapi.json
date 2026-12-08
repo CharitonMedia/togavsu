@@ -50578,6 +50578,167 @@
         ]
       }
     },
+    "/api/v1/doc-tender/summaries": {
+      "get": {
+        "operationId": "listDocTenderSummaries",
+        "summary": "Read Doc Tender summaries for files",
+        "description": "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. Name up to 200 files with file_id, repeated or comma separated. Each file's matter wall, role rules and attorney-only flag apply: a file the caller cannot read, and a file with no summary yet, is left out of data.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": false,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "File ids, repeated or comma separated; at most 200."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "file_id",
+                          "summary"
+                        ],
+                        "properties": {
+                          "file_id": {
+                            "$ref": "#/components/schemas/Uuid"
+                          },
+                          "summary": {
+                            "type": "string",
+                            "description": "Three to five sentences, 600 characters at most."
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "doc_tender:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "file",
+          "attorney_only_files": "not_found",
+          "access_cases": [
+            {
+              "role": "staff",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "staff",
+              "matter_walled": true,
+              "on_wall": false,
+              "result": "not_found"
+            }
+          ],
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "listDocTenderSummaries",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/doc-tender-reprocess": {
       "post": {
         "operationId": "reprocessDocTenderFile",

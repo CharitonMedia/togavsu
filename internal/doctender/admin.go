@@ -347,9 +347,14 @@ FROM ai_call_log c LEFT JOIN files f ON f.id = c.file_id WHERE `+where+` ORDER B
 	return out, nil
 }
 
-// dailyWork runs the nightly sweep once per firm day and the daily summary email at
-// doctender.daily_summary_time.
+// dailyWork runs the nightly sweep once per firm day, the daily summary email at
+// doctender.daily_summary_time and the needs-attention notice at
+// doctender.daily_notice_time (notice.go).
 func (s *Service) dailyWork(ctx context.Context) error {
+	return errors.Join(s.dailyNotice(ctx), s.sweepAndSummary(ctx))
+}
+
+func (s *Service) sweepAndSummary(ctx context.Context) error {
 	zone, _ := s.setting(ctx, "firm.time_zone")
 	now := s.now()
 	local, err := domain.InZone(now, zone)

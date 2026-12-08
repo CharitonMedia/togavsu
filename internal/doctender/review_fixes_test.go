@@ -154,7 +154,7 @@ func TestMatterSuggestionRespectsWalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	mail := strings.Join(e.mail.all(), "\n")
-	if !strings.Contains(mail, "review queue") {
+	if !strings.Contains(mail, "need attention") && !strings.Contains(mail, "needs attention") {
 		t.Fatalf("no exception mail: %q", mail)
 	}
 	if l := leaks(mail); l != nil {
