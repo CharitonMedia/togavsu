@@ -1385,7 +1385,7 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlag": {
-            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets them only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
             "oneOf": [
                 _trust_flag_schema("matter", ["client_id", "matter_id"]),
                 _trust_flag_schema("client", ["client_id"]),
@@ -1458,7 +1458,7 @@ SCHEMAS = _register(
                 "client_sum_difference_cents": _signed_cents("ledger_total_cents minus client_balances_sum_cents."),
             },
             ["trust_account_id", "statement_on", "statement_balance_cents", "ledger_total_cents", "client_balances_sum_cents", "statement_difference_cents", "client_sum_difference_cents"],
-            "A monthly reconciliation. Both differences are stored, even when they're zero.",
+            "A monthly reconciliation. The statement difference is stored, even when it's zero; client_sum_difference_cents is worked out from the stored totals each time it's read.",
         ),
         "TrustReconciliationWrite": _obj(
             {
@@ -1671,7 +1671,7 @@ SCHEMAS = _register(
         ),
         "FileRename": _obj({"name": {"type": "string", "minLength": 1}}, ["name"], "The extension stays. Each rename goes into the file's history."),
         "FileMove": _obj({"folder_id": _null(_uuid())}, ["folder_id"], "Moves the record between folders. Bytes stay where they are."),
-        "FileStatusWrite": _obj({"status": _FILE_STATUS}, ["status"], "Mark draft, final, executed, or filed. An AI model never sets status."),
+        "FileStatusWrite": _obj({"status": _FILE_STATUS}, ["status"], "Mark draft, final, executed, filed, or received. Doc Tender never sets status."),
         "FileTrash": _obj({}, description="Moves the file to the trash. It stays listed and restorable."),
         "FilePurge": _obj({"confirm_name": {"type": "string", "minLength": 1}}, ["confirm_name"], "Admin only. The typed name must match. The audit row remains."),
         "FileVersion": _meta(
@@ -3076,7 +3076,7 @@ SCHEMAS = _register(
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. " + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\n" + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -3086,7 +3086,7 @@ SCHEMAS = _register(
                 "bytes": {"type": "integer", "minimum": 0},
                 "kind": _enum(["nightly", "pre_update", "manual", "safety", "imported"]),
                 "files": {"type": "boolean", "description": "The archive holds every file version and rendition (Markdown copies included) from the backed-up storage backends. False for the safety backup a restore takes while the core is stopped."},
-                "destination_errors": {"type": "array", "items": {"type": "string"}, "description": "Destinations the archive couldn't be copied to. The admin also gets an email."},
+                "destination_errors": {"type": "array", "items": {"type": "string"}, "description": "Destinations the archive couldn't be copied to. Every active admin also gets an email."},
             },
             ["status", "kind"],
             "A backup archive. The bytes are encrypted with the backup passphrase.",
@@ -3262,7 +3262,7 @@ SCHEMAS = _register(
         "ModuleUninstall": _obj(
             {"data": _enum(["keep", "delete"]), "confirmation": {"type": "string"}, "backup_id": _null(_uuid())},
             ["data", "confirmation"],
-            "delete drops the schema only when backup_id names a completed backup and confirmation equals the module id.",
+            "confirmation must equal the module id for keep and delete alike. delete drops the module's schema only after a backup. backup_id can name a completed backup from this installation, taken after the module was disabled and its data last changed; leave it empty and the core takes a new backup first.",
         ),
         "TrustedKey": _meta(
             {
@@ -3423,8 +3423,8 @@ SCHEMAS = _register(
         ),
         "ManifestCustomField": {
             "description": (
-                "A module-owned custom field. The signed manifest id namespaces the key, whatever module id the request names. "
-                "The running core reads record, key, label, and type, requires record, key, and label, and takes any core record in record; it refuses unknown keys, so an entry that uses this schema's record_type or field_type is refused. Adding a field doesn't change the database schema."
+                "A module-owned custom field. The running core reads record, key, label, and type and refuses any other field. It needs a core record name in record, a label that isn't blank, and a key of up to 63 lowercase letters, digits, or underscores that doesn't start with a digit. "
+                "An entry shaped by this schema is refused: the core doesn't read record_type, field_type, sort_order, required, options, or practice_area_ids, and this schema's dotted, module-namespaced key fails the core's key rule. Adding a field doesn't change the database schema."
             ),
             "oneOf": [
                 _obj(
@@ -3464,12 +3464,12 @@ SCHEMAS = _register(
             [],
             "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. "
             "A module adds fields to a core record with custom fields or extension tables. "
-            "The running core reads data.extends, data.views, and data.custom_fields and refuses any other key; this schema's extensions and migrations keys get a manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields.",
+            "The running core reads data.extends, data.views, and data.custom_fields and refuses unknown keys at every level. It has no extensions or migrations key, and this schema's view and custom-field entries use field names it doesn't read, so any entry shaped by this schema gets the manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields.",
         ),
         "ManifestPermission": {
             "description": (
                 "The full form is scope plus required, and required defaults to true. "
-                "A bare string is shorthand for a required scope. The core expands the shorthand only after the package signature checks out."
+                "The running core installs only this form and refuses a package whose manifest lists a bare string; this document accepts a bare string as shorthand for a required scope."
             ),
             "oneOf": [
                 {"type": "string", "minLength": 1},
@@ -3491,7 +3491,7 @@ SCHEMAS = _register(
                 "price_note": {"type": "string"},
                 "image": _obj({"reference": {"type": "string"}, "digest": {"type": "string"}}, ["reference", "digest"]),
                 "network": {"type":"array","items":_ref("ManifestNetworkEntry"),"maxItems":32,"description":"Absent means the older unrestricted access; [] means no internet. A marketplace upload must include it."},
-                "permissions": _arr(_ref("ManifestPermission"), "Requested scopes. A string is required; an object can set required false."),
+                "permissions": _arr(_ref("ManifestPermission"), "Requested scopes, each an object with scope and an optional required flag that defaults to true. The running core refuses a bare string here; this document accepts one as a required scope."),
                 "contact_phone_items": _arr(_obj({"id":{"type":"string"},"title":{"type":"string"},"path":{"type":"string"}},["id","title","path"],"Actions beside contact phone rows. Needs contacts:read. The core frames the module path with a viewer context.")),
                 "inbound_webhooks": _arr(_obj({"id":{"type":"string"},"path":{"type":"string"},"forward_authorization":{"type":"boolean","default":False}},["id","path"],"Forwarding the Authorization header for a hook needs approved webhooks:authorization. A provider's credentials never authenticate to the core.")),
                 "widgets": _arr(_ref("ManifestWidget")),
@@ -4340,7 +4340,7 @@ COMPONENTS["responses"] = {
     "Conflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _PROBLEM_CONTENT},
     "Unprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _PROBLEM_CONTENT},
     "TooManyRequests": {
-        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names the setting security.api_rate_limit_per_minute.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names that setting security.api_rate_limit_per_minute. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
         "content": _PROBLEM_CONTENT,
     },
