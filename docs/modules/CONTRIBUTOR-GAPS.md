@@ -141,7 +141,7 @@ and books-reader filters retain their existing behavior.
 **Behavior change for existing subscribers:** without approved `files:read`, or
 for walled, attorney-only or non-matter files their service principal cannot read,
 subscribers stop receiving `file.updated` and `file.downloaded`. Delegated viewer
-access does not grant background event access. The [batch 1 inventory](MODULE-KIT.md#batch-1-file-event-subscriptions)
+access does not grant background event access. The [batch 1 inventory](MODULE-KIT.md#which-first-party-modules-subscribe-to-file-events)
 lists all five module specs' subscriptions and read scopes; real-package
 compatibility still needs its separate acceptance run. Existing regression
 evidence remains `TestCoreUpdate2FFixFileEventVisibility` and
