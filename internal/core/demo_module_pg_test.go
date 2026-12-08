@@ -41,7 +41,7 @@ func demoPackage(t *testing.T, priv ed25519.PrivateKey, id string) []byte {
 	t.Helper()
 	raw, err := matterclock.Build(priv, func(f map[string][]byte) {
 		m := string(f[modules.ManifestFile])
-		m = strings.Replace(m, "id: matter-clock\n", "id: "+id+"\n", 1)
+		m = strings.ReplaceAll(m, "matter-clock", id)
 		if id == demo.ClientPortal {
 			m = strings.Replace(m, "tabs:\n", "client_home: home\ntabs:\n  - id: home\n    title: Dashboard\n    placement: client\n    path: /client/home\n", 1)
 		}
