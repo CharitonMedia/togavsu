@@ -31,6 +31,9 @@ func buildSettingRow(e settings.Entry, byKey map[string]settings.Entry, presetCo
 		ValuePlain:    settings.DisplayPlain(e.Definition, e.Value),
 		ReadOnlyPlain: settings.HasAdvancedJSON(e.Definition),
 	}
+	if !e.Secret {
+		row.Shown = e.Value
+	}
 	switch row.Plain {
 	case settings.PlainDuration:
 		var n int64

@@ -1096,6 +1096,7 @@ type settingRow struct {
 	AdvancedHelp   string
 	Money          string // dollar amount shown after the $ sign
 	Error          string // why the last Save refused this field
+	Shown          string // stored value the form was drawn from; Save writes only what differs from it
 }
 
 type roleLayoutView struct {

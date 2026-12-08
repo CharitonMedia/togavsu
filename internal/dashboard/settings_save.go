@@ -81,6 +81,7 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 	fieldErrs := map[string]string{}
 	typed := map[string]string{}      // stored form of each changed value, to draw again on a refusal
 	posted := map[string]url.Values{} // fields as typed, for editors drawn from them on a refusal
+	baseline := map[string]string{}   // stored value a refused field's form is drawn against next time
 	var updates []settings.Update
 	seen := map[string]bool{}
 	for _, key := range r.PostForm["keys"] {
@@ -115,6 +116,22 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		if settings.SameValue(e.Definition, value, current) {
 			continue
 		}
+		// The form posts every field on the tab. A field still holding the value the
+		// page was drawn with was not touched, so it keeps whatever is stored now,
+		// even if someone else changed it since. A field the admin did change, whose
+		// stored value also moved since the page was drawn, is refused so the newer
+		// value is not overwritten unseen.
+		if shown, ok := fields["shown"]; ok && !e.Secret {
+			if settings.SameValue(e.Definition, value, shown[0]) {
+				continue
+			}
+			if !settings.SameValue(e.Definition, shown[0], current) {
+				fieldErrs[key] = "Someone else changed this setting after you opened the page. It now reads " + settings.DisplayPlain(e.Definition, current) + ". Check it, then save again."
+				posted[key] = fields
+				baseline[key] = current
+				continue
+			}
+		}
 		updates = append(updates, settings.Update{Key: key, Value: value})
 		if !e.Secret {
 			typed[key] = value
@@ -142,7 +159,14 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		}
 	}
 	if len(fieldErrs) > 0 {
-		return h.settingsRefused(w, r, p, tab, fieldErrs, typed, posted, byKey)
+		for key, fields := range posted {
+			if _, ok := baseline[key]; !ok {
+				if shown, ok := fields["shown"]; ok {
+					baseline[key] = shown[0]
+				}
+			}
+		}
+		return h.settingsRefused(w, r, p, tab, fieldErrs, typed, posted, baseline, byKey)
 	}
 	http.Redirect(w, r, withParam(back, "notice", savedNotice(changes)), http.StatusSeeOther)
 	return "", "", nil, nil
@@ -215,7 +239,7 @@ func keepTyped(row *settingRow, fields url.Values, readable bool) {
 
 // settingsRefused draws the tab again after a refused Save: the values the admin typed
 // stay in their fields, and each refused field carries its reason.
-func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab string, fieldErrs, typed map[string]string, posted map[string]url.Values, byKey map[string]settings.Entry) (string, string, any, error) {
+func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab string, fieldErrs, typed map[string]string, posted map[string]url.Values, baseline map[string]string, byKey map[string]settings.Entry) (string, string, any, error) {
 	q := url.Values{"tab": {tab}, "error": {"Nothing was saved. Fix the settings marked below, then save again."}}
 	for key := range fieldErrs {
 		if e, ok := byKey[key]; ok && (settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition)) {
@@ -234,6 +258,10 @@ func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p doma
 	mark := func(rows []settingRow) {
 		for i := range rows {
 			row := &rows[i]
+			base := row.Shown
+			if b, ok := baseline[row.Key]; ok {
+				base = b
+			}
 			if value, ok := typed[row.Key]; ok && row.Plain != settings.PlainColors {
 				shown := buildSettingRow(settings.Entry{Definition: row.Definition, Value: value, Overridden: row.Overridden, SecretSet: row.SecretSet}, byKey, nil)
 				shown.ProcessorChoices, shown.ReadOnlyPlain, shown.AdvancedHelp = row.ProcessorChoices, row.ReadOnlyPlain, row.AdvancedHelp
@@ -245,6 +273,9 @@ func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p doma
 				keepTyped(row, fields, readable)
 			}
 			row.Error = fieldErrs[row.Key]
+			if !row.Secret {
+				row.Shown = base
+			}
 		}
 	}
 	mark(v.Settings)

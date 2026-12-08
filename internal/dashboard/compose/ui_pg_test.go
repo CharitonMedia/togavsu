@@ -1156,7 +1156,9 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	}
 	sec := e.admin.must(http.StatusOK, "GET", "/admin?tab=security", nil).body
 	row := between(sec, `<article id="s-security.idle_timeout"`, "</article>")
-	if !strings.Contains(row, `value="6"`) || !strings.Contains(row, `value="hours" selected`) || strings.Contains(row, "6h0m0s") {
+	// The hidden field holding the stored value the form was drawn with is not shown.
+	visible := strings.Replace(row, `<input type="hidden" name="security.idle_timeout:shown" value="6h0m0s">`, "", 1)
+	if !strings.Contains(row, `value="6"`) || !strings.Contains(row, `value="hours" selected`) || strings.Contains(visible, "6h0m0s") {
 		t.Fatalf("idle timeout should show plain amount 6 hours: %s", row)
 	}
 	if !strings.Contains(row, `setting-default">12 hours<`) {
