@@ -20,7 +20,7 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 1. Your admin creates your account. Sign in at /login. Two-factor is optional unless your admin requires it for your role. To turn it on yourself, open My profile from the user chip in the header.
 2. Home starts with your time today and this week, the running timer, unbilled time, your open matters, upcoming deadlines, today's calendar, trust alerts, and pending conflict checks. To change that, click **Edit layout**; the [Home screen](/help/topics/home) topic covers each control. **Save as** keeps a layout under a name.
 3. Find a matter with the header search box (Ctrl-K) or sidebar > Matters. The matter screen holds the parties, notes, conflict check, custom fields, markers, case timeline, and edit history. The **Files** button at the top opens the matter's files.
-4. Start a timer on Money > Time Entries. Pause or stop it from **Timers** in the header. For time you didn't clock, use **New** > Log time.
+4. Click **Timers** in the header to start a timer, pause it, or save it as a time entry. For time you didn't clock, use **New** > Log time.
 5. On a new matter, click **Run conflict check**. For each hit, pick clear, escalate, or no-go and click **Record decision**. Only an attorney can record a decision or read the reasons.
 6. No-go can't be undone. Togavsu emails the client a conflict notice and locks the client's portal account. If the client paid a consultation fee by card through LawPay, it's refunded. The intake details get wiped.
 7. Money > Billing / Generate drafts invoices from unbilled time. Open a draft under Money > Invoices and click **Approve**. Then click **Send by email**, or **Mark sent (download)** to deliver it yourself.

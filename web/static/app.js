@@ -127,6 +127,81 @@
       try { window.localStorage.setItem(alphaKey, "1"); } catch (e) { /* closes for this page only */ }
     });
   }
+  // Popouts (Timers, Log time): a link with data-popout opens that fragment in the
+  // slide-in panel; its href is the full page for a browser without scripts.
+  var pop = document.getElementById("popout");
+  var popScrim = document.getElementById("popout-scrim");
+  var popBody = document.getElementById("popout-body");
+  var popFrom = null;
+  function popoutOpen() { return pop && !pop.hidden; }
+  function openPopout(url, from) {
+    if (!pop || !popBody || !window.htmx) return false;
+    popFrom = from || null;
+    document.querySelectorAll("details.menu[open]").forEach(function (d) { d.open = false; });
+    pop.hidden = false;
+    if (popScrim) popScrim.hidden = false;
+    document.body.classList.add("popout-open");
+    window.htmx.ajax("GET", url, { target: "#popout-body", swap: "innerHTML" }).then(function () {
+      var first = popBody.querySelector("select:not([disabled]), input:not([type=hidden]), textarea, button");
+      if (first) first.focus();
+    });
+    return true;
+  }
+  function closePopout() {
+    if (!pop) return;
+    pop.hidden = true;
+    if (popScrim) popScrim.hidden = true;
+    document.body.classList.remove("popout-open");
+    if (popBody) popBody.innerHTML = "";
+    if (popFrom && popFrom.focus) popFrom.focus();
+  }
+  document.addEventListener("click", function (e) {
+    if (!e.target.closest) return;
+    var opener = e.target.closest("[data-popout]");
+    if (opener && !e.ctrlKey && !e.metaKey && !e.shiftKey && openPopout(opener.getAttribute("data-popout"), opener)) {
+      e.preventDefault();
+      return;
+    }
+    if (e.target.closest("[data-popout-close]") && popoutOpen()) { e.preventDefault(); closePopout(); }
+  });
+  if (popScrim) popScrim.addEventListener("click", closePopout);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && popoutOpen()) closePopout(); });
+  function said(e) {
+    var v = e.detail && (e.detail.value || e.detail);
+    var main = document.querySelector("main .titlebar");
+    if (typeof v !== "string" || !main) return;
+    var p = document.createElement("p");
+    p.className = "notice"; p.setAttribute("role", "status"); p.textContent = v;
+    main.insertAdjacentElement("afterend", p);
+  }
+  // A saved entry changes the Time entries table, so that page reloads.
+  document.addEventListener("time-logged", function (e) {
+    closePopout();
+    if (window.location.pathname === "/billing/time") { window.location.reload(); return; }
+    said(e);
+  });
+  document.addEventListener("time-saved", function (e) {
+    if (window.location.pathname === "/billing/time") { window.location.reload(); return; }
+    said(e);
+  });
+
+  // Running timer clocks count up between server reads.
+  function clockText(s) {
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+    return h + ":" + (m < 10 ? "0" : "") + m + ":" + (x < 10 ? "0" : "") + x;
+  }
+  setInterval(function () {
+    document.querySelectorAll("[data-clock][data-running]").forEach(function (c) {
+      if (!c.clockStart) { c.clockStart = Date.now(); c.clockBase = parseInt(c.getAttribute("data-seconds") || "0", 10); }
+      c.textContent = clockText(c.clockBase + Math.floor((Date.now() - c.clockStart) / 1000));
+    });
+  }, 1000);
+
+  // A plain form with data-confirm asks first (htmx forms use hx-confirm).
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    if (f && f.getAttribute && f.getAttribute("data-confirm") && !f.hasAttribute("hx-post") && !window.confirm(f.getAttribute("data-confirm"))) e.preventDefault();
+  });
 })();
 
 // File summaries: every link to a file shows its Doc Tender summary in a small dark

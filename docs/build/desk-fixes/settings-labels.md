@@ -32,6 +32,7 @@ Use these labels exactly as written, in sentence case: only the first word, acro
 | practice.party_roles | Party roles |
 | practice.markers | Matter markers |
 | billing.time_increment_minutes | Time increment |
+| billing.timers_active_max | Timers per person |
 | billing.default_hourly_rate_cents | Default hourly rate |
 | billing.expense_markup_percent | Expense markup |
 | billing.payment_terms_days | Payment terms |

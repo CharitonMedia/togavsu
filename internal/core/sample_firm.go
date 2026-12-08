@@ -207,7 +207,9 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			if week == 1 {
 				uid = staff[i%2].ID
 			}
-			worked, desc, increments, rate := date(-21+week*7+i%5), "Fictional research and case preparation", 5+i%3, domain.Cents(25000)
+			// Each week reads as different work on the Time entries table.
+			desc := [...]string{"Fictional research and case preparation", "Fictional call with the client about next steps", "Fictional draft of the next filing"}[week]
+			worked, increments, rate := date(-21+week*7+i%5), 5+i%3, domain.Cents(25000)
 			if _, e = a.Billing.CreateTime(ctx, admin, billing.TimeInput{MatterID: &m.ID, UserID: &uid, WorkedOn: &worked, Description: &desc, Increments: &increments, ActivityTypeID: &activity.ID, RateCents: &rate}); e != nil {
 				return summary, e
 			}

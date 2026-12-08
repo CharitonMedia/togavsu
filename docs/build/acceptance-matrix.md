@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 367 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 371 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -2558,6 +2558,30 @@ Expect: expense_markup is back to its inventoried default: 0 percent.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-P2-timers_per_person Change timers_per_person applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting timers_per_person on the Time and billing tab starts at its inventoried default.
+
+Action: Change timers_per_person on its admin tab and issue the next request.
+
+Expect: The new value of timers_per_person is in effect.; The audit row for timers_per_person has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-timers_per_person Reset timers_per_person to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on timers_per_person and issue the next request.
+
+Expect: timers_per_person is back to its inventoried default: 3.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-P2-payment_terms Change payment_terms applies on the next request
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -4753,6 +4777,30 @@ Arrange: expense_markup was changed away from its inventoried default.
 Action: Reset expense_markup and read it.
 
 Expect: A value of expense_markup other than 0 percent fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-timers_per_person Change to timers_per_person requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: timers_per_person still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-timers_per_person Reset leaves timers_per_person changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: timers_per_person was changed away from its inventoried default.
+
+Action: Reset timers_per_person and read it.
+
+Expect: A value of timers_per_person other than 3 fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
