@@ -26,7 +26,8 @@ if grep -E -- '--- SKIP' "$log"; then
   exit 1
 fi
 for name in TestPublicDemoIdentityGates TestPublicDemoProduct TestPublicDemoSignInRefusesCrossSitePosts TestPublicDemoReceiptFormCapped TestLoadSampleFirmOnSealedPostgres \
-  TestCoreSetupTestInstallRetiresCodeAndSyncsBackup TestPublicDemoCardFormBrowser TestPublicDemoSystemMailCatcherAndHold; do
+  TestCoreSetupTestInstallRetiresCodeAndSyncsBackup TestPublicDemoCardFormBrowser TestPublicDemoSystemMailCatcherAndHold \
+  TestPublicDemoClientPortalModule TestPublicDemoModuleRoutes TestPublicDemoModuleTransport TestTestInstallDemoModuleCommand; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 docker=${DOCKER:-docker}
