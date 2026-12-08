@@ -2639,7 +2639,7 @@ SCHEMAS = _register(
                 "widgets": _arr(_ref("LayoutWidget")),
             },
             ["page", "name", "default", "widgets"],
-            "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, across all pages. The working layout is a different resource and does not count.",
+            "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, on each page: every page has its own count. The working layout is a different resource and does not count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},

@@ -58,28 +58,12 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 		}
 	}
 	if app.Trust != nil {
-		// The ledger pages oldest first; the page keeps the newest rows, newest first.
-		var rows []trust.Entry
-		cursor := ""
-		var err error
-		for {
-			var page trust.Page[trust.Entry]
-			if page, err = app.Trust.Entries(ctx, p, trust.EntryFilter{MatterID: m.ID, Cursor: cursor}); err != nil {
-				break
-			}
-			rows = append(rows, page.Items...)
-			if len(rows) > domain.MatterPanelRows {
-				rows = rows[len(rows)-domain.MatterPanelRows:]
-			}
-			if cursor = page.NextCursor; cursor == "" {
-				break
-			}
-		}
+		// The newest rows only, newest first, like the time and invoice reads.
+		rows, err := app.Trust.NewestEntries(ctx, p, trust.EntryFilter{MatterID: m.ID}, domain.MatterPanelRows)
 		switch {
 		case err == nil:
 			out.HasTrust = true
-			for i := len(rows) - 1; i >= 0; i-- {
-				e := rows[i]
+			for _, e := range rows {
 				out.Trust = append(out.Trust, practice.TrustLine{
 					At: e.CreatedAt, Type: e.EntryType, Method: e.Method, Description: e.Description, Amount: e.Signed,
 				})

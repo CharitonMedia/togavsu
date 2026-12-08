@@ -639,9 +639,18 @@ func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domai
 // SetDefaultLayout marks one saved layout as the user's default for its page: the
 // layout the page opens with when the user has no working layout of it.
 func (s *Service) SetDefaultLayout(ctx context.Context, p domain.Principal, id domain.ID) (Layout, error) {
+	return s.SetDefaultLayoutOn(ctx, p, "", id)
+}
+
+// SetDefaultLayoutOn is SetDefaultLayout for a caller that names the page: a saved
+// layout of another page is not_found. An empty page takes the layout's own page.
+func (s *Service) SetDefaultLayoutOn(ctx context.Context, p domain.Principal, page string, id domain.ID) (Layout, error) {
 	l, err := s.raw(ctx, p, id)
 	if err != nil {
 		return Layout{}, err
+	}
+	if page != "" && l.Page != page {
+		return Layout{}, domain.NotFound("layout")
 	}
 	if err := s.d.Store.SetDefault(ctx, p.UserID, l.Page, id, s.d.Now().UTC()); err != nil {
 		if errors.Is(err, ErrNotFound) {

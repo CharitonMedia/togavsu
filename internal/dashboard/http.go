@@ -360,7 +360,9 @@ func (h *Handler) deleteLayoutJSON(w http.ResponseWriter, r *http.Request, p dom
 }
 
 func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.SetDefaultLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	// page= names the page the layout must be of; without it the id alone decides.
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	l, err := h.Svc.SetDefaultLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
 		help.WriteErr(w, err)
 		return

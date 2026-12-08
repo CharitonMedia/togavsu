@@ -1,9 +1,11 @@
 -- +goose Up
--- Layouts on every page, not only home (PRD 8.6 widened): each saved and working layout
--- belongs to one page. Existing rows are the home screen's, so they take page 'home' and
--- keep their names, slots, default and widgets. The cap, name and default rules are now
--- per user and page. 1906 rather than the ui range: versions above 1900 are applied on
--- running installs, and goose refuses a lower version arriving after them.
+-- Layouts on every page, not only home: the firm owner asked for per-page layouts and
+-- saved setups on each page, which widens PRD 8.6. Each saved and working layout belongs
+-- to one page. Existing rows are the home screen's, so they take page 'home' and keep
+-- their names, slots, default and widgets. The cap, name and default rules are now per
+-- user and page. Version 2000 sits in its own page-layouts range, not the ui range
+-- (900-999): every core package shares one migration ledger, installs have already
+-- applied 1901-1905 and 1990, and goose refuses a lower version arriving after them.
 ALTER TABLE home_layouts ADD COLUMN page TEXT NOT NULL DEFAULT 'home';
 ALTER TABLE home_layouts DROP CONSTRAINT home_layouts_user_id_slot_key;
 ALTER TABLE home_layouts DROP CONSTRAINT home_layouts_user_id_name_key;

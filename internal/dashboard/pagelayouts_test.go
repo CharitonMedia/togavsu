@@ -182,7 +182,7 @@ func TestPageSetupsSwitchRenameDeleteAndDefault(t *testing.T) {
 	if err != nil || len(ls) != 1 || ls[0].Name != "Court day" {
 		t.Fatalf("after delete %+v %v", ls, err)
 	}
-	// Setups count toward the same cap as home layouts, but each page lists its own.
+	// Each page keeps its own setups, and its own cap of saved layouts.
 	if home, err := svc.Layouts(ctx, attyP); err != nil || len(home) != 0 {
 		t.Fatalf("home lists the matter page's setups: %+v %v", home, err)
 	}
@@ -227,5 +227,60 @@ func TestHomeLayoutsUnchangedByPageSetups(t *testing.T) {
 	}
 	if _, err := svc.SaveLayoutOn(ctx, attyP, "matter", "Modules", []LayoutWidget{{WidgetID: pagelayout.ModulePanelID("matter-clock", "items"), X: 0, Y: 0, W: 8, H: 1}}); err != nil {
 		t.Fatalf("a module panel was refused: %v", err)
+	}
+}
+
+// The cap of saved layouts counts each page on its own: a user can save the full cap on
+// home and the full cap on the matter page.
+func TestLayoutCapCountsEachPage(t *testing.T) {
+	ctx := context.Background()
+	svc, reg, _ := newTestService(t, nil)
+	if err := svc.RegisterPage(testPage()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Set(ctx, "home.max_saved_layouts", "2", adminP); err != nil {
+		t.Fatal(err)
+	}
+	home := []LayoutWidget{{WidgetID: "my-time", X: 0, Y: 0, W: 4, H: 3}}
+	matter, err := svc.WorkingOn(ctx, attyP, "matter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"a", "b"} {
+		if _, err := svc.SaveLayout(ctx, attyP, n, home); err != nil {
+			t.Fatalf("home %s: %v", n, err)
+		}
+		if _, err := svc.SaveLayoutOn(ctx, attyP, "matter", n, matter); err != nil {
+			t.Fatalf("matter %s: %v", n, err)
+		}
+	}
+	if _, err := svc.SaveLayout(ctx, attyP, "c", home); code(err) != CodeLayoutLimit {
+		t.Fatalf("home past the cap: %v", err)
+	}
+	if _, err := svc.SaveLayoutOn(ctx, attyP, "matter", "c", matter); code(err) != CodeLayoutLimit {
+		t.Fatalf("matter past the cap: %v", err)
+	}
+}
+
+// Set default with a page checks the layout is of that page.
+func TestSetDefaultLayoutOnChecksThePage(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	if err := svc.RegisterPage(testPage()); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := svc.WorkingOn(ctx, attyP, "matter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := svc.SaveLayoutOn(ctx, attyP, "matter", "Court day", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SetDefaultLayoutOn(ctx, attyP, HomePage, l.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("home default took a matter setup: %v", err)
+	}
+	if got, err := svc.SetDefaultLayoutOn(ctx, attyP, "matter", l.ID); err != nil || !got.Default {
+		t.Fatalf("matter default: %+v %v", got, err)
 	}
 }

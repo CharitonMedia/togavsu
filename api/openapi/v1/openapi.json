@@ -55423,7 +55423,7 @@
       "post": {
         "operationId": "createHomeLayout",
         "summary": "Create a saved layout",
-        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving another named layout past home.saved_layouts_per_user returns layout_limit. The starting cap is 10.",
+        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving another named layout past home.saved_layouts_per_user on that page returns layout_limit. The cap applies to each page on its own; the starting cap is 10.",
         "tags": [
           "Shell"
         ],
@@ -82974,7 +82974,7 @@
           "default",
           "widgets"
         ],
-        "description": "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, across all pages. The working layout is a different resource and does not count."
+        "description": "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, on each page: every page has its own count. The working layout is a different resource and does not count."
       },
       "HomeLayoutWrite": {
         "type": "object",
@@ -94291,7 +94291,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Named layouts a user may save. The next one is refused."
+      "help": "Named layouts a user may save on each page. The next one on that page is refused."
     },
     {
       "key": "search.min_characters",

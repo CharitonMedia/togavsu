@@ -4157,7 +4157,7 @@ def _shell(api: Contract) -> None:
     api.spec["paths"]["/api/v1/me/layouts"]["get"]["description"] += " page= picks the page; home is the default."
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["x-togavsu-error-codes"] = ["layout_limit"]
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["description"] += (
-        " Saving another named layout past home.saved_layouts_per_user returns layout_limit. The starting cap is 10."
+        " Saving another named layout past home.saved_layouts_per_user on that page returns layout_limit. The cap applies to each page on its own; the starting cap is 10."
     )
     api.add(
         "post",

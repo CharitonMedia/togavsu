@@ -250,6 +250,9 @@ func TestMatterPageArrangementAndNamedSetups(t *testing.T) {
 			quiet = s["id"].(string)
 		}
 	}
+	// The API's set default checks page=: a matter setup is not a home layout.
+	e.atty.must(http.StatusNotFound, "POST", "/api/v1/me/layouts/"+quiet+"/default?page=home", nil)
+	e.atty.must(http.StatusOK, "POST", "/api/v1/me/layouts/"+ids["Billing review"]+"/default?page=matter", nil)
 	formBack(e.atty, "/pages/matter/layouts/"+ids["Billing review"]+"/apply", nil)
 	r = formBack(e.atty, "/pages/matter/layouts/"+quiet+"/default", nil)
 	if !strings.Contains(r.loc, "notice=") {
