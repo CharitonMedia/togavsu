@@ -1,19 +1,19 @@
 [
   {
     "id": "REL-01",
-    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor, the category model togavsu-laya and exactly these 12 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows and matter-wiki. togavsu-laya is built from deploy/laya for the processor with the shipped Laya model files (the weights, the encoder and tokenizer settings and the two model settings files), downloaded from the laya-model-v4 draft release on CharitonMedia/togavsu and checked against the SHA-256 hashes committed in deploy/release/laya-model.sha256; a missing or changed file stops the build, and training data, the training checkpoint and client documents never go in the image. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
+    "requirement": "GitHub Actions builds and pushes linux/amd64 images to ghcr.io/charitonmedia for core, supervisor, the category model togavsu-laya and exactly these 15 modules: documents, email, client-portal, quickbooks, lawpay-docuseal, intake, discovery, phone, phone-zoom, phone-google, workflows, matter-wiki, quick-notes, todays-docket and mileage-log. togavsu-laya is built from deploy/laya for the processor with the shipped Laya model files (the weights, the encoder and tokenizer settings and the two model settings files), downloaded from the laya-model-v4 draft release on CharitonMedia/togavsu and checked against the SHA-256 hashes committed in deploy/release/laya-model.sha256; a missing or changed file stops the build, and training data, the training checkpoint and client documents never go in the image. Each release records its image digests in digests.json and refuses to overwrite an existing digest record."
   },
   {
     "id": "REL-02",
-    "requirement": "No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 15 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature."
+    "requirement": "No workflow signs or holds a private signing key. The Cosign release key stays off GitHub on Render-1; the signing script signs all 18 image digests there without a transparency-log upload. The attach-signature job refuses an unrecorded digest, wrong payload digest, disallowed image or invalid signature before attachment, and verifies the attached signature."
   },
   {
     "id": "REL-03",
-    "requirement": "One Chariton Media Ed25519 module key signs all 12 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it."
+    "requirement": "One Chariton Media Ed25519 module key signs all 15 module packages off GitHub on Render-1, with an encrypted backup on the NLF925. Each package pins the published image digest before signing and is attached as <id>.signed.json to the core release and to its own module repository release; no per-repository GitHub Actions secret signs it."
   },
   {
     "id": "REL-04",
-    "requirement": "The core release carries modules.json with exactly the 12 module ids, repositories, tags, manifest versions, pinned image references and digests, package filenames, package URLs and signed-file SHA-256 hashes. Verification refuses a missing package, wrong hash, invalid Ed25519 signature or package image digest that differs from the recorded digest."
+    "requirement": "The core release carries modules.json with exactly the 15 module ids, repositories, tags, manifest versions, pinned image references and digests, package filenames, package URLs and signed-file SHA-256 hashes. Verification refuses a missing package, wrong hash, invalid Ed25519 signature or package image digest that differs from the recorded digest."
   },
   {
     "id": "REL-05",
@@ -41,15 +41,15 @@
   },
   {
     "id": "REL-11",
-    "requirement": "Release verification checks all 15 image signatures with the committed Cosign public key, all 12 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required."
+    "requirement": "Release verification checks all 18 image signatures with the committed Cosign public key, all 15 package signatures and hashes with the committed module public key, package image digests against modules.json, and the supervisor image carrying the same release public key. An invalid image signature fails verification; the supervisor update signature check remains required."
   },
   {
     "id": "REL-12",
-    "requirement": "The Release checks workflow runs on pull requests and pushes to batch2 and main, installs pinned actionlint and cosign v2.4.1 with SHA-256 checks, builds cmd/togavsu-module and runs test-release-workflows.sh, test-render-compose.sh, test-package-skill.sh, test-sign-release.sh and test-release-attach.sh. With MODULES_DIR unset, the tests use committed synthetic fixtures under scripts/ci/testdata/ for all 12 modules without skipping fixture cases; MODULES_DIR still overrides. Signature attachment runs against Docker in CI, skipping only on machines without a Docker engine. The workflow passes actionlint and adds no timeouts."
+    "requirement": "The Release checks workflow runs on pull requests and pushes to batch2 and main, installs pinned actionlint and cosign v2.4.1 with SHA-256 checks, builds cmd/togavsu-module and runs test-release-workflows.sh, test-render-compose.sh, test-package-skill.sh, test-sign-release.sh and test-release-attach.sh. With MODULES_DIR unset, the tests use committed synthetic fixtures under scripts/ci/testdata/ for all 15 modules without skipping fixture cases; MODULES_DIR still overrides. Signature attachment runs against Docker in CI, skipping only on machines without a Docker engine. The workflow passes actionlint and adds no timeouts."
   },
   {
     "id": "REL-13",
-    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 12 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
+    "requirement": "On Patrick's yes to publish, the public alpha tag v1.0.0-alpha.1 is published as a prerelease with verified image signatures, digests, the 15 signed module packages attached as <id>.signed.json, modules.json listing them, the pinned compose.yaml, togavsu-setup-skill.zip and release notes."
   },
   {
     "id": "REL-14",

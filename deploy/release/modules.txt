@@ -10,3 +10,6 @@ phone-zoom
 phone-google
 workflows
 matter-wiki
+quick-notes
+todays-docket
+mileage-log

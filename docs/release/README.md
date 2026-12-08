@@ -49,7 +49,7 @@ The gates are decided only by the full run (release-final and main). The first t
 
 | Gate | Check | Passes when |
 | --- | --- | --- |
-| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 15 release images (core, supervisor, the Laya category model `togavsu-laya` and the 12 modules) and 12 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
+| signed-release | `scripts/release/verify-release.sh` | HEAD carries a release tag, all 18 release images (core, supervisor, the Laya category model `togavsu-laya` and the 15 modules) and 15 signed module packages verify against the committed keys and `modules.json`, the supervisor ships that same cosign key at `/usr/share/togavsu/cosign.pub`, the core release's `togavsu-setup-skill.zip` contains `togavsu-setup/SKILL.md`, and its `togavsu-install-<tag>.zip` holds `togavsu/compose.yaml`, every `./deploy` file that compose.yaml mounts and both release public keys. |
 | docker-desktop | `scripts/release/desktop-install.sh` | It runs on Docker Desktop (Windows or macOS) and a clean install of the tested revision passes the first-run checks. It refuses any other engine. |
 | product-suites | the Core, API contract, QA harness, Supervisor, Backup integration, UI QC and Compose first-run scripts | Every product CI suite passes at the tested revision, not only the checks a criterion names. |
 
@@ -84,7 +84,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    Tag and push core as `v<semver>` (candidate: `v1.0.0-alpha.1.rc.1`). Tag each module
    as `v<manifest version>` or `v<manifest version>-rc.N`. Write a tags file containing
    one `<id> <tag>` line per ID in `deploy/release/modules.txt`, using the tagged versions.
-2. Wait for all 13 repositories' `release.yml` publish runs. Each draft release must
+2. Wait for all 16 repositories' `release.yml` publish runs. Each draft release must
    have `digests.json` (core's records `togavsu-core`, `togavsu-supervisor` and
    `togavsu-laya`); core also has pinned `compose.yaml`, `togavsu-setup-skill.zip`
    and `togavsu-install-<tag>.zip`.
@@ -105,7 +105,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    bash scripts/release/sign-release.sh "$core_tag" /path/to/module-tags.txt
    ```
 
-   It signs all 15 image digests (the three core release images and the 12 modules)
+   It signs all 18 image digests (the three core release images and the 15 modules)
    and watches every attach-signature run. Reruns skip verified images and
    byte-identical assets; different existing package or index bytes are refused.
    Each module release receives `<id>.signed.json` (for example,
@@ -123,7 +123,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    For public alpha, repeat tag/publish/sign with its final core tag and use
    `channel=public`. An older index version is refused unless its digest is unchanged.
 5. Run `TOGAVSU_RELEASE_TAG="$core_tag" bash scripts/release/verify-release.sh`:
-   all 15 images, 12 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
+   all 18 images, 15 package signatures/hashes (each package attached to the core release and its module release) and packaged image digests must verify,
    the supervisor must ship the committed cosign key, and the core release must hold
    `togavsu-setup-skill.zip` with `togavsu-setup/SKILL.md` and `togavsu-install-<tag>.zip`
    with `togavsu/compose.yaml`, every `./deploy` file it mounts and both release keys
@@ -133,7 +133,7 @@ module key's only other copy is its encrypted backup on the NLF925. Prerequisite
    as a prerelease and keep the notes the publish job wrote: they open with
    [alpha-notice.md](alpha-notice.md), Patrick's Dec 5, 2026 early alpha notice, say the
    images and packages are signed, and tell installers to download
-   `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 12
+   `togavsu-install-<tag>.zip`. Keep every asset above: signatures, digests, the 15
    `<id>.signed.json` packages, `modules.json`, the pinned `compose.yaml`,
    `togavsu-setup-skill.zip` and `togavsu-install-<tag>.zip`:
 
@@ -163,7 +163,7 @@ tests re-exec Bash when invoked through `sh`. On a Docker machine:
 (or pass the module directory as its sole argument). `LAYA_MODEL_DIR` holds the Laya model
 files laid out as `deploy/release/laya-model.sha256` lists them; the dry run serves them as
 local `laya-model-v4` assets and fetches and checks them the way the release workflow does.
-It builds all 15 images, signs/verifies and reruns
+It builds all 18 images, signs/verifies and reruns
 using a temporary loopback registry, throwaway keys and local release directories;
 GitHub release calls are replaced with local file operations. Containers use the
 `zz-alpha-dry` prefix; the registry and temporary directory are removed on exit. Without

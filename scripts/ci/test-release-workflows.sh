@@ -178,7 +178,8 @@ def parse(source, tag, expected=None):
 
 ids = (root / "deploy/release/modules.txt").read_text().splitlines()
 assert ids == ["documents", "email", "client-portal", "quickbooks", "lawpay-docuseal", "intake",
-               "discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki"]
+               "discovery", "phone", "phone-zoom", "phone-google", "workflows", "matter-wiki",
+               "quick-notes", "todays-docket", "mileage-log"]
 for module_id in ids:
     source = (modules_dir / module_id / "package/togavsu-module.yaml").read_text()
     # Read the version from the manifest so MODULES_DIR can point at real module sources.
@@ -189,7 +190,7 @@ for module_id in ids:
     parse(source, "v" + version, expected)
     parse(source, "v" + version + "-rc.2", expected)
     parse(source, "v" + str(int(found[1]) + 1) + ".0.0-rc.1")
-print("module manifest parser: all 12 module manifests and candidate tags passed")
+print("module manifest parser: all 15 module manifests and candidate tags passed")
 for source in ("id: documents\nversion: 1.1.0\n", "id: 'documents' # comment\nversion: \"1.1.0\" # comment\n",
                "id: \"documents\"\nversion: '1.1.0'\ncontainer:\n  id: ignored\n  version: ignored\n"):
     expected = {"id": "documents", "version": "1.1.0"}
