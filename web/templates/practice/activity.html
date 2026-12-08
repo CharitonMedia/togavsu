@@ -18,11 +18,11 @@
     <li {{if .ClientVisible}}class="client"{{end}}>
       <time>{{.At.Format "15:04"}}</time>
       {{.ActorName}}{{if .ModuleID}} via {{.ModuleID}}{{end}} {{.Action}} {{.Summary}}
-      {{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">matter</a>{{end}}
+      {{if .MatterID}}<a href="/practice/matters/{{.MatterID}}">Open matter</a>{{end}}
     </li>
   {{end}}
   </ul>
 {{else}}
-  <p>No activity in this window.</p>
+  <p>No activity in the feed's date range. An admin sets the range under Administrative &gt; Lists and search.</p>
 {{end}}
 {{if .Feed.Next}}<p><a href="/practice/activity?tab={{.Feed.Tab}}&user={{.Feed.UserID}}&cursor={{.Feed.Next}}">Next page</a></p>{{end}}

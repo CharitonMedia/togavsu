@@ -395,7 +395,7 @@ func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -417,7 +417,7 @@ func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -439,7 +439,7 @@ func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -461,7 +461,7 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -486,7 +486,7 @@ func (h *Handler) customPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "form is invalid"))
+		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -615,7 +615,7 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "activity.html", page{Title: "Activities", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+	h.render(w, r, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
 }
 
 func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {
@@ -1184,7 +1184,7 @@ func (h *Handler) requireWriteCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
 	token := r.Header.Get("X-CSRF-Token")
 	if err != nil || c.Value == "" || token == "" || token != c.Value {
-		return domain.Forbidden("csrf")
+		return domain.Forbidden("reload the page and try again; a call that sends cookies also needs the X-CSRF-Token header")
 	}
 	return nil
 }
@@ -1192,7 +1192,7 @@ func (h *Handler) requireWriteCSRF(r *http.Request) error {
 func (h *Handler) checkCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
-		return domain.Forbidden("csrf")
+		return domain.Forbidden("this form is out of date; reload the page and try again")
 	}
 	return nil
 }

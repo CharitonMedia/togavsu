@@ -133,7 +133,7 @@ func (h *Handler) formCaller(r *http.Request) (domain.Principal, error) {
 	}
 	c, err := r.Cookie(csrfCookie)
 	if err != nil || c.Value == "" || c.Value != r.FormValue("csrf") {
-		return domain.Principal{}, domain.Forbidden("csrf")
+		return domain.Principal{}, domain.Forbidden("this form is out of date; reload the page and try again")
 	}
 	return p, nil
 }
@@ -154,7 +154,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 	var api *domain.APIError
 	status := http.StatusInternalServerError
-	msg := "Something went wrong."
+	msg := "The calendar couldn't finish that. Reload the page and try again. If it keeps failing, use Report a problem at the bottom of the sidebar."
 	if errors.As(err, &api) {
 		status, msg = api.HTTPStatus(), api.Message
 		if api.Field != "" {
@@ -216,13 +216,13 @@ func (n *rowNames) user(id domain.ID) string {
 
 func (n *rowNames) event(e Event) eventRow {
 	loc := n.loc
-	when := e.Start().In(loc).Format("Mon Jan 2, 3:04 PM") + " – " + e.End().In(loc).Format("3:04 PM")
+	when := e.Start().In(loc).Format("Mon Jan 2, 3:04 PM") + " to " + e.End().In(loc).Format("3:04 PM")
 	if e.AllDay {
 		days := eventDaysAllDay(e, loc)
 		first, last := days[0], days[len(days)-1]
 		when = "All day " + first.Format("Mon Jan 2")
 		if !last.Equal(first) {
-			when += " – " + last.Format("Mon Jan 2")
+			when += " to " + last.Format("Mon Jan 2")
 		}
 	}
 	row := eventRow{ID: string(e.ID), Title: e.Title, Kind: e.Kind, When: when, Location: e.Location,

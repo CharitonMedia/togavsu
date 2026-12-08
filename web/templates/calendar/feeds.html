@@ -1,9 +1,9 @@
 {{template "subnav" .}}
 {{with .Data}}
-<p class="muted">A read-only iCal link for Google or Outlook. Anyone with the link can read the feed, so revoke a link you no longer use. Two-way sync belongs to a module.</p>
+<p class="muted">Make a read-only iCal link to add this calendar to Google or Outlook. Anyone who has the link can read the feed. Revoke a link once you stop using it. Two-way sync takes a module.</p>
 {{if .NewURL}}
 <div class="newurl" role="status">
-  <p>Copy this link now. It is shown only once.</p>
+  <p>Copy this link now. Togavsu won't show it again.</p>
   <input id="feed-url" value="{{.NewURL}}" readonly size="90">
   <button type="button" data-copy="feed-url">Copy</button>
 </div>
@@ -14,7 +14,7 @@
   <button type="submit" name="scope" value="me">New link for my calendar</button>
   {{if .IsAdmin}}<button type="submit" name="scope" value="firm">New firm-wide link</button>{{end}}
 </form>
-{{else}}<p class="error">iCal feeds are turned off on the admin page.</p>{{end}}
+{{else}}<p class="error">An admin turned off iCal feeds under Administrative &gt; Calendar.</p>{{end}}
 {{if .Rows}}
 <table class="list">
   <thead><tr><th scope="col">Feed</th><th scope="col">Created</th><th scope="col">State</th><th scope="col"></th></tr></thead>

@@ -256,7 +256,7 @@ func (s *Service) AddRendition(ctx context.Context, p domain.Principal, fileID, 
 	switch kind {
 	case "markdown", "pdf_preview", "grouped_pdf":
 	default:
-		return RenditionView{}, domain.Invalid("kind", "kind is markdown, pdf_preview or grouped_pdf")
+		return RenditionView{}, domain.Invalid("kind", "kind is markdown, pdf_preview, or grouped_pdf")
 	}
 	f, v, err := s.fileVersion(ctx, p, fileID, versionID)
 	if err != nil {
@@ -452,7 +452,7 @@ type LinkView struct {
 func (s *Service) Link(ctx context.Context, p domain.Principal, from, to domain.ID, relationship string) (LinkView, error) {
 	kind, ok := linkKinds[relationship]
 	if !ok {
-		return LinkView{}, domain.Invalid("relationship", "relationship is conversion_of, grouped_photo_source or attachment")
+		return LinkView{}, domain.Invalid("relationship", "relationship is conversion_of, grouped_photo_source, or attachment")
 	}
 	if from == to {
 		return LinkView{}, domain.Invalid("to_file_id", "a file cannot link to itself")
@@ -590,7 +590,7 @@ func (s *Service) resolveArchive(ctx context.Context, p domain.Principal, req Ar
 		n++
 	}
 	if n != 1 {
-		return nil, domain.Invalid("body", "set exactly one of file_ids, folder_id or entries")
+		return nil, domain.Invalid("body", "set exactly one of file_ids, folder_id, or entries")
 	}
 	if hasEntries {
 		return s.resolveArchiveEntries(ctx, p, req.Entries, req.ConfirmQuarantine)
@@ -758,7 +758,7 @@ func archiveZipPath(raw string) (string, error) {
 	parts := strings.Split(raw, "/")
 	for _, part := range parts {
 		if part == "" || part == "." || part == ".." {
-			return "", domain.Invalid("path", "path segments must not be empty, . or ..")
+			return "", domain.Invalid("path", "path segments must not be empty, \".\", or \"..\"")
 		}
 	}
 	return raw, nil

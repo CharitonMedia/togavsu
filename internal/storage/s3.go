@@ -35,7 +35,7 @@ type S3 struct {
 // NewS3 validates the settings.
 func NewS3(s Settings, client *http.Client) (*S3, error) {
 	if s.Endpoint == "" || s.Bucket == "" || s.AccessKey == "" || s.SecretKey == "" {
-		return nil, fmt.Errorf("%w: s3 needs endpoint, bucket, access_key and secret_key", ErrConfig)
+		return nil, fmt.Errorf("%w: s3 needs endpoint, bucket, access_key, and secret_key", ErrConfig)
 	}
 	u, err := url.Parse(s.Endpoint)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

@@ -130,7 +130,7 @@ func (s *Service) IssueGrant(ctx context.Context, p domain.Principal, in GrantRe
 	switch in.Source {
 	case "email", "zoom", "importer", "drop_folder":
 	default:
-		return GrantView{}, domain.Invalid("source", "source is email, zoom, importer or drop_folder")
+		return GrantView{}, domain.Invalid("source", "source is email, zoom, importer, or drop_folder")
 	}
 	g := grantRow{ModuleID: p.ModuleID, Assignment: in.Assignment, Source: in.Source, IdemKey: idemKey}
 	switch in.Assignment {
