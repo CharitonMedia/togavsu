@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -541,6 +542,10 @@ func validateSpecial(def Definition, value string) error {
 		}
 	case "required":
 		// Empty until first-run setup stores it; Set refuses to clear it afterwards.
+	case "internal_url":
+		if !InternalAddress(value) {
+			return fmt.Errorf("%w: %s must be a service inside this install, such as http://laya:8000", ErrInvalid, def.Key)
+		}
 	case "naming_pattern":
 		if err := domain.ValidateNamingPattern(value); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
@@ -630,4 +635,20 @@ func jsonText(v any) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// InternalAddress reports whether value is an http(s) address of a service inside the
+// install: a compose service name (one label, no dots), localhost, or a loopback or
+// private IP. Document text is sent there, so a public host is refused.
+func InternalAddress(value string) bool {
+	u, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" ||
+		u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+		return false
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate()
+	}
+	return host == "localhost" || (host != "" && !strings.Contains(host, ".") && !strings.Contains(host, ":"))
 }

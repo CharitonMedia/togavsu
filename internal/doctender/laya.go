@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // The category model (Laya, a decision model that comes with Togavsu as the laya
@@ -39,6 +40,9 @@ func (s *Service) askLaya(ctx context.Context, name, text string) (layaAnswer, e
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	if base == "" {
 		return layaAnswer{}, errLayaOff
+	}
+	if !settings.InternalAddress(base) {
+		return layaAnswer{}, fmt.Errorf("doctender.laya_url is not a service inside this install")
 	}
 	// The category model gets the AI tab's wait before fallback (ai.timeout), covering
 	// the answer's body too, so a stalled service sends the file to the language model
