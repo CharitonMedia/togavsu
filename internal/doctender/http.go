@@ -393,6 +393,19 @@ func (h *Handler) Routes() *http.ServeMux {
 		}
 		return h.Svc.Job(r.Context(), p, id)
 	}))
+	m.HandleFunc("POST /api/v1/files/{file_id}/doc-tender-rerun", h.op(http.StatusAccepted, func(r *http.Request, p domain.Principal) (any, error) {
+		if !reviewer(p) {
+			return nil, domain.Forbidden("only admins and attorneys re-run naming and category")
+		}
+		if err := h.Svc.refuseClosed(r.Context(), p, domain.ID(r.PathValue("file_id"))); err != nil {
+			return nil, err
+		}
+		id, err := h.Svc.Rerun(r.Context(), p, domain.ID(r.PathValue("file_id")))
+		if err != nil {
+			return nil, err
+		}
+		return h.Svc.Job(r.Context(), p, id)
+	}))
 	m.HandleFunc("GET /api/v1/doc-tender/summaries", h.op(ok, func(r *http.Request, p domain.Principal) (any, error) {
 		var ids []domain.ID
 		for _, v := range r.URL.Query()["file_id"] {

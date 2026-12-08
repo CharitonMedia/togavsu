@@ -340,6 +340,7 @@ It does not claim the handlers or the MCP server are implemented.
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-status` | `getDocTenderStatus` | required:getDocTenderStatus | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/summaries` | `getDocTenderSummaries` | required:getDocTenderSummaries | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/model-choices` | `getDocTenderModelChoices` | required:getDocTenderModelChoices | admin | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories` | `listDocCategory` | required:listDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |
@@ -495,4 +496,4 @@ It does not claim the handlers or the MCP server are implemented.
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 489.
+Operations: 490.

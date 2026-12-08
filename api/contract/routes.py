@@ -3855,7 +3855,7 @@ def _doc_tender(api: Contract) -> None:
         summary="Read Doc Tender summaries for files",
         description=(
             "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. "
-            "Name up to 200 files with file_id, repeated or comma separated. "
+            "Name up to api.max_page_size files (default 200) with file_id, repeated or comma separated. "
             "Each file's matter wall, role rules and attorney-only flag apply: a file the caller cannot read, "
             "and a file with no summary yet, is left out of data."
         ),
@@ -3889,8 +3889,8 @@ def _doc_tender(api: Contract) -> None:
                 "required": False,
                 "style": "form",
                 "explode": True,
-                "schema": {"type": "array", "maxItems": 200, "items": {"type": "string"}},
-                "description": "File ids, repeated or comma separated; at most 200.",
+                "schema": {"type": "array", "items": {"type": "string"}},
+                "description": "File ids, repeated or comma separated; at most api.max_page_size (default 200).",
             }
         ],
         writes=False,
@@ -3905,6 +3905,27 @@ def _doc_tender(api: Contract) -> None:
             "A person asks Doc Tender to process the file's current version again and gets the queued job; emits doc_tender.retry_scheduled. "
             "A person-locked name, category, matter, or grouping is left alone. "
             "A file in a closed matter is stored as not_processed_matter_closed and makes no model call. "
+            "The file's matter wall and attorney-only flag apply: a file the caller cannot read is not_found."
+        ),
+        tag="Doc Tender",
+        features=["doc-tender"],
+        roles=ATTORNEY,
+        scopes=["doc_tender:write"],
+        response="DocTenderJob",
+        success="202",
+        events=["doc_tender.retry_scheduled"],
+        extra_access=FILE_WALL,
+    )
+    api.add(
+        "post",
+        "/api/v1/files/{file_id}/doc-tender-rerun",
+        operation_id="rerunDocTenderFile",
+        summary="Re-run naming and category",
+        description=(
+            "A person asks Doc Tender to name and categorize the file's current version again and gets the queued job; emits doc_tender.retry_scheduled. "
+            "The file's earlier reads are kept, so only the label and category steps run; a version with no published job is processed in full. "
+            "The new name and category may replace Doc Tender's own earlier ones; a person-locked name, category, matter, or grouping is left alone. "
+            "A file in a closed matter is refused. "
             "The file's matter wall and attorney-only flag apply: a file the caller cannot read is not_found."
         ),
         tag="Doc Tender",

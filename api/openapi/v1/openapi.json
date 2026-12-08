@@ -50582,7 +50582,7 @@
       "get": {
         "operationId": "getDocTenderSummaries",
         "summary": "Read Doc Tender summaries for files",
-        "description": "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. Name up to 200 files with file_id, repeated or comma separated. Each file's matter wall, role rules and attorney-only flag apply: a file the caller cannot read, and a file with no summary yet, is left out of data.",
+        "description": "The newest Doc Tender summary of each named file, for the summary popup on file links and for agents. Name up to api.max_page_size files (default 200) with file_id, repeated or comma separated. Each file's matter wall, role rules and attorney-only flag apply: a file the caller cannot read, and a file with no summary yet, is left out of data.",
         "tags": [
           "Doc Tender"
         ],
@@ -50595,12 +50595,11 @@
             "explode": true,
             "schema": {
               "type": "array",
-              "maxItems": 200,
               "items": {
                 "type": "string"
               }
             },
-            "description": "File ids, repeated or comma separated; at most 200."
+            "description": "File ids, repeated or comma separated; at most api.max_page_size (default 200)."
           }
         ],
         "responses": {
@@ -50847,6 +50846,151 @@
         "x-togavsu-mcp": {
           "parity": "required",
           "tool": "reprocessDocTenderFile",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/files/{file_id}/doc-tender-rerun": {
+      "post": {
+        "operationId": "rerunDocTenderFile",
+        "summary": "Re-run naming and category",
+        "description": "A person asks Doc Tender to name and categorize the file's current version again and gets the queued job; emits doc_tender.retry_scheduled. The file's earlier reads are kept, so only the label and category steps run; a version with no published job is processed in full. The new name and category may replace Doc Tender's own earlier ones; a person-locked name, category, matter, or grouping is left alone. A file in a closed matter is refused. The file's matter wall and attorney-only flag apply: a file the caller cannot read is not_found.",
+        "tags": [
+          "Doc Tender"
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter file_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocTenderJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "doc-tender"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney"
+          ],
+          "scopes": [
+            "doc_tender:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "file",
+          "attorney_only_files": "not_found",
+          "access_cases": [
+            {
+              "role": "staff",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "staff",
+              "matter_walled": true,
+              "on_wall": false,
+              "result": "not_found"
+            }
+          ],
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "doc_tender.retry_scheduled"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "rerunDocTenderFile",
           "transfer": {
             "shape": "path_query_body",
             "path": "Object of path parameters.",

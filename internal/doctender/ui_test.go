@@ -398,3 +398,23 @@ func TestRerunCanChangeNameAndCategory(t *testing.T) {
 		t.Fatalf("re-run kept the name %q", got.Name)
 	}
 }
+
+func TestRerunRoute(t *testing.T) {
+	e := newEnv(t)
+	h := e.handler(t)
+	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	e.drain()
+	path := "/api/v1/files/" + string(f.ID) + "/doc-tender-rerun"
+	if res := e.call(h, e.staff, "POST", path, ""); res.Code != http.StatusForbidden {
+		t.Fatalf("staff re-ran: %d", res.Code)
+	}
+	res := e.call(h, e.attorney, "POST", path, "")
+	if res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), `"queued"`) {
+		t.Fatalf("attorney re-run %d %s", res.Code, res.Body.String())
+	}
+	e.drain()
+	shut := e.upload(e.staff, e.closed, "late.txt", "text/plain", []byte("LETTER TO THE CLIENT\n"))
+	if res := e.call(h, e.attorney, "POST", "/api/v1/files/"+string(shut.ID)+"/doc-tender-rerun", ""); res.Code == http.StatusAccepted {
+		t.Fatalf("closed matter re-ran: %d", res.Code)
+	}
+}

@@ -364,6 +364,7 @@ class Stage1InventoryTest(unittest.TestCase):
                 "settings-case-number-examples",
                 "settings-password-optional",
                 "doc-tender-summaries",
+                "doc-tender-rerun",
             },
         )
 
