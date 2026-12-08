@@ -98,6 +98,8 @@ func TestBrowserEditPageE2E(t *testing.T) {
 	if err := CheckDOCX(b); err != nil {
 		t.Fatal(err)
 	}
+	// AC-041: is this the package Word opened with no repair prompt (word_evidence_test.go)?
+	checkWordEvidence(t, b)
 	if txt := e.text(b, "docx"); !strings.Contains(txt, "Typed in the browser editor.") || !strings.Contains(txt, "Synthetic browser document.") {
 		t.Fatalf("the saved version's text = %q", txt)
 	}
