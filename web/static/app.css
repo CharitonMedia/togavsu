@@ -346,7 +346,7 @@ body.popout-open{overflow:hidden}
 /* Time entries: summary, filters, the log form and the table, each its own panel. */
 .time-panel{margin:0 0 16px;min-width:0;max-width:100%}
 /* On a phone the entries table scrolls sideways inside its panel; the page never does. */
-.time-panel .scroll{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.time-panel .scroll{position:relative;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .time-table th,.time-table td{white-space:nowrap}
 .time-table td.desc{white-space:normal;min-width:12rem}
 .time-summary{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px}
@@ -376,4 +376,27 @@ body.popout-open{overflow:hidden}
 @media (max-width:700px){
   .popout{width:100vw;padding:14px 12px}
   .filters label{flex:1 1 9rem}
+  /* Time entries on a phone: each row stacks into a card, as the settings rows do, so no
+     cell, link or button runs past the screen and the page never scrolls sideways. */
+  .time-table,.time-table tbody,.time-table tfoot{display:block;width:100%;max-width:100%}
+  .time-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .time-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px;border:1px solid var(--line);border-radius:8px;padding:10px;margin:0 0 10px;background:var(--surface);max-width:100%}
+  .time-table th,.time-table td{display:block;min-width:0;max-width:100%;border:0;padding:0;white-space:normal;overflow-wrap:anywhere;text-align:left}
+  .time-table .num,.time-table tfoot th{text-align:left}
+  .time-table tfoot th,.time-table tfoot td{border:0}
+  .time-table td.desc,.time-table td.actions,.time-table tfoot th{grid-column:1/-1;min-width:0}
+  .time-table td.actions{margin:4px 0 0;flex-wrap:wrap}
+  .time-table td:empty{display:none}
+  .time-table tbody td::before,.time-table tfoot td::before{display:block;color:var(--muted);font-size:.8rem;font-weight:400}
+  .time-table tbody td:nth-child(1)::before{content:"Date"}
+  .time-table tbody td:nth-child(2)::before{content:"Staff"}
+  .time-table tbody td:nth-child(3)::before{content:"Matter"}
+  .time-table tbody td:nth-child(4)::before{content:"Client"}
+  .time-table tbody td:nth-child(5)::before{content:"Activity"}
+  .time-table tbody td:nth-child(6)::before{content:"Description"}
+  .time-table tbody td:nth-child(7)::before,.time-table tfoot td:nth-child(2)::before{content:"Hrs"}
+  .time-table tbody td:nth-child(8)::before{content:"Rate"}
+  .time-table tbody td:nth-child(9)::before,.time-table tfoot td:nth-child(4)::before{content:"Value"}
+  .time-table tbody td:nth-child(10)::before{content:"Bill"}
+  .time-table tbody td:nth-child(11)::before{content:"Status"}
 }
