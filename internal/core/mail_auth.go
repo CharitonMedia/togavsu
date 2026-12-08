@@ -70,7 +70,7 @@ func (a *App) sealMailAuth(c mailAuthClaims) (string, error) {
 }
 
 func (a *App) openMailAuth(token string) (mailAuthClaims, error) {
-	denied := domain.Forbidden("the task authorization is missing, invalid or expired")
+	denied := domain.Forbidden("the task authorization is missing, invalid, or expired")
 	payload, mac, ok := strings.Cut(strings.TrimSpace(token), ".")
 	if !ok || !hmac.Equal([]byte(mac), []byte(a.mailAuthMAC(payload))) {
 		return mailAuthClaims{}, denied

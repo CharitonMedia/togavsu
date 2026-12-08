@@ -14,19 +14,18 @@ from __future__ import annotations
 MODULE_ID_PATTERN = "^[a-z0-9][a-z0-9-]{0,63}$"
 
 MODULE_SENDER_DESCRIPTION = (
-    "X-Togavsu-Sender identifies the pushing provider for contract events, the calling consumer "
-    "for contract calls, or core for core-emitted events, grants and system mail. Queued identity "
-    "comes from module_deliveries.created_by (historical empty means core), never payload or current "
-    "links; retries keep that sender after unlinking. X-Togavsu-Sender-Signature is "
-    "t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, "
-    "keyed by the recipient module webhook secret. The literal v2. separates signature versions. "
-    "Sender matches ^[a-z0-9][a-z0-9-]{0,63}$ and all timestamps are identical canonical decimal Unix "
-    "seconds. The separate v2 header preserves the exact 2d t=,v1= header. "
-    "modulekit.VerifyWebhookSender requires both valid timestamped signatures, returns the "
-    "authenticated sender, and refuses missing bindings, duplicate headers and tampering. "
-    "Use constant-time MAC comparison and a five-minute window in either direction; deduplicate "
-    "event ids durably. VerifyWebhookHeaders retains its existing behavior without sender binding. "
-    "Sender authenticates provenance, not permission to read core records. "
+    "X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling "
+    "consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued "
+    "sender from module_deliveries.created_by (an empty value on an older row means core), never from the "
+    "payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is "
+    "t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed "
+    "by the recipient module's webhook secret. The literal v2. marks the signature version. The sender "
+    "matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. "
+    "X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both "
+    "timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a "
+    "repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either "
+    "direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender "
+    "binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
 )
 
 _FLAG_METADATA = ("matter_id", "client_id", "trust_account_id", "balance_cents", "trust_entry_id", "balance_scope")
@@ -633,7 +632,7 @@ def apply_file_download_contract(spec: dict) -> None:
         if "audit log" not in operation.get("description", ""):
             operation["description"] = operation["description"].rstrip() + (
                 " The download is written to the audit log and the case timeline as file.downloaded."
-                " A client download is highlighted. A quarantined file requires confirmation."
+                " A client download is highlighted. A quarantined file needs confirmation."
             )
 
 def is_published_client_read(operation: dict) -> bool:
@@ -732,7 +731,7 @@ def publish_payment_policy(spec: dict) -> None:
     if "trust:write" not in bulk["description"]:
         bulk["description"] = bulk["description"].rstrip() + (
             " A completed trust destination also needs trust:write. "
-            "The scope check runs before any payment or ledger write. One item that fails the check rejects the batch and writes nothing."
+            "The scope check runs before any payment or ledger write, and one item that fails it rejects the batch with nothing written."
         )
 
 def tag_noninteractive_workflows(spec: dict) -> None:
@@ -788,9 +787,10 @@ def attach_grant_projections(spec: dict) -> None:
         slot = _json_schema_slot(operation)
         slot["schema"] = {
             "description": (
-                "A viewer receives the full record. A file.version_created task grant receives "
-                f"{schema_name} and no ungranted field. FileVersionGrantPage requires projection=grant, "
-                "so an empty data array matches only one branch."
+                "A viewer gets the full record. The OpenAPI document also allows "
+                f"{schema_name}, with no ungranted field, for a file.version_created task grant; the running core "
+                "issues no such grant. FileVersionGrantPage needs projection=grant, so an empty data array matches "
+                "only one branch."
             ),
             "oneOf": [slot["schema"], {"$ref": f"#/components/schemas/{schema_name}"}],
         }
@@ -977,64 +977,63 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
-    "reportOperatingIntakeWriteFailure": "Failure diagnostic and LAW-06 system mail only; the approved charge remains recorded.",
-    "initPortalPay": "Signs a stateless pay session; processor module authorization emits its existing event.",
-    "chargeOperatingFee": "External operating charge; the intake module owns conversion events, or the existing payment transaction emits payment.created.",
-    "logPaymentClientError": "Best-effort payment error diagnostic only.",
-    "receiveLawPayWebhook": "Raw delivery log and known pending payment payload/status only; never a ledger or event-producing payment completion.",
+    "reportOperatingIntakeWriteFailure": "Logs the failure and sends the missed-charge email only; the approved charge stays recorded.",
+    "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
+    "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
+                          "payment transaction emits payment.created.",
+    "logPaymentClientError": "Records a payment error for diagnosis, as far as it can, and nothing else.",
+    "receiveLawPayWebhook": "Logs the raw delivery and updates a known pending payment's status only. It "
+                            "never writes the ledger or emits a payment completion event.",
 
     "putFileChunk": (
-        "Transports bytes of an upload that is not yet a file. "
-        "completeFileUpload emits file_upload.staged. "
-        "A file and file.version_created are emitted only after publish commits. "
-        "A failed chunk emits nothing."
+        "Carries bytes of an upload that isn't a file yet. A file and file.version_created come only after "
+        "publish commits. A failed chunk emits nothing."
     ),
     "putModuleSecret": (
-        "Sealed module credentials. The audit log records the secret name only; "
-        "no activity-stream event carries a secret name or value (CORE-06)."
+        "Stores a sealed module credential. The audit log records the secret name only, and no "
+        "activity-stream event carries a secret name or value."
     ),
     "deleteModuleSecret": (
-        "Removes a sealed module credential. The audit log records the secret name only; "
-        "no activity-stream event is emitted (CORE-06)."
+        "Removes a sealed module credential. The audit log records the secret name only, and no "
+        "activity-stream event is emitted."
     ),
     "exchangeModuleDeviceGrant": (
-        "Exchanges a device grant secret for a short-lived context token (CORE-28). "
-        "The grant's module_device.created or module_device.revoked events already cover the grant lifecycle; "
-        "the exchange itself emits no activity-stream event."
+        "Exchanges a device grant secret for a short-lived context token. module_device.created and "
+        "module_device.revoked cover the grant's lifecycle, and the exchange emits no activity-stream event."
     ),
     "matchMail": (
-        "Mail address matching for the email module (CORE-26). Returns match results and an optional match_token; "
-        "no activity-stream event is emitted on the match itself."
+        "Matches mail addresses for the email module and returns the matches with an optional match_token. "
+        "The match emits no activity-stream event."
     ),
     "listModuleContractProviders": (
-        "Lists linked provider module ids for the calling consumer on one contract (CORE-31). "
-        "Ids only; no activity-stream event."
+        "Lists the linked provider module ids for the calling consumer on one contract. Ids only, and no "
+        "activity-stream event."
     ),
     "callModuleContract": (
-        "Proxies a consumer contract call to a linked provider (CORE-31). "
-        "Linking and unlinking emit module.contract_linked / module.contract_unlinked; the proxy itself emits none."
+        "Proxies a consumer's contract call to a linked provider and emits no event of its own. The link "
+        "events come from createModuleContractLink and deleteModuleContractLink."
     ),
     "pushModuleContractEvent": (
-        "Queues a provider-pushed contract event for linked consumers (CORE-31). "
-        "Delivery uses the module webhook path; no separate activity-stream event is required on the push."
+        "Queues a provider's contract event for linked consumers. Delivery goes through the module webhook "
+        "path, and the push emits no separate activity-stream event."
     ),
     "putModuleBannerOrder": (
-        "Stores modules.staff_banner_order (CORE-34). Setting updates are audited; no activity-stream event."
+        "Stores modules.staff_banner_order. The setting change is audited, and no activity-stream event is "
+        "emitted."
     ),
 }
 
 TRUSTED_KEY_DESCRIPTION = (
-    "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust "
-    "and keeps the row readable with built_in=true and removed=true. Removal persists across restarts and upgrades; "
-    "only restoreTrustedKey (POST on its id's restore path), or POST with its public key, restores it "
-    "and returns the built-in row with removed=false. "
-    "Its name and public key cannot be edited: PATCH on its id returns 403 forbidden. "
-    "All key reads and writes require a firm admin. An ordinary local row with the same public key "
-    "stays visible, editable and removable independently. Removing a key leaves installed modules running. "
-    "Removal and restoration are audited as key_id changes on trusted_signing_keys with actor and source; "
-    "repeated removal or restoration does not add another audit row. "
-    "Events: signing_key.added, signing_key.removed and signing_key.updated, and "
-    "restoreTrustedKey emits signing_key.restored."
+    "The Chariton Media (built in) key is trusted by default. DELETE on its id removes built-in trust and "
+    "keeps the row readable with built_in=true and removed=true. The removal lasts across restarts and "
+    "upgrades; only restoreTrustedKey (POST on its id's restore path), or a POST with its public key, "
+    "restores it and returns the built-in row with removed=false. Its name and public key can't be edited: "
+    "PATCH on its id returns 403 forbidden. Every key read and write needs a firm admin. An ordinary local "
+    "row with the same public key stays visible, editable, and removable on its own. Removing a key leaves "
+    "installed modules running. Removal and restoration are audited as key_id changes on trusted_signing_keys "
+    "with actor and source, and a repeated removal or restoration adds no audit row. The key events are "
+    "signing_key.added, signing_key.removed, and signing_key.updated; restoreTrustedKey emits "
+    "signing_key.restored."
 )
 
 MUTATION_EVENTS = {
@@ -1580,16 +1579,17 @@ def publish_page_sizes(spec: dict) -> None:
             }
             if override:
                 parameter["description"] = (
-                    f"Page size. The default is {override} (starting value {bounds['default']}). "
+                    f"Page size. Defaults to the {override} setting, which is {bounds['default']} on a new install. "
                     f"The published maximum is that setting's registry ceiling, {bounds['schema_maximum']}. "
-                    "The next request uses an admin change, and the size cannot exceed that ceiling."
+                    "An admin change applies on the next request, and the size can't go past that ceiling."
                 )
                 operation["x-togavsu-access"]["page_size_setting"] = override
             else:
                 parameter["description"] = (
                     "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. "
-                    "The active cap is the current api.max_page_size, starting at 200, and a limit above that cap is refused. "
-                    "The default is api.page_size, starting at 50, and cannot exceed the active cap. The next request uses an admin change."
+                    "The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; "
+                    "file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, "
+                    "and can't go past the active cap. An admin change applies on the next request."
                 )
                 operation["x-togavsu-access"]["page_size_setting"] = "api.page_size"
                 operation["x-togavsu-access"]["page_size_cap_setting"] = "api.max_page_size"

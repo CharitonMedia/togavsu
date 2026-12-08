@@ -298,7 +298,7 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 	if ClientOnly(p) {
 		return ProcessorInit{}, domain.Principal{}, domain.Forbidden("client context cannot write generic payments, including with a processor grant")
 	}
-	denied := domain.Forbidden("the processor authorization is missing, invalid, expired or revoked")
+	denied := domain.Forbidden("the processor authorization is missing, invalid, expired, or revoked")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(credential), grantPrefix)
 	id, encoded, cut := strings.Cut(rest, ".")
 	if !ok || !cut {

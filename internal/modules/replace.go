@@ -78,7 +78,7 @@ func contractPaths(d string) ([]string, error) {
 func (s *Service) Replacement(ctx context.Context, d string) (string, error) {
 	key, ok := domainSetting[d]
 	if !ok {
-		return "", invalid("domain", "time, trust or calendar")
+		return "", invalid("domain", "time, trust, or calendar")
 	}
 	id, err := s.d.Settings.Get(ctx, key)
 	if err != nil || id == "" {
@@ -118,7 +118,7 @@ func (s *Service) SwitchDomain(ctx context.Context, p domain.Principal, d, modul
 	}
 	key, ok := domainSetting[d]
 	if !ok {
-		return DomainHandler{}, invalid("domain", "time, trust or calendar")
+		return DomainHandler{}, invalid("domain", "time, trust, or calendar")
 	}
 	if module != "" {
 		in, err := s.Installed(ctx, module)

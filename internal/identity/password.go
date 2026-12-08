@@ -17,7 +17,7 @@ import (
 // HashPassword returns an Argon2id PHC string. The password is not stored.
 func HashPassword(password string) (string, error) {
 	if len([]rune(password)) < minPassword() {
-		return "", domain.Invalid("password", "password is too short")
+		return "", domain.Invalid("password", "the password needs at least 12 characters")
 	}
 	salt := make([]byte, saltLen())
 	if _, err := rand.Read(salt); err != nil {

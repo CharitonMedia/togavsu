@@ -702,7 +702,7 @@ func (s *Service) MarkStatus(ctx context.Context, p domain.Principal, id domain.
 	switch status {
 	case "draft", "final", "executed", "filed", "received":
 	default:
-		return FileView{}, domain.Invalid("status", "status is draft, final, executed, filed or received")
+		return FileView{}, domain.Invalid("status", "status is draft, final, executed, filed, or received")
 	}
 	if p.Source == domain.SourceService && p.ModuleID != "" && p.UserID.IsZero() {
 		own, err := s.st.moduleOwnsFile(ctx, p.ModuleID, id)

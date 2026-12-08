@@ -10,11 +10,11 @@
 way the matter page does: a main column, a side column when a panel sits there, and in
 Customize mode each panel's buttons and the hidden panels. */}}
 {{define "cal-panels"}}{{$v := .}}
-{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if .Layout.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := .Layout.In "" false false}}{{$side := .Layout.In "" true false}}
 <div class="matter-grid cal-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "cal-panel" ($v.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $v.Layout.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "cal-panel" ($v.Cell $p $i $side)}}{{end}}
@@ -56,11 +56,11 @@ then is left out. In Customize it is a card with its title and buttons. */}}
   <ul>{{range .Overdue}}<li><a href="/calendar/deadlines/{{.ID}}">{{.Title}}</a>, due {{.DueOn}}</li>{{end}}</ul>
   {{if .OverdueMore}}<p><a href="/calendar/deadlines?status=open&amp;include_overdue=true">{{.OverdueMore}} more overdue</a></p>{{end}}
 </section>
-{{else}}<p class="muted">No overdue deadlines. This panel shows when one is overdue.</p>{{end}}{{end}}{{end}}
+{{else}}<p class="muted">No overdue deadlines. Outside Customize, this panel shows only when a deadline is overdue.</p>{{end}}{{end}}{{end}}
 
 {{define "reminders-body"}}{{with .V}}{{if .Remind}}
 <section class="reminders" aria-labelledby="remind-h">
   <h2 id="remind-h">Reminders</h2>
   <ul>{{range .Remind}}<li><a href="{{.Path}}">{{.Title}}</a> <span class="muted">{{.Body}}</span></li>{{end}}</ul>
 </section>
-{{else}}<p class="muted">No reminders. This panel shows when one is due.</p>{{end}}{{end}}{{end}}
+{{else}}<p class="muted">No reminders. Outside Customize, this panel shows only when a reminder is due.</p>{{end}}{{end}}{{end}}

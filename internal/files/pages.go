@@ -86,7 +86,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, da
 func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, name string, data pageData, notice string) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, &data); err != nil {
-		http.Error(w, "the page could not be drawn", http.StatusInternalServerError)
+		http.Error(w, "Togavsu couldn't show this files page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'")
@@ -108,7 +108,7 @@ func (h *Handler) pageError(w http.ResponseWriter, r *http.Request, err error) {
 		http.Error(w, api.Message, http.StatusForbidden)
 		return
 	}
-	http.Error(w, "internal error", http.StatusInternalServerError)
+	http.Error(w, "Togavsu hit an error on this files page. Reload it and try again. If it keeps failing, go back and use Report a problem at the bottom of the sidebar.", http.StatusInternalServerError)
 }
 
 // filePageError draws the file page's refusal inside the app shell: a file that does

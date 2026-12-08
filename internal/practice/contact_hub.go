@@ -66,7 +66,7 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 	}
 	email := strings.TrimSpace(in.Email)
 	if email != "" && !validEmail(email) {
-		return domain.Contact{}, domain.Invalid("email", "enter an email address")
+		return domain.Contact{}, domain.Invalid("email", "enter a full email address, like name@example.com")
 	}
 	if !in.MatterID.IsZero() {
 		if err := s.gateMatter(ctx, p, in.MatterID, domain.ActionWrite); err != nil {
@@ -313,7 +313,7 @@ func (s *Service) EditEmail(ctx context.Context, p domain.Principal, id domain.I
 	label = strings.TrimSpace(label)
 	if email != row.Email {
 		if !validEmail(email) {
-			return domain.ContactEmail{}, domain.Invalid("email", "enter an email address")
+			return domain.ContactEmail{}, domain.Invalid("email", "enter a full email address, like name@example.com")
 		}
 		oldTo, wasPrimary, oldEmail := row.EffectiveTo, row.Primary, row.Email
 		row.EffectiveTo, row.Primary, row.UpdatedAt = today, false, s.clock()
@@ -394,7 +394,7 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 		return domain.ContactAddress{}, domain.Invalid("line1", "this address was removed; add it again instead")
 	}
 	if !addressGiven(next) {
-		return domain.ContactAddress{}, domain.Invalid("line1", "enter a street, city or ZIP")
+		return domain.ContactAddress{}, domain.Invalid("line1", "enter a street, city, or ZIP")
 	}
 	next.Label, next.Line1, next.Line2 = strings.TrimSpace(next.Label), strings.TrimSpace(next.Line1), strings.TrimSpace(next.Line2)
 	next.City, next.Region, next.PostalCode = strings.TrimSpace(next.City), strings.TrimSpace(next.Region), strings.TrimSpace(next.PostalCode)
@@ -560,7 +560,7 @@ func (s *Service) CanSetIdentifier(ctx context.Context, p domain.Principal) bool
 func (s *Service) SetIdentifier(ctx context.Context, p domain.Principal, id domain.ID, value string) (domain.Contact, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return domain.Contact{}, domain.Invalid("ssn_ein", "enter the number")
+		return domain.Contact{}, domain.Invalid("ssn_ein", "enter the SSN or EIN")
 	}
 	return s.PatchContact(ctx, p, id, ContactPatch{SSNEIN: &value})
 }

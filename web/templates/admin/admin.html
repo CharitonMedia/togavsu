@@ -12,13 +12,13 @@
 
 {{if or .Settings .Advanced}}
 <section class="card settings"><h2>Settings</h2>
-{{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token to enable deliveries and show the URL to paste into LawPay.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
+{{if eq .Tab "payments"}}{{if .LawPayWebhookURL}}<p>Webhook URL to paste into LawPay: <code>{{.LawPayWebhookURL}}</code></p>{{else}}<p>Enter a webhook token below. Togavsu then shows the URL to paste into LawPay. Until a token is set, every LawPay webhook is refused.</p>{{end}}<p><a href="/billing/take-payment">Take consultation payment</a> · <a href="/help/topics/admin-payments">Payment help</a></p>{{end}}
 <form method="post" action="/admin/settings" class="settings-form" id="settings-form" novalidate><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="tab" value="{{.Tab}}">
 {{if .Settings}}{{template "settings-fields" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{end}}
 {{if .Advanced}}
 <details class="settings-advanced"{{if .AdvancedOpen}} open{{end}}>
 <summary>Advanced</summary>
-<p class="hint">Raw values for patterns and JSON that need a custom form. Leave this closed unless you need them.</p>
+<p class="hint">Raw values, such as patterns and JSON, that the plain forms above don't edit.</p>
 {{template "settings-fields" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </details>
 {{end}}
@@ -26,7 +26,7 @@
 </form>
 {{template "settings-resets" dict "Rows" .Settings "Root" $ "Tab" .Tab "Advanced" false}}{{template "settings-resets" dict "Rows" .Advanced "Root" $ "Tab" .Tab "Advanced" true}}
 </section>
-{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings in this core yet.</p>
+{{else if not (or (eq .Tab "help") (eq .Tab "users_roles") (eq .Tab "system") (eq .Tab "home_screen") (eq .Tab "appearance") (eq .Tab "modules") (eq .Tab "migration"))}}<p class="hint">This tab has no settings.</p>
 {{end}}
 
 {{if eq .Tab "ai"}}{{template "admin-grid" .Grid}}{{end}}
@@ -91,7 +91,7 @@
     {{else if eq .Kind "bool"}}<select id="v-{{$id}}" name="{{.Key}}:value"><option value="true"{{if eq .Value "true"}} selected{{end}}>On</option><option value="false"{{if eq .Value "false"}} selected{{end}}>Off</option></select>
     {{else if .ProcessorChoices}}{{$v := .Value}}<select id="v-{{$id}}" name="{{.Key}}:value">{{range .ProcessorChoices}}<option value="{{.ID}}"{{if eq .ID $v}} selected{{end}}>{{.Label}}</option>{{end}}</select>
     {{else if .Allowed}}{{if .Suffix}}<span class="setting-affix">{{end}}<select id="v-{{$id}}" name="{{.Key}}:value"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{if .Optional}}<option value="">None</option>{{end}}{{$v := .Value}}{{range .Allowed}}<option{{if eq . $v}} selected{{end}}>{{.}}</option>{{end}}</select>{{if .Suffix}}<span class="setting-suffix" aria-hidden="true">{{.Suffix}}</span></span>{{end}}
-    {{else if .Secret}}<input id="v-{{$id}}" name="{{.Key}}:value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}set; type to replace{{else}}not set{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
+    {{else if .Secret}}<input id="v-{{$id}}" name="{{.Key}}:value" type="password" autocomplete="new-password" placeholder="{{if .SecretSet}}Saved. Type to replace it.{{else}}Not set{{end}}"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>
     {{else if .Suffix}}<span class="setting-affix"><input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}" inputmode="numeric"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}><span class="setting-suffix" aria-hidden="true">{{.Suffix}}</span></span>
     {{else}}<input id="v-{{$id}}" name="{{.Key}}:value" value="{{.Value}}"{{if .Placeholder}} placeholder="{{.Placeholder}}"{{end}}{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{end}}
     </div>

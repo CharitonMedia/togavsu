@@ -5,7 +5,7 @@
 </nav>{{end}}
 {{define "entries"}}
 <table class="ledger">
-<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Type</th><th class="num">Amount</th><th>Method</th><th>Description</th>{{if $.CanWithdraw}}<th>Correct</th>{{end}}</tr></thead>
+<thead><tr><th>Date</th><th>Matter</th><th>Client</th><th>Type</th><th class="num">Amount</th><th>Method</th><th>Description</th>{{if $.CanWithdraw}}<th>Correction</th>{{end}}</tr></thead>
 <tbody>
 {{range .Entries}}
 <tr{{if .ReversesEntryID}} class="reversal"{{end}}>
@@ -43,11 +43,11 @@ its setup bar and the viewer's arrangement of its panels; trust-panel draws one 
 by id. The bodies are the screens' own markup, unchanged in what they read or post. */}}
 {{define "trust-layout"}}{{$l := .Layout}}
 {{$l.Tools}}
-{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+    {{range $i, $p := $main}}{{template "trust-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "trust-panel" ($.Cell $p $i $side)}}{{end}}
@@ -95,7 +95,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{define "panel-new-entry"}}
 <details class="new"{{if .Error}} open{{end}}>
 <summary class="button primary">New entry</summary>
-<p class="hint">A withdrawal that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney. Corrections are reversals; entries are never edited or deleted.</p>
+<p class="hint">An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the responsible attorney. Entries can't be edited or deleted. An attorney or admin fixes one by reversing it.</p>
 <form method="post" action="/trust/ledger" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Account
@@ -180,7 +180,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 {{end}}
 
 {{define "panel-reconcile"}}
-<p class="hint">Enter the bank statement balance. Togavsu shows the ledger total, the sum of client balances and the difference, and keeps the result.</p>
+<p class="hint">Type the date and ending balance from the bank statement. Togavsu totals the ledger and the client balances as of that date and saves them with the difference between the statement and the ledger.</p>
 <form method="post" action="/trust/reconciliation" class="grid">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Account <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>

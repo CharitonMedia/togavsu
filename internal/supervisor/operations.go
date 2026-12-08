@@ -798,7 +798,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 			kept.cleanup()
 		}
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore failed", "The archive was not applied. Existing data was left in place. "+Scrub(err.Error()))
+			_ = o.Outbox.Notify(context.Background(), "Restore failed", "The backup was not restored. Existing data was left in place. Cause: "+Scrub(err.Error()))
 		}
 		rec.Reenter = nil // the existing database stayed live
 		return o.closeStopped(rec, stopped, err, "")
@@ -813,7 +813,7 @@ func (o *Operations) executeRestore(rec RestoreRecord) (done RestoreRecord, err 
 func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, persistErr error) (RestoreRecord, error) {
 	if startErr := o.restoreWriters(rec, stopped); startErr != nil {
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention", "The data was restored and the core did not come back healthy. "+Scrub(startErr.Error()))
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core not healthy", "The backup's data was restored, but the core didn't come back healthy. The restore stays open. Togavsu tries again the next time the supervisor starts. Cause: "+Scrub(startErr.Error()))
 		}
 		return o.keepPending(rec, phaseApplied, writerRecoveryReason(startErr), errors.Join(persistErr, startErr))
 	}
@@ -830,7 +830,7 @@ func (o *Operations) finishApplied(rec RestoreRecord, stopped []ContainerInfo, p
 	}
 	if len(saved.Reenter) > 0 && o.Outbox != nil {
 		_ = o.Outbox.Notify(context.Background(), "Restore finished: enter these secrets again",
-			"The backup came from another computer and does not carry its field encryption key, so what that key sealed cannot be opened here. Enter these again:\n"+strings.Join(saved.Reenter, "\n"))
+			"The backup doesn't carry the field encryption key that sealed the secrets listed below, so Togavsu can't open them here. Enter each listed setting again on its Administrative tab. For each module under Module secrets, open that module and enter its keys again or reconnect its account. Storage backend connection settings and SSNs or EINs go in through the API only: PATCH /api/v1/storage-backends/{id} for a backend and PATCH /api/v1/contacts/{id} for a contact. The list counts SSNs and EINs but doesn't say which contacts held them.\n\nWhat Togavsu couldn't open:\n"+strings.Join(saved.Reenter, "\n"))
 	}
 	return saved, nil
 }
@@ -914,18 +914,18 @@ func (o *Operations) finishCleanup(rec RestoreRecord, stopped []ContainerInfo, e
 			return o.keepPending(rec, phaseApplied, "journal_unpersisted", perr)
 		}
 		if o.Outbox != nil {
-			body := "The restored database is live. The previous database is gone."
+			body := "The restored database is live. Togavsu deleted the previous database."
 			if errors.Is(err, errCommitUnjournaled) {
-				body = "The restored database is live. The commit was not recorded. The previous database is gone."
+				body = "The restored database is live. The commit was not recorded, but Togavsu deleted the previous database."
 			}
 			_ = o.Outbox.Notify(context.Background(), "Restore cleanup finished", body)
 		}
 		return saved, nil
 	}
 	if o.Outbox != nil {
-		body := "The restored database is live. The previous database could not be dropped. "
+		body := "The restored database is live. Togavsu couldn't delete the previous database and tries again the next time the supervisor starts. Cause: "
 		if errors.Is(err, errCommitUnjournaled) {
-			body = "The restored database is live. The commit was not recorded, so the previous database was left in place. "
+			body = "The restored database is live. The commit was not recorded, so the previous database was left in place. Cause: "
 		}
 		cause := err
 		if derr != nil {
@@ -1061,7 +1061,7 @@ func (o *Operations) finishCommittedUnjournaled(rec RestoreRecord, stopped []Con
 			reason = "catalog_unobserved"
 		}
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention", "The restore commit was not recorded. Writers were not restarted and neither recovery database was deleted. "+Scrub(cause.Error()))
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "The restore commit was not recorded, so Togavsu can't tell which database is current. Writers were not restarted: the core stays stopped, and neither database was deleted. Togavsu checks again the next time the supervisor starts. Cause: "+Scrub(cause.Error()))
 		}
 		return o.keepPending(rec, phaseSwapIntended, reason, cause)
 	}
@@ -1075,7 +1075,7 @@ func (o *Operations) finishRollbackUnjournaled(rec RestoreRecord, stopped []Cont
 		kept.cleanup()
 	}
 	if o.Outbox != nil {
-		_ = o.Outbox.Notify(context.Background(), "Restore failed", "The archive was not applied. Existing data was left in place. The loaded database was kept because the rollback was not recorded. "+Scrub(cause.Error()))
+		_ = o.Outbox.Notify(context.Background(), "Restore failed", "The backup was not restored. Existing data was left in place. The loaded database was kept because the rollback was not recorded; it's the copy Togavsu read from the backup. Cause: "+Scrub(cause.Error()))
 	}
 	return o.closeStopped(rec, stopped, cause, "rollback_unjournaled")
 }
@@ -1120,14 +1120,14 @@ func (o *Operations) finishUncertain(rec RestoreRecord, stopped []ContainerInfo,
 		return o.finishCleanup(rec, stopped, ErrRestoreCleanup)
 	case decisionOldIntact:
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention", "The live catalog still has the previous database. Writers are restarted only after that check.")
+			_ = o.Outbox.Notify(context.Background(), "Restore didn't take effect", "Togavsu confirmed that the previous database is still the current one, so the backup was not restored. The core restarts on the previous database.")
 		}
 		return o.closeStopped(rec, stopped, cause, "catalog_old_intact")
 	case decisionMissing:
 		rec.Status = "running"
 		rec.Recovery = "configured_database_absent"
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention", "The configured database name is absent. Writers were not restarted.")
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: database missing", "Togavsu can't find the database it's set to use. The core stays stopped. Togavsu checks again the next time the supervisor starts.")
 		}
 		rec, _ = o.persist(rec, phaseSwapIntended, nil)
 		return rec, cause
@@ -1139,7 +1139,7 @@ func (o *Operations) finishUncertain(rec RestoreRecord, stopped []ContainerInfo,
 			rec.Recovery = "catalog_unobserved"
 		}
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(context.Background(), "Restore needs attention", "The database catalog could not be confirmed. Writers were not restarted and neither database was treated as current.")
+			_ = o.Outbox.Notify(context.Background(), "Restore needs attention: core stopped", "Togavsu couldn't confirm which database is current and has not restarted the core. It checks again the next time the supervisor starts.")
 		}
 		rec, _ = o.persist(rec, phaseSwapIntended, nil)
 		return rec, cause
@@ -1689,7 +1689,7 @@ func (o *Operations) recoverOne(ctx context.Context, item journalRecord) error {
 			return nil
 		case decisionOldIntact:
 			if o.Outbox != nil {
-				_ = o.Outbox.Notify(context.Background(), "Restore failed", "The archive was not applied. Existing data was left in place. The loaded database is still present.")
+				_ = o.Outbox.Notify(context.Background(), "Restore failed", "The backup was not restored. Existing data was left in place. The loaded database is still present; it's the copy Togavsu read from the backup.")
 			}
 			saved, err := o.closeStopped(rec, nil, errors.New("restore interrupted before the database rename committed"), "catalog_old_intact")
 			if saved.Status == "running" {
@@ -2103,7 +2103,7 @@ func (o *Operations) TestRestore(ctx context.Context, id string) error {
 	if err != nil {
 		status = "failed"
 		if o.Outbox != nil {
-			_ = o.Outbox.Notify(ctx, "Test restore failed", Scrub(err.Error()))
+			_ = o.Outbox.Notify(ctx, "Test restore failed", "Backup "+id+" failed its test restore into a temporary database. Cause: "+Scrub(err.Error()))
 		}
 	}
 	if o.Ledger != nil {
@@ -2232,22 +2232,22 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 		}
 	}
 	if safetyID == "" {
-		notify("Restore needs attention", "The database was restored and the core is running. The file bytes were not restored, and there is no safety backup to roll back to. ")
+		notify("Restore needs attention: files not restored", "The database was restored and the core is running, but the stored files were not restored. No safety backup exists to roll back to. Cause: ")
 		return saved, ferr
 	}
 	opID, err := newRestoreOpID(o.now())
 	if err != nil {
-		notify("Restore needs attention", "The database was restored and the core is running. The file bytes were not restored, and the rollback did not start. ")
+		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and the rollback to the safety backup didn't start. Cause: ")
 		return saved, errors.Join(ferr, err)
 	}
 	rb := RestoreRecord{ID: opID, BackupID: safetyID, Source: "rollback:" + rec.ID, Status: "accepted", Started: o.now().UTC()}
 	if _, err := o.persist(rb, phaseAccepted, nil); err != nil {
-		notify("Restore needs attention", "The database was restored and the core is running. The file bytes were not restored, and the rollback did not start. ")
+		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and the rollback to the safety backup didn't start. Cause: ")
 		return saved, errors.Join(ferr, err)
 	}
 	done, rerr := o.executeRestore(rb)
 	if rerr != nil || done.Status != "completed" {
-		notify("Restore needs attention", "The database was restored and the core is running. The file bytes were not restored, and putting the previous database back failed (restore "+opID+"). ")
+		notify("Restore needs attention: files not restored", "The database was restored and the core is running. The stored files were not restored, and putting the previous database back failed (restore "+opID+"). Cause: ")
 		return saved, errors.Join(ferr, rerr)
 	}
 	saved.Error = "files_rolled_back"
@@ -2255,7 +2255,7 @@ func (o *Operations) rollBackFiles(rec RestoreRecord, safetyID string, ferr erro
 	if again, err := o.persist(saved, phaseFailed, nil); err == nil {
 		saved = again
 	}
-	notify("Restore rolled back", "The file bytes could not be restored, so the database was put back from the safety backup taken just before the restore. Existing data is in place; changes made after the restored core started are not kept. ")
+	notify("Restore rolled back", "The stored files couldn't be restored, so Togavsu put the database back from the safety backup taken just before the restore. Existing data is back in place; changes made after the restored core started are not kept. Cause: ")
 	return saved, ferr
 }
 

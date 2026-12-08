@@ -92,7 +92,7 @@ func clientAccessStaff(p domain.Principal) error {
 	if p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff) {
 		return nil
 	}
-	return domain.Forbidden("admin, attorney or staff role is required")
+	return domain.Forbidden("admin, attorney, or staff role is required")
 }
 
 func clientOnlyUser(u domain.User) error {
@@ -322,16 +322,16 @@ func (a *App) mailClientAccess(ctx context.Context, to, temporaryPassword string
 	if a.sysMail == nil {
 		return "skipped"
 	}
-	text := "You have access to the client portal.\n\n" +
+	text := "You now have access to the firm's client portal.\n\n" +
 		"Sign-in email: " + to + "\n" +
 		"Temporary password: " + temporaryPassword + "\n"
 	if url := a.clientAccessSignInURL(); url != "" {
 		text += "Sign-in address: " + url + "\n"
 	}
-	text += "\nSign in and change your password before using the portal."
+	text += "\nSign in with this temporary password, then change it before you use the portal."
 	err := a.sysMail.deliver(ctx, systemMail{
 		Kind: "client_access", To: []string{to},
-		Subject: "Your client portal access", Text: text,
+		Subject: "Your client portal sign-in details", Text: text,
 	})
 	if err == nil {
 		return "sent"

@@ -66,7 +66,7 @@ func (s *Service) CreateFeed(ctx context.Context, p domain.Principal, owner doma
 		return Feed{}, "", err
 	}
 	if !on {
-		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "iCal feeds are turned off on the admin page")
+		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "iCal feeds are off; an admin can turn them on with the iCal feeds setting under Administrative > Calendar")
 	}
 	if owner.IsZero() {
 		if !p.HasRole(domain.RoleAdmin) {
@@ -74,7 +74,7 @@ func (s *Service) CreateFeed(ctx context.Context, p domain.Principal, owner doma
 		}
 	} else {
 		if owner != p.UserID && !p.HasRole(domain.RoleAdmin) {
-			return Feed{}, "", domain.Forbidden("a user feed belongs to its user")
+			return Feed{}, "", domain.Forbidden("only an admin can make a feed for another user")
 		}
 		if _, err := s.activeUser(ctx, "owner_user_id", owner); err != nil {
 			return Feed{}, "", err

@@ -251,7 +251,7 @@ func directoryRoleFilter(r *http.Request) (domain.Role, error) {
 	case domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff, domain.RoleAccountant, domain.RoleClient:
 		return role, nil
 	default:
-		return "", domain.Invalid("role", "role is admin, attorney, staff, accountant or client")
+		return "", domain.Invalid("role", "role is admin, attorney, staff, accountant, or client")
 	}
 }
 

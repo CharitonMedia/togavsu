@@ -17,11 +17,11 @@
 panel's buttons and the hidden panels. A screen's panel bodies are its bp-* templates. */}}
 {{define "billing-panels"}}{{$l := .Layout}}
 {{$l.Tools}}
-{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Customize this page: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+{{if $l.Editing}}<p class="customize-hint" id="customize-hint">Use the buttons on each panel to move it or hide it; each click saves right away. Only you see this arrangement. To keep it under a name, click Save as.</p>{{end}}
 {{$main := $l.In "" false false}}{{$side := $l.In "" true false}}
 <div class="matter-grid billing-grid{{if not $side}} one{{end}}">
   <div class="matter-main">
-    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Use Customize to show one.{{end}}</p>{{end}}{{end}}
+    {{range $i, $p := $main}}{{template "billing-panel" ($.Cell $p $i $main)}}{{else}}{{if $l.Panels}}<p class="muted">Every panel on this page is hidden.{{if not $l.Editing}} Click Customize to show one.{{end}}</p>{{end}}{{end}}
   </div>
   {{if $side}}<aside class="matter-side" aria-label="Side panels">
     {{range $i, $p := $side}}{{template "billing-panel" ($.Cell $p $i $side)}}{{end}}
@@ -83,7 +83,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 <td>{{if .Billable}}Yes{{else}}No{{end}}</td>
 <td>{{if .Locked}}<a class="tag tag-billed" href="/billing/invoices/{{.InvoiceID}}">Billed</a>{{else}}<span class="tag">Unbilled</span>{{end}}</td>
 <td class="actions">{{if .Editable}}<a href="/billing/time/{{.ID}}" hx-get="/billing/ui/time/{{.ID}}/edit" hx-target="closest tr" hx-swap="outerHTML">Edit</a>
-<form class="inline" method="post" action="/billing/time/{{.ID}}/delete" data-confirm="Delete this {{.Hours}} hr entry? This is logged and cannot be undone." hx-post="/billing/time/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this {{.Hours}} hr entry? This is logged and cannot be undone.">{{template "csrf" .CSRF}}<button type="submit" class="link danger">Delete</button></form>
+<form class="inline" method="post" action="/billing/time/{{.ID}}/delete" data-confirm="Delete this {{.Hours}} hr entry? You can't undo this. The audit log keeps a copy." hx-post="/billing/time/{{.ID}}/delete" hx-target="closest tr" hx-swap="outerHTML" hx-confirm="Delete this {{.Hours}} hr entry? You can't undo this. The audit log keeps a copy.">{{template "csrf" .CSRF}}<button type="submit" class="link danger">Delete</button></form>
 {{else if .Locked}}<span class="tag tag-locked" title="A billed entry changes only after its invoice is voided.">Locked</span>{{end}}</td>
 </tr>{{end}}
 
@@ -109,8 +109,8 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 <label>Date <input type="date" name="worked_on" value="{{.Log.Date}}" required></label>
 <label>Duration (hours) <input type="number" name="hours" min="0.01" max="24" step="any" value="{{.Log.Hours}}" placeholder="1.5" required><span class="field-hint">{{.Log.Hint}}</span></label>
 <label>Activity {{$a := .Log.Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range .Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
-<label class="wide">Description <textarea name="description" rows="3" required placeholder="What did you do? One sentence is best.">{{.Log.Description}}</textarea><span class="field-hint">Visible on invoices. Be specific; clients read these.</span></label>
-<label class="check"><input type="checkbox" name="billable" value="1"{{if .Log.Billable}} checked{{end}}> Billable{{if .Log.Flat}}<span class="field-hint">Flat-fee matter, so it starts as non-billable.</span>{{end}}</label>
+<label class="wide">Description <textarea name="description" rows="3" required placeholder="What did you do? One sentence is best.">{{.Log.Description}}</textarea><span class="field-hint">Clients read this on the invoice.</span></label>
+<label class="check"><input type="checkbox" name="billable" value="1"{{if .Log.Billable}} checked{{end}}> Billable{{if .Log.Flat}}<span class="field-hint">Flat-fee matters start as non-billable.</span>{{end}}</label>
 {{end}}
 
 {{define "log_panel"}}{{$pop := ne .Path "/billing/time/log"}}
@@ -125,14 +125,14 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   {{template "log_fields" .}}
   <p class="popout-foot">{{if $pop}}<button type="button" data-popout-close>Cancel</button>{{else}}<a class="button" href="/billing/time">Cancel</a>{{end}} <button type="submit" class="primary">Save time entry</button></p>
 </form>
-{{else}}<p class="muted">Your role cannot log time.</p>{{end}}
+{{else}}<p class="muted">Your role can't log time.</p>{{end}}
 </div>
 {{end}}
 
 {{define "timers_panel"}}{{$pop := ne .Path "/billing/timers"}}{{$csrf := .CSRF}}{{$t := .TimerPanel}}
 <div class="timers-panel popout-panel" id="timers-panel"{{if $pop}} hx-target="this" hx-swap="outerHTML"{{end}}>
-{{if $pop}}<header class="popout-head"><div><h2 id="popout-title">Timers</h2><p class="muted">Up to {{$t.Max}} timers. Pause keeps the clock. Stop and save opens the save review. Nothing is lost.</p></div><button type="button" class="link popout-close" data-popout-close aria-label="Close">&times;</button></header>
-{{else}}<p class="muted">Up to {{$t.Max}} timers. Pause keeps the clock. Stop and save opens the save review. Nothing is lost.</p>{{end}}
+{{if $pop}}<header class="popout-head"><div><h2 id="popout-title">Timers</h2><p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p></div><button type="button" class="link popout-close" data-popout-close aria-label="Close">&times;</button></header>
+{{else}}<p class="muted">Up to {{$t.Max}} timers at once, running or paused.</p>{{end}}
 {{if $t.Notice}}<p class="notice" role="status">{{$t.Notice}}</p>{{end}}
 {{if $t.Error}}<p class="error" role="alert">{{$t.Error}}</p>{{end}}
 {{with $t.Review}}
@@ -146,8 +146,8 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   <label>Activity {{$a := .Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range $.Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
   <input type="hidden" name="increments" value="{{.Increments}}"><input type="hidden" name="hours_shown" value="{{if .Shown}}{{.Shown}}{{else}}{{.Hours}}{{end}}">
   <label>Duration (hours) <input type="number" name="hours" value="{{.Hours}}" min="0.01" max="24" step="any" required><span class="field-hint">{{.Hint}}</span></label>
-  <label>Description <textarea name="description" rows="3" required placeholder="What did you do?">{{.Description}}</textarea><span class="field-hint">Visible on invoices.</span></label>
-  <label class="check"><input type="checkbox" name="billable" value="1"{{if .Billable}} checked{{end}}> Billable{{if .Flat}}<span class="field-hint">Flat-fee matter, so it starts as non-billable.</span>{{end}}</label>
+  <label>Description <textarea name="description" rows="3" required placeholder="What did you do?">{{.Description}}</textarea><span class="field-hint">Clients read this on the invoice.</span></label>
+  <label class="check"><input type="checkbox" name="billable" value="1"{{if .Billable}} checked{{end}}> Billable{{if .Flat}}<span class="field-hint">Flat-fee matters start as non-billable.</span>{{end}}</label>
   <p class="popout-foot"><a class="button" href="/billing/timers"{{if $pop}} hx-get="/billing/ui/timers"{{end}}>Back to timer</a> <button type="submit" class="primary">Save time entry</button></p>
 </form>
 {{else}}
@@ -181,6 +181,6 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 </form>
 {{end}}
 {{end}}
-<p class="muted popout-note">A timer only becomes a time entry when you save it.</p>
+<p class="muted popout-note">A timer becomes a time entry only when you save it.</p>
 </div>
 {{end}}

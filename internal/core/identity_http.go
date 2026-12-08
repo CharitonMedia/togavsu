@@ -357,7 +357,7 @@ type factorBody struct {
 }
 
 func (b factorBody) factor() (identity.Factor, error) {
-	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code or reauthentication_token")
+	errFactor := domain.Invalid("factor", "give exactly one of current_password, totp_code, recovery_code, or reauthentication_token")
 	var proof string
 	for _, v := range []string{b.Password, b.TOTP, b.Recovery, b.Reauth} {
 		if v == "" {
@@ -555,8 +555,8 @@ func (m resetMailer) SendPasswordReset(email, token string) error {
 		Subject: "Reset your Togavsu password",
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
 			"Reset token: " + token + "\n\n" +
-			"Send it with your new password to POST /api/v1/auth/password-resets/confirm. " +
-			"The token works once and expires soon. If you did not ask for this, ignore this message.",
+			"To set a new password, send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
+			"The token works once and expires soon. If you didn't ask for this, ignore this message; your password stays the same.",
 	})
 	if err != nil {
 		// Logged without the token or the address. Returning the error would answer a

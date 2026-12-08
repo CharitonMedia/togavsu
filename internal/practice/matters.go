@@ -321,7 +321,7 @@ func (s *Service) ReopenMatter(ctx context.Context, p domain.Principal, id domai
 	}
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
-		return domain.Matter{}, domain.Invalid("reason", "a reason is required")
+		return domain.Matter{}, domain.Invalid("reason", "type a reason for reopening the matter")
 	}
 	prev, err := s.db.Matter(ctx, id)
 	if err != nil {
@@ -503,7 +503,7 @@ func (s *Service) pinDef(ctx context.Context, p domain.Principal, matter domain.
 	label := def.Label
 	if def.ModuleID == "" && label == MarkerAlsoAsked {
 		if area.IsZero() {
-			return MatterMarker{}, domain.Invalid("practice_area_id", "name the practice area")
+			return MatterMarker{}, domain.Invalid("practice_area_id", "type a practice area id; Also asked about needs one")
 		}
 		if _, err := s.db.Area(ctx, area); err != nil {
 			return MatterMarker{}, domain.Invalid("practice_area_id", "unknown practice area")
@@ -785,7 +785,7 @@ func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {
 	}
 	var warnings []Warning
 	if unpaid > 0 {
-		warnings = append(warnings, Warning{Code: WarnUnpaidInvoice, Detail: fmt.Sprintf("%d unpaid invoice balance %s", unpaid, cents)})
+		warnings = append(warnings, Warning{Code: WarnUnpaidInvoice, Detail: fmt.Sprintf("This matter's unpaid invoices: %d, with %s still due", unpaid, cents)})
 	}
 	var trust domain.Cents
 	for _, row := range s.db.TrustBalances() {
@@ -799,7 +799,7 @@ func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {
 		trust = sum
 	}
 	if trust != 0 {
-		warnings = append(warnings, Warning{Code: WarnNonzeroTrust, Detail: "trust balance " + trust.String()})
+		warnings = append(warnings, Warning{Code: WarnNonzeroTrust, Detail: "Remaining trust balance: " + trust.String()})
 	}
 	if warnings == nil {
 		warnings = []Warning{}

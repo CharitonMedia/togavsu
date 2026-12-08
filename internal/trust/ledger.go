@@ -489,7 +489,7 @@ func (s *Service) Flags(ctx context.Context, who domain.Principal, f FlagFilter)
 		return Page[Flag]{}, domain.Invalid("status", "status is open or resolved")
 	}
 	if f.Scope != "" && f.Scope != ScopeMatter && f.Scope != ScopeClient && f.Scope != ScopeAccount {
-		return Page[Flag]{}, domain.Invalid("flag_scope", "flag_scope is matter, client or account")
+		return Page[Flag]{}, domain.Invalid("flag_scope", "flag_scope is matter, client, or account")
 	}
 	rows, err := s.visibleFlags(ctx, who, f)
 	if err != nil {
@@ -537,7 +537,7 @@ func (s *Service) visibleFlags(ctx context.Context, who domain.Principal, f Flag
 func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id domain.ID, note string) (Flag, error) {
 	note = trimmed(note)
 	if note == "" {
-		return Flag{}, domain.Invalid("note", "a resolution note is required")
+		return Flag{}, domain.Invalid("note", "Type a resolution note.")
 	}
 	f, err := s.flag(ctx, id)
 	if err != nil {
@@ -555,7 +555,7 @@ func (s *Service) ResolveFlag(ctx context.Context, who domain.Principal, id doma
 			return err
 		}
 		if cur.Status != "open" {
-			return domain.Conflict("the flag is already resolved")
+			return domain.Conflict("This flag is already resolved.")
 		}
 		now := s.now()
 		if _, err := s.q(ctx).ExecContext(ctx, `UPDATE trust_flags SET resolved_at = $1, resolved_by = $2, resolution_note = $3, updated_at = $1 WHERE id = $4`,

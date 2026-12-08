@@ -11,7 +11,7 @@ AC-041 needs a DOCX saved by the editor to open in Microsoft Word with no repair
   go test -count=1 -v -run '^TestBrowserEditPageE2E$' ./internal/editor/
   ```
 
-  Exit code 0; the test passed, including `CheckDOCX` on the saved bytes and the check that both texts are in the saved version. The only change for the run was an uncommitted line that wrote those saved bytes out of the test.
+  Exit code 0; the test passed, including `CheckDOCX` on the saved bytes and the check that both texts are in the saved version. The only change for the run was an uncommitted line that wrote those saved bytes out of the test; `TOGAVSU_WORD_EVIDENCE_OUT` now does that.
 - SHA-256 `6b682ce27a331c3089ea6323a22e6fb47a7e24a6efb5f36e94d0d6d9c187589b`, 6,585 bytes.
 
 ## The Word run
@@ -49,4 +49,6 @@ A separate probe, opening each file with alerts on and nothing else, confirmed t
 
 ## When to repeat it
 
-The runner keeps AC-041 pending once anything under `internal/editor/`, `web/editor/`, `internal/domain/defaults.go` (the LawCraft pin) or `deploy/core.Dockerfile` changes after the revision above. Then save a new file the same way, run the Word check on it, and update this record and the evidence entry (file, SHA-256, revision).
+Anything under `internal/editor/`, `web/editor/`, `internal/domain/defaults.go` (the LawCraft pin) or `deploy/core.Dockerfile` that changes after the revision above can change what the editor saves. The `word-evidence` check (`scripts/ci/test-word-evidence.sh`) answers whether it did: inside the core image built at HEAD, it runs `TestBrowserEditPageE2E` again and compares the DOCX the browser editor saves with [AC-041-word.docx](AC-041-word.docx). They must be the same file byte for byte: every local header, every part's compressed bytes, anything after a part (such as a data descriptor), the physical order of the parts, every central directory record, and the end record with the archive comment. Only what changes on every save may differ: each entry's DOS time and date, and the created and modified dates in `docProps/core.xml`, with that part's CRC-32, sizes and compressed bytes and the offsets after it. `core.xml`'s text must be identical once the dates are blanked, its CRC-32 and sizes in the central record and in the local header (or its data descriptor) must match its data, and each date must still be a W3CDTF UTC time (`internal/editor/word_evidence_test.go`). When it passes, HEAD saves the file Word opened, so this record still holds and the runner keeps AC-041 passing. Every Core tests run also logs the same comparison (`AC-041 word evidence: reproduced` or `differs`) from `scripts/ci/test-core-image-cases.sh`, without failing on it.
+
+When it fails, AC-041 stays pending until the Word check is repeated: run `scripts/ci/test-word-evidence.sh` with `TOGAVSU_WORD_EVIDENCE_OUT` set to keep the newly saved DOCX, run `word-check.ps1` on it, and update this record and the evidence entry (file, SHA-256, revision).

@@ -498,7 +498,7 @@ func (h *Handler) listRepl(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	if s := q.Get("status"); s != "" && s != ReplenishActive && s != ReplenishSatisfied && s != ReplenishCancelled {
-		writeErr(w, domain.Invalid("status", "status is active, satisfied or cancelled"))
+		writeErr(w, domain.Invalid("status", "status is active, satisfied, or cancelled"))
 		return
 	}
 	page, err := h.Svc.Replenishments(r.Context(), p, qID(r, "matter_id"), q.Get("status"), q.Get("cursor"), limit)

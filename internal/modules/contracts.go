@@ -79,7 +79,7 @@ func (s *Service) LinkContract(ctx context.Context, p domain.Principal, in Contr
 	in.ConsumerID = strings.TrimSpace(in.ConsumerID)
 	in.ProviderID = strings.TrimSpace(in.ProviderID)
 	if in.Contract == "" || in.ConsumerID == "" || in.ProviderID == "" {
-		return ContractLink{}, domain.Invalid("contract", "contract, consumer_id and provider_id are required")
+		return ContractLink{}, domain.Invalid("contract", "contract, consumer_id, and provider_id are required")
 	}
 	for field, id := range map[string]string{"consumer_id": in.ConsumerID, "provider_id": in.ProviderID} {
 		if marketplace.ReservedModuleID(id) {
@@ -482,7 +482,7 @@ func (s *Service) PushContractEvent(ctx context.Context, p domain.Principal, con
 		return domain.Forbidden("module does not provide " + contract)
 	}
 	if in.ConsumerID == "" || in.ID == "" || in.Contract != contract || in.OccurredAt == "" {
-		return domain.Invalid("event", "id, contract, consumer_id and occurred_at are required")
+		return domain.Invalid("event", "id, contract, consumer_id, and occurred_at are required")
 	}
 	if _, err := time.Parse(time.RFC3339Nano, in.OccurredAt); err != nil {
 		return domain.Invalid("occurred_at", "use an RFC3339 timestamp")

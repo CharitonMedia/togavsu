@@ -4,7 +4,7 @@
 <!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
 Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, type a matter id or pick a kind (court date, client meeting, deadline, block, or other) and click **Filter**. A matter's id is the last part of its page address, after /practice/matters/. Click **New event** to add one. The Today's calendar widget on Home opens this page on today, in day view.
 
-The calendar, an event, deadlines, a deadline, available dates, and calendar feeds each show their parts as panels, such as Overdue deadlines, Reminders, New event, Filters, and the calendar itself. Click **Customize** to hide a panel, move it up or down, or move it to the side column and back. **Save as**, **Reset**, **Manage setups**, and the **Page setup** picker keep named setups for each page, the same as on the [Matter screen](/help/topics/practice-matter). Overdue deadlines and Reminders show only when they have something in them, except while you customize.
+Panels make up each calendar page: the calendar, an event, Deadlines, a deadline, Available dates, and Calendar feeds. Overdue deadlines and Reminders start at the top of each and show only when they have something in them, or while you customize. Click **Customize** to move or hide a panel. Setups work the way they do on the [Matter screen](/help/topics/practice-matter), kept separately for each page.
 
 ## Event {#calendar-event}
 <!-- template: calendar/event.html | path: /calendar/events/{id} | where: Calendar > an event | keywords: attendees, travel, location -->
@@ -44,7 +44,7 @@ Each file also shows its Doc Tender status. Doc Tender names new files and recor
 
 This screen can't move a file to another folder or set its status (draft, final, executed, filed, or received). It can't make a zip download or restore an older version either. Those take an agent or a script with an API token, working through `/api/v1/files` and `/api/v1/file-archives`. An admin issues tokens on [Agents and API](/help/topics/admin-agents_api).
 
-The Upload, Folders, and Files panels can be arranged. Click **Customize** to hide one, move it up or down, or move it to the side column. **Save as** keeps the arrangement as a named setup, the same as on the [Matter screen](/help/topics/practice-matter).
+Click **Customize** to move or hide the Upload, Folders, and Files panels. **Save as** keeps an arrangement as a setup; the [Matter screen](/help/topics/practice-matter) topic covers the rest.
 
 ## A file {#files-file}
 <!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
@@ -56,7 +56,7 @@ The table lists every storage backend with its kind, encryption, health, and the
 
 To move everything to another backend, pick **From** and **To** under Move files and click **Move all files**. When the copy is done, click **Confirm and delete old copies**. Storage alerts lists any file that failed its integrity check.
 
-The Storage backends, Move files, and Storage alerts panels can be arranged with **Customize** and kept as named setups, the same as on the [Matter screen](/help/topics/practice-matter).
+**Customize** moves or hides the Storage backends, Move files, and Storage alerts panels; see the [Matter screen](/help/topics/practice-matter) topic for setups.
 
 ## Document editor {#editor-edit}
 <!-- template: editor/edit.html | path: /files/{file_id}/edit | where: Matter screen > Files > Edit | keywords: lawcraft, edit lock, save version -->

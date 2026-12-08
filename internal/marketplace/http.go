@@ -66,7 +66,7 @@ func (h *Handler) writeCaller(r *http.Request) (domain.Principal, error) {
 	if r.Header.Get("Cookie") != "" {
 		c, err := r.Cookie(practice.CSRFCookie)
 		if err != nil || c.Value == "" || r.Header.Get("X-CSRF-Token") != c.Value {
-			return domain.Principal{}, domain.Forbidden("csrf")
+			return domain.Principal{}, domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 		}
 	}
 	return p, nil
@@ -93,7 +93,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(me)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this request; try again, and if it keeps failing, use Report a problem at the bottom of the sidebar"})
 }
 
 var (
