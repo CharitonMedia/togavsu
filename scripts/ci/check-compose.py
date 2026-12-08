@@ -23,6 +23,11 @@ required = [
     "TOGAVSU_MODULE_NETWORK: ${COMPOSE_PROJECT_NAME:-togavsu}_modules",
     "networks:\n  modules:\n    internal: true",
 ]
+required += [
+    "  category_model:\n    internal: true",
+    "    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}\n    user: \"65532:65532\"\n    networks: [category_model]\n",
+    "        aliases: [togavsu-core-modules]\n      category_model: {}\n",
+]
 missing = [item for item in required if item not in text]
 if missing:
     print("compose.yaml missing:", ", ".join(missing), file=sys.stderr)

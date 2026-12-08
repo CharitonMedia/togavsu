@@ -1,6 +1,6 @@
 {
   "name": "togavsu-setup",
-  "description": "Install and set up Togavsu for a firm: Docker, the signed release, first-run setup, modules, mail, the AI provider and a checked backup.",
+  "description": "Installs Togavsu for a law firm with Docker, from the release signature check to a backup it has test-restored.",
   "version": "0.1.0",
   "author": {
     "name": "Chariton Media",

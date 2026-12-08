@@ -2,44 +2,65 @@
 
 ## Matters {#practice-matters}
 <!-- template: practice/matters.html | path: /practice/matters | where: Sidebar > Matters | keywords: create matter, status, open matters, list -->
-Lists every matter you can see; walled matters are absent unless you are inside the wall. Filter by status. The New matter button above the list opens the form for a new matter.
+Every matter you can see gets a row on Sidebar > Matters with its number, name, and status. A walled matter shows up only for people inside the wall. Click a matter's number to open it, or click **New matter** above the list to start one. **Next page** shows more. The **Matters missing a case number** link at the bottom opens that worklist.
 
 ## New matter {#practice-matter-new}
 <!-- template: practice/matter_new.html | path: /practice/matters/new | where: Sidebar > Matters > New matter, or New in the top bar | keywords: create matter, open a matter, matter number -->
-Opens a new matter with its name, practice area and billing type; the matter gets its number (YYYY-NNNN by default). Create matter saves it and opens the matter screen, where you add the client, parties and responsible attorney; Cancel goes back to the list.
+Type the matter's name and practice area. Pick the billing type: hourly, flat, mixed, contingency, or pro bono. Click **Create matter**. Togavsu gives the matter its number (YYYY-NNNN by default) and opens the matter screen. Add the client, the other parties, and the responsible attorney there.
 
 ## Matter screen {#practice-matter}
 <!-- template: practice/matter.html | path: /practice/matters/{matter_id} | where: Sidebar > Matters > a matter | keywords: parties, at a glance, timeline, conflict check, notes, edit history -->
-The header shows the number, name, status, client, responsible attorney and markers. At a Glance shows stage, trust balance, time logged, days open, invoices and files. Tabs hold parties, time, expenses, invoices, trust, calendar and deadlines, notes and module tabs. Run the conflict check from here; attorneys decide each hit. The Case Timeline lists every event newest first, and Edit history shows each change from the audit log.
+The top of the matter screen shows its number, name, status, client, responsible attorney, and markers. An "Unchecked conflicts" badge means a party was added or changed after its last conflict check. Click **Run conflict check** to clear it. The **Files** button opens the matter's files.
+
+At a glance shows the stage, trust balance, time logged, days open, and invoices.
+
+Under **Edit matter**, change the name, court, stage, case number, or responsible attorney, then click **Save matter**. The attorney box is labeled Responsible attorney user id and takes an id, not a name. An admin can copy it from the end of the address of that attorney's **Edit** page on Administrative > Users and roles. **Close matter** opens the close page. On a closed matter, an attorney or admin can type a reason and click **Reopen matter**.
+
+Further down the page:
+
+- Parties. Type the contact id and pick a role. Tick Primary for the main party, then click **Add party**. A contact's id is the last part of its page address, after /practice/contacts/.
+- Notes. Type a title and body and click **Add note**.
+- Conflict check. Click **Run conflict check**. Only an attorney can decide a hit: pick clear, escalate, or no-go and click **Record decision**. The reason box is optional, and only attorneys can read what goes in it.
+- Custom fields. The practice area decides which ones show. Fill them in and click **Save custom fields**.
+- Markers. Pick one from the list and click **Set marker**. To take one off, click the **Remove** button with its name.
+- Case timeline, newest first.
+- Any sections your installed modules add.
+- Edit history, every change with who made it and when.
 
 ## Close a matter {#practice-close}
 <!-- template: practice/close.html | path: /practice/matters/{matter_id}/close | where: Matter screen > Close | keywords: close reason, warnings, unpaid, trust balance -->
-A matter can always close. An unpaid invoice balance or a nonzero trust balance shows a warning you acknowledge; neither blocks the close. An attorney or admin can reopen it later with a reason.
+If the matter has an unpaid invoice balance or money left in trust, the page shows a warning first. The warning doesn't block the close. Type a close reason if you want one, then click **Close matter**. An attorney or admin can reopen it later from the matter screen with a reason.
 
 ## Matters missing a case number {#practice-needs-case-number}
 <!-- template: practice/needs_case_number.html | path: /practice/matters/needs-case-number | where: Sidebar > Matters > Missing case number | keywords: docket, worklist -->
-Lists open matters with no case number that have a court or something shaped like a docket number in the name. Each row opens the matter; filling the case number removes it. The page changes no data.
+This list shows open matters with no case number that have a court set or a name that looks like it holds a docket number. Click a row to open the matter and fill in the case number. Once you do, the matter drops off the list. Nothing on this page changes a matter by itself.
 
 ## Contacts {#practice-contacts}
 <!-- template: practice/contacts.html | path: /practice/contacts | where: Sidebar > Contacts | keywords: people, organizations, create contact, archive -->
-Lists people and organizations. The New person button above the list opens the form for a new contact. Archived contacts stay searchable.
+Sidebar > Contacts lists people and organizations by name and kind. Archived contacts come after the active ones, and search still finds them. Click a name to open the contact. To add someone, use **New person**.
 
 ## New person {#practice-contact-new}
 <!-- template: practice/contact_new.html | path: /practice/contacts/new | where: Sidebar > Contacts > New person, or New in the top bar | keywords: create contact, add person, organization -->
-Adds a person or an organization by name. Create contact saves it and opens the contact screen, where you add more addresses, emails, phones and custom fields; Cancel goes back to the list.
+Pick person or organization. For a person, type the given and family names. For an organization, type its name. Click **Create contact**. Togavsu saves it and opens the contact screen, where you fill in custom fields. Phone numbers come in through the API; the contact screen lists them but has no way to add one.
 
 ## Contact screen {#practice-contact}
 <!-- template: practice/contact.html | path: /practice/contacts/{contact_id} | where: Sidebar > Contacts > a contact | keywords: phones, emails, addresses, custom fields, ssn -->
-Shows the contact's names, addresses, emails and phones with their history, matters, notes, custom fields and edit history. SSN and EIN show redacted to roles without attorney-only access.
+The contact screen shows the kind, any other names the contact goes by, and whether it's archived. Phone numbers come first.
+
+Fix a given, family, or preferred name in the **Edit contact** box, and click **Save contact** when you're done. **Archive contact** keeps the contact and its history; this screen has no button to undo it. Fill in the custom fields and click **Save custom fields**. Edit history lists every change, with when, who, and the old and new values.
+
+A contact's SSN or EIN comes through the API only. Anyone who isn't an attorney or admin sees it redacted.
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->
-Every note you can see across matters and contacts. Search the title or body and filter by matter, author, tag and dates. Pinned notes come first, then newest, 25 a page.
+Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. The Matter and Author boxes also narrow it, but they take ids, not names. A matter's id is the last part of its page address, after /practice/matters/. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
 
 ## Activities Feed {#practice-activity}
 <!-- template: practice/activity.html | path: /practice/activity | where: Activity > Activities Feed | keywords: recent activity, clients, staff, agents -->
-The last 30 days of activity across the firm, newest first, grouped under Today, Yesterday, Earlier this week and Earlier this month. Tabs filter to clients, staff and agents; staff chips filter to one person. Walled matters stay hidden.
+By default, the Activities Feed shows the last 30 days of activity across the firm, newest first. It's grouped under Today, Yesterday, Earlier this week, Earlier this month, and Earlier.
+
+The tabs at the top filter to All, Clients, Staff, or Agents, with a count on each. Click a staff member's name to see only that person's activity. Activity on a matter you're walled off from is left out of the list and the counts.
 
 ## Practice search page {#practice-search}
 <!-- template: practice/search.html | path: /practice/search | where: Header > Search > full results | keywords: search results -->
-The full-page view of a search, grouped by scope. It uses the same search service as the header box.
+This page shows the full results of a search, grouped by scope. It runs the same search as the box in the header.

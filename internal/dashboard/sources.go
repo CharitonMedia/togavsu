@@ -37,6 +37,28 @@ type ReviewQueue interface {
 	OpenCount(ctx context.Context, p domain.Principal) (int, error)
 }
 
+// noticeWatch is the part of the Doc Tender service behind the home banner when the
+// daily needs-attention notice is overdue (*doctender.Service satisfies it).
+type noticeWatch interface {
+	NoticeAlert(ctx context.Context, p domain.Principal) (string, error)
+}
+
+// HomeAlerts are the home screen's banners for p: today, Doc Tender's warning to admins
+// that its daily notice has not gone out in over 26 hours. Nil when nothing can raise one.
+func (c CoreServices) HomeAlerts() func(ctx context.Context, p domain.Principal) ([]string, error) {
+	w, ok := c.DocTender.(noticeWatch)
+	if !ok || w == nil {
+		return nil
+	}
+	return func(ctx context.Context, p domain.Principal) ([]string, error) {
+		msg, err := w.NoticeAlert(ctx, p)
+		if err != nil || msg == "" {
+			return nil, err
+		}
+		return []string{msg}, nil
+	}
+}
+
 func (c CoreServices) now() time.Time {
 	if c.Now != nil {
 		return c.Now()
@@ -436,7 +458,7 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 	for _, g := range res.Groups {
 		sg := SearchGroup{Scope: g.Scope, Hits: []SearchHit{}}
 		for _, h := range g.Hits {
-			sg.Hits = append(sg.Hits, SearchHit{Title: h.Title, Subtitle: h.Subtitle, RecordType: h.RecordType, TargetPath: h.TargetPath})
+			sg.Hits = append(sg.Hits, SearchHit{Title: h.Title, Subtitle: h.Subtitle, RecordType: h.RecordType, TargetPath: h.TargetPath, RecordID: string(h.RecordID)})
 		}
 		out = append(out, sg)
 	}

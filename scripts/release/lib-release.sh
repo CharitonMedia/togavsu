@@ -71,6 +71,13 @@ import sys
 import tarfile
 
 IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki'.split()
+# The core release's images: core, supervisor and Laya, the category model (REL-01).
+CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-laya']
+# The only Laya model files the image may ship, as paths under deploy/laya/model/:
+# the weights, the encoder and tokenizer settings and the two model settings files,
+# plus the optional question file. Training data and the training checkpoint never ship.
+LAYA_REQUIRED = 'model.safetensors rl_agent_config.json checkpoint_meta.json encoder/config.json tokenizer/tokenizer.json tokenizer/tokenizer_config.json'.split()
+LAYA_OPTIONAL = ['question.json']
 SEMVER = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?'
 DIGEST = r'sha256:[0-9a-f]{64}'
 
@@ -161,7 +168,7 @@ def main(args):
         doc = load(path)
         need(doc['tag'] == tag and doc['signed'] is False and doc['transparency_log'] is False, 'invalid digests.json release metadata')
         need(isinstance(doc['revision'], str) and doc['revision'], 'missing release revision')
-        names = ['togavsu-' + ident] if ident else ['togavsu-core', 'togavsu-supervisor']
+        names = ['togavsu-' + ident] if ident else CORE_IMAGES
         images = doc['images']
         need(len(images) == len(names) and {i['name'] for i in images} == set(names), 'unexpected release images')
         if ident:
@@ -199,6 +206,23 @@ def main(args):
             need(len(members) == 1 and members[0].isfile(), 'expected one packaged manifest')
             text = archive.extractfile(members[0]).read().decode('utf-8')
         manifest(text, ident, version, image, digest)
+    elif mode == 'laya':
+        # sha256sum lines, paths relative to the model folder: <sha256>  ./<path>.
+        # Prints each path and its laya-model release asset name (/ written as __).
+        text = pathlib.Path(a[0]).read_bytes().decode('utf-8')
+        need('\r' not in text, 'laya-model.sha256 must use plain newlines')
+        paths = []
+        for line in text.splitlines():
+            match = re.fullmatch(r'[0-9a-f]{64} [ *]\./(\S+)', line)
+            need(match, 'laya-model.sha256 lines must read <sha256>  ./<path>: ' + line)
+            path = match[1]
+            need(path in LAYA_REQUIRED + LAYA_OPTIONAL, 'laya-model.sha256 names a file the Laya image may not ship: ' + path)
+            need(path not in paths, 'laya-model.sha256 names ' + path + ' twice')
+            paths.append(path)
+        missing = [path for path in LAYA_REQUIRED if path not in paths]
+        need(not missing, 'laya-model.sha256 is missing ' + ', '.join(missing))
+        for path in paths:
+            print(path, path.replace('/', '__'))
     elif mode == 'sha256':
         print(hashlib.sha256(pathlib.Path(a[0]).read_bytes()).hexdigest())
     else:
@@ -277,7 +301,7 @@ try:
         env.update(TAG=tag, DIGEST=inputs['digest'], SIGNATURE=inputs['signature'], PAYLOAD=inputs['payload'],
                    DIGESTS_FILE=str(root / 'assets' / repo / tag / 'digests.json'),
                    RELEASE_KEY=env['RELEASE_PUBLIC_KEY'],
-                   ALLOWED_IMAGES='togavsu-core togavsu-supervisor' if name == 'togavsu' else name)
+                   ALLOWED_IMAGES='togavsu-core togavsu-supervisor togavsu-laya' if name == 'togavsu' else name)
         subprocess.run(['bash', env['LOCAL_RELEASE_ATTACH_SCRIPT']], env=env, check=True)
         path = root / 'runs' / repo / (tag + '.json')
         runs = json.loads(path.read_text()) if path.exists() else []
