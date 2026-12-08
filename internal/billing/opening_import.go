@@ -275,7 +275,7 @@ func (s *Service) openingImportFloor(ctx context.Context) (floor int, label stri
 		}
 	}
 	if !found {
-		return int(0), "", fmt.Errorf(`set Starting Invoice Number under Administrative > Time and billing first; invoice numbering starts at that number, and imported invoices must use lower numbers`)
+		return int(0), "", fmt.Errorf(`Set Starting Invoice Number under Administrative > Time and billing first. Invoice numbering starts at that number, and imported invoices must use lower numbers.`)
 	}
 	return lowest, "the lowest normal invoice number", nil
 }
