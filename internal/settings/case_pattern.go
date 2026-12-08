@@ -17,7 +17,8 @@ const (
 // DeriveCasePattern turns one real case number into the stored regexp form.
 // Digit runs become \d{n}, except the last digit run which becomes \d+; letter
 // runs become [A-Z]{n}; every other character is matched literally; the result
-// is anchored with ^ and $.
+// is anchored with ^ and $. Letters and digits must be ASCII; lengths count
+// characters.
 func DeriveCasePattern(example string) (string, error) {
 	ex := strings.TrimSpace(example)
 	if ex == "" {
@@ -27,11 +28,16 @@ func DeriveCasePattern(example string) (string, error) {
 	if utf8.RuneCountInString(ex) > 40 {
 		return "", fmt.Errorf("%w: example %q is longer than 40 characters", ErrInvalid, ex)
 	}
+	// The derived pattern uses \d and [A-Z], which match ASCII only, so a letter or
+	// digit outside A to Z and 0 to 9 would give a pattern that never matches its
+	// own example.
 	hasDigit := false
 	for _, r := range ex {
+		if (unicode.IsDigit(r) || unicode.IsLetter(r)) && r > unicode.MaxASCII {
+			return "", fmt.Errorf("%w: example %q has a letter or digit other than A to Z and 0 to 9", ErrInvalid, ex)
+		}
 		if unicode.IsDigit(r) {
 			hasDigit = true
-			break
 		}
 	}
 	if !hasDigit {
