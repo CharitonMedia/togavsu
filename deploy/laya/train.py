@@ -292,10 +292,17 @@ def main():
         "new": score(out, qid, question, test_rows, args.threshold, device),
     }
     cur, new = report["current"], report["new"]
-    better = (new["accuracy"] or 0) > (cur["accuracy"] or 0) and (new["applied_accuracy"] or 0) >= (cur["applied_accuracy"] or 0)
+    # Better: no worse on the picks it makes alone, and either more right overall or as
+    # many right while settling more documents without the language model.
+    na, ca = new["accuracy"] or 0, cur["accuracy"] or 0
+    better = (new["applied_accuracy"] or 0) >= (cur["applied_accuracy"] or 0) and (
+        na > ca or (na == ca and new["applied_without_language_model"] > cur["applied_without_language_model"]))
     report["new_is_better"] = better
     with open(out / "report.json", "w") as fh:
         json.dump(report, fh, indent=2)
+    # The service runs as its own user, so the new model must be readable by others.
+    for p in [out, *out.rglob("*")]:
+        p.chmod(0o755 if p.is_dir() else 0o644)
     print(json.dumps(report, indent=2))
     print("The new model is %s. Report: %s" % ("better on the test set" if better else "NOT better; keep the current one", out / "report.json"))
 

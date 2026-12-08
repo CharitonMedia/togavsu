@@ -51,10 +51,10 @@ Docker Desktop on Windows and Mac skips that step. Then run this, with a new fol
 
 `docker compose run --rm laya-train --train /var/lib/togavsu-laya/category-training.jsonl --out /var/lib/togavsu-laya/model-2026-12`
 
-The trainer has no network access. It starts from the model you run now, holds back 15% of the documents to test on and leaves the running model alone. It won't write into a folder that already has files in it.
+On the processor, 100 documents took 3 minutes on a 64-core server; plan on about an hour for every 2,000, longer on a smaller machine. The trainer has no network access. It starts from the model you run now, holds back 15% of the documents to test on and leaves the running model alone. It won't write into a folder that already has files in it.
 
 ### 3. Read the report
-The last line says whether the new model did better on the test documents. report.json in the new folder has the numbers for both models: how many each got right, how many each would have decided without the categorizing model, how often those picks were right, and the ten most common mix-ups. Better means more right overall and no worse on the picks it makes alone. If it isn't better, delete the new folder and keep what you have.
+The last line says whether the new model did better on the test documents. report.json in the new folder has the numbers for both models: how many each got right, how many each would have decided without the categorizing model, how often those picks were right, and the ten most common mix-ups. Better means it's no worse on the picks it makes alone, and it either got more right or got as many right while settling more documents itself. If it isn't better, delete the new folder and keep what you have.
 
 ### 4. Switch to the new model
 Add one line to .env in the Togavsu folder, with your folder name:
