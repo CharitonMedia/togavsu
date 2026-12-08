@@ -5,7 +5,7 @@
     "title": "Togavsu Core API",
     "version": "1.0.0",
     "summary": "The versioned HTTP contract for every core feature of Togavsu, a law-practice management system.",
-    "description": "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. The running core sends error bodies with code, message, and, when one field is at fault, field, and they don't match the Problem schema here. Where an operation lists validation_failed, the running core sends validation, except on the backup restore and destination test routes. docs/api/conventions.md describes what the running core does."
+    "description": "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. The running core sends error bodies with code, message, and, when one field is at fault, field, and they don't match the Problem schema here. Where an operation lists validation_failed, the running core sends validation; only the backup, backup destination, upload, and restore routes send validation_failed. docs/api/conventions.md describes what the running core does."
   },
   "servers": [
     {
@@ -405,7 +405,7 @@
       "post": {
         "operationId": "postMcp",
         "summary": "MCP transport",
-        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated before the method is read. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a tool result with isError true and the problem body in structuredContent. The security list on this operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; the running core refuses both.",
+        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a tool result with isError true and the core's error body in structuredContent. The security list on this operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; the running core refuses both.",
         "tags": [
           "Platform"
         ],
@@ -1769,7 +1769,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -2015,7 +2015,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -3177,7 +3177,7 @@
       "patch": {
         "operationId": "updateMeSettings",
         "summary": "Update my settings",
-        "description": "The idle timeout can be any value up to the firm maximum.",
+        "description": "idle_timeout_seconds runs from 60 seconds up to the firm's idle timeout; a value outside that range returns validation on idle_timeout_seconds.",
         "tags": [
           "Identity"
         ],
@@ -3761,7 +3761,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "user_id",
@@ -4041,7 +4041,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -5083,7 +5083,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "phone_id",
@@ -5230,7 +5230,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "ids",
@@ -6082,7 +6082,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -6863,7 +6863,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "q",
@@ -7688,7 +7688,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -8052,7 +8052,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "contact_id",
@@ -8802,7 +8802,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "contact_id",
@@ -9566,7 +9566,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "contact_id",
@@ -10330,7 +10330,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "contact_id",
@@ -11207,7 +11207,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "q",
@@ -12131,7 +12131,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -13061,7 +13061,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -13225,7 +13225,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -13416,7 +13416,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -14442,7 +14442,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -15310,7 +15310,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -15419,7 +15419,7 @@
       "post": {
         "operationId": "createMarkerDefinition",
         "summary": "Create a marker definition",
-        "description": "Creates one marker definition. A repeated Idempotency-Key with the same body returns the original result.Admin only, with settings:write. Modules can't call it: a module registers markers in its own namespace with createModuleMarker and markers:write, and that scope doesn't make it an admin.",
+        "description": "Creates one marker definition. A repeated Idempotency-Key with the same body returns the original result. Admin only, with settings:write. Modules can't call it: a module registers markers in its own namespace with createModuleMarker and markers:write, and that scope doesn't make it an admin.",
         "tags": [
           "Matters"
         ],
@@ -16252,7 +16252,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -16853,7 +16853,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -17213,7 +17213,7 @@
               "maximum": 200,
               "default": 25
             },
-            "description": "Page size. The default is notes.page_size (25 by default). The published maximum is that setting's registry ceiling, 200. An admin change applies on the next request, and the size can't go past that ceiling."
+            "description": "Page size. Defaults to the notes.page_size setting, which is 25 on a new install. The published maximum is that setting's registry ceiling, 200. An admin change applies on the next request, and the size can't go past that ceiling."
           },
           {
             "name": "q",
@@ -18188,7 +18188,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "q",
@@ -19116,7 +19116,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -19555,7 +19555,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -20069,7 +20069,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -20602,7 +20602,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -21114,7 +21114,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -21624,7 +21624,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -22094,7 +22094,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -22564,7 +22564,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -23034,7 +23034,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "record_type",
@@ -24453,7 +24453,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -25128,7 +25128,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -25491,7 +25491,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -26297,7 +26297,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -26977,7 +26977,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -27340,7 +27340,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -27937,7 +27937,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -29959,7 +29959,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -30757,7 +30757,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only. This call creates no payment, posts no trust, and puts no grant in its own response. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
         "tags": [
           "Billing"
         ],
@@ -31391,7 +31391,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -34201,7 +34201,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -34785,7 +34785,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -35840,7 +35840,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -36016,7 +36016,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "status",
@@ -36483,7 +36483,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -37409,7 +37409,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "trust_account_id",
@@ -38006,7 +38006,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -39017,7 +39017,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -39972,7 +39972,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -40744,7 +40744,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -43063,7 +43063,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -43453,7 +43453,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -43669,7 +43669,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -44628,7 +44628,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "kind",
@@ -45807,7 +45807,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -46768,7 +46768,7 @@
       "post": {
         "operationId": "renewEditLock",
         "summary": "Renew an edit lock",
-        "description": "Keeps the lock while the editor is open. A lock lapses after editor.lock_timeout_seconds, 5 minutes by default.",
+        "description": "Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default. The OpenAPI settings list names it editor.lock_timeout_seconds.",
         "tags": [
           "Editor"
         ],
@@ -47038,7 +47038,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -47523,7 +47523,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "include",
@@ -48207,7 +48207,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -48840,7 +48840,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -48951,7 +48951,7 @@
       "post": {
         "operationId": "createStorageMove",
         "summary": "Create a storage move",
-        "description": "Creates one storage move. A repeated Idempotency-Key with the same body returns the original result.scope matter needs matter_id, and the caller must be on that matter's wall before any byte is copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole firm.",
+        "description": "Creates one storage move. A repeated Idempotency-Key with the same body returns the original result. scope matter needs matter_id, and the caller must be on that matter's wall before any byte is copied; an admin off the wall gets not_found and the move doesn't start. scope all copies the whole firm.",
         "tags": [
           "Storage"
         ],
@@ -49350,7 +49350,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "matter_id",
@@ -49837,7 +49837,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "status",
@@ -50848,7 +50848,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "active",
@@ -51618,7 +51618,7 @@
       "get": {
         "operationId": "search",
         "summary": "Search",
-        "description": "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. The API needs q of at least search.min_characters; the UI also sends scope. Matter walls and attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens /billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown through the files service and are offered to staff roles only. A matter file hit opens /practice/matters/{matter_id}/files?q= plus the URL query-escaped file name. A file with no matter opens its current version at /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline, and the hit is omitted if that version is missing or quarantined. Search keeps reading matches the caller can see until the scope's hit limit is full or the matches run out. Opening a file hit takes no edit lock.",
+        "description": "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. The API needs q of at least search.min_chars characters (2 by default) and returns validation on q otherwise; the OpenAPI settings list names that key search.min_characters. scope defaults to all. Matter walls and attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens /billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown through the files service and are offered to staff roles only. A matter file hit opens /practice/matters/{matter_id}/files?q= plus the URL query-escaped file name. A file with no matter opens its current version at /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline, and the hit is omitted if that version is missing or quarantined. Search keeps reading matches the caller can see until the scope's hit limit is full or the matches run out. Opening a file hit takes no edit lock.",
         "tags": [
           "Shell"
         ],
@@ -51999,7 +51999,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "read",
@@ -52843,7 +52843,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -55288,7 +55288,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -55389,7 +55389,7 @@
       "post": {
         "operationId": "createHomeLayout",
         "summary": "Create a saved layout",
-        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving a named layout past home.saved_layouts_per_user (10 by default) returns layout_limit.",
+        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. The OpenAPI settings list names that key home.saved_layouts_per_user.",
         "tags": [
           "Shell"
         ],
@@ -56092,7 +56092,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -56454,7 +56454,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -57044,7 +57044,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "section_id",
@@ -57643,7 +57643,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "q",
@@ -58238,7 +58238,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -58800,7 +58800,7 @@
               "maximum": 500,
               "default": 100
             },
-            "description": "Page size. The default is activity.page_size (100 by default). The published maximum is that setting's registry ceiling, 500. An admin change applies on the next request, and the size can't go past that ceiling."
+            "description": "Page size. Defaults to the activity.page_size setting, which is 100 on a new install. The published maximum is that setting's registry ceiling, 500. An admin change applies on the next request, and the size can't go past that ceiling."
           },
           {
             "name": "actor_kind",
@@ -59352,7 +59352,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "entity_type",
@@ -59569,7 +59569,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -59737,7 +59737,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -59969,7 +59969,7 @@
       "patch": {
         "operationId": "updateSetting",
         "summary": "Update a setting",
-        "description": "Admin only. Applies on the next request, and the audit log stores the old and new values. A locked setting returns validation on value. The OpenAPI document names setting_locked for a locked key and use_provider_endpoint for a secret one; the running core sends validation for a locked key and neither code.",
+        "description": "Admin only. Applies on the next request, and the audit log stores the old and new values. A locked setting returns validation on value for anything but its default. The OpenAPI document names setting_locked for a locked key and use_provider_endpoint for a secret one; the running core sends validation for a locked key and neither code.",
         "tags": [
           "Settings"
         ],
@@ -60101,7 +60101,7 @@
       "post": {
         "operationId": "resetSetting",
         "summary": "Reset a setting to its default",
-        "description": "Admin only. Restores the default and audits the change. A locked setting is refused.",
+        "description": "Admin only. Restores the default and audits the change. A locked setting resets too, because its default is the one value it accepts.",
         "tags": [
           "Settings"
         ],
@@ -60441,7 +60441,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -60965,7 +60965,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "from_time",
@@ -61857,7 +61857,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -62277,7 +62277,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -62794,7 +62794,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -63463,7 +63463,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -63929,7 +63929,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -64168,7 +64168,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -65860,7 +65860,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -67051,7 +67051,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -67133,7 +67133,7 @@
       "post": {
         "operationId": "createModuleContractLink",
         "summary": "Approve a module contract link",
-        "description": "An admin links a consumer module to a provider for one named contract and module.contract_linked fires. Each contract gets one provider per firm unless the provider declares many.",
+        "description": "An admin links a consumer module to a provider for one named contract. Emits module.contract_linked. Each contract gets one provider per firm unless the provider declares many.",
         "tags": [
           "Modules"
         ],
@@ -67415,7 +67415,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -67633,7 +67633,7 @@
           "matter_wall": false,
           "client": "deny",
           "module_delegation": "service_principal",
-          "event_exemption": "Proxies a consumer's contract call to a linked provider. Linking emits module.contract_linked and unlinking emits module.contract_unlinked; the proxy emits nothing.",
+          "event_exemption": "Proxies a consumer's contract call to a linked provider and emits no event of its own. The link events come from createModuleContractLink and deleteModuleContractLink.",
           "events_on_failure": "none"
         },
         "x-togavsu-events": [],
@@ -67880,7 +67880,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -68083,7 +68083,7 @@
       "get": {
         "operationId": "listMarketplaceListings",
         "summary": "Browse the marketplace",
-        "description": "Reads the marketplace through the core. An empty modules.marketplace_url returns marketplace_unconfigured. A pulled listing is left out, and a flagged listing includes the operator's note.",
+        "description": "Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured (the OpenAPI settings list calls the key modules.marketplace_url). A pulled listing is left out, and a flagged listing includes the operator's note.",
         "tags": [
           "Modules"
         ],
@@ -68107,7 +68107,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           },
           {
             "name": "q",
@@ -68338,7 +68338,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -68556,7 +68556,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -69231,7 +69231,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -70588,7 +70588,7 @@
               "maximum": 10000,
               "default": 50
             },
-            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 by default, and can't go past the active cap. An admin change applies on the next request."
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
           }
         ],
         "responses": {
@@ -70690,7 +70690,7 @@
       "get": {
         "operationId": "getOperatingIntakePayment",
         "summary": "Read an intake operating receipt",
-        "description": "Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. It never charges, retries, or changes the stored receipt.",
+        "description": "Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.",
         "tags": [
           "Billing"
         ],
@@ -70807,7 +70807,7 @@
       "post": {
         "operationId": "reportOperatingIntakeWriteFailure",
         "summary": "Report failed module intake recording after an approved charge",
-        "description": "Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. It never charges, retries, or changes the stored receipt.",
+        "description": "Only the originating module, the one that started the intake, can read the core receipt. The core stores an operating payment, made before any matter exists, bound to contact_id or the module's intake_reference. A failure report uses the core's amount and transaction id, logs PAY-DB-POST, and sends the missed-charge email to the admins and any extra Payments-tab recipients. It returns 500 post_charge_write_failed with the contact-the-firm message and the transaction id. No charge or retry follows, and the stored receipt stays as it was.",
         "tags": [
           "Billing"
         ],
@@ -71078,7 +71078,7 @@
       "post": {
         "operationId": "deliverModuleEvent",
         "summary": "Deliver a signed event to a subscribed module.",
-        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A grant event carries its grant in the body's task_authorization field and the opaque credential in X-Togavsu-Task-Authorization. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. An operation outside the grant is forbidden, and a field outside the grant is field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The OpenAPI document also describes a grant on file.version_created for a malware scanner, names webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an attorney-only conflict record is never serialized; the running core issues no file.version_created grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery.",
+        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never fills the task_authorization field that the WebhookEvent schema lists. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The OpenAPI document also describes a grant on file.version_created for a malware scanner, names webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings, and says an attorney-only conflict record is never serialized; the running core issues no file.version_created grant, uses the api.webhook_* settings, and has no separate attorney-only check on delivery.",
         "x-togavsu-task-delivery": {
           "event_type": "file.version_created",
           "delivered_on": "moduleEvent",
@@ -71517,7 +71517,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "An opaque credential the core verifies. The issued claim object is in the body's task_authorization field, and a caller can't send that object back as proof. Absent when the event carries no task grant."
+            "description": "An opaque credential the core verifies. The grant object rides in the matching body field (processor_authorization or refund_authorization), and a caller can't send that object back as proof. Absent when the event carries no task grant."
           }
         ],
         "requestBody": {
@@ -71656,7 +71656,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Too many requests. The per-minute limit is security.api_rate_limit_per_minute.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names the setting security.api_rate_limit_per_minute.",
         "headers": {
           "Retry-After": {
             "$ref": "#/components/headers/RetryAfter"
@@ -71784,7 +71784,7 @@
           "detail",
           "request_id"
         ],
-        "description": "Error body as this document defines it. The running core sends code, message, and field when one field is at fault; core-package routes such as sign-in, settings, backups, and /mcp add status, and Doc Tender routes wrap code and message as {\"error\": {...}}. This schema requires type, title, status, detail, and request_id and allows no other field, so a running error body won't validate against it."
+        "description": "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status; Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id. This schema requires type, title, status, code, detail, and request_id and allows no other field but errors, so a running error body won't validate against it."
       },
       "FieldError": {
         "type": "object",
@@ -73716,7 +73716,7 @@
           "label",
           "color"
         ],
-        "description": "A marker in the calling module's own namespace. The module id comes from the signed token; the body can't set it."
+        "description": "A marker in the calling module's own namespace. The module id always comes from the signed token."
       },
       "ModuleMarker": {
         "type": "object",
@@ -75246,7 +75246,7 @@
         "description": "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on."
       },
       "InvoiceDraftRequest": {
-        "description": "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out, for admins too.",
+        "description": "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included.",
         "oneOf": [
           {
             "type": "object",
@@ -76962,7 +76962,7 @@
         ]
       },
       "TrustFlag": {
-        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin and the matter's responsible attorney get an email and an in-app notice.",
+        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets them only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
         "oneOf": [
           {
             "type": "object",
@@ -79124,7 +79124,7 @@
           "expires_at",
           "status"
         ],
-        "description": "A resumable upload. owner is a user or a module; an upload with neither is invalid. Chunk size is files.upload_chunk_bytes, 8 MB by default. status staged means the bytes are stored and no file record exists yet."
+        "description": "A resumable upload. owner is a user or a module; an upload with neither is invalid. Chunk size is files.upload_chunk_bytes, 8 MiB (8,388,608 bytes) by default. status staged means the bytes are stored and no file record exists yet."
       },
       "FileUploadWrite": {
         "type": "object",
@@ -79876,7 +79876,7 @@
           "since",
           "renewed_at"
         ],
-        "description": "The lock lapses after editor.lock_timeout_seconds without a renewal, 5 minutes by default."
+        "description": "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default; this document names the setting editor.lock_timeout_seconds."
       },
       "Folder": {
         "type": "object",
@@ -81605,7 +81605,7 @@
         "description": "Token metadata. The secret is returned only from create."
       },
       "ApiTokenWrite": {
-        "description": "An admin issues a token bound to one user or one module. The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. The running core binds a body with neither owner_user_id nor module_id to the signed-in caller; this schema requires one of them.",
+        "description": "An admin issues a token bound to one user or one module. The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. The running core binds a body with neither owner_user_id nor module_id to the calling user; this schema requires one of them.",
         "oneOf": [
           {
             "type": "object",
@@ -82764,7 +82764,7 @@
           "default",
           "widgets"
         ],
-        "description": "A named layout. home.saved_layouts_per_user caps how many a user saves, 10 by default. The working layout is a separate resource and doesn't count."
+        "description": "A named layout. The running core caps how many a user saves with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count."
       },
       "HomeLayoutWrite": {
         "type": "object",
@@ -83406,7 +83406,7 @@
             "description": "Service call only: active users holding any of these roles."
           }
         },
-        "description": "createNotification body. Set exactly one of user_id, audience, or recipient_roles. The token sets the actor; the body can't."
+        "description": "createNotification body. Set exactly one of user_id, audience, or recipient_roles. The actor always comes from the token."
       },
       "CreateNotificationResult": {
         "type": "object",
@@ -84094,7 +84094,7 @@
           "summary",
           "client_visible"
         ],
-        "description": "An activity-stream event. The server sets actor_kind and actor_id; a caller can't."
+        "description": "An activity-stream event. The server sets actor_kind and actor_id."
       },
       "EventWrite": {
         "type": "object",
@@ -84385,7 +84385,7 @@
           "record_id",
           "summary"
         ],
-        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A file event queued before a purge still delivers, file.purged included, though ordinary file reads return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
+        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
       },
       "Backup": {
         "type": "object",
@@ -84598,7 +84598,7 @@
           "status",
           "interrupts_users"
         ],
-        "description": "A restore. Every other call returns 503 restore_in_progress until it finishes."
+        "description": "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place."
       },
       "BackupUpload": {
         "type": "object",
@@ -85221,7 +85221,7 @@
           "domain",
           "handler"
         ],
-        "description": "Which implementation serves the domain. Switching back to the core sets module_id empty and handler core. Core data stays readable throughout."
+        "description": "Which implementation serves the domain. Switching back to the core sets module_id empty and handler core. Core data stays readable."
       },
       "DomainHandlerWrite": {
         "type": "object",
@@ -85755,7 +85755,7 @@
         "description": "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read."
       },
       "ManifestCustomField": {
-        "description": "A module-owned custom field. The signed manifest id namespaces the key and owns the field; a module id in the request can't change that. record_type is matter, contact, time_entry, or expense. Adding a field doesn't change the database schema.",
+        "description": "A module-owned custom field. The signed manifest id namespaces the key, whatever module id the request names. The running core reads record, key, label, and type, requires record, key, and label, and takes any core record in record; it refuses unknown keys, so an entry that uses this schema's record_type or field_type is refused. Adding a field doesn't change the database schema.",
         "oneOf": [
           {
             "type": "object",
@@ -85903,7 +85903,7 @@
             }
           }
         },
-        "description": "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. A module adds fields to a core record with custom fields or extension tables. A declaration that breaks this shape is refused. The core runs the module's migrations; it checks custom_fields at install but doesn't create those fields."
+        "description": "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. A module adds fields to a core record with custom fields or extension tables. The running core reads data.extends, data.views, and data.custom_fields and refuses any other key; this schema's extensions and migrations keys get a manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields."
       },
       "ManifestPermission": {
         "description": "The full form is scope plus required, and required defaults to true. A bare string is shorthand for a required scope. The core expands the shorthand only after the package signature checks out.",
@@ -85939,7 +85939,7 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-            "description": "Module slug, with the same pattern as the {module_id} path parameter. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
+            "description": "Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
           },
           "name": {
             "type": "string"
@@ -87558,7 +87558,7 @@
           "matter_id",
           "hits"
         ],
-        "description": "Hits at or above practice.conflict_score_floor. The core scores hits itself, outside the database."
+        "description": "Hits that score at or above practice.conflict_score_minimum, 60 by default; this document names the setting practice.conflict_score_floor. The core scores hits in its own code, outside the database."
       },
       "ConflictDecision": {
         "type": "object",
@@ -87585,7 +87585,7 @@
           "hit_id",
           "decision"
         ],
-        "description": "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and working system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one."
+        "description": "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one."
       },
       "PracticeArea": {
         "type": "object",
@@ -88733,7 +88733,7 @@
           "otpauth_uri",
           "secret"
         ],
-        "description": "Issued before a session exists. Send it to confirmTotpEnrollment next."
+        "description": "Issued before a session exists. Send enrollment_token to confirmTotpEnrollment next."
       },
       "TotpResetChallenge": {
         "type": "object",
@@ -89044,7 +89044,7 @@
           "jsonrpc",
           "method"
         ],
-        "description": "MCP JSON-RPC. Methods: initialize, tools/list, and tools/call. For tools/call, params.name is an operationId and params.arguments holds path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments. The running core needs a session or a bearer on every method except notifications/initialized."
+        "description": "MCP JSON-RPC. Methods: initialize, ping, tools/list, and tools/call, plus the notifications/initialized notification. For tools/call, params.name is an operationId and params.arguments holds path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments. The running core needs a session or a bearer on every method except notifications/initialized."
       },
       "JsonRpcResponse": {
         "type": "object",
@@ -89682,7 +89682,7 @@
             "description": "Optional module-local page. A URL, scheme, or other module's route is rejected."
           }
         },
-        "description": "A marker in the calling module's own namespace. The module id comes from the signed token; the body can't set it. Patch: every field is optional."
+        "description": "A marker in the calling module's own namespace. The module id always comes from the signed token. Patch: every field is optional."
       },
       "FeeAgreementWritePatch": {
         "type": "object",
@@ -91215,7 +91215,7 @@
         "description": "Optional primary email, phone, and mailing address. Omitted fields stay as they are. The sign-in email changes only through requestEmailChange. Patch: every field is optional."
       },
       "ApiTokenWritePatch": {
-        "description": "An admin issues a token bound to one user or one module. The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. The running core binds a body with neither owner_user_id nor module_id to the signed-in caller; this schema requires one of them. Patch: every field is optional.",
+        "description": "An admin issues a token bound to one user or one module. The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. The running core binds a body with neither owner_user_id nor module_id to the calling user; this schema requires one of them. Patch: every field is optional.",
         "oneOf": [
           {
             "type": "object",
@@ -91398,7 +91398,7 @@
             "description": "Service call only: active users holding any of these roles."
           }
         },
-        "description": "createNotification body. Set exactly one of user_id, audience, or recipient_roles. The token sets the actor; the body can't. Patch: every field is optional."
+        "description": "createNotification body. Set exactly one of user_id, audience, or recipient_roles. The actor always comes from the token. Patch: every field is optional."
       },
       "HelpSectionWritePatch": {
         "type": "object",
@@ -93625,7 +93625,7 @@
       "secret": false,
       "locked": false,
       "minimum": 0,
-      "help": "The firm's hourly rate. It's used when neither the matter nor the user has a rate."
+      "help": "The firm's hourly rate, used when neither the matter nor the user has a rate. This document gives it in whole cents; the running core stores it in dollars, such as 350.00."
     },
     {
       "key": "billing.default_expense_markup_percent",
@@ -93644,7 +93644,7 @@
       "default": "{NNNN}",
       "secret": false,
       "locked": false,
-      "help": "How invoice numbers look. YYYY becomes the issue year, and the last run of N's becomes the invoice's number in order, padded with zeros. If the format has no N, -NNNN is added to the end. Leave it empty to use INV-YYYY-NNNN."
+      "help": "How invoice numbers look. YYYY becomes the issue year, and the last run of two or more N's becomes the invoice's number in order, padded with zeros. If there's no such run, -NNNN is added to the end. Leave it empty to use INV-YYYY-NNNN. The running core starts this empty; this document's starting value, {NNNN}, would give numbers like {0001}."
     },
     {
       "key": "billing.invoice_number_next",
@@ -93722,7 +93722,7 @@
       "default": [],
       "secret": false,
       "locked": false,
-      "help": "More users who get trust-flag mail. They see amounts only for matters with no ethical wall. Admins and the responsible attorney always get it."
+      "help": "More people who get trust-flag mail. Admins and the responsible attorney always get it. The running core uses trust.flag_email_extra instead, which takes email addresses; those addresses see amounts only for matters with no ethical wall."
     },
     {
       "key": "trust.default_evergreen_minimum_cents",
@@ -93731,7 +93731,7 @@
       "default": null,
       "secret": false,
       "locked": false,
-      "help": "The lowest trust balance for any matter that doesn't set its own. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney. Leave it empty for no minimum."
+      "help": "The lowest trust balance for any matter that doesn't set its own. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney. Leave it empty for no minimum. This document gives it in whole cents; the running core stores it in dollars, such as 500.00."
     },
     {
       "key": "trust.reconciliation_reminder_day",
@@ -93774,7 +93774,7 @@
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Turn on to let users make read-only iCal feeds of the calendar. While it's off, new feeds are refused."
+      "help": "Turn on to let users make read-only iCal feeds of the calendar. While it's off, no new feeds can be made and existing feed links stop working."
     },
     {
       "key": "calendar.available_dates_range_months",
@@ -94258,7 +94258,7 @@
         "forest_cream",
         "maximum_contrast"
       ],
-      "help": "A ready-made set of colors. Leave it empty to use your custom colors."
+      "help": "A ready-made set of colors. In the running core an empty value uses your custom colors; this document allows only the four presets."
     },
     {
       "key": "appearance.staff_sidebar",
@@ -94595,7 +94595,7 @@
       "default": "02:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The real update window is set on the server and starts at 2:00 a.m. UTC unless it was changed there."
+      "help": "The updater doesn't read this setting. The update window is set on the server and starts at 2:00 a.m. UTC unless it was changed there."
     },
     {
       "key": "updates.window_end_local",
@@ -94604,7 +94604,7 @@
       "default": "04:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The real update window is set on the server and ends at 4:00 a.m. UTC unless it was changed there."
+      "help": "The updater doesn't read this setting. The update window is set on the server and ends at 4:00 a.m. UTC unless it was changed there."
     },
     {
       "key": "updates.paused",
@@ -94653,7 +94653,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Backups don't read this setting. How long logs are kept is set on the server, at 400 days unless it was changed there."
+      "help": "Togavsu doesn't read this setting. How long logs are kept is set on the server, at 400 days unless it was changed there."
     },
     {
       "key": "webhooks.retry_attempts",
@@ -94663,7 +94663,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times Togavsu tries to deliver each module event. System mail sent through the email module gets the same number of tries before it goes by SMTP."
+      "help": "How many times Togavsu tries to deliver each module event. Queued system mail sent through the email module gets the same number of tries before it goes by SMTP."
     },
     {
       "key": "webhooks.retry_window_hours",
@@ -94819,7 +94819,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getDeadline on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getDeadline on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listDeadline",
@@ -94829,7 +94829,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listDeadline on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listDeadline on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCalendarEvent",
@@ -94839,7 +94839,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getCalendarEvent on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getCalendarEvent on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatterParty",
@@ -94849,7 +94849,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listMatterParty on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listMatterParty on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getMatterParty",
@@ -94859,7 +94859,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getMatterParty on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getMatterParty on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getFirmProfile",
@@ -94869,7 +94869,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getFirmProfile on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getFirmProfile on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listUserDirectory",
@@ -94879,7 +94879,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listUserDirectory on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listUserDirectory on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactAddress",
@@ -94889,7 +94889,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listContactAddress on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listContactAddress on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactAddress",
@@ -94899,7 +94899,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getContactAddress on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getContactAddress on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listPartyRole",
@@ -94909,7 +94909,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listPartyRole on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listPartyRole on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getPartyRole",
@@ -94919,7 +94919,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getPartyRole on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getPartyRole on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listCustomFieldDefinition",
@@ -94929,7 +94929,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listCustomFieldDefinition on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listCustomFieldDefinition on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCustomFieldDefinition",
@@ -94939,7 +94939,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getCustomFieldDefinition on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getCustomFieldDefinition on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listSettings",
@@ -94949,7 +94949,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listSettings on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listSettings on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getSetting",
@@ -94959,7 +94959,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getSetting on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getSetting on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContact",
@@ -94969,7 +94969,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createContact on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createContact on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContact",
@@ -94979,7 +94979,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getContact on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getContact on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContact",
@@ -94989,7 +94989,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listContact on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listContact on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContactEmail",
@@ -94999,7 +94999,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createContactEmail on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createContactEmail on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateContactEmail",
@@ -95009,7 +95009,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call updateContactEmail on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to updateContactEmail on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactEmail",
@@ -95019,7 +95019,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getContactEmail on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getContactEmail on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactEmail",
@@ -95029,7 +95029,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listContactEmail on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listContactEmail on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createContactPhone",
@@ -95039,7 +95039,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createContactPhone on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createContactPhone on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateContactPhone",
@@ -95049,7 +95049,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call updateContactPhone on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to updateContactPhone on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getContactPhone",
@@ -95059,7 +95059,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getContactPhone on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getContactPhone on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listContactPhone",
@@ -95069,7 +95069,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listContactPhone on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listContactPhone on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createMatter",
@@ -95079,7 +95079,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createMatter on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createMatter on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createMatterParty",
@@ -95089,7 +95089,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createMatterParty on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createMatterParty on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getMatter",
@@ -95099,7 +95099,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getMatter on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getMatter on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatter",
@@ -95109,7 +95109,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listMatter on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listMatter on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.runConflictCheck",
@@ -95119,7 +95119,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call runConflictCheck on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to runConflictCheck on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createConflictRecord",
@@ -95129,7 +95129,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createConflictRecord on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createConflictRecord on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getCounty",
@@ -95139,7 +95139,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getCounty on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getCounty on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.markFileStatus",
@@ -95149,7 +95149,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call markFileStatus on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to markFileStatus on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.getConflictCheck",
@@ -95159,7 +95159,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call getConflictCheck on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to getConflictCheck on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createCalendarEvent",
@@ -95169,7 +95169,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createCalendarEvent on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createCalendarEvent on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateCalendarEvent",
@@ -95179,7 +95179,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call updateCalendarEvent on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to updateCalendarEvent on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.deleteCalendarEvent",
@@ -95189,7 +95189,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call deleteCalendarEvent on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to deleteCalendarEvent on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listCalendarEvent",
@@ -95199,7 +95199,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listCalendarEvent on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listCalendarEvent on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.previewAvailableDates",
@@ -95209,7 +95209,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call previewAvailableDates on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to previewAvailableDates on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createDeadline",
@@ -95219,7 +95219,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createDeadline on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createDeadline on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.updateDeadline",
@@ -95229,7 +95229,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call updateDeadline on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to updateDeadline on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.createNote",
@@ -95239,7 +95239,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call createNote on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to createNote on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listMatterTimeline",
@@ -95249,7 +95249,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listMatterTimeline on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listMatterTimeline on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.listFileRenditions",
@@ -95259,7 +95259,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call listFileRenditions on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to listFileRenditions on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.service_call_limit.downloadFileRendition",
@@ -95269,7 +95269,7 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times a minute each module can call downloadFileRendition on its own. Calls past that are refused. Calls a module makes for a signed-in user don't count."
+      "help": "Most calls a minute each module can make to downloadFileRendition on its own, without a signed-in user; extra calls are refused."
     },
     {
       "key": "modules.public_page_rate_per_minute",
@@ -95371,7 +95371,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored sealed and always shows redacted."
+      "help": "Make up a long random token and enter it here, since Togavsu doesn't create one. Then copy the full webhook address shown on this tab into LawPay. Notices from LawPay without this token are refused. It's stored encrypted and never shown."
     },
     {
       "key": "lawpay.missed_charge_email_extra",
@@ -95398,7 +95398,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Your LawPay secret key. LawPay payments can't start until this and the public key are both set. It's stored sealed and always shows redacted."
+      "help": "Your LawPay secret key. LawPay payments can't start until this and the public key are both set. It's stored encrypted and never shown."
     },
     {
       "key": "lawpay.public_key",
@@ -95407,7 +95407,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "The public key LawPay gives you for its payment fields. LawPay payments can't start until this and the secret key are both set. It's stored sealed and always shows redacted."
+      "help": "The public key LawPay gives you for its payment fields. LawPay payments can't start until this and the secret key are both set. It's stored encrypted and never shown."
     },
     {
       "key": "lawpay.operating_account",
@@ -95416,7 +95416,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Your LawPay operating account id. Consultation fees are paid into this account. It's stored sealed and always shows redacted."
+      "help": "Your LawPay operating account id. Consultation fees are paid into this account. It's stored encrypted and never shown."
     },
     {
       "key": "lawpay.trust_account",
@@ -95425,7 +95425,7 @@
       "default": "",
       "secret": true,
       "locked": false,
-      "help": "Your LawPay trust account id. Client trust deposits are paid into this account. It's stored sealed and always shows redacted."
+      "help": "Your LawPay trust account id. Client trust deposits are paid into this account. It's stored encrypted and never shown."
     },
     {
       "key": "lawpay.core_trust_account",
@@ -95434,7 +95434,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "The Togavsu trust account that records LawPay trust deposits. Pick an active trust account. Trust deposits are refused until one is set."
+      "help": "The Togavsu trust account that records LawPay trust deposits. Enter the id of an active trust account. Trust deposits are refused until one is set."
     },
     {
       "key": "lawpay.api_url",
