@@ -331,7 +331,7 @@ SCHEMAS = _register(
                 "errors": _arr(_ref("FieldError")),
             },
             ["type", "title", "status", "code", "detail", "request_id"],
-            "Error body as this document defines it. The running core sends code, message, and field when one field is at fault; core-package routes such as sign-in, settings, backups, and /mcp add status, and Doc Tender routes wrap code and message as {\"error\": {...}}. This schema requires type, title, status, detail, and request_id and allows no other field, so a running error body won't validate against it.",
+            "Error body as this document defines it. The running core sends code and message, plus field when one field is at fault. Core-package routes such as sign-in, settings, backups, and /mcp also send status; Doc Tender routes wrap code and message as {\"error\": {...}}; a LawPay payment error sends error, code, and lawpay_transaction_id. This schema requires type, title, status, code, detail, and request_id and allows no other field but errors, so a running error body won't validate against it.",
         ),
         "FieldError": _obj(
             {
@@ -696,7 +696,7 @@ SCHEMAS = _register(
                 "target": _module_local_path("Optional module-local page. A URL, scheme, or other module's route is rejected."),
             },
             ["label", "color"],
-            "A marker in the calling module's own namespace. The module id comes from the signed token; the body can't set it.",
+            "A marker in the calling module's own namespace. The module id always comes from the signed token.",
         ),
         "ModuleMarker": _meta(
             {
@@ -1057,7 +1057,7 @@ SCHEMAS = _register(
             "description": (
                 "Drafts unbilled time and expenses for one matter, a list of matters, or a date range. "
                 "A flat-fee matter bills the fee. Set exactly one selector: matter_id, matter_ids, or from_date with to_date. "
-                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out, for admins too."
+                "A date range needs no matter id and drafts only matters the caller may bill; a walled matter is left out for anyone off its wall, admins included."
             ),
             "oneOf": [
                 _obj({"matter_id": _uuid()}, ["matter_id"], "Draft the named matter."),
@@ -1385,7 +1385,7 @@ SCHEMAS = _register(
             ],
         },
         "TrustFlag": {
-            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin and the matter's responsible attorney get an email and an in-app notice.",
+            "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets them only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
             "oneOf": [
                 _trust_flag_schema("matter", ["client_id", "matter_id"]),
                 _trust_flag_schema("client", ["client_id"]),
@@ -1753,7 +1753,7 @@ SCHEMAS = _register(
                 "status": _enum(["receiving", "staged", "published", "expired"]),
             },
             ["id", "owner", "chunk_size_bytes", "next_offset", "size_bytes", "expires_at", "status"],
-            "A resumable upload. owner is a user or a module; an upload with neither is invalid. Chunk size is files.upload_chunk_bytes, 8 MB by default. status staged means the bytes are stored and no file record exists yet.",
+            "A resumable upload. owner is a user or a module; an upload with neither is invalid. Chunk size is files.upload_chunk_bytes, 8 MiB (8,388,608 bytes) by default. status staged means the bytes are stored and no file record exists yet.",
         ),
         "FileUploadWrite": _obj(
             {
@@ -1983,7 +1983,7 @@ SCHEMAS = _register(
         "EditLock": _obj(
             {"file_id": _uuid(), "user_id": _uuid(), "since": _dt(), "renewed_at": _dt()},
             ["file_id", "user_id", "since", "renewed_at"],
-            "The lock lapses after editor.lock_timeout_seconds without a renewal, 5 minutes by default.",
+            "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default; this document names the setting editor.lock_timeout_seconds.",
         ),
         "Folder": _meta(
             {"matter_id": _uuid(), "name": {"type": "string"}, "sort_order": {"type": "integer"}},
@@ -2382,7 +2382,7 @@ SCHEMAS = _register(
             "description": (
                 "An admin issues a token bound to one user or one module. "
                 "The scopes can't exceed the issuing credential's, or the owner's role or approved module permissions; a bearer never gains a scope it lacks. "
-                "The running core binds a body with neither owner_user_id nor module_id to the signed-in caller; this schema requires one of them."
+                "The running core binds a body with neither owner_user_id nor module_id to the calling user; this schema requires one of them."
             ),
             "oneOf": [
                 _obj(
@@ -2637,7 +2637,7 @@ SCHEMAS = _register(
                 "widgets": _arr(_ref("LayoutWidget")),
             },
             ["name", "default", "widgets"],
-            "A named layout. home.saved_layouts_per_user caps how many a user saves, 10 by default. The working layout is a separate resource and doesn't count.",
+            "A named layout. The running core caps how many a user saves with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -2867,7 +2867,7 @@ SCHEMAS = _register(
             },
             "description": (
                 "createNotification body. Set exactly one of user_id, audience, or recipient_roles. "
-                "The token sets the actor; the body can't."
+                "The actor always comes from the token."
             ),
         },
         "CreateNotificationResult": _obj(
@@ -3014,7 +3014,7 @@ SCHEMAS = _register(
                 "client_visible": {"type": "boolean"},
             },
             ["actor_kind", "action", "record_type", "record_id", "summary", "client_visible"],
-            "An activity-stream event. The server sets actor_kind and actor_id; a caller can't.",
+            "An activity-stream event. The server sets actor_kind and actor_id.",
             mutable=False,
         ),
         "EventWrite": _obj(
@@ -3076,7 +3076,7 @@ SCHEMAS = _register(
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A file event queued before a purge still delivers, file.purged included, though ordinary file reads return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. " + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature. The running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send. A grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read. " + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -3119,7 +3119,7 @@ SCHEMAS = _register(
                 "reenter": {"type": "array", "items": {"type": "string"}, "description": "Secrets the admin must enter again, present only when the backup came from another computer and doesn't carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments, or client identifiers sealed with that missing key. Absent when nothing was lost."},
             },
             ["status", "interrupts_users"],
-            "A restore. Every other call returns 503 restore_in_progress until it finishes.",
+            "A restore. Users can't work while it runs. When the core comes back from the database swap, every call except the health check and the supervisor's file import returns 503 restore_in_progress until the restored files are back in place.",
             mutable=False,
         ),
         "BackupUpload": _obj(
@@ -3278,7 +3278,7 @@ SCHEMAS = _register(
         "DomainHandler": _obj(
             {"domain": _enum(["time", "trust", "calendar"]), "module_id": {"type": "string"}, "handler": _enum(["core", "module"])},
             ["domain", "handler"],
-            "Which implementation serves the domain. Switching back to the core sets module_id empty and handler core. Core data stays readable throughout.",
+            "Which implementation serves the domain. Switching back to the core sets module_id empty and handler core. Core data stays readable.",
         ),
         "DomainHandlerWrite": _obj({"module_id": {"type": "string"}}, description="Empty module_id restores the core."),
         "MarketplaceListing": _obj(
@@ -3423,8 +3423,8 @@ SCHEMAS = _register(
         ),
         "ManifestCustomField": {
             "description": (
-                "A module-owned custom field. The signed manifest id namespaces the key and owns the field; a module id in the request can't change that. "
-                "record_type is matter, contact, time_entry, or expense. Adding a field doesn't change the database schema."
+                "A module-owned custom field. The signed manifest id namespaces the key, whatever module id the request names. "
+                "The running core reads record, key, label, and type, requires record, key, and label, and takes any core record in record; it refuses unknown keys, so an entry that uses this schema's record_type or field_type is refused. Adding a field doesn't change the database schema."
             ),
             "oneOf": [
                 _obj(
@@ -3464,7 +3464,7 @@ SCHEMAS = _register(
             [],
             "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. "
             "A module adds fields to a core record with custom fields or extension tables. "
-            "A declaration that breaks this shape is refused. The core runs the module's migrations; it checks custom_fields at install but doesn't create those fields.",
+            "The running core reads data.extends, data.views, and data.custom_fields and refuses any other key; this schema's extensions and migrations keys get a manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields.",
         ),
         "ManifestPermission": {
             "description": (
@@ -3482,7 +3482,7 @@ SCHEMAS = _register(
         },
         "ModuleManifest": _obj(
             {
-                "id": _module_id("Module slug, with the same pattern as the {module_id} path parameter. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
+                "id": _module_id("Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
                 "name": {"type": "string"},
                 "version": {"type": "string"},
                 "author": {"type": "string"},
@@ -3817,12 +3817,12 @@ SCHEMAS = _register(
             {"created_by": {"type": "string", "description": "Viewer user id or background module id."}, "matter_id": _uuid(), "names": _arr({"type": "string"}), "no_go": {"type":"object","properties":{"success":{"type":"boolean"},"audit_record_id":{"type":"string"},"errors":{"type":"array","items":{"type":"string"},"description":"Warnings or sequence errors. A failure after a refund went out includes the refund's confirmation id and amount. The refund, its reversal, and any email already sent stand."}},"required":["success","errors"],"additionalProperties":False},
                 "hits": _arr(_ref("ConflictHit"))},
             ["matter_id", "hits"],
-            "Hits at or above practice.conflict_score_floor. The core scores hits itself, outside the database.",
+            "Hits that score at or above practice.conflict_score_minimum, 60 by default; this document names the setting practice.conflict_score_floor. The core scores hits in its own code, outside the database.",
         ),
         "ConflictDecision": _obj(
             {"hit_id": _uuid(), "decision": _enum(["clear", "escalate", "no_go"]), "reason": {"type": "string"}},
             ["hit_id", "decision"],
-            "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and working system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one.",
+            "An attorney records one decision. Only an attorney can record No-Go; every other role sees conflict reasons redacted. No-Go won't start without a client email and configured system mail. Before it calls LawPay, the core commits a refund-started mark. No-Go then tries to refund the latest completed LawPay operating card payment for the consultation, reverses that payment right away with the reason and refund id, and emails the client. One core transaction then clears the four intake fields, locks the client's portal user (or records that none was locked), sets status conflict_no_go and intake_conflicts_result no_go, and writes and checks the conflict audit seal. If the email or that transaction fails, the core changes roll back; the refund, its reversal, and any email already sent stand. A repeated decision reuses the refund id, amount, and timestamp of the first one. If writing the reversal fails, the core logs and shows the No-Go refund id and sends the missed-charge email. A refund-started mark with no reversal records the refund outcome as unknown: check the LawPay console. The core issues no second refund and never retries or queues one.",
         ),
         "PracticeArea": _meta(
             {
@@ -3997,7 +3997,7 @@ SCHEMAS = _register(
                 "secret": {"type": "string", "description": "Base32 TOTP secret, shown once."},
             },
             ["status", "enrollment_token", "otpauth_uri", "secret"],
-            "Issued before a session exists. Send it to confirmTotpEnrollment next.",
+            "Issued before a session exists. Send enrollment_token to confirmTotpEnrollment next.",
         ),
         "TotpResetChallenge": _obj(
             {
@@ -4070,7 +4070,7 @@ SCHEMAS = _register(
                 "params": {"type": "object", "additionalProperties": True},
             },
             ["jsonrpc", "method"],
-            "MCP JSON-RPC. Methods: initialize, tools/list, and tools/call. For tools/call, params.name is an operationId and params.arguments holds path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments. The running core needs a session or a bearer on every method except notifications/initialized.",
+            "MCP JSON-RPC. Methods: initialize, ping, tools/list, and tools/call, plus the notifications/initialized notification. For tools/call, params.name is an operationId and params.arguments holds path parameters, query parameters, idempotency_key, and body. X-CSRF-Token is the HTTP header on POST /mcp, not a field of params.arguments. The running core needs a session or a bearer on every method except notifications/initialized.",
         ),
         "JsonRpcResponse": _obj(
             {
@@ -4340,7 +4340,7 @@ COMPONENTS["responses"] = {
     "Conflict": {"description": "The write conflicts with the record's current state, or an Idempotency-Key was reused with a different body.", "content": _PROBLEM_CONTENT},
     "Unprocessable": {"description": "The body or a batch failed validation. A failed batch writes nothing.", "content": _PROBLEM_CONTENT},
     "TooManyRequests": {
-        "description": "Too many requests. The per-minute limit is security.api_rate_limit_per_minute.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names the setting security.api_rate_limit_per_minute.",
         "headers": {"Retry-After": {"$ref": "#/components/headers/RetryAfter"}},
         "content": _PROBLEM_CONTENT,
     },
