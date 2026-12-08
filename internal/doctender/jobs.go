@@ -843,8 +843,19 @@ func (s *Service) Rerun(ctx context.Context, p domain.Principal, fileID domain.I
 	}
 	var id domain.ID
 	err = s.tx(ctx, func(ctx context.Context) error {
+		// A version already being worked on is not re-run on top of: its reads would land
+		// in a job that is running.
+		var open string
+		err := s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status NOT IN ('published', 'exception') LIMIT 1`,
+			string(*f.CurrentVersionID), kindFile).Scan(&open)
+		if err == nil {
+			return domain.Conflict("Doc Tender is already working on this file; re-run it when that finishes")
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
 		var last string
-		err := s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status = ?
+		err = s.row(ctx, `SELECT id FROM doc_tender_jobs WHERE file_version_id = ? AND kind = ? AND status = ?
 ORDER BY finished_at DESC, id DESC LIMIT 1`, string(*f.CurrentVersionID), kindFile, StatusPublished).Scan(&last)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err

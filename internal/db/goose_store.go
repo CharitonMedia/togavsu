@@ -39,7 +39,8 @@ func knownMovedMigrations() []movedMigration {
 	}
 }
 
-// carryMoved records each moved migration this install already ran under its old number.
+// carryMoved records each moved migration this install already ran under its old number
+// and removes the old number's row.
 func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) error {
 	for _, m := range movedMigrations {
 		sum, ok := s.checksums[m.to]
@@ -62,6 +63,10 @@ func (s *ledgerStore) carryMoved(ctx context.Context, db goosedb.DBTxConn) error
 			if err := s.Insert(ctx, db, goosedb.InsertRequest{Version: m.to}); err != nil {
 				return err
 			}
+		}
+		// The old number is given up, so a later migration that takes it runs normally.
+		if _, err := db.ExecContext(ctx, Rebind(`DELETE FROM schema_migrations WHERE owner = ? AND version = ?`, s.dialect), s.owner, m.from); err != nil {
+			return err
 		}
 	}
 	return nil

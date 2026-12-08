@@ -279,6 +279,9 @@ func TestMovedMigrationIsNotRunTwice(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version IN (30, 40)`).Scan(&n); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE owner = 'mod_moved' AND version = 3`).Scan(&n); err != nil || n != 0 {
+		t.Fatal("the carried migration kept its old number", n, err)
+	}
 	if _, err := db.ExecContext(ctx, `SELECT id FROM moved_edited`); err != nil {
 		t.Fatal(err)
 	}

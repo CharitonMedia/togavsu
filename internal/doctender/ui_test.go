@@ -412,6 +412,9 @@ func TestRerunRoute(t *testing.T) {
 	if res.Code != http.StatusAccepted || !strings.Contains(res.Body.String(), `"queued"`) {
 		t.Fatalf("attorney re-run %d %s", res.Code, res.Body.String())
 	}
+	if again := e.call(h, e.attorney, "POST", path, ""); again.Code != http.StatusConflict {
+		t.Fatalf("second re-run while the first waits: %d %s", again.Code, again.Body.String())
+	}
 	e.drain()
 	shut := e.upload(e.staff, e.closed, "late.txt", "text/plain", []byte("LETTER TO THE CLIENT\n"))
 	if res := e.call(h, e.attorney, "POST", "/api/v1/files/"+string(shut.ID)+"/doc-tender-rerun", ""); res.Code == http.StatusAccepted {
