@@ -718,7 +718,7 @@ class Contract:
                 item,
                 operation_id=f"delete{schema}",
                 summary=f"Delete a {singular}",
-                description=f"Deletes the {singular}. Core client files and append-only ledgers do not use this method.",
+                description=f"Deletes the {singular}. Core client files and append-only ledgers don't use this method.",
                 tag=tag,
                 features=features,
                 roles=write_roles,
@@ -794,12 +794,14 @@ def _skeleton() -> dict:
         "info": {
             "title": "Togavsu Core API",
             "version": "1.0.0",
-            "summary": "Versioned HTTP contract for every core feature of the Togavsu practice-management system.",
+            "summary": "The versioned HTTP contract for every core feature of Togavsu, a law-practice management system.",
             "description": (
-                "Proposal for /api/v1, the unauthenticated agent card at /llms.txt, and the MCP transport at /mcp. "
-                "Handlers are not part of this document. Money is integer cents. Identifiers are UUIDv7. "
-                "Timestamps are UTC. Lists use an opaque cursor. Errors are application/problem+json. "
-                "See docs/api/conventions.md."
+                "Covers /api/v1, the agent card at /llms.txt (no sign-in), and the MCP transport at /mcp. "
+                "Money is integer cents, ids are UUIDv7, timestamps are UTC, and lists page with an opaque cursor. "
+                "The running core sends error bodies with code, message, and, when one field is at fault, field, "
+                "and they don't match the Problem schema here. Where an operation lists validation_failed, the "
+                "running core sends validation, except on the backup restore and destination test routes. "
+                "docs/api/conventions.md describes what the running core does."
             ),
         },
         "servers": [{"url": "/", "description": "The firm install, same origin."}],
