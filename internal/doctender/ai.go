@@ -242,6 +242,15 @@ func (r *Router) Ready(ctx context.Context) (bool, error) {
 			return true, nil
 		}
 	}
+	// A local model's address starts Doc Tender only when the local model is the
+	// primary provider; otherwise jobs would route to a provider with no key.
+	primary, err := r.get(ctx, "ai.primary_provider")
+	if err != nil {
+		return false, err
+	}
+	if primary != ProviderLocal {
+		return false, nil
+	}
 	u, err := r.get(ctx, "ai.local_base_url")
 	if err != nil {
 		return false, err

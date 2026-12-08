@@ -182,6 +182,11 @@ func TestAC052LabelingModelAndLocalEndpoint(t *testing.T) {
 	// categorizing then run on its strong model.
 	e.set("ai.task_overrides", `{}`)
 	e.set("ai.openai_api_key", "")
+	// A stale local address does not start Doc Tender while a cloud provider
+	// with no key is still the primary one: jobs keep waiting for setup.
+	if ok, err := e.router.Ready(e.ctx); err != nil || ok {
+		t.Fatalf("ready with a local address but a keyless cloud primary: %v %v", ok, err)
+	}
 	e.set("ai.primary_provider", "local")
 	if ok, err := e.router.Ready(e.ctx); err != nil || !ok {
 		t.Fatalf("ready with only a local endpoint: %v %v", ok, err)

@@ -281,4 +281,12 @@ func TestMarkdownFencedBlock(t *testing.T) {
 	if got != want {
 		t.Fatalf("got %q", got)
 	}
+	// An unclosed fence stays ordinary text instead of swallowing the page.
+	got = RenderMarkdown("Before.\n\n```\n### Heading\nAfter.")
+	if strings.Contains(got, "<pre>") || !strings.Contains(got, "<h4>Heading</h4>") {
+		t.Fatalf("unclosed fence: %q", got)
+	}
+	if p := PlainText("Line one.\n```\nkept **bold**\n```"); p != "Line one.\nkept bold" {
+		t.Fatalf("plain text: %q", p)
+	}
 }

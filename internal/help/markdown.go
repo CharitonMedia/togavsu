@@ -58,9 +58,11 @@ func RenderMarkdown(src string) string {
 	}
 	var fence []string
 	inFence := false
-	for _, line := range strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n") {
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	fences := fenceLines(lines)
+	for i, line := range lines {
 		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") {
+		if fences[i] {
 			if inFence {
 				b.WriteString("<pre><code>" + html.EscapeString(strings.Join(fence, "\n")) + "</code></pre>\n")
 				fence, inFence = nil, false
@@ -107,17 +109,42 @@ func RenderMarkdown(src string) string {
 			para = append(para, t)
 		}
 	}
-	if inFence {
-		b.WriteString("<pre><code>" + html.EscapeString(strings.Join(fence, "\n")) + "</code></pre>\n")
-	}
 	flush()
 	closeList()
 	return b.String()
 }
 
+// fenceLines marks the ``` lines that open or close a fenced block. A fence
+// with no closing line after it is left as ordinary text, so a stray ```
+// cannot turn the rest of a page into a code block.
+func fenceLines(lines []string) map[int]bool {
+	out := map[int]bool{}
+	open := -1
+	for i, line := range lines {
+		if !strings.HasPrefix(strings.TrimSpace(line), "```") {
+			continue
+		}
+		if open < 0 {
+			open = i
+			continue
+		}
+		out[open], out[i] = true, true
+		open = -1
+	}
+	return out
+}
+
 // PlainText strips the subset's markup, for search and the PDF.
 func PlainText(src string) string {
-	s := strings.ReplaceAll(src, "```", "")
+	lines := strings.Split(strings.ReplaceAll(src, "\r\n", "\n"), "\n")
+	fences := fenceLines(lines)
+	kept := lines[:0]
+	for i, line := range lines {
+		if !fences[i] {
+			kept = append(kept, line)
+		}
+	}
+	s := strings.Join(kept, "\n")
 	s = mdLink.ReplaceAllString(s, "$1")
 	s = mdBold.ReplaceAllString(s, "$1")
 	s = mdCode.ReplaceAllString(s, "$1")
