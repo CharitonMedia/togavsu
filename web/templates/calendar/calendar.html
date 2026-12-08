@@ -1,8 +1,13 @@
 {{template "subnav" .}}
-<details class="new"{{if .Error}} open{{end}}>
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+
+{{define "calendar-panel"}}{{$id := .P.ID}}
+{{if eq $id "new-event"}}
+<details class="new"{{if .V.Error}} open{{end}}>
   <summary class="button primary">New event</summary>
   <form method="post" action="/calendar/events">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="csrf" value="{{.V.CSRF}}">
     <label>Title <input name="title" required></label>
     <label>Kind
       <select name="kind">
@@ -16,7 +21,7 @@
     <label><input type="checkbox" name="all_day"> All day (use the date part of start and end)</label>
     <label>Starts <input type="datetime-local" name="starts_at" required></label>
     <label>Ends <input type="datetime-local" name="ends_at" required></label>
-    <label>Matter id <input name="matter_id" value="{{with .Data}}{{.MatterID}}{{end}}" size="38"></label>
+    <label>Matter id <input name="matter_id" value="{{with .V.Data}}{{.MatterID}}{{end}}" size="38"></label>
     <label>Location <input name="location"></label>
     <label><input type="checkbox" name="attend_me" checked> I attend</label>
     <label>Other attendee user ids <input name="attendee_user_ids" size="60"></label>
@@ -24,7 +29,7 @@
     <button type="submit">Save event</button>
   </form>
 </details>
-{{with .Data}}
+{{else if eq $id "toolbar"}}{{with .V.Data}}
 <div class="toolbar">
   <h2>{{.Heading}}</h2>
   <div class="views" role="group" aria-label="View">
@@ -42,6 +47,7 @@
     <a href="{{.Next}}" aria-label="Next">Next ›</a>
   </div>
 </div>
+{{end}}{{else if eq $id "filters"}}{{with .V.Data}}
 <form class="filters" method="get" action="/calendar">
   <input type="hidden" name="view" value="{{.View}}">
   <input type="hidden" name="date" value="{{.Date}}">
@@ -55,8 +61,9 @@
   </label>
   <button type="submit">Filter</button>
 </form>
-
+{{end}}{{else if eq $id "grid"}}{{with .V.Data}}
 {{if .Weeks}}
+<div class="table-wrap">
 <table class="month">
   <thead><tr><th>Mon</th><th>Tue</th><th>Wed</th><th>Thu</th><th>Fri</th><th>Sat</th><th>Sun</th></tr></thead>
   <tbody>
@@ -69,6 +76,7 @@
   </tr>{{end}}
   </tbody>
 </table>
+</div>
 {{else}}
 <div class="days">
   {{range .Days}}
@@ -84,4 +92,5 @@
   {{end}}
 </div>
 {{end}}
+{{end}}{{end}}
 {{end}}

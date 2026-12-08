@@ -349,6 +349,10 @@ td.nowrap{white-space:nowrap}
 .area-calendar .panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(22rem,1fr));gap:1rem}
 .area-calendar .panes textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
 .area-calendar .newurl{background:var(--surface);border:1px solid var(--accent);padding:.6rem .8rem;border-radius:6px}
+.area-calendar .page-setups .inline,.area-calendar .panel-op{margin:0;align-items:center}
+.area-calendar .page-setups .setup-picker label{flex-direction:row}
+.area-calendar .matter-side .panes,.area-calendar .matter-side form.grid{grid-template-columns:minmax(0,1fr)}
+.area-calendar .matter-side input:not([type=checkbox]),.area-calendar .matter-side select,.area-calendar .matter-side textarea{max-width:100%;box-sizing:border-box}
 .area-files .drop{display:block;border:2px dashed #8a94a6;border-radius:8px;padding:1.5rem;text-align:center;cursor:pointer}
 .area-files .drop.over{background:#eef4ff;border-color:#2f5fd0}
 .area-files #pick{position:absolute;left:-9999px}

@@ -1,5 +1,9 @@
 {{template "subnav" .}}
-{{with .Data}}
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+<p><a href="/calendar">Back to the calendar</a></p>
+
+{{define "event-panel"}}{{$csrf := .V.CSRF}}{{if eq .P.ID "details"}}{{with .V.Data}}
 <dl class="facts">
   <dt>Kind</dt><dd>{{kindLabel .Kind}}</dd>
   <dt>When</dt><dd>{{.When}}</dd>
@@ -9,8 +13,7 @@
   {{if .Notes}}<dt>Notes</dt><dd class="pre">{{.Notes}}</dd>{{end}}
 </dl>
 <form method="post" action="/calendar/events/{{.ID}}/delete">
-  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
   <button type="submit" class="danger">Delete event</button>
 </form>
-{{end}}
-<p><a href="/calendar">Back to the calendar</a></p>
+{{end}}{{end}}{{end}}
