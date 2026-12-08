@@ -56034,7 +56034,7 @@
       "get": {
         "operationId": "getCurrentLayout",
         "summary": "Get the working layout",
-        "description": "The layout of a page: the home screen by default, or the page that page= names. A widget or panel the user can no longer see is dropped when it loads. Away from home, a user with no working layout gets their default setup for that page, or else its standard layout.",
+        "description": "The user's working layout of one page: home, or the page that page= names. Widgets and panels the user can no longer see drop out when the layout loads. Away from home, a user with no working layout gets their default setup for that page; with no default, they get the page's standard layout.",
         "tags": [
           "Shell"
         ],
@@ -56860,7 +56860,7 @@
       "post": {
         "operationId": "setDefaultLayout",
         "summary": "Mark a saved layout as the default",
-        "description": "One saved layout is the user's default. With page= a saved layout of another page is not_found; without it the layout's own page is used.",
+        "description": "Marks the layout as the user's default for its page; each page keeps one default. With page=, a layout saved on another page returns not_found. Without page=, the layout's own page is used.",
         "tags": [
           "Shell"
         ],
@@ -56985,7 +56985,7 @@
       "post": {
         "operationId": "applyLayout",
         "summary": "Apply a saved layout",
-        "description": "Copies the saved layout onto the working layout. Widgets the user can't see are dropped; the rest stay. With page=, a saved layout from another page returns not_found. Without it, the layout's own page is used.",
+        "description": "Copies the saved layout onto the working layout of its page. Widgets the user can't see are dropped; the rest stay. With page=, a layout saved on another page returns not_found.",
         "tags": [
           "Shell"
         ],
@@ -57109,8 +57109,8 @@
     "/api/v1/layout-pages": {
       "get": {
         "operationId": "listLayoutPages",
-        "summary": "Pages with per-user layouts",
-        "description": "The pages other than home that keep per-user layouts and named setups, with their tabs and core panels in their standard places. Admin pages, such as admin and admin-user, are listed to admins only, and only admins keep layouts of them. Use a page's id as page= on the layout endpoints.",
+        "summary": "List the pages that keep layouts",
+        "description": "Lists every page other than home where each user keeps a working layout and named setups, with the page's tabs and core panels in their standard places. Admin pages, such as admin and file-storage, appear for admins only; only admins keep layouts of them. Pass a page's id as page= on the layout endpoints.",
         "tags": [
           "Shell"
         ],
@@ -57237,7 +57237,7 @@
       "get": {
         "operationId": "listLayoutResetOptions",
         "summary": "Layouts offered on reset",
-        "description": "The user's default saved layout first, then their other saved layouts, then the role default. A user with no saved layouts gets the role default only.",
+        "description": "The user's default saved layout of the page first, then their other saved layouts, then the role default on home or the page's standard layout anywhere else. A user with no saved layouts gets only that last option.",
         "tags": [
           "Shell"
         ],
@@ -84052,7 +84052,7 @@
           "default",
           "widgets"
         ],
-        "description": "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. Each page has its own count. The working layout is a separate resource and doesn't count."
+        "description": "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count."
       },
       "HomeLayoutWrite": {
         "type": "object",
@@ -84105,7 +84105,7 @@
           },
           "hidden": {
             "type": "boolean",
-            "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead."
+            "description": "Away from home, true hides the panel and keeps its place. Home can't hide a widget; leave it out of widgets instead."
           }
         },
         "required": [

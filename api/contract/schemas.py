@@ -2664,7 +2664,7 @@ SCHEMAS = _register(
                 "widgets": _arr(_ref("LayoutWidget")),
             },
             ["page", "name", "default", "widgets"],
-            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. Each page has its own count. The working layout is a separate resource and doesn't count.",
+            "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -2680,7 +2680,7 @@ SCHEMAS = _register(
                 "filters": {"type": "object", "additionalProperties": True},
                 "hidden": {
                     "type": "boolean",
-                    "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead.",
+                    "description": "Away from home, true hides the panel and keeps its place. Home can't hide a widget; leave it out of widgets instead.",
                 },
             },
             ["widget_id", "x", "y", "w", "h"],

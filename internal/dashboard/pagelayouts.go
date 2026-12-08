@@ -249,14 +249,14 @@ func (s *Service) MovePanel(ctx context.Context, p domain.Principal, page, panel
 // down swap with the next shown panel there.
 func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, panel, op, past string) error {
 	if page == HomePage {
-		return domain.Invalid("page", "home places widgets on its grid")
+		return domain.Invalid("page", "Home has no panels to move. Use Edit layout on the home screen.")
 	}
 	if err := s.pageOK(p, page); err != nil {
 		return err
 	}
 	def, _ := s.pages.get(page)
 	if !def.has(panel) {
-		return domain.Invalid("panel", "unknown panel on this page")
+		return domain.Invalid("panel", "Togavsu couldn't find that panel on this page. Reload the page and try again.")
 	}
 	ws, err := s.WorkingOn(ctx, p, page)
 	if err != nil {
@@ -342,7 +342,7 @@ func (s *Service) MovePanelPast(ctx context.Context, p domain.Principal, page, p
 			ws[at].Y, ws[swap].Y = ws[swap].Y, ws[at].Y
 		}
 	default:
-		return domain.Invalid("op", "unknown panel change")
+		return domain.Invalid("op", "Togavsu couldn't make that panel change. Reload the page and try again.")
 	}
 	_, err = s.PutWorkingOn(ctx, p, page, ws)
 	return err
