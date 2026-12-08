@@ -29,6 +29,8 @@ ENV LAYA_MODEL_DIR=/opt/laya/model \
 
 USER 65532:65532
 EXPOSE 8000
+# Up means the service answers. /health says whether a model is loaded; without one,
+# Doc Tender asks the language model for every category.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
-  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health').status == 200 else 1)"
+  CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/live').status == 200 else 1)"
 CMD ["python", "/opt/laya/server.py"]

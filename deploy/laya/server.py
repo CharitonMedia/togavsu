@@ -6,7 +6,11 @@ category and a confidence. It never writes text and never calls out to the inter
 
     POST /v1/categorize  {"name": "<file name>", "text": "<document text>"}
       -> {"category": "<key>", "confidence": 0.97, "model": "<model name>", "device": "cpu"}
-    GET  /health         -> {"ok": true, "model": "...", "device": "..."}
+    GET  /health         -> {"ok": true, "model": "...", "device": "..."}, or 503 with
+                            the reason when no model is loaded
+    GET  /live           -> {"serving": true}, whenever the service answers; the
+                            container health check uses it, so an image with no model
+                            still counts as up while Doc Tender asks the language model
 
 Settings, all from the environment:
 
@@ -108,6 +112,8 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(got.encode(), ("Bearer " + API_KEY).encode())
 
     def do_GET(self):
+        if self.path == "/live":
+            return self._send(200, {"serving": True, "model_loaded": AGENT is not None})
         if self.path != "/health":
             return self._send(404, {"error": "not found"})
         if AGENT is None:
