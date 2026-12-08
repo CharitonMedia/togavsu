@@ -24,7 +24,7 @@ panel's buttons and the hidden panels. A screen's panel bodies are its bp-* temp
 
 {{define "billing-panel"}}{{$id := .P.ID}}{{$k := .Key}}
 {{if .Fold}}<details class="card panel fold" id="panel-{{$id}}" data-panel="{{$id}}"><summary>{{.P.Title}}</summary>
-{{else}}<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}" aria-label="{{.P.Title}}">
+{{else}}<section class="card panel" id="panel-{{$id}}" data-panel="{{$id}}">
   <div class="panel-head">
     <h2>{{.P.Title}}</h2>
     {{if .Pg.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "billing-panel-op" .Up}}{{end}}{{if not .End}}{{template "billing-panel-op" .Down}}{{end}}{{template "billing-panel-op" .Move}}{{template "billing-panel-op" .Hide}}</div>{{end}}
