@@ -79,8 +79,8 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		byKey[e.Key] = e
 	}
 	fieldErrs := map[string]string{}
-	typed := map[string]string{}        // stored form of each changed value, to draw again on a refusal
-	unparsed := map[string]url.Values{} // fields as typed for values that could not be read
+	typed := map[string]string{}      // stored form of each changed value, to draw again on a refusal
+	posted := map[string]url.Values{} // fields as typed, for editors drawn from them on a refusal
 	var updates []settings.Update
 	seen := map[string]bool{}
 	for _, key := range r.PostForm["keys"] {
@@ -102,7 +102,7 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		if err != nil {
 			fieldErrs[key] = settingMessage(key, err)
 			if !e.Secret {
-				unparsed[key] = fields
+				posted[key] = fields
 			}
 			continue
 		}
@@ -118,6 +118,7 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		updates = append(updates, settings.Update{Key: key, Value: value})
 		if !e.Secret {
 			typed[key] = value
+			posted[key] = fields
 		}
 	}
 	var changes []settings.Change
@@ -141,7 +142,7 @@ func (h *Handler) settingsSavePost(w http.ResponseWriter, r *http.Request, p dom
 		}
 	}
 	if len(fieldErrs) > 0 {
-		return h.settingsRefused(w, r, p, tab, fieldErrs, typed, unparsed, byKey)
+		return h.settingsRefused(w, r, p, tab, fieldErrs, typed, posted, byKey)
 	}
 	http.Redirect(w, r, withParam(back, "notice", savedNotice(changes)), http.StatusSeeOther)
 	return "", "", nil, nil
@@ -170,9 +171,36 @@ func savedNotice(changes []settings.Change) string {
 	return "Saved " + strings.Join(parts, "; ") + "."
 }
 
-// keepTyped puts back what the admin typed into a field whose value could not be read
-// ("$12.345", "abc"), so the refused text stays in front of them next to the reason.
-func keepTyped(row *settingRow, fields url.Values) {
+// keepTyped puts back what the admin typed after a refused Save. The color and
+// notification editors are drawn again from their posted fields, since their stored
+// form is rebuilt from presets and kinds the form does not carry. Any other field is
+// put back only when its value could not be read ("$12.345", "abc"), so the refused
+// text stays in front of them next to the reason; a readable one is already drawn
+// from its parsed value.
+func keepTyped(row *settingRow, fields url.Values, readable bool) {
+	switch row.Plain {
+	case settings.PlainColors:
+		for i := range row.Colors {
+			c := &row.Colors[i]
+			if mode := fields.Get("color_" + c.Key + "_mode"); mode != "" {
+				c.Custom = mode == "custom"
+			}
+			if v := fields.Get("color_" + c.Key); v != "" {
+				c.Value = v
+			}
+		}
+		return
+	case settings.PlainNotifications:
+		for i := range row.Notify {
+			n := &row.Notify[i]
+			n.Email = n.EmailRequired || fields.Get(n.Kind+".email") != ""
+			n.InApp = fields.Get(n.Kind+".in_app") != ""
+		}
+		return
+	}
+	if readable {
+		return
+	}
 	switch row.Plain {
 	case settings.PlainDuration, settings.PlainBytes:
 		row.Amount, row.Unit = fields.Get("amount"), fields.Get("unit")
@@ -180,7 +208,6 @@ func keepTyped(row *settingRow, fields url.Values) {
 		row.Money = fields.Get("value")
 	case settings.PlainLines, settings.PlainCaseExamples, settings.PlainRetry:
 		row.Lines = fields.Get("value")
-	case settings.PlainColors, settings.PlainNotifications:
 	default:
 		row.Value = fields.Get("value")
 	}
@@ -188,7 +215,7 @@ func keepTyped(row *settingRow, fields url.Values) {
 
 // settingsRefused draws the tab again after a refused Save: the values the admin typed
 // stay in their fields, and each refused field carries its reason.
-func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab string, fieldErrs, typed map[string]string, unparsed map[string]url.Values, byKey map[string]settings.Entry) (string, string, any, error) {
+func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p domain.Principal, tab string, fieldErrs, typed map[string]string, posted map[string]url.Values, byKey map[string]settings.Entry) (string, string, any, error) {
 	q := url.Values{"tab": {tab}, "error": {"Nothing was saved. Fix the settings marked below, then save again."}}
 	for key := range fieldErrs {
 		if e, ok := byKey[key]; ok && (settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition)) {
@@ -213,8 +240,9 @@ func (h *Handler) settingsRefused(w http.ResponseWriter, r *http.Request, p doma
 				shown.Changed, shown.DefaultPlain = row.Changed, row.DefaultPlain
 				*row = shown
 			}
-			if fields, ok := unparsed[row.Key]; ok {
-				keepTyped(row, fields)
+			if fields, ok := posted[row.Key]; ok {
+				_, readable := typed[row.Key]
+				keepTyped(row, fields, readable)
 			}
 			row.Error = fieldErrs[row.Key]
 		}

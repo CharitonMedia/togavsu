@@ -1042,6 +1042,45 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 		t.Fatalf("an unreadable save wrote %d audit rows", n-before-3)
 	}
 
+	// A refused Save keeps edits made in the color and notification editors.
+	look := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=appearance", nil).body)
+	look.Set("appearance.colors:color_staff_accent_mode", "custom")
+	look.Set("appearance.colors:color_staff_accent", "#123456")
+	look.Set("appearance.heading_font:value", "No such font")
+	look.Set("csrf", e.admin.csrf)
+	refusedLook := e.admin.do("POST", "/admin/settings", look)
+	if refusedLook.code != http.StatusOK || !strings.Contains(refusedLook.body, "Nothing was saved.") {
+		t.Fatalf("refused appearance save: %d %.300s", refusedLook.code, refusedLook.body)
+	}
+	colors := between(refusedLook.body, `<article id="s-appearance.colors"`, "</article>")
+	if !strings.Contains(colors, `name="appearance.colors:color_staff_accent" value="#123456"`) || !strings.Contains(colors, `name="appearance.colors:color_staff_accent_mode" value="custom" checked`) {
+		t.Errorf("color edit lost on a refused save: %s", colors)
+	}
+	mail := settingsFormValues(e.admin.must(http.StatusOK, "GET", "/admin?tab=notifications_mail", nil).body)
+	box := "notifications.defaults:deadline_reminder.in_app"
+	wasOn := mail.Get(box) != ""
+	if wasOn {
+		mail.Del(box)
+	} else {
+		mail.Set(box, "on")
+	}
+	mail.Set("mail.smtp_timeout_seconds:value", "abc")
+	mail.Set("csrf", e.admin.csrf)
+	refusedMail := e.admin.do("POST", "/admin/settings", mail)
+	if refusedMail.code != http.StatusOK || !strings.Contains(refusedMail.body, "Nothing was saved.") {
+		t.Fatalf("refused mail save: %d %q", refusedMail.code, refusedMail.loc)
+	}
+	grid := between(refusedMail.body, `<article id="s-notifications.defaults"`, "</article>")
+	if checked := strings.Contains(grid, `name="`+box+`" checked`); checked == wasOn {
+		t.Errorf("notification box edit lost on a refused save (was on %v): %s", wasOn, grid)
+	}
+	for _, key := range []string{"appearance.colors", "notifications.defaults"} {
+		var n int
+		if err := e.app.Pool.QueryRow(`SELECT count(*) FROM audit_log WHERE entity = 'setting' AND field = $1`, key).Scan(&n); err != nil || n != 0 {
+			t.Errorf("a refused save wrote %s (%d audit rows, %v)", key, n, err)
+		}
+	}
+
 	// Whole-cent money settings show dollars and store cents.
 	pay := e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body
 	if fee := between(pay, `<article id="s-lawpay.consult_fee_cents"`, "</article>"); !strings.Contains(fee, `value="175.00"`) || !strings.Contains(fee, "setting-prefix") {
