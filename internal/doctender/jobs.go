@@ -734,11 +734,14 @@ func (s *Service) MatterReopened(ctx context.Context, matter domain.ID) error {
 	return nil
 }
 
-// Sweep is the nightly check: every live file's current version has a finished job or
-// an open exception, and any that has neither is queued. It processes nothing itself.
+// Sweep is the nightly check: every live file that arrived after install has a finished
+// job or an open exception on its current version, and any that has neither is queued.
+// Files already there at install (created at or before the cutoff migration 2003
+// recorded) wait for Process with Doc Tender. It processes nothing itself.
 func (s *Service) Sweep(ctx context.Context) (int, error) {
 	rows, err := s.query(ctx, `SELECT f.id, f.current_version_id, COALESCE(f.matter_id, '') FROM files f
 WHERE f.trashed_at = 0 AND f.purged_at = 0 AND f.current_version_id <> '' AND NOT f.library
+  AND f.created_at > COALESCE((SELECT m.sent_at FROM doc_tender_mail m WHERE m.kind = 'installed'), 0)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_jobs j WHERE j.file_version_id = f.current_version_id)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_group_members g WHERE g.file_id = f.id)
   AND NOT EXISTS (SELECT 1 FROM doc_tender_exceptions e WHERE e.file_id = f.id AND e.status = 'open')`)
