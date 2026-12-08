@@ -128,7 +128,8 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if .ComposeHTTP}}<p class="hint">This marketplace is reached without https, so only the built-in Chariton Media key (while trusted) and your trusted local keys can approve an install. <a href="#trusted-keys">Trusted signing keys</a></p>{{end}}
 <form method="get" action="/admin" class="inline market-search"><input type="hidden" name="tab" value="modules"><label for="mq">Search the marketplace</label> <input id="mq" name="q" value="{{.Query}}"> <button type="submit">Search</button></form>
 {{if .BrowseError}}<p class="error" role="alert">{{.BrowseError}}</p>{{end}}
-{{if .Unreachable}}<p class="error" role="alert">The marketplace isn't reachable at {{.Address}}.</p>
+{{if and .Unreachable .Demo}}<p class="error" role="alert">The demo marketplace has no listings: the host hasn't set up its catalog folder.</p>
+{{else if .Unreachable}}<p class="error" role="alert">The marketplace isn't reachable at {{.Address}}.</p>
 <p>Set <a href="/admin?tab=modules#s-modules.marketplace_address">Marketplace address</a> in Settings, on the Modules tab.</p>
 <p class="hint">Install from a file stays available below.</p>
 {{else}}{{range .Listings}}<article class="listing" id="listing-{{.ID}}"><h3>{{.Name}} <span class="muted">{{.Version}} by {{.Author}}</span></h3>
@@ -142,7 +143,8 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{if eq .Action "install"}}<form method="post" action="/admin/modules/install-listing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="listing_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Install</button></form>
 {{else if eq .Action "update"}}<form method="post" action="/admin/modules/update" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="module_id" value="{{.ID}}"><input type="hidden" name="version" value="{{.Version}}"><button type="submit">Update to {{.Version}}</button></form>
 {{else if eq .Action "installed"}}<span class="muted">Installed</span>
-{{else if eq .Action "installed_newer"}}<span class="muted">Installed {{.InstalledVersion}}</span>{{end}}
+{{else if eq .Action "installed_newer"}}<span class="muted">Installed {{.InstalledVersion}}</span>
+{{else if eq .Action "browse"}}<span class="muted">Browse only in the public demo</span>{{end}}
 </article>{{else}}<p class="hint">No marketplace listings to show.</p>{{end}}{{end}}
 {{end}}
 {{else if eq $id "module-alerts"}}

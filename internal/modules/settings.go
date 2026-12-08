@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -81,6 +82,9 @@ func (s *Service) ModuleSettings(ctx context.Context, p domain.Principal, scopes
 // Each change goes to the audit log; secret values are sealed and audited as redacted.
 // Network destination settings require a direct firm admin, even for an admin viewer.
 func (s *Service) SetModuleSettings(ctx context.Context, p domain.Principal, module string, values map[string]string) ([]SettingValue, error) {
+	if demo.Enabled && !demo.IsSetup(ctx) {
+		return nil, domain.Forbidden(demo.Locked)
+	}
 	if p.ModuleID != "" {
 		if p.ModuleID != module {
 			return nil, domain.Forbidden("only own module settings may be changed")
