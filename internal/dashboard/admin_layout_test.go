@@ -165,3 +165,43 @@ func TestFileStoragePageIsAdminOnly(t *testing.T) {
 		t.Fatalf("admin arranging the storage page: %v", err)
 	}
 }
+
+// A user who saved setups of an admin page and then loses the admin role can no
+// longer read, rename, overwrite or make default those setups by id; they can still
+// delete them.
+func TestAdminSetupsClosedAfterAdminRoleGoes(t *testing.T) {
+	ctx := context.Background()
+	svc, _, _ := newTestService(t, nil)
+	page := pagelayout.AdminLayout()
+	cur, err := svc.WorkingOn(ctx, adminP, page.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := svc.SaveLayoutOn(ctx, adminP, page.ID, "Review", cur)
+	if err != nil {
+		t.Fatal(err)
+	}
+	demoted := domain.Principal{UserID: adminP.UserID, Roles: []domain.Role{domain.RoleAttorney}, Source: adminP.Source}
+	if _, err := svc.Layout(ctx, demoted, saved.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("read after demotion: %v", err)
+	}
+	name := "Mine now"
+	if _, err := svc.UpdateLayout(ctx, demoted, saved.ID, &name, nil); code(err) != domain.CodeNotFound {
+		t.Fatalf("rename after demotion: %v", err)
+	}
+	if _, err := svc.UpdateLayout(ctx, demoted, saved.ID, nil, &cur); code(err) != domain.CodeNotFound {
+		t.Fatalf("overwrite after demotion: %v", err)
+	}
+	if _, err := svc.SetDefaultLayoutOn(ctx, demoted, "", saved.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("default after demotion: %v", err)
+	}
+	if _, err := svc.ApplyLayoutOn(ctx, demoted, "", saved.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("apply after demotion: %v", err)
+	}
+	if _, err := svc.Layout(ctx, adminP, saved.ID); err != nil {
+		t.Fatalf("admin read: %v", err)
+	}
+	if err := svc.DeleteLayout(ctx, demoted, saved.ID); err != nil {
+		t.Fatalf("delete after demotion: %v", err)
+	}
+}

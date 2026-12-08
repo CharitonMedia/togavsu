@@ -502,6 +502,11 @@ func (s *Service) raw(ctx context.Context, p domain.Principal, id domain.ID) (La
 	}
 	for _, l := range ls {
 		if l.ID == id {
+			// A setup of a page the user may not arrange now (an admin page after
+			// the user loses the admin role) is not theirs to read or change.
+			if err := s.pageOK(p, l.Page); err != nil {
+				return Layout{}, domain.NotFound("layout")
+			}
 			return l, nil
 		}
 	}
@@ -633,7 +638,9 @@ func (s *Service) UpdateLayout(ctx context.Context, p domain.Principal, id domai
 	return l, nil
 }
 
-// DeleteLayout removes a saved layout.
+// DeleteLayout removes a saved layout. It checks no page, so a user can still clear
+// away a setup of a page they can no longer arrange; deleting reads and changes nothing
+// else.
 func (s *Service) DeleteLayout(ctx context.Context, p domain.Principal, id domain.ID) error {
 	if err := staff(p); err != nil {
 		return err
