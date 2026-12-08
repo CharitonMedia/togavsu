@@ -169,7 +169,7 @@
   },
   {
     "id": "AC-043",
-    "requirement": "A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary, its folder and a saved Markdown copy."
+    "requirement": "A staff upload, a client upload, a file written by the sample module and a drop-folder file are each processed within 10 minutes of arrival with no nightly run, and each comes out with the pattern name as its only name, a category, a summary and a saved Markdown copy, in the folder it arrived in."
   },
   {
     "id": "AC-044",
@@ -189,7 +189,7 @@
   },
   {
     "id": "AC-048",
-    "requirement": "A password-protected PDF, a damaged file and a low-confidence label each land in the review queue, email the admin, and stay listed, viewable and downloadable with a flag."
+    "requirement": "A password-protected PDF, a damaged file and a file whose matter can't be matched each land in the review queue, are on the next morning's needs-attention email, and stay listed, viewable and downloadable with a flag."
   },
   {
     "id": "AC-049",
