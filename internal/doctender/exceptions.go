@@ -200,7 +200,7 @@ func (s *Service) FlushExceptionMail(ctx context.Context) error {
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Doc Tender put %d item(s) in the review queue. Each file stays listed, viewable and downloadable with its flag.\n\n", len(fresh))
+	fmt.Fprintf(&b, "Doc Tender put %d item(s) in the review queue. Each file stays listed with its flag. You can still open and download it.\n\n", len(fresh))
 	for _, e := range fresh {
 		if what := s.restrictedItem(ctx, e); what != "" {
 			fmt.Fprintf(&b, "- %s: %s (open it in the review queue)\n", what, e.Label())
@@ -212,7 +212,7 @@ func (s *Service) FlushExceptionMail(ctx context.Context) error {
 		}
 		fmt.Fprintf(&b, "- %s: %s (%s)\n", name, e.Label(), e.Detail)
 	}
-	b.WriteString("\nOpen the review queue: /doc-tender/review\n")
+	b.WriteString("\nOpen the review queue at /doc-tender/review. On each item, pick an answer and click Save decision.\n")
 	subject := fmt.Sprintf("Doc Tender: %d item(s) to review", len(fresh))
 	if err := s.mailReviewers(ctx, subject, b.String()); err != nil {
 		return err

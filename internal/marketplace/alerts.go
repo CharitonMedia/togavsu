@@ -30,7 +30,7 @@ const AlertsLink = "/admin?tab=modules"
 const alertEntity = "module_alerts"
 
 // decision is the firm-control sentence every alert carries (PRD 10.5).
-const decision = "Nothing has been switched off. You decide: keep running it, disable it, update it, remove it, or patch it and run your own signed build."
+const decision = "Nothing has been switched off. You decide what to do about it. Besides the choices below, you can patch the module yourself and install your own signed build."
 
 // ModuleAlert is one delivered alert.
 type ModuleAlert struct {
@@ -206,13 +206,13 @@ func alertText(a ModuleAlert) (title, subject, body string) {
 	title = "Module " + name + " was " + what
 	subject = "Togavsu module alert: " + name + " was " + what
 	var b strings.Builder
-	fmt.Fprintf(&b, "The Togavsu marketplace reports that the module %s, which this firm runs (version %s), was %s.\n\n", a.ModuleID, a.InstalledVersion, what)
+	fmt.Fprintf(&b, "The Togavsu marketplace says module %s was %s. This firm runs version %s.\n\n", a.ModuleID, what, a.InstalledVersion)
 	b.WriteString(a.Warning + "\n\n")
 	if a.Note != "" {
 		b.WriteString("Operator's note: " + a.Note + "\n\n")
 	}
 	b.WriteString(decision + "\n\n")
-	b.WriteString("Open Admin > Modules and marketplace: " + AlertsLink + "\n")
+	b.WriteString("To disable, update, or remove it, open Administrative > Modules and marketplace: " + AlertsLink + "\n")
 	return title, subject, b.String()
 }
 

@@ -693,11 +693,11 @@ func (s *Service) mailInjection(ctx context.Context, j *Job, w *work, places []s
 		name = what
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Doc Tender held %s %s, because it holds text written to instruct an AI model:\n\n", name, when)
+	fmt.Fprintf(&b, "Doc Tender held %s %s. The file holds text written to give orders to an AI model, in these places:\n\n", name, when)
 	for _, p := range places {
 		fmt.Fprintf(&b, "- %s\n", p)
 	}
-	fmt.Fprintf(&b, "\nNothing in the file was followed. The file is unchanged and kept as evidence (SHA-256 %s); the review item records what was found.\n\nOpen it in the review queue: /doc-tender/review/%s\n", w.version.SHA256, e.ID)
+	fmt.Fprintf(&b, "\nNothing in that text was followed. The file is unchanged and kept as evidence (SHA-256 %s). The text itself is quoted only on the review page.\n\nOpen the review item and pick an answer: /doc-tender/review/%s\n", w.version.SHA256, e.ID)
 	if err := s.d.Mail.MailAdmins(ctx, "Doc Tender held a file: possible prompt injection", b.String()); err != nil {
 		return nil
 	}
