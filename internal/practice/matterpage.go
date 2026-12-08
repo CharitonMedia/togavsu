@@ -107,6 +107,8 @@ type MatterExtras struct {
 	Trust       []TrustLine
 	HasEvents   bool
 	Events      []EventLine
+	// Upcoming is read on its own, from today forward, for the Upcoming dates panel.
+	Upcoming []EventLine
 }
 
 // TimeLine is one time entry on the matter page.
@@ -149,12 +151,34 @@ type EventLine struct {
 	Location string
 }
 
+// The staff portal's display formats, as the calendar pages show dates and times.
+const (
+	dayLayout   = "Jan 2, 2006"
+	stampLayout = "Jan 2, 2006 3:04 PM"
+)
+
+// Day shows a stored YYYY-MM-DD date as the staff portal does; any other value shows
+// as it is.
+func Day(v string) string {
+	t, err := time.Parse(time.DateOnly, v)
+	if err != nil {
+		return v
+	}
+	return t.Format(dayLayout)
+}
+
+// DayOf shows a time's date as the staff portal does.
+func DayOf(t time.Time) string { return t.Format(dayLayout) }
+
+// Stamp shows a time's date and clock time as the staff portal does.
+func Stamp(t time.Time) string { return t.Format(stampLayout) }
+
 // When is the event's start as the page shows it.
 func (e EventLine) When() string {
 	if e.AllDay {
-		return e.Starts.Format("2006-01-02")
+		return DayOf(e.Starts)
 	}
-	return e.Starts.Format("2006-01-02 15:04")
+	return Stamp(e.Starts)
 }
 
 // StaffChoice is a firm user a matter can name as lead attorney or paralegal.
@@ -212,6 +236,16 @@ type MatterScreen struct {
 	Modules   map[string]ModulePanel
 	Self      string
 	Edit      string
+}
+
+// AreaLabel is a practice area's name, for a marker that names one.
+func (s *MatterScreen) AreaLabel(id domain.ID) string {
+	for _, a := range s.Areas {
+		if a.ID == id && !id.IsZero() {
+			return a.Name
+		}
+	}
+	return ""
 }
 
 // panelCell is one panel and the page it sits on, for the panel template.
@@ -325,6 +359,18 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	for i := range extras.Time {
 		extras.Time[i].Who = h.userName(ctx, extras.Time[i].UserID)
 	}
+	// Times show in the firm's time zone, as on the calendar pages.
+	if loc, err := domain.LoadZone(h.Svc.setting(ctx, "firm.time_zone", "UTC")); err == nil {
+		for i := range history {
+			history[i].At = history[i].At.In(loc)
+		}
+		for i := range timeline {
+			timeline[i].At = timeline[i].At.In(loc)
+		}
+		for i := range extras.Trust {
+			extras.Trust[i].At = extras.Trust[i].At.In(loc)
+		}
+	}
 	m := &MatterScreen{Extras: extras, Self: "/practice/matters/" + string(id), Modules: map[string]ModulePanel{}}
 
 	// The page holds only what this viewer may read: a panel whose area they may not
@@ -394,12 +440,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		m.Fields = h.detailFields(ctx, p, view.Matter, m, attorney)
 		m.Recent = timeline[:min(len(timeline), domain.MatterRecentRows)]
 		m.People = view.PartyLines[:min(len(view.PartyLines), domain.MatterPeopleRows)]
-		now := time.Now()
-		for _, e := range extras.Events {
-			if e.Starts.Format(time.DateOnly) >= now.Format(time.DateOnly) && len(m.Upcoming) < domain.MatterUpcomingRows {
-				m.Upcoming = append(m.Upcoming, e)
-			}
-		}
+		m.Upcoming = extras.Upcoming
 	}
 	if m.Tab == TabPeople {
 		m.Find = strings.TrimSpace(r.URL.Query().Get("find"))
@@ -499,7 +540,7 @@ func Money(c domain.Cents) string {
 }
 
 // templateFuncs are the helpers the practice templates use.
-var templateFuncs = template.FuncMap{"money": Money, "billing": BillingLabel}
+var templateFuncs = template.FuncMap{"money": Money, "billing": BillingLabel, "day": Day, "dayOf": DayOf, "stamp": Stamp}
 
 // BillingLabel is a billing type as the page shows it.
 func BillingLabel(v string) string {
@@ -609,6 +650,8 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 			if value != "" {
 				d.Display = "$" + value
 			}
+		case "date":
+			d.Display = Day(value)
 		}
 		return d
 	}

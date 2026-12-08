@@ -89,18 +89,32 @@ func (app *App) matterExtras(r *http.Request, p domain.Principal, m domain.Matte
 		}
 	}
 	if app.Calendar != nil {
-		now := time.Now()
+		now, zone := time.Now(), app.Calendar.Zone(ctx)
+		lines := func(events []calendar.Event) []practice.EventLine {
+			var out []practice.EventLine
+			for _, e := range events {
+				out = append(out, practice.EventLine{
+					ID: e.ID, Title: e.Title, Kind: e.Kind, Starts: e.Start().In(zone), AllDay: e.AllDay, Location: e.Location,
+				})
+			}
+			return out
+		}
 		events, err := app.Calendar.ListEvents(ctx, p, calendar.EventFilter{
 			MatterID: m.ID, From: now.AddDate(none, -domain.MatterEventsMonthsBack, none), To: now.AddDate(domain.MatterEventsYearsAhead, none, none), Max: domain.MatterPanelRows,
 		})
 		switch {
 		case err == nil:
 			out.HasEvents = true
-			for _, e := range events {
-				out.Events = append(out.Events, practice.EventLine{
-					ID: e.ID, Title: e.Title, Kind: e.Kind, Starts: time.Unix(e.StartsAt, 0), AllDay: e.AllDay, Location: e.Location,
-				})
+			out.Events = lines(events)
+			// Upcoming dates are read on their own, from the start of today forward, so a
+			// matter with many past events still shows what is coming.
+			soon, err := app.Calendar.ListEvents(ctx, p, calendar.EventFilter{
+				MatterID: m.ID, From: app.Calendar.TodayStart(ctx), To: now.AddDate(domain.MatterEventsYearsAhead, none, none), Max: domain.MatterUpcomingRows,
+			})
+			if err != nil {
+				return out, err
 			}
+			out.Upcoming = lines(soon)
 		case !denied(err):
 			return out, err
 		}

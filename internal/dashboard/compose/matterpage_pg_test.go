@@ -1,6 +1,7 @@
 package compose
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -37,6 +38,11 @@ func lacks(t *testing.T, body string, nots ...string) {
 // saved one field at a time; people chosen by name; and no raw id inputs anywhere.
 func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 	e := newEnv(t)
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Chicago"})
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
 	id, number, clientID := e.matter("Estate of Penrose", nil)
 	path := "/practice/matters/" + id
 	e.invoice(id)
@@ -63,12 +69,28 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 	has(t, hist.body, "assigned_staff_id", "flat_fee_cents")
 
 	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	// Dates read as the staff portal shows them, in the firm's time zone.
+	when := start.In(chicago).Format("Jan 2, 2006 3:04 PM")
+	opened := regexp.MustCompile(`Opened <b>([^<]+)</b>`).FindStringSubmatch(page)
+	if opened == nil {
+		t.Fatal("no opened date")
+	}
+	if _, err := time.Parse("Jan 2, 2006", opened[1]); err != nil {
+		t.Fatalf("opened date %q: %v", opened[1], err)
+	}
+	has(t, page, `<span class="when">`+when+`</span> <a href="/calendar/events/`)
+	lacks(t, page, "Practice area for Also asked about")
+	has(t, page, "Also asked about (practice area)")
+	// Trust balance shows once: in its own panel, not in At a glance.
+	if n := strings.Count(page, "$1,250.00"); n != 1 {
+		t.Fatalf("trust balance shows %d times", n)
+	}
 	has(t, page,
 		// Header: number, name, type, billing, opened, lead attorney and paralegal.
 		"Matter "+number, "Estate of Penrose", "<b>Probate</b>", "Hourly", "Opened <b>", "Lead attorney <b>Ada Attorney</b>", "Paralegal <b>Sam Staff</b>",
 		// Actions, each to an existing page.
 		`href="/calendar?matter_id=`+id+`" id="act-event"`, `href="/practice/matters/`+id+`/files" id="act-document"`,
-		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time?matter_id=`+id+`&amp;new=1" id="act-time"`,
+		`href="/practice/matters/`+id+`?tab=notes#note-form" id="act-note"`, `href="/billing/time/log?matter_id=`+id+`" data-popout="/billing/ui/log-time?matter_id=`+id+`" id="act-time"`,
 		`href="/practice/matters/`+id+`/close" id="act-close"`,
 		// Tabs and the overview's panels.
 		">Overview<", ">People<", ">Notes<", ">Documents<", ">Time and billing<", ">Trust<", ">Calendar<", ">Conflicts<", ">Timeline<",
@@ -84,7 +106,7 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 		{"documents", []string{`data-panel="documents"`, "Open files"}},
 		{"time", []string{`data-panel="time-entries"`, `data-panel="invoices"`, "Synthetic drafting"}},
 		{"trust", []string{`data-panel="trust-activity"`, "Synthetic retainer", "$1,250.00"}},
-		{"calendar", []string{`data-panel="events"`, "Hearing on accounts"}},
+		{"calendar", []string{`data-panel="events"`, "Hearing on accounts", "<td>" + when + "</td>"}},
 		{"conflicts", []string{`data-panel="conflicts"`, "Run conflict check"}},
 		{"timeline", []string{`data-panel="timeline"`, `data-panel="history"`, "Edit history"}},
 	} {
@@ -249,4 +271,31 @@ func TestMatterPageArrangementAndNamedSetups(t *testing.T) {
 	if ls := items(t, e.atty.must(http.StatusOK, "GET", "/api/v1/me/layouts", nil)); len(ls) != 0 {
 		t.Fatalf("home lists matter setups: %v", ls)
 	}
+}
+
+// Upcoming dates are read on their own: a matter with more past events than the
+// calendar tab lists still shows what is coming.
+func TestMatterPageUpcomingAfterManyPastEvents(t *testing.T) {
+	e := newEnv(t)
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Chicago"})
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _, _ := e.matter("Estate of Hale", nil)
+	path := "/practice/matters/" + id
+	event := func(title string, at time.Time) {
+		e.atty.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": title, "kind": "client_meeting", "matter_id": id,
+			"starts_at": at.Format(time.RFC3339), "ends_at": at.Add(time.Hour).Format(time.RFC3339), "all_day": false, "attendee_user_ids": []string{e.atty.id}})
+	}
+	past := time.Now().Truncate(time.Hour).AddDate(0, 0, -40).UTC()
+	for i := range domain.MatterPanelRows + 3 {
+		event(fmt.Sprintf("Past meeting %d", i), past.Add(time.Duration(i)*time.Hour))
+	}
+	soon := time.Now().Truncate(time.Hour).AddDate(0, 0, 3).UTC()
+	event("Hearing on the estate", soon)
+	page := e.atty.must(http.StatusOK, "GET", path, nil).body
+	has(t, page, `data-panel="upcoming"`, "Hearing on the estate", `<span class="when">`+soon.In(chicago).Format("Jan 2, 2006 3:04 PM")+`</span>`)
+	panel := page[strings.Index(page, `data-panel="upcoming"`):]
+	lacks(t, panel[:strings.Index(panel, "</section>")], "Past meeting")
 }

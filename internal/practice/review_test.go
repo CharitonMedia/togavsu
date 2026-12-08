@@ -951,7 +951,7 @@ func TestMarkersAPIAndScreen(t *testing.T) {
 		t.Fatal("marker was not audited")
 	}
 	page := getHTML(t, svc, staff, "/practice/matters/"+string(matter.ID))
-	if !strings.Contains(page, "Set marker") || !strings.Contains(page, "Sam Staff") || !strings.Contains(page, "2026-06-15 15:00") || !strings.Contains(page, "Opened matter") {
+	if !strings.Contains(page, "Set marker") || !strings.Contains(page, "Sam Staff") || !strings.Contains(page, "Jun 15, 2026 3:00 PM") || !strings.Contains(page, "Opened matter") {
 		t.Fatal(page)
 	}
 	token, _ := csrf(t, svc, staff, "/practice/matters/"+string(matter.ID))
