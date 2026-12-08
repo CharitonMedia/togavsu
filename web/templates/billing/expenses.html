@@ -7,7 +7,7 @@
   {{template "csrf" .CSRF}}
   <label>Matter <select name="matter_id" required>{{.MatterOptions}}</select></label>
   <label>Date <input type="date" name="incurred_on" value="{{.Today}}" required></label>
-  <label>Amount billed <input name="amount" inputmode="decimal" size="9" required><span class="field-hint">One flat amount, as it bills.</span></label>
+  <label>Amount <input name="amount" inputmode="decimal" size="9" required><span class="field-hint">Saved and billed as one flat amount.</span></label>
   <label>Type <select name="expense_type_id" required>{{range .ExpenseTypes}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
   <label class="wide">Description <input name="description" required></label>
   <label><input type="checkbox" name="billable" value="1" checked> Billable</label>

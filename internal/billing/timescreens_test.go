@@ -708,3 +708,93 @@ func TestTimerCapSettingAndReviewPaths(t *testing.T) {
 		t.Fatalf("save through review must be reviewed: %+v %v", done, err)
 	}
 }
+
+// Codex checkpoint on PR 134 (06bc2902): a saved timer points at its entry's matter, deleting
+// a timer's entry clears the timer's link, and the expense form applies the firm's default
+// markup once on create, as the API does, while showing only the flat amount.
+func TestTimerSavedMatterDeleteLinkAndExpenseDefault(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	c := loadContract(t)
+	m, _ := f.matter("Saved matter estate", "hourly", 0, 0)
+	other, _ := f.matter("Other saved estate", "hourly", 0, 0)
+
+	// Started with no matter, saved on m: the stopped timer carries m.
+	code, raw, _ := a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"description": "Intake call"})
+	if code != 201 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	noMatter := decodeMap(t, raw)["id"].(string)
+	f.now = f.now.Add(12 * time.Minute)
+	code, raw, _ = a.do(f.staff, "POST", "/api/v1/timers/"+noMatter+"/save", map[string]any{"matter_id": m.ID, "activity_type_id": f.activity})
+	if code != 200 {
+		t.Fatalf("save %d %s", code, raw)
+	}
+	res := decodeMap(t, raw)
+	c.check(t, "TimerStopResult", res)
+	if tm := res["timer"].(map[string]any); tm["matter_id"] != string(m.ID) {
+		t.Fatalf("saved timer matter: %v", tm)
+	}
+
+	// Started on m, saved on other: the timer follows its entry to other.
+	code, raw, _ = a.do(f.staff, "POST", "/api/v1/timers", map[string]any{"matter_id": m.ID, "description": "Letter"})
+	if code != 201 {
+		t.Fatalf("start %d %s", code, raw)
+	}
+	moved := decodeMap(t, raw)["id"].(string)
+	f.now = f.now.Add(6 * time.Minute)
+	code, raw, _ = a.do(f.staff, "POST", "/api/v1/timers/"+moved+"/save", map[string]any{"matter_id": other.ID, "activity_type_id": f.activity})
+	if code != 200 {
+		t.Fatalf("save on other %d %s", code, raw)
+	}
+	res = decodeMap(t, raw)
+	c.check(t, "TimerStopResult", res)
+	entry := res["time_entry"].(map[string]any)
+	if res["timer"].(map[string]any)["matter_id"] != string(other.ID) || entry["matter_id"] != string(other.ID) {
+		t.Fatalf("timer and entry must share a matter: %v", res)
+	}
+
+	// Deleting the timer's entry clears the timer's link to it.
+	entryID := entry["id"].(string)
+	if code, raw, _ := a.do(f.staff, "DELETE", "/api/v1/time-entries/"+entryID, nil); code != 204 {
+		t.Fatalf("delete entry %d %s", code, raw)
+	}
+	var stopped Timer
+	if err := f.st.Get(f.ctx, kindTimer, moved, &stopped); err != nil {
+		t.Fatal(err)
+	}
+	if !stopped.TimeEntryID.IsZero() || stopped.MatterID != other.ID {
+		t.Fatalf("timer after its entry was deleted: %+v", stopped)
+	}
+
+	// A firm default markup of 10 percent: the form and the API both bill 110.00 for 100.00.
+	restore := overrideSettings(f.svc, settingOverride{"billing.expense_markup_percent": "10"})
+	defer restore()
+	code, loc := a.form(f.staff, "/billing/expenses", url.Values{"matter_id": {string(m.ID)}, "incurred_on": {"2026-06-03"}, "amount": {"100.00"},
+		"expense_type_id": {string(f.expType)}, "description": {"Filing fee"}, "billable": {"1"}}, true)
+	if code != 303 || errOf(loc) != "" {
+		t.Fatalf("form create %d %s", code, loc)
+	}
+	code, raw, _ = a.do(f.staff, "POST", "/api/v1/expenses", map[string]any{"matter_id": other.ID, "incurred_on": "2026-06-03",
+		"description": "Filing fee", "amount_cents": 100_00, "expense_type_id": f.expType, "billable": true})
+	if code != 201 || decodeMap(t, raw)["amount_cents"].(float64) != 110_00 {
+		t.Fatalf("API create %d %s", code, raw)
+	}
+	rows, _ := f.svc.Expenses(f.ctx, f.staff, ExpenseFilter{MatterID: m.ID})
+	if len(rows) != 1 || rows[0].AmountCents != 110_00 || rows[0].MarkupPercent != 0 {
+		t.Fatalf("form expense must store the flat 110.00: %+v", rows)
+	}
+	// An edit keeps the amount as typed; the default is not added again.
+	code, loc = a.form(f.staff, "/billing/expenses/"+string(rows[0].ID), url.Values{"matter_id": {string(m.ID)}, "incurred_on": {"2026-06-03"}, "amount": {"110.00"},
+		"expense_type_id": {string(f.expType)}, "description": {"Filing fee"}, "billable": {"1"}}, true)
+	if code != 303 || errOf(loc) != "" {
+		t.Fatalf("form edit %d %s", code, loc)
+	}
+	if e, err := f.svc.Expense(f.ctx, f.staff, rows[0].ID); err != nil || e.AmountCents != 110_00 {
+		t.Fatalf("edited expense %+v %v", e, err)
+	}
+	_, body := a.page(f.staff, "/billing/expenses/"+string(rows[0].ID))
+	if !strings.Contains(body, "110.00") || strings.Contains(body, "100.00") || strings.Contains(body, "10%") {
+		t.Fatalf("expense page must show only the flat amount:\n%s", body)
+	}
+}

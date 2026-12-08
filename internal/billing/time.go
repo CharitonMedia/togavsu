@@ -740,6 +740,9 @@ func (s *Service) SaveTimer(ctx context.Context, p domain.Principal, id domain.I
 		if row.Meta, err = s.meta(p); err != nil {
 			return err
 		}
+		// The timer keeps the matter its entry was saved on, so a timer started with no
+		// matter, or saved on another one, points at the same matter as its entry.
+		after.MatterID = row.MatterID
 		after.TimeEntryID = row.ID
 		entry, timer = row, after
 		if err := t.put(kindTimer, id, after); err != nil {
@@ -778,6 +781,25 @@ func (s *Service) DeleteTime(ctx context.Context, p domain.Principal, id domain.
 		}
 		if err := s.d.Store.Delete(t.ctx, kindTime, string(id)); err != nil {
 			return err
+		}
+		// A stopped timer that wrote this entry no longer points at it.
+		timers, err := listOf[Timer](t.ctx, s.d.Store, kindTimer)
+		if err != nil {
+			return err
+		}
+		for _, r := range timers {
+			if r.TimeEntryID != id {
+				continue
+			}
+			after := r
+			after.TimeEntryID = ""
+			after.UpdatedAt = s.now()
+			if err := t.put(kindTimer, r.ID, after); err != nil {
+				return err
+			}
+			if err := t.diff("timer", r.ID, r, after, ""); err != nil {
+				return err
+			}
 		}
 		if err := t.deleted("time_entry", id, before, ""); err != nil {
 			return err

@@ -219,9 +219,9 @@ func expenseForm(r *http.Request, prefix string) (ExpenseInput, error) {
 		receipt := domain.ID(strings.TrimSpace(v[0]))
 		in.ReceiptFileID = &receipt
 	}
-	// The form's amount is what the expense bills, as one flat amount; no markup is added.
-	none := int(0)
-	in.MarkupPercent = &none
+	// No markup is sent: a new expense gets the firm's default markup
+	// (billing.expense_markup_percent) once, as an API create does, and an edit keeps the
+	// amount as typed. Either way only the flat amount is stored and shown.
 	return in, nil
 }
 
