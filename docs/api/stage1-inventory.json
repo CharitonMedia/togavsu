@@ -79,10 +79,17 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
+<<<<<<< HEAD
     "api/openapi/v1/openapi.json": "d8c0496e6294f315b0e40dc789a25849b9ef9eebc7b4e10ddf80fc225a2e2c2c",
     "api/openapi/marketplace/openapi.json": "1325f0ecce71f9160636f2518b32e030b87ad5b90d57bdb405128afa76a9d587",
     "api/openapi/v1/mcp-tools.json": "ba6452302fa7b9941062db92d57a82a6e3911aac304c9cb5ffc01c0898794586",
     "docs/api/coverage.md": "16467e4389f60b2dca7e87dbd0d4030f76e598e28d542c5877687dfd7f6023c5"
+=======
+    "api/openapi/v1/openapi.json": "d73be69cb6e5b2904f744ac7de123859fa37e844e14b438b2be67436d108f42c",
+    "api/openapi/marketplace/openapi.json": "d3491b780180f391a9c27eacdcc200d8d5961d8972b49eb80b0ce5e5ed1d76e7",
+    "api/openapi/v1/mcp-tools.json": "62cf351a7c34ad69069df0ee663fe4c1b6ba052c2a4dd59367780059ff3772fc",
+    "docs/api/coverage.md": "238cf294bd7f95351cd933ebb563356d582bf229da4538da3fd43ca873cd00d1"
+>>>>>>> origin/main
   },
   "intentional_generated_deltas": [
     {
@@ -241,6 +248,24 @@
         "api/openapi/v1/openapi.json"
       ],
       "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password."
+    },
+    {
+      "id": "doc-tender-summaries",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies."
+    },
+    {
+      "id": "doc-tender-rerun",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies."
     }
   ],
   "intentional_corrections": [

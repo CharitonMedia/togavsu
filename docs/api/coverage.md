@@ -338,7 +338,9 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | doc-tender | `POST` | `/api/v1/doc-tender/exceptions/{exception_id}/resolve` | `resolveDocTenderException` | required:resolveDocTenderException | admin, attorney | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-result` | `getDocTenderResult` | required:getDocTenderResult | admin, attorney, staff | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/files/{file_id}/doc-tender-status` | `getDocTenderStatus` | required:getDocTenderStatus | admin, attorney, staff | doc_tender:read |
+| doc-tender | `GET` | `/api/v1/doc-tender/summaries` | `getDocTenderSummaries` | required:getDocTenderSummaries | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-reprocess` | `reprocessDocTenderFile` | required:reprocessDocTenderFile | admin, attorney | doc_tender:write |
+| doc-tender | `POST` | `/api/v1/files/{file_id}/doc-tender-rerun` | `rerunDocTenderFile` | required:rerunDocTenderFile | admin, attorney | doc_tender:write |
 | doc-tender | `GET` | `/api/v1/doc-tender/model-choices` | `getDocTenderModelChoices` | required:getDocTenderModelChoices | admin | doc_tender:read |
 | doc-tender | `GET` | `/api/v1/doc-tender/categories` | `listDocCategory` | required:listDocCategory | admin, attorney, staff | doc_tender:read |
 | doc-tender | `POST` | `/api/v1/doc-tender/categories` | `createDocCategory` | required:createDocCategory | admin | doc_tender:write |
@@ -494,4 +496,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 488.
+Operations: 490.

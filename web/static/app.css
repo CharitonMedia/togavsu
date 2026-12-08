@@ -317,3 +317,18 @@ details.new>summary{list-style:none}
 details.new>summary::-webkit-details-marker{display:none}
 details.new[open]>summary{margin-bottom:10px}
 details.new>.card,details.new>form.card{margin-top:0}
+/* File summary popup (app.js): one dark panel for every file link, like the staff portal's HoverSummary. */
+.summary-tip{position:fixed;z-index:1000;width:340px;max-width:78vw;background:#1c1917;color:#fff;font-family:var(--font-body);font-size:12px;font-weight:400;line-height:1.55;padding:9px 11px;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.28);white-space:normal;overflow-wrap:anywhere;text-align:left}
+.summary-tip[hidden]{display:none}
+a.has-summary{-webkit-touch-callout:none}
+/* Doc Tender needs attention: a badge on file lists, a line on the file page. */
+.tag.attention{background:#fdf0e6;border-color:#d9a06b;color:#7a3f10;font-weight:600}
+.attention-line{margin:.25rem 0}
+.dt-viewer{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:0 0 12px}
+.dt-viewer form{margin:0}
+.file-view .file-summary{max-width:70ch;line-height:1.55}
+.file-view .file-facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:12px 0}
+.file-view .file-facts dt{color:var(--muted)}
+.file-view .file-facts dd{margin:0}
+.file-view .acts{display:flex;flex-wrap:wrap;gap:12px}
+.home-alert{margin:0 0 12px;padding:8px 14px;border-radius:6px;background:#fdf0e6;border:1px solid #c9772f;color:#7a3f10;font-size:.85rem;font-weight:600}

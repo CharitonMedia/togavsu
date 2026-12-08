@@ -165,6 +165,7 @@ services:
       default: {}
       modules:
         aliases: [togavsu-core-modules]
+      category_model: {}
     labels:
       togavsu.role: core
     build:
@@ -198,6 +199,43 @@ services:
     expose:
       - "8080"
     restart: unless-stopped
+
+  # Doc Tender's category model (PRD 8.21). Answers which filing category a document
+  # belongs to. It runs on the processor; deploy/laya/compose.gpu.yaml puts it on an
+  # NVIDIA graphics card. Internal network only. Doc Tender asks the language model
+  # instead whenever this service is down or unsure. A retrained model is a folder in
+  # ./laya-models, chosen with TOGAVSU_LAYA_MODEL_DIR=/var/lib/togavsu-laya/<folder>
+  # (help topic doc-tender-category-model).
+  laya:
+    build:
+      context: ./deploy/laya
+      dockerfile: Dockerfile
+    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}
+    user: "65532:65532"
+    networks: [category_model]
+    environment:
+      LAYA_MODEL_DIR: ${TOGAVSU_LAYA_MODEL_DIR:-/opt/laya/model}
+      LAYA_DEVICE: ${TOGAVSU_LAYA_DEVICE:-auto}
+    volumes:
+      - ${TOGAVSU_LAYA_MODELS:-./laya-models}:/var/lib/togavsu-laya:ro
+    expose:
+      - "8000"
+    restart: unless-stopped
+
+  # Retrains the category model on the firm's training file. Runs only when asked
+  # (docker compose run --rm laya-train ...), with no network at all, and writes the new
+  # model and its report into ./laya-models. Nothing changes until the firm points
+  # TOGAVSU_LAYA_MODEL_DIR at the new folder.
+  laya-train:
+    profiles: ["laya-train"]
+    image: ${TOGAVSU_LAYA_IMAGE:-togavsu-laya:local}
+    user: ${TOGAVSU_LAYA_TRAIN_USER:-65532:65532}
+    network_mode: none
+    entrypoint: ["python", "/opt/laya/train.py"]
+    environment:
+      LAYA_MODEL_DIR: ${TOGAVSU_LAYA_MODEL_DIR:-/opt/laya/model}
+    volumes:
+      - ${TOGAVSU_LAYA_MODELS:-./laya-models}:/var/lib/togavsu-laya
 
   # Optional marketplace beside the firm stack (PRD 10). Off by default; start with
   # docker compose --profile marketplace up -d. Internal network only: no published port.
@@ -268,5 +306,8 @@ volumes:
 
 networks:
   modules:
+    internal: true
+  # Only core and the category model share this one, and it has no way out.
+  category_model:
     internal: true
   marketplace_scanner: {}

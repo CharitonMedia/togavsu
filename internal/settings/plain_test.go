@@ -189,7 +189,7 @@ func TestRetryPlainRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantPlain := "Right away\nRight away\n15 minutes\n2 hours\n12 hours\n1 day"
+	wantPlain := "Right away\n1 minute\n10 minutes\n1 hour"
 	if plain != wantPlain {
 		t.Fatalf("format:\n%s\nwant:\n%s", plain, wantPlain)
 	}

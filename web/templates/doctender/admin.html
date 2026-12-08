@@ -20,11 +20,12 @@
     <fieldset><legend>Add a category</legend>
       <p><label for="key">Key</label> <input id="key" name="key" required pattern="[a-z0-9_]+"></p>
       <p><label for="description">Covers</label> <input id="description" name="description" size="60" required></p>
-      <p><label for="tier">Tier</label> <select id="tier" name="tier"><option value="standard">standard</option><option value="high">high (two models must agree)</option></select></p>
+      <p><label for="tier">Tier</label> <select id="tier" name="tier"><option value="standard">standard</option><option value="high">high</option></select></p>
       <p><label for="folder_name">Folder</label> <input id="folder_name" name="folder_name" required></p>
     </fieldset>
     <button type="submit">Add category</button>
   </form>
+  <p>Every categorized document you can open, with the category it carries now: <a href="/admin/doc-tender/category-training.jsonl">Download training file</a>. It holds document text; keep it on firm equipment. <a href="/help/topics/doc-tender-category-model">How to retrain the category model</a></p>
 </section>
 <section aria-labelledby="spend-h">
   <h2 id="spend-h">AI spend by day, matter, and file type</h2>

@@ -24,6 +24,7 @@ var pendingOperations = map[string]string{
 	"getDocTenderResult":     "doc-tender task",
 	"getDocTenderStatus":     "doc-tender task",
 	"reprocessDocTenderFile": "doc-tender task",
+	"rerunDocTenderFile":     "doc-tender task",
 }
 
 func filesFamily(path string) bool {

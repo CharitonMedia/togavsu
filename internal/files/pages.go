@@ -2,11 +2,13 @@ package files
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
 	"path"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -24,6 +26,10 @@ type fileRowView struct {
 	Markdown     domain.ID
 	MarkdownName string
 	Doc          *DocStatus
+	// Summary is the file's Doc Tender summary for the popup on its link; "" for none.
+	Summary string
+	// Attention is the file's open Doc Tender items: it shows Needs attention.
+	Attention []DocFlag
 }
 
 type pageData struct {
@@ -44,6 +50,12 @@ type pageData struct {
 	Backends     []BackendView
 	Moves        []moveRowView
 	Alerts       []Alert
+	// File page.
+	File     *fileRowView
+	Matter   string
+	Viewer   *DocViewer
+	Notice   string
+	Editable bool
 }
 
 type moveRowView struct {
@@ -65,13 +77,17 @@ func csrfOf(r *http.Request) string {
 
 // render draws the named files screen inside the app shell.
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, name string, data pageData) {
+	h.renderPage(w, r, name, data, "")
+}
+
+func (h *Handler) renderPage(w http.ResponseWriter, r *http.Request, name string, data pageData, notice string) {
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, data); err != nil {
 		http.Error(w, "Togavsu couldn't show this files page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'self'; base-uri 'none'")
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "files", Body: template.HTML(buf.String()), Error: data.Error,
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "files", Body: template.HTML(buf.String()), Error: data.Error, Notice: notice,
 		Scripts: []string{"/files/static/files.js"}})
 }
 
@@ -90,6 +106,22 @@ func (h *Handler) pageError(w http.ResponseWriter, r *http.Request, err error) {
 		return
 	}
 	http.Error(w, "Togavsu hit an error on this files page. Reload it and try again. If it keeps failing, go back and use Report a problem at the bottom of the sidebar.", http.StatusInternalServerError)
+}
+
+// filePageError draws the file page's refusal inside the app shell: a file that does
+// not exist and one the reader may not see get the same not-found message, so a wall
+// does not tell anyone the file is there.
+func (h *Handler) filePageError(w http.ResponseWriter, r *http.Request, err error) {
+	var api *domain.APIError
+	if !errors.As(err, &api) || (api.Code != domain.CodeNotFound && api.Code != domain.CodeForbidden) {
+		h.pageError(w, r, err)
+		return
+	}
+	status, msg := http.StatusNotFound, "That file does not exist, or you do not have access to it."
+	if api.Code == domain.CodeForbidden {
+		status, msg = http.StatusForbidden, api.Message
+	}
+	frame.Write(w, r, frame.Page{Title: "File", Area: "files", Status: status, Error: msg})
 }
 
 // static serves files.js from the template tree.
@@ -203,7 +235,130 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 		}
 		data.Files = append(data.Files, row)
 	}
+	if err := h.addSummaries(ctx, p, data.Files); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
 	h.render(w, r, "matter_files.html", data)
+}
+
+// openFlags is the file's open Doc Tender items.
+func openFlags(st *DocStatus) []DocFlag {
+	if st == nil {
+		return nil
+	}
+	var out []DocFlag
+	for _, f := range st.Flags {
+		if f.Open {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// addSummaries puts each row's Doc Tender summary on it, read in one batch as p.
+func (h *Handler) addSummaries(ctx context.Context, p domain.Principal, rows []fileRowView) error {
+	for i := range rows {
+		rows[i].Attention = openFlags(rows[i].Doc)
+	}
+	if h.Summaries == nil || len(rows) == 0 {
+		return nil
+	}
+	ids := make([]domain.ID, 0, len(rows))
+	for _, f := range rows {
+		ids = append(ids, f.ID)
+	}
+	sums, err := h.Summaries(ctx, p, ids)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		rows[i].Summary = sums[rows[i].ID]
+	}
+	return nil
+}
+
+// editableExt are the types the document editor opens (editor.editable).
+var editableExt = map[string]bool{"docx": true, "doc": true, "odt": true, "rtf": true, "html": true, "htm": true, "md": true, "markdown": true, "txt": true}
+
+// filePage is one file: its name with the summary popup, the summary itself, Doc
+// Tender's state with what failed, the Process or Re-run button for admins and
+// attorneys, and Open, Download and Edit. Every read goes through the files service
+// as p, so a wall, a role or attorney-only hides the page exactly as it hides the file.
+func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
+	p, err := h.Principal(r)
+	if err != nil {
+		h.filePageError(w, r, err)
+		return
+	}
+	ctx := r.Context()
+	id := pathID(r, "file_id")
+	if _, err := domain.ParseID(string(id)); err != nil {
+		h.filePageError(w, r, domain.NotFound("file"))
+		return
+	}
+	f, err := h.Svc.Get(ctx, p, id)
+	if err != nil {
+		h.filePageError(w, r, err)
+		return
+	}
+	row := fileRowView{FileView: f, MarkdownName: f.MarkdownName}
+	vs, err := h.Svc.Versions(ctx, p, f.ID)
+	if err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	row.Versions = len(vs)
+	for _, v := range vs {
+		if f.CurrentVersionID != nil && v.ID == *f.CurrentVersionID {
+			row.Size, row.VersionID, row.Quarantined = v.SizeBytes, v.ID, v.Quarantined
+		}
+	}
+	if rs, err := h.Svc.Renditions(ctx, p, f.ID); err == nil {
+		for _, rd := range rs {
+			if rd.Kind == "markdown" {
+				row.Markdown = rd.ID
+			}
+		}
+	}
+	q := r.URL.Query()
+	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
+		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil}
+	if f.MatterID != nil {
+		data.MatterID = *f.MatterID
+		if m, err := h.Svc.dir.Matter(ctx, *f.MatterID); err == nil {
+			data.MatterNumber, data.MatterStatus = m.Number, m.Status
+		}
+	}
+	if f.FolderID != nil && f.MatterID != nil {
+		if folders, err := h.Svc.Folders(ctx, p, *f.MatterID); err == nil {
+			for _, fo := range folders {
+				if fo.ID == *f.FolderID {
+					row.Folder = fo.Name
+				}
+			}
+		}
+	}
+	if h.DocViewer != nil {
+		v, err := h.DocViewer(ctx, p, f.ID)
+		var api *domain.APIError
+		switch {
+		case err == nil:
+			data.Viewer = &v
+		case errors.As(err, &api) && api.Code == domain.CodeNotFound:
+			// Doc Tender does not show this reader the file's state; the page stays.
+		default:
+			h.pageError(w, r, err)
+			return
+		}
+	}
+	rows := []fileRowView{row}
+	if err := h.addSummaries(ctx, p, rows); err != nil {
+		h.pageError(w, r, err)
+		return
+	}
+	data.File = &rows[0]
+	h.renderPage(w, r, "file.html", data, data.Notice)
 }
 
 // storagePage is the Files and storage admin tab: backends with Test, moves with
