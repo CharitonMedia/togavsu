@@ -84865,6 +84865,13 @@
           "interrupts_users": {
             "type": "boolean",
             "const": true
+          },
+          "reenter": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Secrets the admin must enter again, present only when the backup came from another computer and does not carry its field encryption key (older archives). Each line names a setting, a storage backend's connection settings, a module's secrets, two-factor enrollments or sealed client identifiers sealed with that missing key. Absent when nothing was lost."
           }
         },
         "required": [

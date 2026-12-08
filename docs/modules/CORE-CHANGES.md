@@ -133,7 +133,7 @@ The manifest decoder refuses unknown keys, so every field below lands in `intern
 
 - Manifest: `tabs[].placement` accepts `client`; `tabs[].params` lists the query parameters the core passes through to the module page (any placement); `tabs[].nav` (boolean, default true) keeps a client tab out of the portal navigation when false. Top-level `client_home` names one of the module's client tabs, and only one enabled module may declare it (a second install that declares it is refused).
 - Routes: `GET /portal` sends a client-only user to the `client_home` tab. `GET /portal/{module_id}/{tab_id}` frames a module's client tab full-window, with no staff shell, for a client-only user, with a context token for that user; a `matter_id` param sets the matter claim only when the client may read that matter, else 404. Only the tab's declared `params` pass through. Staff, attorney, accountant and admin users get 404 on `/portal/*`.
-- After sign-in and after a password reset, a client-only user goes to `/portal`, not `/practice/matters`.
+- After sign-in and after a password reset, a client-only user goes to `/portal`; everyone else goes to Home (`/home`). `/`, the Togavsu name in the top bar and Cancel on the sign-out page go to the same place.
 - Core client pages: `/portal/security` (change password, optional TOTP, the forced change of CORE-14) and `POST /portal/sign-out`. With no module declaring `client_home`, `/portal` shows the firm name and "The client portal isn't set up yet."
 - `GET /api/v1/nav/client-context` (client role, profile:read, viewer call) lists `{module_id, tab_id, title}` for every enabled module's client tabs with `nav` true.
 - Needed by: client-portal C1; lawpay-docuseal C12 (`pay` and `sign` with `nav: false`).

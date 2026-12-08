@@ -47,6 +47,8 @@ type BackupMeta struct {
 	CreatedBy string `json:"created_by,omitempty"`
 	// Files reports whether the archive carries the core's file bytes.
 	Files bool `json:"files,omitempty"`
+	// FieldKey reports whether the archive carries the firm's field key.
+	FieldKey bool `json:"field_key,omitempty"`
 	// Source is empty for an archive this installation wrote. An archive
 	// brought in for a restore is "upload" or "destination:<id>".
 	Source string `json:"source,omitempty"`
@@ -62,9 +64,13 @@ type Store struct {
 	// rendition into the archive (see CoreFiles). A failure fails the backup.
 	// The safety backup a restore takes runs with the core stopped and skips it.
 	FileBytes func(ctx context.Context, w io.Writer) error
-	Now       func() time.Time
-	Book      *DestinationBook
-	Outbox    *Outbox
+	// FieldKey, when set, returns the firm's field key (DatabaseFieldKey), which
+	// the archive carries sealed with the passphrase. A nil key writes an archive
+	// without one; an error fails the backup.
+	FieldKey func(ctx context.Context) ([]byte, error)
+	Now      func() time.Time
+	Book     *DestinationBook
+	Outbox   *Outbox
 	// MaxImportBytes bounds an uploaded or destination-fetched archive. Zero
 	// uses DefaultMaxImportBytes.
 	MaxImportBytes int64
@@ -230,6 +236,17 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		Files:        files,
 		FileBytes:    fileBytes,
 	}
+	if s.FieldKey != nil {
+		key, err := s.FieldKey(ctx)
+		if err != nil {
+			return BackupMeta{}, fmt.Errorf("field key: %w", err)
+		}
+		if key != nil {
+			if man.FieldKey, err = sealFieldKey(pass, id, key); err != nil {
+				return BackupMeta{}, fmt.Errorf("field key: %w", err)
+			}
+		}
+	}
 	raw, err := json.MarshalIndent(man, "", "  ")
 	if err != nil {
 		return BackupMeta{}, err
@@ -274,7 +291,7 @@ func (s *Store) createLocked(ctx context.Context, reason string) (BackupMeta, er
 		return BackupMeta{}, err
 	}
 	meta := BackupMeta{ID: id, CreatedAt: now, Reason: reason, SHA256: sum, Bytes: info.Size(),
-		CreatedBy: actorFrom(ctx), Files: fileBytes != nil}
+		CreatedBy: actorFrom(ctx), Files: fileBytes != nil, FieldKey: man.FieldKey != nil}
 	if err := s.publishStep("metadata"); err != nil {
 		return BackupMeta{}, err
 	}
@@ -1905,6 +1922,9 @@ type RestorePayload struct {
 	// FileBytes is the path of the checked core file export, or empty when
 	// the archive has none.
 	FileBytes string
+	// FieldKey is the firm's field key opened from Manifest.FieldKey, or nil
+	// when the archive does not carry one. It lives only in memory.
+	FieldKey []byte
 }
 
 // RestoredFile is one logical file version recovered from the archive.
@@ -2083,14 +2103,23 @@ func (s *Store) decryptLocked(rc io.Reader, id, passphrase string) (RestorePaylo
 			return fail(ErrChecksum)
 		}
 	}
+	var fieldKey []byte
+	if man.FieldKey != nil {
+		fieldKey, err = openFieldKey(passphrase, id, man.FieldKey)
+		if err != nil {
+			cleanupWork()
+			return fail(err)
+		}
+	}
 	f, err := os.Open(dumpPath)
 	if err != nil {
 		cleanupWork()
 		return fail(err)
 	}
-	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes}
+	payload := RestorePayload{Dump: f, Manifest: man, Files: files, FileBytes: fileBytes, FieldKey: fieldKey}
 	return payload, func() {
 		f.Close()
+		clear(fieldKey)
 		cleanupWork()
 	}, nil
 }

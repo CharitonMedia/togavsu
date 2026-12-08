@@ -39,7 +39,7 @@ First-run setup asks for:
 
 - the firm name and time zone,
 - the first admin's name, email and password (at least 12 characters),
-- the backup passphrase. Every backup archive is encrypted with it (AES-256), and restore asks for it. Write it down and keep it somewhere other than this computer: without it no backup can be restored.
+- the backup passphrase. Every backup archive is encrypted with it (AES-256), and restore asks for it. It also protects the key that unlocks saved passwords and API keys inside each backup, so anyone with a backup and its passphrase can read them. Write it down and keep it somewhere other than this computer: without it no backup can be restored.
 
 Then it offers two-factor sign-in. You can skip it and sign in with your password, or scan the QR code with an authenticator app and enter the six-digit code. If you turn it on, save the recovery codes it shows once. Two-factor is optional for every role by default; an admin can require it under Administrative > Security.
 
@@ -100,6 +100,8 @@ Restore is the one operation that interrupts users. Tell them before you start: 
 Module data volumes are not restored yet (pending).
 
 To move Togavsu to a new computer: install it there (Install, steps 1 to 4), complete first-run setup with a throwaway admin, then restore the latest backup from the old computer. The restored firm's users, settings and files replace the throwaway setup.
+
+A backup carries the key that unlocks the firm's saved secrets (the mail server password, AI provider keys, storage backend credentials, module secrets and two-factor sign-in), sealed with the backup passphrase. Restored on another computer, those secrets keep working with no extra step. A backup made before this was added does not carry it. Restoring one on another computer still completes, but those secrets cannot be opened there: the restore's status (`reenter` in `GET /api/v1/restores/{restore_id}`) and the restore notice list each one to enter again under Administrative, and users listed under two-factor sign-in set it up again. Make a fresh backup on the old computer before you move, so the move needs none of this.
 
 ## Removing Togavsu
 

@@ -239,6 +239,23 @@ func isCode(err error, code string) bool {
 	return errors.As(err, &api) && api.Code == code
 }
 
+// clientsToPortal sends a signed-in client-only user from / and /home to the
+// portal (or /portal/security when a temporary password must be changed), so
+// the brand link and sign-out Cancel take them home instead of to a 404.
+func (h *Handler) clientsToPortal(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p, err := h.Principal(r); err == nil && isCode(staff(p), domain.CodeForbidden) {
+			to := "/portal"
+			if p.MustChangePassword {
+				to = "/portal/security"
+			}
+			http.Redirect(w, r, to, http.StatusSeeOther)
+			return
+		}
+		next(w, r)
+	}
+}
+
 // screen wraps a page handler: sign-in redirect, client 404, then the shell.
 func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -365,8 +382,8 @@ func withParam(path, k, v string) string {
 func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /ui/static/{rest...}", h.static)
 	m.HandleFunc("GET /ui/appearance.css", h.appearanceCSS)
-	m.HandleFunc("GET /{$}", h.screen(h.homePage))
-	m.HandleFunc("GET /home", h.screen(h.homePage))
+	m.HandleFunc("GET /{$}", h.clientsToPortal(h.screen(h.homePage)))
+	m.HandleFunc("GET /home", h.clientsToPortal(h.screen(h.homePage)))
 	m.HandleFunc("POST /home/layouts", h.form(h.saveLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/apply", h.form(h.applyLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/default", h.form(h.defaultLayoutPost))
