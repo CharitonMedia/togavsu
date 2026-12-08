@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Release gate (PRD 2, 3, 12): the release tag's core and supervisor images on
-# ghcr.io/charitonmedia verify with cosign against the Togavsu release public key,
-# deploy/release/cosign.pub, which the supervisor image also ships at
+# Release gate (PRD 2, 3, 12): the release tag's core, supervisor and Laya category model
+# (togavsu-laya) images on ghcr.io/charitonmedia verify with cosign against the Togavsu
+# release public key, deploy/release/cosign.pub, which the supervisor image also ships at
 # /usr/share/togavsu/cosign.pub (compose.yaml COSIGN_KEY) and checks every update
 # against.
 #
@@ -112,7 +112,7 @@ except (OSError, UnicodeDecodeError, zipfile.BadZipFile) as error:
     refuse('is not a readable zip: ' + str(error))
 print('verified ' + name + ' holds compose.yaml and its ' + str(len(mounts)) + ' mounted deploy files and both release keys')
 PY
-for image in togavsu-core togavsu-supervisor; do
+for image in togavsu-core togavsu-supervisor togavsu-laya; do
   ref=$REGISTRY/$image:$tag
   release_verify_image "$ref"
   echo "verified $ref"
@@ -135,4 +135,4 @@ while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
   cmp -s "$work/core-packages/$package" "$file" || release_fail "$ORG/togavsu $tag $package differs from the $repo release asset"
   echo "verified $ref and $package"
 done < "$work/modules"
-echo "release $tag: all 14 images and 12 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"
+echo "release $tag: all 15 images and 12 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"

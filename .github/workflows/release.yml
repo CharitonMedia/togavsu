@@ -160,7 +160,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             notes="$RUNNER_TEMP/release-notes.md"
-            { cat docs/release/alpha-notice.md; echo; echo "The core and supervisor images are signed with the Togavsu release key (deploy/release/cosign.pub); check them with the two cosign verify commands in the install guide. A second key covers modules: every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). digests.json lists each image digest as built, before signing."; echo; echo "To install, unzip togavsu-install-$TAG.zip and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
+            { cat docs/release/alpha-notice.md; echo; echo "The core, supervisor and Laya category model (togavsu-laya) images are signed with the Togavsu release key (deploy/release/cosign.pub); check them with the three cosign verify commands in the install guide. A second key covers modules: every module package is signed with the Chariton Media module key (deploy/release/module-key.pub). digests.json lists each image digest as built, before signing."; echo; echo "To install, unzip togavsu-install-$TAG.zip and follow the [install guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/docs/release/INSTALL.md) from step 2. The zip holds compose.yaml and the deploy folder it needs."; } > "$notes"
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Togavsu $TAG" \
               --notes-file "$notes"
           fi
