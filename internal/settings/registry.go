@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"net/url"
@@ -348,9 +349,13 @@ func (r *Registry) setCaseExamples(ctx context.Context, def Definition, value st
 	if err != nil {
 		return Change{}, err
 	}
+	// The pair is committed. SQL stores have already recorded both durable audit
+	// rows through ChangeLogger in that transaction. These external notifications
+	// are best effort: try each one, log a failure, but never report committed
+	// values as failed.
 	for _, c := range audits {
 		if err := r.audit.SettingChanged(ctx, c); err != nil {
-			return Change{}, err
+			log.Printf("settings: audit notification for %s failed after the save committed: %v", c.Key, err)
 		}
 	}
 	return change, nil

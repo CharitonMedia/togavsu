@@ -66,10 +66,12 @@ func sealedApp(t *testing.T) (ctx context.Context, admin, appDB *sql.DB, appRole
 		`DROP ROLE IF EXISTS ` + appRole,
 		`CREATE ROLE ` + appRole + ` LOGIN NOSUPERUSER CREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS PASSWORD '` + password + `'`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_audit_writer') THEN
-		   CREATE ROLE togavsu_audit_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		   CREATE ROLE togavsu_audit_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
+		   EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`,
 		`GRANT togavsu_audit_writer TO ` + appRole + ` WITH ADMIN OPTION`,
 		`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'togavsu_ai_log_writer') THEN
-		   CREATE ROLE togavsu_ai_log_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF; END $$`,
+		   CREATE ROLE togavsu_ai_log_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE; END IF;
+		   EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$`,
 		`GRANT togavsu_ai_log_writer TO ` + appRole + ` WITH ADMIN OPTION`,
 		`ALTER DATABASE ` + dbName + ` OWNER TO ` + appRole,
 		`CREATE SCHEMA core AUTHORIZATION ` + appRole,

@@ -125,6 +125,18 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("POST /practice/contacts/{contact_id}", h.editContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/archive", h.archiveContactPost)
 	mux.HandleFunc("POST /practice/contacts/{contact_id}/custom-fields", h.contactCustomPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/unarchive", h.unarchiveContactPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/identifier", h.contactIdentifierPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones", h.contactPhonePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}", h.contactPhonePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/phones/{phone_id}/remove", h.contactPhoneRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails", h.contactEmailPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}", h.contactEmailPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/emails/{email_id}/remove", h.contactEmailRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses", h.contactAddressPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}", h.contactAddressPost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/addresses/{address_id}/remove", h.contactAddressRemovePost)
+	mux.HandleFunc("POST /practice/contacts/{contact_id}/matters", h.contactMatterPost)
 	mux.HandleFunc("GET /practice/search", h.searchPage)
 	mux.HandleFunc("GET /practice/notes", h.notesPage)
 	mux.HandleFunc("GET /practice/contacts", h.contactsPage)
@@ -197,6 +209,10 @@ type page struct {
 	AttorneyName  string
 	PartyRoles    []string
 	Panels        []ModulePanel
+	ContactScreen ContactScreen
+	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
+	Error  string
+	Status int
 }
 
 // render draws the named practice screen inside the app shell.
@@ -223,7 +239,7 @@ func (h *Handler) renderWithScripts(w http.ResponseWriter, r *http.Request, name
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Scripts: scripts, WorkInFrame: len(scripts) > 0})
+	frame.Write(w, r, frame.Page{Title: data.Title, Area: "practice", Body: template.HTML(buf.String()), Notice: data.Notice, Error: data.Error, Status: data.Status, Scripts: scripts, WorkInFrame: len(scripts) > 0})
 }
 
 func (h *Handler) mattersPage(w http.ResponseWriter, r *http.Request) {
@@ -279,16 +295,6 @@ func (h *Handler) newMatterPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "matter_new.html", page{Title: "New matter", CSRF: h.csrf(w, r), Areas: areas})
-}
-
-// newContactPage is the create form the Contacts list's New button and the shell's New
-// menu open.
-func (h *Handler) newContactPage(w http.ResponseWriter, r *http.Request) {
-	if _, err := h.principal(r); err != nil {
-		writeErr(w, err)
-		return
-	}
-	h.render(w, r, "contact_new.html", page{Title: "New person", CSRF: h.csrf(w, r)})
 }
 
 func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
@@ -566,39 +572,6 @@ func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.render(w, r, "contacts.html", page{Title: "Contacts", CSRF: h.csrf(w, r), Contacts: rows})
-}
-
-func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
-	p, err := h.principal(r)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	id := domain.ID(r.PathValue("contact_id"))
-	row, err := h.Svc.GetContact(r.Context(), p, id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	history, err := h.Svc.History(r.Context(), p, "contact", id)
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	fields, err := h.Svc.CustomFields(r.Context(), p, RecordContact, id, domain.ID(""))
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	var phones []PhoneRow
-	if h.PhoneItems != nil {
-		phones, err = h.PhoneItems(r, p, id)
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
-	h.render(w, r, "contact.html", page{Title: row.FullName, CSRF: h.csrf(w, r), Contact: row, History: history, ContactFields: fields, PhoneRows: phones})
 }
 
 func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {

@@ -104,6 +104,7 @@ func (s *Service) PatchMatter(ctx context.Context, p domain.Principal, id domain
 // ContactPatch overlays only the fields a PATCH sent.
 type ContactPatch struct {
 	Kind           *string
+	Prefix         *string
 	GivenName      *string
 	MiddleName     *string
 	FamilyName     *string
@@ -142,6 +143,9 @@ func (s *Service) PatchContact(ctx context.Context, p domain.Principal, id domai
 	}
 	if patch.Kind != nil {
 		in.Kind = *patch.Kind
+	}
+	if patch.Prefix != nil {
+		in.Prefix = *patch.Prefix
 	}
 	if patch.GivenName != nil {
 		in.GivenName = *patch.GivenName
