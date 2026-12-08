@@ -356,6 +356,7 @@ SCHEMAS = _register(
         "Contact": _meta(
             {
                 "kind": _KIND,
+                "prefix": {"type": "string"},
                 "given_name": {"type": "string"},
                 "middle_name": {"type": "string"},
                 "family_name": {"type": "string"},
@@ -383,6 +384,7 @@ SCHEMAS = _register(
         "ContactWrite": _obj(
             {
                 "kind": _KIND,
+                "prefix": {"type": "string"},
                 "given_name": {"type": "string"},
                 "middle_name": {"type": "string"},
                 "family_name": {"type": "string"},

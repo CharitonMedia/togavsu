@@ -120,9 +120,15 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 	date := func(days int) string { return today.AddDate(0, 0, days).Format("2006-01-02") }
 	var clients []domain.Contact
 	for i, family := range []string{"Story", "Meadow", "Lantern", "Pebble", "Cloud", "Brook", "Willow", "Paper Lantern Bakery"} {
-		in := practice.ContactInput{Kind: practice.KindPerson, GivenName: "Fictional", FamilyName: family}
+		in := practice.ContactInput{
+			Kind: practice.KindPerson, GivenName: "Fictional", FamilyName: family,
+			DateOfBirth: fmt.Sprintf("19%02d-%02d-%02d", 58+i*4, i+2, 10+i),
+		}
 		if i == 7 {
-			in = practice.ContactInput{Kind: practice.KindOrganization, FullName: "Fictional Paper Lantern Bakery LLC", EntityType: "LLC"}
+			in = practice.ContactInput{
+				Kind: practice.KindOrganization, FullName: "Fictional Paper Lantern Bakery LLC", EntityType: "LLC",
+				AlsoKnownAs: "Fictional Paper Lantern", FormationState: "MO", FormationDate: "2016-05-02",
+			}
 		}
 		c, e := a.Practice.CreateContact(ctx, admin, in)
 		if e != nil {
@@ -133,6 +139,12 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			return summary, e
 		}
 		if _, e = a.Practice.AddPhone(ctx, admin, c.ID, "demo", fmt.Sprintf("+131255501%02d", i+10), date(-28), true); e != nil {
+			return summary, e
+		}
+		if _, e = a.Practice.AddAddress(ctx, admin, domain.ContactAddress{
+			ContactID: c.ID, Label: "home", Primary: true, Line1: fmt.Sprintf("%d Fictional Demo Lane", 100+i*7),
+			City: "Springfield", Region: "MO", PostalCode: "65801", Country: "US", EffectiveFrom: date(-28),
+		}); e != nil {
 			return summary, e
 		}
 		clients = append(clients, c)
