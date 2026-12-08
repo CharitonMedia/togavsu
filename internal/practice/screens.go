@@ -16,7 +16,7 @@ func (h *Handler) form(w http.ResponseWriter, r *http.Request) (domain.Principal
 		return domain.Principal{}, false
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return domain.Principal{}, false
 	}
 	if err := h.checkCSRF(r); err != nil {

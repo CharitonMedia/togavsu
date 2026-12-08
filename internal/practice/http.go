@@ -395,7 +395,7 @@ func (h *Handler) reopenPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -417,7 +417,7 @@ func (h *Handler) markerPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -439,7 +439,7 @@ func (h *Handler) markerRemovePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -461,7 +461,7 @@ func (h *Handler) closePost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -486,7 +486,7 @@ func (h *Handler) customPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "the form could not be read; reload the page and try again"))
+		writeErr(w, domain.Invalid("form", "the form couldn't be read; reload the page and try again"))
 		return
 	}
 	if err := h.checkCSRF(r); err != nil {
@@ -1184,7 +1184,7 @@ func (h *Handler) requireWriteCSRF(r *http.Request) error {
 	c, err := r.Cookie(csrfCookie)
 	token := r.Header.Get("X-CSRF-Token")
 	if err != nil || c.Value == "" || token == "" || token != c.Value {
-		return domain.Forbidden("reload the page and try again; a call that sends cookies also needs the X-CSRF-Token header")
+		return domain.Forbidden("the security token is missing or out of date; reload the page and try again. A call that sends cookies must also send the X-CSRF-Token header")
 	}
 	return nil
 }

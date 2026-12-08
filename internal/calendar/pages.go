@@ -143,7 +143,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 	v.CSRF, v.Path = h.csrf(w, r), r.URL.Path
 	var buf bytes.Buffer
 	if err := h.Templates.ExecuteTemplate(&buf, name, v); err != nil {
-		http.Error(w, "template error", http.StatusInternalServerError)
+		http.Error(w, "Togavsu couldn't show this calendar page. Reload it and try again.", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; frame-ancestors 'none'; form-action 'self'")

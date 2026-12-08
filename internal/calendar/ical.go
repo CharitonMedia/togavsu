@@ -66,7 +66,7 @@ func (s *Service) CreateFeed(ctx context.Context, p domain.Principal, owner doma
 		return Feed{}, "", err
 	}
 	if !on {
-		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "an admin turned off iCal feeds under Administrative > Calendar")
+		return Feed{}, "", domain.Invalid("calendar.ical_enabled", "an admin turned off iCal feeds under Administrative > Calendar; ask an admin to turn them back on")
 	}
 	if owner.IsZero() {
 		if !p.HasRole(domain.RoleAdmin) {

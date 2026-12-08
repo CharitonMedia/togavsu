@@ -1,6 +1,6 @@
 {{template "head" "Author registration fee"}}
 <h1>Togavsu marketplace author registration</h1>
-<p>Registration fee: {{.C.AmountCents}} cents, in {{.C.Currency}}. Each author pays it once.</p>
+<p>The registration fee is {{.C.AmountCents}} cents ({{.C.Currency}}). Each author pays it once.</p>
 {{if .C.Completed}}<p>Your registration is paid. Go back to your marketplace account.</p>
 {{else if .Dummy}}<p>This is a test checkout. Enter test card 4242424242424242; no money changes hands.</p>
 <form method="post"><input type="hidden" name="csrf" value="{{.C.ID}}"><label>Test card <input name="card" autocomplete="off" required></label><button>Pay registration fee</button></form>
