@@ -24,7 +24,7 @@
 <summary>Markup by expense type</summary>
 <form method="post" action="/billing/expense-types/markup" class="grid" aria-label="Markup by expense type">
   {{template "csrf" .CSRF}}
-  <p class="muted wide">A new expense of a type with a percent here gets that markup. Leave a type blank to use the firm's Expense Markup setting.</p>
+  <p class="muted wide">A new expense of a type with a percent here gets that markup. Leave a type blank to use the firm's Expense markup setting.</p>
   {{range .MarkupTypes}}<label>{{.Name}}{{if not .Active}} (inactive){{end}} % <input type="number" name="markup.{{.ID}}" min="0" size="4" value="{{with .MarkupPercent}}{{.}}{{end}}"></label>
   {{end}}<button type="submit">Save type markups</button>
 </form>

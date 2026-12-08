@@ -89,7 +89,7 @@ If the signature check, a migration, or the health check fails, the update stops
 
 **A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Automatic rollback of a failed migration is pending.
 
-The fields on Administrative > Updates, **Pause Automatic Updates** included, change nothing, and there's no tested way to move the window or pause updates. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window. Nothing else updates outside the window.
+The fields on Administrative > Updates, **Pause automatic updates** included, change nothing, and there's no tested way to move the window or pause updates. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window. Nothing else updates outside the window.
 
 The nightly update replaces only the core. To update the supervisor, Caddy, and Postgres, follow the four steps under Module network limits on existing installs, below. Those containers restart for a moment. The firm's data stays in its volumes.
 

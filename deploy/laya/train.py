@@ -243,7 +243,7 @@ def main():
     ap.add_argument("--question", default=None, help="category list (default: the model's own question.json)")
     ap.add_argument("--test-share", type=float, default=0.15, help="share of each category kept back to test")
     ap.add_argument("--corrected-weight", type=int, default=3, help="how many times a person-chosen category counts")
-    ap.add_argument("--threshold", type=float, default=0.955, help="Category Model Confidence on the Doc Tender tab")
+    ap.add_argument("--threshold", type=float, default=0.955, help="Category model confidence on the Doc Tender tab")
     ap.add_argument("--epochs", type=int, default=2)
     ap.add_argument("--micro-batch", type=int, default=2)
     ap.add_argument("--grad-accum", type=int, default=16)

@@ -4,160 +4,160 @@ Patrick's report from testing 1.0 on Desk: the admin Settings page leads every r
 (`firm.address`) instead of a name a person reads ("Firm Mailing Address"). Every setting gets a plain
 label, shown first. The key stays as the setting's identifier everywhere else (URLs, forms, API, audit log).
 
-Use these labels exactly, in Title Case as written.
+Use these labels exactly as written, in sentence case: only the first word, acronyms (API, AI, URL, PDF, SMTP) and names (LawPay, Togavsu, LawCraft, Doc Tender) are capitalized. A label stays a few words; the help line under it carries the detail (review notes, Dec 7, 2026).
 
 | Key | Label |
 |---|---|
-| firm.name | Firm Name |
-| firm.short_name | Short Name |
-| firm.address | Firm Mailing Address |
-| firm.phone | Firm Phone |
-| firm.email | Firm Email |
-| firm.website | Firm Website |
-| firm.logo_file_id | Firm Logo |
-| firm.time_zone | Time Zone |
-| firm.matter_number_format | Matter Number Format |
-| security.totp_required.admin | Require Two-Factor for Admins |
-| security.totp_required.attorney | Require Two-Factor for Attorneys |
-| security.totp_required.staff | Require Two-Factor for Staff |
-| security.totp_required.accountant | Require Two-Factor for Accountants |
-| security.totp_required.client | Require Two-Factor for Clients |
-| security.password_optional | Sign In Without a Password |
-| security.idle_timeout | Idle Sign-Out Time |
-| security.lockout_attempts | Failed Sign-Ins Before Lockout |
-| security.lockout_length | Lockout Length |
-| security.api_rate_per_minute | API Requests per Minute |
-| practice.case_number_patterns | Case Number Patterns |
-| practice.conflict_score_minimum | Lowest Conflict Score Shown |
-| practice.party_roles | Party Roles |
-| practice.markers | Matter Markers |
-| billing.time_increment_minutes | Time Increment |
-| billing.timers_active_max | Timers per Person |
-| billing.default_hourly_rate_cents | Default Hourly Rate |
-| billing.expense_markup_enabled | Mark Up Expenses |
-| billing.expense_markup_percent | Expense Markup |
-| billing.expense_markup_show_on_invoice | Show Expense Markup on Invoices |
-| billing.payment_terms_days | Payment Terms |
-| billing.processor_authorization_lifetime | Payment Authorization Lifetime |
-| billing.grace_period_days | Grace Period |
-| billing.late_interest_enabled | Charge Late Interest |
-| billing.late_interest_annual_percent | Late Interest Rate |
-| billing.invoice_number_format | Invoice Number Format |
-| billing.default_client_message | Default Invoice Message |
-| billing.activity_types | Activity Types |
-| billing.expense_types | Expense Types |
-| trust.evergreen_minimum_cents | Default Evergreen Minimum |
-| trust.reconciliation_reminder_day | Reconciliation Reminder Day |
-| trust.flag_email_extra | Extra Trust Flag Recipients |
-| calendar.deadline_reminder_days | Deadline Reminders |
-| calendar.event_reminder_days | Event Reminder |
-| calendar.ical_enabled | iCal Feeds |
-| calendar.available_dates_range_months | Available Dates Range |
-| calendar.available_dates_purpose | Available Dates Purpose |
-| calendar.available_dates_title | Available Dates Title |
-| files.default_backend | Default Storage |
-| files.encrypt_local_disk | Encrypt Local Disk |
-| files.encrypt_network | Encrypt Network Path |
-| files.encrypt_s3 | Encrypt S3 Storage |
+| firm.name | Firm name |
+| firm.short_name | Short name |
+| firm.address | Firm mailing address |
+| firm.phone | Firm phone |
+| firm.email | Firm email |
+| firm.website | Firm website |
+| firm.logo_file_id | Firm logo |
+| firm.time_zone | Time zone |
+| firm.matter_number_format | Matter number format |
+| security.totp_required.admin | Require two-factor for admins |
+| security.totp_required.attorney | Require two-factor for attorneys |
+| security.totp_required.staff | Require two-factor for staff |
+| security.totp_required.accountant | Require two-factor for accountants |
+| security.totp_required.client | Require two-factor for clients |
+| security.password_optional | Sign in without a password |
+| security.idle_timeout | Idle sign-out time |
+| security.lockout_attempts | Failed sign-ins before lockout |
+| security.lockout_length | Lockout length |
+| security.api_rate_per_minute | API requests per minute |
+| practice.case_number_patterns | Case number patterns |
+| practice.conflict_score_minimum | Lowest conflict score shown |
+| practice.party_roles | Party roles |
+| practice.markers | Matter markers |
+| billing.time_increment_minutes | Time increment |
+| billing.timers_active_max | Timers per person |
+| billing.default_hourly_rate_cents | Default hourly rate |
+| billing.expense_markup_enabled | Mark up expenses |
+| billing.expense_markup_percent | Expense markup |
+| billing.expense_markup_show_on_invoice | Show expense markup on invoices |
+| billing.payment_terms_days | Payment terms |
+| billing.processor_authorization_lifetime | Payment authorization lifetime |
+| billing.grace_period_days | Grace period |
+| billing.late_interest_enabled | Charge late interest |
+| billing.late_interest_annual_percent | Late interest rate |
+| billing.invoice_number_format | Invoice number format |
+| billing.default_client_message | Default invoice message |
+| billing.activity_types | Activity types |
+| billing.expense_types | Expense types |
+| trust.evergreen_minimum_cents | Default evergreen minimum |
+| trust.reconciliation_reminder_day | Reconciliation reminder day |
+| trust.flag_email_extra | Extra trust flag recipients |
+| calendar.deadline_reminder_days | Deadline reminders |
+| calendar.event_reminder_days | Event reminder |
+| calendar.ical_enabled | iCal feeds |
+| calendar.available_dates_range_months | Available dates range |
+| calendar.available_dates_purpose | Available dates purpose |
+| calendar.available_dates_title | Available dates title |
+| files.default_backend | Default storage |
+| files.encrypt_local_disk | Encrypt local disk |
+| files.encrypt_network | Encrypt network path |
+| files.encrypt_s3 | Encrypt S3 storage |
 | files.encrypt_dropbox | Encrypt Dropbox |
-| files.backup_scope | Storage Included in Backups |
-| files.max_upload_bytes | Largest Upload |
-| files.upload_chunk_bytes | Upload Chunk Size |
-| files.default_folders | Default Matter Folders |
-| files.drop_steady_seconds | Drop Folder Wait |
-| files.publication_grant_minutes | Module File Access Window |
-| editor.lawcraft_commit | LawCraft Version |
-| editor.lock_timeout | Edit Lock Timeout |
-| editor.max_runs | Editor Runs at Once |
-| editor.run_timeout | Editor Run Time Limit |
-| editor.run_memory_bytes | Editor Run Memory Limit |
-| editor.pdf_previews | PDF Previews |
-| doctender.enabled | Doc Tender On |
-| doctender.naming_pattern | File Naming Pattern |
-| doctender.review_confidence | Category Model Confidence |
-| doctender.laya_url | Category Model Address |
-| doctender.photo_quiet | Photo Grouping Wait |
-| doctender.retry_schedule | Retry Schedule |
-| doctender.review_recipients | Review Queue Recipients |
-| doctender.daily_notice_time | Daily Notice Time |
-| doctender.daily_notice_retry | Daily Notice Retry Wait |
-| doctender.daily_notice_overdue | Daily Notice Overdue After |
-| doctender.lease_timeout | Worker Lease Length |
-| doctender.max_attempts | Tries Before the Fallback Model |
-| doctender.edit_settle | Edit Settle Time |
-| doctender.audio_max_gap | Largest Transcript Gap |
-| doctender.audio_check_window | Transcript Check Window |
-| doctender.video_segment | Video Segment Length |
-| doctender.video_frame_interval | Video Frame Interval |
-| doctender.provider_down_threshold | Provider Outage Threshold |
-| home.max_saved_layouts | Saved Layouts per User |
-| search.min_chars | Search Start |
-| search.delay | Search Delay |
-| search.hits_all | Results per Scope on All |
-| search.hits_scope | Results in One Scope |
-| search.excerpt_chars | File Excerpt Length |
-| activity.window_days | Activities Feed Window |
-| activity.page_size | Activities Feed Page Size |
-| notes.page_size | Notes Page Size |
-| mail.smtp_host | Mail Server |
-| mail.smtp_port | Mail Server Port |
-| mail.smtp_timeout_seconds | Mail Send Time Limit |
-| mail.smtp_username | Mail Username |
-| mail.smtp_password | Mail Password |
+| files.backup_scope | Storage included in backups |
+| files.max_upload_bytes | Largest upload |
+| files.upload_chunk_bytes | Upload chunk size |
+| files.default_folders | Default matter folders |
+| files.drop_steady_seconds | Drop folder wait |
+| files.publication_grant_minutes | Module file access window |
+| editor.lawcraft_commit | LawCraft version |
+| editor.lock_timeout | Edit lock timeout |
+| editor.max_runs | Editor runs at once |
+| editor.run_timeout | Editor run time limit |
+| editor.run_memory_bytes | Editor run memory limit |
+| editor.pdf_previews | PDF previews |
+| doctender.enabled | Doc Tender on |
+| doctender.naming_pattern | File naming pattern |
+| doctender.review_confidence | Category model confidence |
+| doctender.laya_url | Category model address |
+| doctender.photo_quiet | Photo grouping wait |
+| doctender.retry_schedule | Retry schedule |
+| doctender.review_recipients | Review queue recipients |
+| doctender.daily_notice_time | Daily notice time |
+| doctender.daily_notice_retry | Daily notice retry wait |
+| doctender.daily_notice_overdue | Daily notice overdue after |
+| doctender.lease_timeout | Worker lease length |
+| doctender.max_attempts | Tries before the fallback model |
+| doctender.edit_settle | Edit settle time |
+| doctender.audio_max_gap | Largest transcript gap |
+| doctender.audio_check_window | Transcript check window |
+| doctender.video_segment | Video segment length |
+| doctender.video_frame_interval | Video frame interval |
+| doctender.provider_down_threshold | Provider outage threshold |
+| home.max_saved_layouts | Saved layouts per user |
+| search.min_chars | Search start |
+| search.delay | Search delay |
+| search.hits_all | Results per scope on all |
+| search.hits_scope | Results in one scope |
+| search.excerpt_chars | File excerpt length |
+| activity.window_days | Activities feed window |
+| activity.page_size | Activities feed page size |
+| notes.page_size | Notes page size |
+| mail.smtp_host | Mail server |
+| mail.smtp_port | Mail server port |
+| mail.smtp_timeout_seconds | Mail send time limit |
+| mail.smtp_username | Mail username |
+| mail.smtp_password | Mail password |
 | mail.smtp_starttls | Require STARTTLS |
-| mail.smtp_from | System Mail From Address |
-| mail.route_through_email_module | Send Through Email Module |
-| mail.problem_recipients | Problem Report Recipients |
-| notifications.defaults | Default Notifications |
-| appearance.preset | Color Preset |
-| appearance.heading_font | Heading Font |
-| appearance.body_font | Body Font |
-| appearance.text_size | Text Size |
-| appearance.staff_portal_label | Staff Portal Label |
-| appearance.client_portal_label | Client Portal Label |
-| appearance.mode | Color Mode |
-| appearance.colors | Custom Colors |
-| ai.timeout | AI Wait Before Fallback |
-| ai.primary_provider | Primary AI Provider |
-| ai.secondary_provider | Secondary AI Provider |
-| ai.primary_fast_model | Primary Fast Model |
-| ai.primary_strong_model | Primary Strong Model |
-| ai.secondary_fast_model | Secondary Fast Model |
-| ai.secondary_strong_model | Secondary Strong Model |
-| ai.openai_api_key | OpenAI API Key |
-| ai.anthropic_api_key | Anthropic API Key |
-| ai.compatible_api_key | Compatible Endpoint API Key |
-| ai.local_api_key | Local Endpoint API Key |
-| ai.compatible_base_url | Compatible Endpoint URL |
-| ai.local_base_url | Local Model URL |
-| ai.speech_to_text_model | Speech-to-Text Model |
-| ai.labeling_model | Labeling Model |
-| ai.categorizing_model | Categorizing Model |
-| ai.labeling_allow_local | Allow Local Labeling |
-| ai.categorizing_allow_local | Allow Local Categorizing |
-| ai.model_prices | Model Prices |
-| ai.task_overrides | Per-Task Model Overrides |
-| modules.marketplace_address | Marketplace Address |
-| modules.alert_check | Module Check Frequency |
-| modules.replace_time | Time and Billing Replacement Module |
-| modules.replace_trust | Trust Replacement Module |
-| modules.replace_calendar | Calendar Replacement Module |
-| updates.window_start | Update Window Start |
-| updates.window_end | Update Window End |
-| updates.paused | Pause Automatic Updates |
-| backups.nightly_time | Nightly Backup Time |
-| backups.local_retention_days | Local Backup Retention |
-| backups.test_restore_day | Test Restore Day |
-| backups.log_retention_days | Log Retention |
-| backups.passphrase | Backup Passphrase |
-| api.page_size | API Page Size |
-| api.max_page_size | API Maximum Page Size |
-| api.idempotency_retention_hours | Idempotency Key Retention |
-| api.bulk_batch_max | Bulk Request Limit |
-| api.webhook_attempts | Webhook Attempts |
-| api.webhook_window_hours | Webhook Retry Window |
-| llms.show_firm_name | Show Firm Name on llms.txt |
-| llms.firm_paragraph | llms.txt Firm Paragraph |
+| mail.smtp_from | System mail from address |
+| mail.route_through_email_module | Send through email module |
+| mail.problem_recipients | Problem report recipients |
+| notifications.defaults | Default notifications |
+| appearance.preset | Color preset |
+| appearance.heading_font | Heading font |
+| appearance.body_font | Body font |
+| appearance.text_size | Text size |
+| appearance.staff_portal_label | Staff portal label |
+| appearance.client_portal_label | Client portal label |
+| appearance.mode | Color mode |
+| appearance.colors | Custom colors |
+| ai.timeout | AI wait before fallback |
+| ai.primary_provider | Primary AI provider |
+| ai.secondary_provider | Secondary AI provider |
+| ai.primary_fast_model | Primary fast model |
+| ai.primary_strong_model | Primary strong model |
+| ai.secondary_fast_model | Secondary fast model |
+| ai.secondary_strong_model | Secondary strong model |
+| ai.openai_api_key | OpenAI API key |
+| ai.anthropic_api_key | Anthropic API key |
+| ai.compatible_api_key | Compatible endpoint API key |
+| ai.local_api_key | Local endpoint API key |
+| ai.compatible_base_url | Compatible endpoint URL |
+| ai.local_base_url | Local model URL |
+| ai.speech_to_text_model | Speech-to-text model |
+| ai.labeling_model | Labeling model |
+| ai.categorizing_model | Categorizing model |
+| ai.labeling_allow_local | Allow local labeling |
+| ai.categorizing_allow_local | Allow local categorizing |
+| ai.model_prices | Model prices |
+| ai.task_overrides | Per-task model overrides |
+| modules.marketplace_address | Marketplace address |
+| modules.alert_check | Module check frequency |
+| modules.replace_time | Time and billing replacement module |
+| modules.replace_trust | Trust replacement module |
+| modules.replace_calendar | Calendar replacement module |
+| updates.window_start | Update window start |
+| updates.window_end | Update window end |
+| updates.paused | Pause automatic updates |
+| backups.nightly_time | Nightly backup time |
+| backups.local_retention_days | Local backup retention |
+| backups.test_restore_day | Test restore day |
+| backups.log_retention_days | Log retention |
+| backups.passphrase | Backup passphrase |
+| api.page_size | API page size |
+| api.max_page_size | API maximum page size |
+| api.idempotency_retention_hours | Idempotency key retention |
+| api.bulk_batch_max | Bulk request limit |
+| api.webhook_attempts | Webhook attempts |
+| api.webhook_window_hours | Webhook retry window |
+| llms.show_firm_name | Show firm name on llms.txt |
+| llms.firm_paragraph | llms.txt firm paragraph |
 
 ## Batch 2 settings
 
@@ -165,83 +165,83 @@ These names extend the same catalog requirement without changing keys or default
 
 | Key | Label |
 | --- | --- |
-| `client_access.days_after_close` | Client Access After a Matter Closes |
-| `practice.conflict_additional_names_max` | Additional Names per Conflict Check |
-| `practice.conflict_name_max_chars` | Conflict Name Length Limit |
-| `payments.processor_pending_grant_days` | Days a Payment Service Can Update a Pending Payment |
-| `billing.invoice_number_start` | Starting Invoice Number |
-| `modules.inbound_webhook_max_bytes` | Incoming Module Message Size Limit |
-| `modules.inbound_webhook_rate_per_minute` | Incoming Module Messages per Minute |
-| `modules.service_call_limit.createConflictRecord` | Module Calls per Minute: Add Conflict Records |
-| `modules.service_call_limit.getCounty` | Module Calls per Minute: Read Counties |
-| `modules.service_call_limit.markFileStatus` | Module Calls per Minute: Change File Status |
-| `modules.service_call_limit.getNote` | Module Calls per Minute: Read a Note |
-| `modules.service_call_limit.listNote` | Module Calls per Minute: List Notes |
-| `modules.service_call_limit.listFile` | Module Calls per Minute: List Files |
-| `modules.service_call_limit.getDeadline` | Module Calls per Minute: Read a Deadline |
-| `modules.service_call_limit.listDeadline` | Module Calls per Minute: List Deadlines |
-| `modules.service_call_limit.getCalendarEvent` | Module Calls per Minute: Read a Calendar Event |
-| `modules.service_call_limit.listMatterParty` | Module Calls per Minute: List Matter Parties |
-| `modules.service_call_limit.getMatterParty` | Module Calls per Minute: Read a Matter Party |
-| `modules.service_call_limit.getFirmProfile` | Module Calls per Minute: Read Firm Details |
-| `modules.service_call_limit.listUserDirectory` | Module Calls per Minute: List Staff |
-| `modules.service_call_limit.listContactAddress` | Module Calls per Minute: List Contact Addresses |
-| `modules.service_call_limit.getContactAddress` | Module Calls per Minute: Read a Contact Address |
-| `modules.service_call_limit.listPartyRole` | Module Calls per Minute: List Party Roles |
-| `modules.service_call_limit.getPartyRole` | Module Calls per Minute: Read a Party Role |
-| `modules.service_call_limit.listCustomFieldDefinition` | Module Calls per Minute: List Custom Fields |
-| `modules.service_call_limit.getCustomFieldDefinition` | Module Calls per Minute: Read a Custom Field |
-| `modules.service_call_limit.listSettings` | Module Calls per Minute: List Settings |
-| `modules.service_call_limit.getSetting` | Module Calls per Minute: Read a Setting |
-| `modules.service_call_limit.createContact` | Module Calls per Minute: Add Contacts |
-| `modules.service_call_limit.getContact` | Module Calls per Minute: Read a Contact |
-| `modules.service_call_limit.listContact` | Module Calls per Minute: List Contacts |
-| `modules.service_call_limit.createContactEmail` | Module Calls per Minute: Add Contact Emails |
-| `modules.service_call_limit.updateContactEmail` | Module Calls per Minute: Change Contact Emails |
-| `modules.service_call_limit.getContactEmail` | Module Calls per Minute: Read a Contact Email |
-| `modules.service_call_limit.listContactEmail` | Module Calls per Minute: List Contact Emails |
-| `modules.service_call_limit.createContactPhone` | Module Calls per Minute: Add Contact Phones |
-| `modules.service_call_limit.updateContactPhone` | Module Calls per Minute: Change Contact Phones |
-| `modules.service_call_limit.getContactPhone` | Module Calls per Minute: Read a Contact Phone |
-| `modules.service_call_limit.listContactPhone` | Module Calls per Minute: List Contact Phones |
-| `modules.service_call_limit.createMatter` | Module Calls per Minute: Add Matters |
-| `modules.service_call_limit.createMatterParty` | Module Calls per Minute: Add Matter Parties |
-| `modules.service_call_limit.getMatter` | Module Calls per Minute: Read a Matter |
-| `modules.service_call_limit.listMatter` | Module Calls per Minute: List Matters |
-| `modules.service_call_limit.runConflictCheck` | Module Calls per Minute: Run Conflict Checks |
-| `modules.service_call_limit.getConflictCheck` | Module Calls per Minute: Read a Conflict Check |
-| `modules.service_call_limit.createCalendarEvent` | Module Calls per Minute: Add Calendar Events |
-| `modules.service_call_limit.updateCalendarEvent` | Module Calls per Minute: Change Calendar Events |
-| `modules.service_call_limit.deleteCalendarEvent` | Module Calls per Minute: Delete Calendar Events |
-| `modules.service_call_limit.listCalendarEvent` | Module Calls per Minute: List Calendar Events |
-| `modules.service_call_limit.previewAvailableDates` | Module Calls per Minute: Preview Available Dates |
-| `modules.service_call_limit.createDeadline` | Module Calls per Minute: Add Deadlines |
-| `modules.service_call_limit.updateDeadline` | Module Calls per Minute: Change Deadlines |
-| `modules.service_call_limit.createNote` | Module Calls per Minute: Add Notes |
-| `modules.service_call_limit.listMatterTimeline` | Module Calls per Minute: Read Matter Timelines |
-| `modules.service_call_limit.listFileRenditions` | Module Calls per Minute: List File Copies |
-| `modules.service_call_limit.downloadFileRendition` | Module Calls per Minute: Download File Copies |
-| `modules.public_page_rate_per_minute` | Public Module Page Requests per Minute |
-| `modules.public_page_max_bytes` | Public Module Page Request Size Limit |
-| `modules.contract_call_max_bytes` | Module to Module Request Size Limit |
-| `modules.staff_banner_order` | Staff Banner Order |
+| `client_access.days_after_close` | Client access after closing |
+| `practice.conflict_additional_names_max` | Additional names per conflict check |
+| `practice.conflict_name_max_chars` | Conflict name length limit |
+| `payments.processor_pending_grant_days` | Pending payment window |
+| `billing.invoice_number_start` | Starting invoice number |
+| `modules.inbound_webhook_max_bytes` | Incoming message size limit |
+| `modules.inbound_webhook_rate_per_minute` | Incoming messages per minute |
+| `modules.service_call_limit.createConflictRecord` | Add conflict records |
+| `modules.service_call_limit.getCounty` | Read counties |
+| `modules.service_call_limit.markFileStatus` | Change file status |
+| `modules.service_call_limit.getNote` | Read a note |
+| `modules.service_call_limit.listNote` | List notes |
+| `modules.service_call_limit.listFile` | List files |
+| `modules.service_call_limit.getDeadline` | Read a deadline |
+| `modules.service_call_limit.listDeadline` | List deadlines |
+| `modules.service_call_limit.getCalendarEvent` | Read a calendar event |
+| `modules.service_call_limit.listMatterParty` | List matter parties |
+| `modules.service_call_limit.getMatterParty` | Read a matter party |
+| `modules.service_call_limit.getFirmProfile` | Read firm details |
+| `modules.service_call_limit.listUserDirectory` | List staff |
+| `modules.service_call_limit.listContactAddress` | List contact addresses |
+| `modules.service_call_limit.getContactAddress` | Read a contact address |
+| `modules.service_call_limit.listPartyRole` | List party roles |
+| `modules.service_call_limit.getPartyRole` | Read a party role |
+| `modules.service_call_limit.listCustomFieldDefinition` | List custom fields |
+| `modules.service_call_limit.getCustomFieldDefinition` | Read a custom field |
+| `modules.service_call_limit.listSettings` | List settings |
+| `modules.service_call_limit.getSetting` | Read a setting |
+| `modules.service_call_limit.createContact` | Add contacts |
+| `modules.service_call_limit.getContact` | Read a contact |
+| `modules.service_call_limit.listContact` | List contacts |
+| `modules.service_call_limit.createContactEmail` | Add contact emails |
+| `modules.service_call_limit.updateContactEmail` | Change contact emails |
+| `modules.service_call_limit.getContactEmail` | Read a contact email |
+| `modules.service_call_limit.listContactEmail` | List contact emails |
+| `modules.service_call_limit.createContactPhone` | Add contact phones |
+| `modules.service_call_limit.updateContactPhone` | Change contact phones |
+| `modules.service_call_limit.getContactPhone` | Read a contact phone |
+| `modules.service_call_limit.listContactPhone` | List contact phones |
+| `modules.service_call_limit.createMatter` | Add matters |
+| `modules.service_call_limit.createMatterParty` | Add matter parties |
+| `modules.service_call_limit.getMatter` | Read a matter |
+| `modules.service_call_limit.listMatter` | List matters |
+| `modules.service_call_limit.runConflictCheck` | Run conflict checks |
+| `modules.service_call_limit.getConflictCheck` | Read a conflict check |
+| `modules.service_call_limit.createCalendarEvent` | Add calendar events |
+| `modules.service_call_limit.updateCalendarEvent` | Change calendar events |
+| `modules.service_call_limit.deleteCalendarEvent` | Delete calendar events |
+| `modules.service_call_limit.listCalendarEvent` | List calendar events |
+| `modules.service_call_limit.previewAvailableDates` | Preview available dates |
+| `modules.service_call_limit.createDeadline` | Add deadlines |
+| `modules.service_call_limit.updateDeadline` | Change deadlines |
+| `modules.service_call_limit.createNote` | Add notes |
+| `modules.service_call_limit.listMatterTimeline` | Read matter timelines |
+| `modules.service_call_limit.listFileRenditions` | List file copies |
+| `modules.service_call_limit.downloadFileRendition` | Download file copies |
+| `modules.public_page_rate_per_minute` | Public page requests per minute |
+| `modules.public_page_max_bytes` | Public page request size limit |
+| `modules.contract_call_max_bytes` | Request size between modules |
+| `modules.staff_banner_order` | Staff banner order |
 
 ## Payments tab additions
 
 | Key | Label |
 | --- | --- |
-| `payments.processor` | Payment Processor |
-| `lawpay.secret_key` | LawPay Secret Key |
-| `lawpay.public_key` | Hosted Fields Public Key |
-| `lawpay.operating_account` | LawPay Operating Account |
-| `lawpay.trust_account` | LawPay Trust Account |
-| `lawpay.core_trust_account` | Togavsu Trust Account |
-| `lawpay.api_url` | LawPay API Address |
-| `lawpay.hosted_fields_url` | LawPay Hosted Fields Script |
-| `lawpay.consult_fee_cents` | Consultation Fee |
-| `lawpay.emergency_fee_cents` | Emergency Consultation Fee |
-| `lawpay.min_deposit_cents` | Minimum Deposit |
-| `lawpay.max_deposit_cents` | Maximum Deposit |
-| `lawpay.pay_session_minutes` | Pay Session Length |
-| `lawpay.webhook_token` | Webhook Token |
-| `lawpay.missed_charge_email_extra` | Extra Missed-Charge Recipients |
+| `payments.processor` | Payment processor |
+| `lawpay.secret_key` | LawPay secret key |
+| `lawpay.public_key` | Hosted fields public key |
+| `lawpay.operating_account` | LawPay operating account |
+| `lawpay.trust_account` | LawPay trust account |
+| `lawpay.core_trust_account` | Togavsu trust account |
+| `lawpay.api_url` | LawPay API address |
+| `lawpay.hosted_fields_url` | LawPay hosted fields script |
+| `lawpay.consult_fee_cents` | Consultation fee |
+| `lawpay.emergency_fee_cents` | Emergency consultation fee |
+| `lawpay.min_deposit_cents` | Minimum deposit |
+| `lawpay.max_deposit_cents` | Maximum deposit |
+| `lawpay.pay_session_minutes` | Pay session length |
+| `lawpay.webhook_token` | Webhook token |
+| `lawpay.missed_charge_email_extra` | Extra missed-charge recipients |

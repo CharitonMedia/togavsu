@@ -9,7 +9,9 @@ import (
 	"math"
 	"net"
 	"net/url"
+	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +81,15 @@ type Definition struct {
 	Optional bool
 	PRD      bool
 	Special  string
+	// CentsWhole marks a money setting stored as a whole number of cents ("17500" is
+	// $175.00). Other money settings store a decimal amount ("175.00").
+	CentsWhole bool
+	// Suffix is shown after the field ("%", "days") when the value is a plain number.
+	Suffix string
+	// More is detail for the admin page's Advanced fold, beyond the one-line Help.
+	More string
+	// Placeholder is shown in an empty field, such as the format used when it is empty.
+	Placeholder string
 }
 
 // Change is the audit record for one update or reset. Secret values are redacted.
@@ -190,11 +201,26 @@ func LabelOf(key string) string {
 	return key
 }
 
+// MessageLabel names a setting in a message such as an error or a save notice. A
+// label that reads only in its group on the admin page ("Read a note" under the
+// module call limits) takes that group with it, so the message still says which
+// setting it means.
+func MessageLabel(key string) string {
+	label := LabelOf(key)
+	if strings.HasPrefix(key, serviceCallLimitPrefix) {
+		return "per-minute limit for " + label
+	}
+	return label
+}
+
+// serviceCallLimitPrefix starts the key of each module call limit.
+const serviceCallLimitPrefix = "modules.service_call_limit."
+
 // UIError returns a short user-facing message for a settings mutation failure,
 // naming the setting by its plain label. API handlers keep the registry error
 // wording (which still names the key) so contract bodies stay unchanged.
 func UIError(key string, err error) string {
-	label := LabelOf(key)
+	label := MessageLabel(key)
 	switch {
 	case errors.Is(err, ErrReadOnly):
 		return label + " is read only"
@@ -274,26 +300,237 @@ func (r *Registry) Set(ctx context.Context, key, value string, who domain.Princi
 	if !who.HasRole(domain.RoleAdmin) {
 		return Change{}, ErrForbidden
 	}
-	if def.Locked && value != def.Default {
-		return Change{}, fmt.Errorf("%w: %s", ErrReadOnly, key)
-	}
-	if err := validate(def, value); err != nil {
+	value = normalize(def, value)
+	if err := r.checkValue(ctx, def, value); err != nil {
 		return Change{}, err
-	}
-	// A required setting is setup's completion mark (identity Ready); clearing it, by a
-	// PATCH or a reset to its empty default, would send a finished install back to setup.
-	if def.Special == "required" && strings.TrimSpace(value) == "" {
-		return Change{}, fmt.Errorf("%w: %s is required", ErrInvalid, key)
-	}
-	if key == "payments.processor" && r.ValidatePaymentProcessor != nil {
-		if err := r.ValidatePaymentProcessor(ctx, value); err != nil {
-			return Change{}, err
-		}
 	}
 	if key == keyCaseExamples {
 		return r.setCaseExamples(ctx, def, value, who)
 	}
 	return r.persist(ctx, def, value, who)
+}
+
+// checkValue runs every check a new value must pass before it is written.
+func (r *Registry) checkValue(ctx context.Context, def Definition, value string) error {
+	if def.Locked && value != def.Default {
+		return fmt.Errorf("%w: %s", ErrReadOnly, def.Key)
+	}
+	if err := validate(def, value); err != nil {
+		return err
+	}
+	// A required setting is setup's completion mark (identity Ready); clearing it, by a
+	// PATCH or a reset to its empty default, would send a finished install back to setup.
+	if def.Special == "required" && strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%w: %s is required", ErrInvalid, def.Key)
+	}
+	if def.Key == "payments.processor" && r.ValidatePaymentProcessor != nil {
+		if err := r.ValidatePaymentProcessor(ctx, value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Update is one setting and the stored value SetMany writes to it.
+type Update struct {
+	Key   string
+	Value string
+}
+
+// FieldErrors holds why each refused value in a SetMany call was refused, by key.
+type FieldErrors map[string]error
+
+func (f FieldErrors) Error() string {
+	keys := make([]string, 0, len(f))
+	for k := range f {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = k + ": " + f[k].Error()
+	}
+	return "settings: " + strings.Join(parts, "; ")
+}
+
+// pending is one checked update ready to write, with the patterns derived from
+// case-number examples.
+type pending struct {
+	def      Definition
+	value    string
+	patterns *string
+}
+
+// prepare runs every check on a batch without writing: the checked updates, and why
+// each refused one was refused.
+func (r *Registry) prepare(ctx context.Context, updates []Update) ([]pending, FieldErrors, error) {
+	errs := FieldErrors{}
+	var todo []pending
+	for _, u := range updates {
+		def, err := r.definition(u.Key)
+		if err != nil {
+			errs[u.Key] = err
+			continue
+		}
+		if demo.LockedSetting(u.Key) && !demo.IsSetup(ctx) {
+			errs[u.Key] = domain.Forbidden(demo.Locked)
+			continue
+		}
+		u.Value = normalize(def, u.Value)
+		if err := r.checkValue(ctx, def, u.Value); err != nil {
+			errs[u.Key] = err
+			continue
+		}
+		p := pending{def: def, value: u.Value}
+		if u.Key == keyCaseExamples {
+			derived, err := DeriveCasePatterns(u.Value)
+			if err != nil {
+				errs[u.Key] = err
+				continue
+			}
+			text := jsonText(derived)
+			patDef, err := r.definition(keyCasePatterns)
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := validate(patDef, text); err != nil {
+				errs[u.Key] = err
+				continue
+			}
+			p.patterns = &text
+		}
+		todo = append(todo, p)
+	}
+	return todo, errs, nil
+}
+
+// Check runs SetMany's checks on a batch and writes nothing. It returns FieldErrors
+// naming each refused key, or nil when every value would be accepted.
+func (r *Registry) Check(ctx context.Context, updates []Update) error {
+	_, errs, err := r.prepare(ctx, updates)
+	if err != nil {
+		return err
+	}
+	if len(errs) > 0 {
+		return errs
+	}
+	return nil
+}
+
+// SetMany checks every update first and writes none of them unless all pass; a refusal
+// returns FieldErrors naming each refused key. The writes then commit in one transaction,
+// and each changed value is audited with its old and new value, as Set does.
+func (r *Registry) SetMany(ctx context.Context, updates []Update, who domain.Principal) ([]Change, error) {
+	if who.UserID.IsZero() {
+		return nil, ErrActor
+	}
+	if !who.HasRole(domain.RoleAdmin) {
+		return nil, ErrForbidden
+	}
+	todo, errs, err := r.prepare(ctx, updates)
+	if err != nil {
+		return nil, err
+	}
+	if len(errs) > 0 {
+		return nil, errs
+	}
+	var changes []Change
+	err = r.store.Transact(ctx, func(tx Store) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		changes = changes[:0]
+		for _, p := range todo {
+			ch, changed, err := r.write(ctx, tx, p.def, p.value, who)
+			if err != nil {
+				return err
+			}
+			if changed {
+				changes = append(changes, ch)
+			}
+			if p.patterns != nil {
+				patDef, err := r.definition(keyCasePatterns)
+				if err != nil {
+					return err
+				}
+				pc, pChanged, err := r.write(ctx, tx, patDef, *p.patterns, who)
+				if err != nil {
+					return err
+				}
+				if pChanged {
+					changes = append(changes, pc)
+				}
+			}
+		}
+		return ctx.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	// As with case-number examples, audit events follow the commit, so a failed batch
+	// never leaves an audit event for a value that was never stored.
+	for _, c := range changes {
+		if err := r.audit.SettingChanged(ctx, c); err != nil {
+			return nil, err
+		}
+	}
+	return changes, nil
+}
+
+// SameValue reports whether two stored values of a setting mean the same thing, so a
+// form that sends a value back unchanged in another spelling ("12h" for "12h0m0s",
+// "150" for "150.00", reordered JSON) is not saved as a change.
+func SameValue(def Definition, a, b string) bool {
+	if a == b {
+		return true
+	}
+	switch def.Kind {
+	case KindInt:
+		x, errA := strconv.ParseInt(strings.TrimSpace(a), 10, 64)
+		y, errB := strconv.ParseInt(strings.TrimSpace(b), 10, 64)
+		return errA == nil && errB == nil && x == y
+	case KindCents:
+		x, okA := centsOf(def, a)
+		y, okB := centsOf(def, b)
+		return okA && okB && x == y
+	case KindDuration:
+		x, errA := time.ParseDuration(a)
+		y, errB := time.ParseDuration(b)
+		return errA == nil && errB == nil && x == y
+	case KindJSON:
+		var x, y any
+		if json.Unmarshal([]byte(a), &x) != nil || json.Unmarshal([]byte(b), &y) != nil {
+			return false
+		}
+		return reflect.DeepEqual(x, y)
+	}
+	return false
+}
+
+// centsOf reads a stored money value as cents.
+// normalize turns a value into the form the setting stores. A money setting kept in
+// whole cents also takes a dollar amount with a decimal point, as it did before it was
+// marked CentsWhole: "175.00" is stored as "17500". A whole number stays cents.
+func normalize(def Definition, value string) string {
+	v := strings.TrimSpace(value)
+	if def.Kind != KindCents || !def.CentsWhole || !strings.Contains(v, ".") {
+		return value
+	}
+	c, err := domain.ParseCents(v)
+	if err != nil {
+		return value
+	}
+	return fmt.Sprint(int64(c))
+}
+
+func centsOf(def Definition, value string) (domain.Cents, bool) {
+	value = strings.TrimSpace(value)
+	if def.CentsWhole {
+		n, err := strconv.ParseInt(value, 10, 64)
+		return domain.Cents(n), err == nil
+	}
+	c, err := domain.ParseCents(value)
+	return c, err == nil
 }
 
 // Reset restores the default and audits the change.
@@ -497,8 +734,8 @@ func validate(def Definition, value string) error {
 		if def.Optional && value == "" {
 			return nil
 		}
-		n, err := domain.ParseCents(value)
-		if err != nil {
+		n, ok := centsOf(def, value)
+		if !ok {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
 		if def.HasMin && int64(n) < def.Min || def.HasMax && int64(n) > def.Max {

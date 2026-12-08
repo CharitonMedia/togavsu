@@ -12,7 +12,7 @@ Work through steps 1 to 11 in order. Read [reference/api.md](reference/api.md) b
 - Tell the person what you're doing in plain words.
 - Never make up a password, passphrase, or key. Ask the person for every one. The admin password and the backup passphrase each need at least 12 characters.
 - Tell the person to write the backup passphrase down and keep it off this computer. Without it no backup can be restored.
-- Leave Sign In Without a Password (`security.password_optional`) off. Never run `core setup-test-install` or `core load-sample-firm`; they're for throwaway demo installs.
+- Leave Sign in without a password (`security.password_optional`) off. Never run `core setup-test-install` or `core load-sample-firm`; they're for throwaway demo installs.
 - If a signature check fails, stop. Start nothing, and tell the person which image failed.
 - Never put a password, passphrase, API key, setup code, or token in your output or in any file; that includes `.env` and your report. Hold each one in a shell variable for the one call that needs it, then clear the variable. Capture any answer that can hold a secret (the setup answer, the token answer) in a variable and print only the fields you need. The one exception is the setup code in route A: show it to the person and nowhere else.
 - Steps 6 to 10 need the token to last from call to call. If your tool starts a fresh shell for every command, run those steps as one bash script that reads the secrets from environment variables. Never write a secret into the script file.

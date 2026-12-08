@@ -61,7 +61,7 @@ func (s *Service) gateway(st lawPaySettings) adapters.LawPay {
 }
 func (s *Service) lawPayTrust(ctx context.Context, st lawPaySettings) error {
 	if st.trust == "" || st.trustID.IsZero() || s.lawpay.TrustAccount == nil {
-		return domain.Conflict("Under Administrative > Payments, fill in LawPay Trust Account and enter the id of an active trust account in Togavsu Trust Account.")
+		return domain.Conflict("Under Administrative > Payments, fill in LawPay trust account and enter the id of an active trust account in Togavsu trust account.")
 	}
 	return s.lawpay.TrustAccount(ctx, st.trustID)
 }

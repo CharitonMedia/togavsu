@@ -1155,7 +1155,7 @@ func (s *Service) WriteOff(ctx context.Context, p domain.Principal, id domain.ID
 // rerun on the same day changes nothing.
 func (s *Service) ApplyLateInterest(ctx context.Context, p domain.Principal, id domain.ID) (Invoice, error) {
 	if s.setting(ctx, "billing.late_interest_enabled") != "true" {
-		return Invoice{}, domain.Conflict("Late interest is turned off for this firm. An admin can turn on Charge Late Interest under Administrative > Time and billing.")
+		return Invoice{}, domain.Conflict("Late interest is turned off for this firm. An admin can turn on Charge late interest under Administrative > Time and billing.")
 	}
 	pct := s.settingInt(ctx, "billing.late_interest_annual_percent")
 	var out Invoice

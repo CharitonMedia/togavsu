@@ -94997,7 +94997,7 @@
       ],
       "secret": false,
       "locked": false,
-      "help": "Patterns used to spot case numbers when matching matters that still need one. Use Case Number Formats instead unless you need a custom pattern."
+      "help": "Patterns used to spot case numbers when matching matters that still need one. Use Case number formats instead unless you need a custom pattern."
     },
     {
       "key": "practice.conflict_score_floor",
@@ -96160,7 +96160,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 10000,
-      "help": "Rows on one API page when a list has no page size of its own. It can't go over API Maximum Page Size."
+      "help": "Rows on one API page when a list has no page size of its own. It can't go over API maximum page size."
     },
     {
       "key": "api.max_page_size",

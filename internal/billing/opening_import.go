@@ -213,7 +213,7 @@ func (s *Service) checkOpeningImport(ctx context.Context, in InvoiceImport, i in
 	// Floor before duplicate so IMP-02 names the floor even when a normal invoice already
 	// occupies that number. billing.invoice_number_start=0 does not disable the floor:
 	// it falls back to the lowest non-imported invoice number, or refuses until the admin
-	// sets Starting Invoice Number.
+	// sets Starting invoice number.
 	floor, floorLabel, err := s.openingImportFloor(ctx)
 	if err != nil {
 		return domain.Invalid(field("number"), err.Error())
@@ -275,7 +275,7 @@ func (s *Service) openingImportFloor(ctx context.Context) (floor int, label stri
 		}
 	}
 	if !found {
-		return int(0), "", fmt.Errorf(`Set Starting Invoice Number under Administrative > Time and billing first. Invoice numbering starts at that number, and imported invoices must use lower numbers.`)
+		return int(0), "", fmt.Errorf(`Set Starting invoice number under Administrative > Time and billing first. Invoice numbering starts at that number, and imported invoices must use lower numbers.`)
 	}
 	return lowest, "the lowest normal invoice number", nil
 }
