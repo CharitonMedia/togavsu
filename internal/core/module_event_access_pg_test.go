@@ -394,3 +394,60 @@ VALUES ($1,$2,$2,'','mailer',$3,'contact.address_added',$4,'pending',0,$2,'',0)`
 		t.Fatalf("history: %s", history.body)
 	}
 }
+
+// TestModuleCustomFieldEventScopes: a custom_field.* event takes the read scope of the
+// record type it is on, as the contract's event_read_scopes does, under the same wall and
+// contact checks. A definition event, or a value on a record type the module may not
+// read, is not delivered.
+func TestModuleCustomFieldEventScopes(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("fielder", &processorInbox{})
+	manifest := strings.Replace(watcherManifest("fielder", "  - scope: contacts:read\n"), "  - matter.*\n  - trust.*\n  - payment.*\n", "  - custom_field.*\n", 1)
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(manifest))); problem != "" {
+		t.Fatalf("install: %s", problem)
+	}
+	x.approveOnTab("fielder")
+	open, openContact := x.matter("Open Field Estate", "open.field@client.example", nil)
+	walled, walledContact := x.matter("Walled Field Estate", "walled.field@client.example", nil)
+	if err := x.app.Practice.SetWall(ctx, x.adminP(), domain.ID(walled), []domain.ID{domain.ID(x.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	insert := `INSERT INTO core.events (id, created_at, updated_at, created_by, actor_kind, actor_id, action, record_type, record_id, matter_id, summary, client_visible)
+VALUES ($1,$2,$2,$3,'staff',$3,$4,$5,$6,NULLIF($7,''),'synthetic',0)`
+	at := time.Now().UnixMicro()
+	cases := []struct {
+		name, action, rtype, rid, matter string
+		want                             int
+	}{
+		{"open contact", "custom_field.updated", "contact", openContact, "", 1},
+		{"open matter", "custom_field.updated", "matter", open, open, 1},
+		{"walled matter", "custom_field.updated", "matter", walled, walled, 0},
+		{"contact only on a walled matter", "custom_field.updated", "contact", walledContact, "", 0},
+		{"time entry without time:read", "custom_field.updated", "time_entry", open, open, 0},
+		{"definition", "custom_field.created", "custom_field_definition", open, "", 0},
+	}
+	ids := make([]string, len(cases))
+	for i, c := range cases {
+		id, err := domain.NewID()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = string(id)
+		if _, err := x.app.Pool.ExecContext(ctx, insert, string(id), at+int64(i), x.attyID, c.action, c.rtype, c.rid, c.matter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		if n := x.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = 'fielder' AND event_id = $1`, ids[i]); n != c.want {
+			t.Errorf("%s: queued %d times, want %d", c.name, n, c.want)
+		}
+	}
+}

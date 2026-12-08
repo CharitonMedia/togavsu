@@ -324,7 +324,8 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 
 // moduleMayRead reports whether module m may receive ev, or see it in its delivery
 // history: the same rules a module's API read meets. m must hold the read scopes the API
-// contract publishes for the event (x-togavsu-event-scopes), and an event about a walled
+// contract publishes for the event (x-togavsu-event-scopes; a custom_field.* event takes
+// the read scope of the record type it is on), and an event about a walled
 // matter is withheld, since a module's own service principal is outside every wall.
 // Payments, files and books keep their live record checks. A core action with no scope
 // entry is not delivered. An appended timeline action, which is never a core action
@@ -413,6 +414,15 @@ func (s *Service) contactReadable(ctx context.Context, m *Installed, ev domain.E
 	return err == nil, nil
 }
 
+// customFieldReadScopes is the contract's _CUSTOM_FIELD_READ: the scope a module needs
+// to receive a custom_field.* event, by the type of the record the value is on.
+var customFieldReadScopes = map[string][]string{
+	"contact":    {"contacts:read"},
+	"matter":     {"matters:read"},
+	"time_entry": {"time:read"},
+	"expense":    {"expenses:read"},
+}
+
 // mayRead is moduleMayRead with a cache for one request (nil for a single check).
 func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
 	if cache == nil {
@@ -421,6 +431,12 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, ca
 	scopes, known, err := api.CoreEventReadScopes(ev.Action)
 	if err != nil {
 		return false, err
+	}
+	if strings.HasPrefix(ev.Action, "custom_field.") {
+		// A custom field event takes the read scope of the record it is on, as the
+		// contract's event_read_scopes does. A definition event, or a value on any other
+		// record type, has no read scope and is not delivered.
+		scopes, known = customFieldReadScopes[ev.RecordType], true
 	}
 	switch {
 	case known && len(scopes) == 0:
