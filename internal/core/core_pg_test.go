@@ -312,7 +312,7 @@ func TestBrowserSetupAndSignIn(t *testing.T) {
 	if r := b.do("GET", "/admin/settings", nil); r.code != http.StatusSeeOther || !strings.HasPrefix(r.loc, "/admin?tab=") {
 		t.Fatalf("GET /admin/settings: %d %q", r.code, r.loc)
 	}
-	if r := b.must(http.StatusOK, "GET", "/admin?tab=firm", nil); !strings.Contains(r.body, "Reset to default") {
+	if r := b.must(http.StatusOK, "GET", "/admin?tab=firm", nil); !strings.Contains(r.body, `<article id="s-firm.`) {
 		t.Fatal("settings tab did not render")
 	}
 }

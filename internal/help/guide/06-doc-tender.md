@@ -4,7 +4,7 @@
 <!-- template: doctender/review.html, doctender/guide.html, doctender/admin.html | path: /doc-tender/review, /doc-tender/guide, /admin/doc-tender | where: Sidebar > Documents > Doc Tender (admins and attorneys) | keywords: review queue, file processing, naming, categories, category model, markdown copy, exceptions, ocr, transcript -->
 Doc Tender reads every file as soon as it lands in a matter. That covers staff and client uploads, saves from the editor, importers, the drop folder, and files from modules. With the email module or a phone or Zoom module installed, filed mail and recordings come in the same way.
 
-It reads nothing while an admin has **Doc Tender On** switched off under Administrative > Doc Tender. A file on a closed matter shows **Not processed (matter closed)** and costs nothing until the matter reopens. Until the AI tab has a provider key, files are stored and listed while their jobs wait. A key for any provider except the local model starts it. Labeling and categorizing never run on a local model.
+It reads nothing while an admin has **Doc Tender on** switched off under Administrative > Doc Tender. A file on a closed matter shows **Not processed (matter closed)** and costs nothing until the matter reopens. Until the AI tab has a provider key, files are stored and listed while their jobs wait. A key for any provider except the local model starts it. Labeling and categorizing never run on a local model.
 
 ### How each file type is read
 - Text files, Markdown and HTML included, are read as they are.
@@ -52,7 +52,7 @@ Doc Tender never moves a file to another matter on its own.
 ### Admins set it up on two pages and the AI tab
 The [Doc Tender settings](/admin/doc-tender) page (admins only) holds the naming pattern, the categories, and the training file for retraining the category model. The same page shows AI spend, day by day, for each matter and file type.
 
-[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender On** switch and sets the category model's address and confidence, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
+[Administrative > Doc Tender](/admin?tab=doc_tender) has the **Doc Tender on** switch and sets the category model's address and confidence, how long photos wait before grouping, the retry schedule, who gets the daily email, and when it goes out. Doc Tender's models are on the AI tab. The Files tab on a matter shows each file's Doc Tender status.
 
 ## Doc Tender review item {#doc-tender-item}
 <!-- template: doctender/item.html | path: /doc-tender/review/{exception_id} | where: Sidebar > Documents > Doc Tender > Review | keywords: accept, correct, assign matter, retry, keep as is, best answer, prompt injection -->
