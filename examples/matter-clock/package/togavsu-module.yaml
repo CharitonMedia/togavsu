@@ -1,9 +1,9 @@
-# Matter Clock: the sample module that proves the module interface (PRD 11).
-# It is test scaffolding and does not ship in the release.
+# Matter Clock: the sample module the core's tests use to check the module interface.
+# It isn't part of the release.
 id: matter-clock
 name: Matter Clock
 version: "1.0.0"
-author: Togavsu build (sample)
+author: Chariton Media (sample)
 homepage: https://github.com/CharitonMedia/togavsu/tree/main/examples/matter-clock
 license: Same as Togavsu
 price: Free sample

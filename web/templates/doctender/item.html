@@ -1,7 +1,7 @@
 {{template "subnav" .}}
 {{with .Item}}
 <section class="dt-item" aria-labelledby="what">
-  <h2 id="what"><span class="dt-flag">{{.Label}}</span> {{.FileName}}</h2>
+  <h2 id="what"><span class="dt-flag">{{.Label}}</span> <a href="/files/{{.FileID}}" data-file-id="{{.FileID}}">{{.FileName}}</a></h2>
   <p>{{.Detail}}</p>
   {{if .Flags}}<p>Flags on this file: {{range $i, $f := .Flags}}{{if $i}}, {{end}}<span class="dt-flag">{{$f.Label}}</span>{{end}}</p>{{end}}
   <p>{{if .Download}}<a href="{{.Download}}">Download the file</a>{{end}}</p>

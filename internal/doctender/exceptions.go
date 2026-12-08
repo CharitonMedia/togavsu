@@ -25,6 +25,8 @@ var exceptionKinds = map[string]string{
 	"damaged":            "Damaged file",
 	"unsupported_format": "Unsupported format",
 	"provider_down":      "AI provider down",
+	"label_failed":       "Labeling failed",
+	"category_failed":    "Category not decided",
 }
 
 // Exception is one review-queue item (DocTenderException).
@@ -112,8 +114,8 @@ func (s *Service) exceptionsWhere(ctx context.Context, where string, args ...any
 	return out, rows.Err()
 }
 
-// openException adds a review-queue item unless the same one is already open. The
-// admin mail goes out bundled (FlushExceptionMail) and reviewers get a notification.
+// openException adds a review-queue item unless the same one is already open. Reviewers
+// get an in-app notification; the file goes on the next daily notice (dailyNotice).
 func (s *Service) openException(ctx context.Context, j *Job, kind, detail string, best map[string]any) error {
 	if _, ok := exceptionKinds[kind]; !ok {
 		return fmt.Errorf("doctender: unknown exception kind %q", kind)
@@ -177,57 +179,12 @@ WHERE file_id = ? AND kind = ? AND status = 'open'`, us(s.now()), "auto: "+why, 
 	return err
 }
 
-// FlushExceptionMail mails new exceptions to the review recipients: the first at once,
-// then at most one bundled email every doctender.exception_email_interval.
+// FlushExceptionMail sends the daily needs-attention notice when it is due
+// (dailyNotice). Open items are no longer mailed one by one or in 15-minute bundles:
+// each raises its in-app notification when it opens, and the day's email lists them
+// all. The worker calls this after each job and on every pass.
 func (s *Service) FlushExceptionMail(ctx context.Context) error {
-	if s.d.Mail == nil {
-		return nil
-	}
-	interval, err := s.duration(ctx, "doctender.exception_email_interval")
-	if err != nil {
-		return err
-	}
-	var last int64
-	err = s.row(ctx, `SELECT sent_at FROM doc_tender_mail WHERE kind = 'exceptions'`).Scan(&last)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if last != int64(zero) && s.now().Sub(fromUS(last)) < interval {
-		return nil
-	}
-	fresh, err := s.exceptionsWhere(ctx, `emailed_at = 0 AND status = 'open' ORDER BY opened_at`)
-	if err != nil || len(fresh) == 0 {
-		return err
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Doc Tender put %d item(s) in the review queue. Each file stays listed, viewable and downloadable with its flag.\n\n", len(fresh))
-	for _, e := range fresh {
-		if what := s.restrictedItem(ctx, e); what != "" {
-			fmt.Fprintf(&b, "- %s: %s (open it in the review queue)\n", what, e.Label())
-			continue
-		}
-		name := string(e.FileID)
-		if f, err := s.d.Files.Get(ctx, s.d.System, e.FileID); err == nil {
-			name = f.Name
-		}
-		fmt.Fprintf(&b, "- %s: %s (%s)\n", name, e.Label(), e.Detail)
-	}
-	b.WriteString("\nOpen the review queue: /doc-tender/review\n")
-	subject := fmt.Sprintf("Doc Tender: %d item(s) to review", len(fresh))
-	if err := s.mailReviewers(ctx, subject, b.String()); err != nil {
-		return err
-	}
-	now := us(s.now())
-	return s.tx(ctx, func(ctx context.Context) error {
-		for _, e := range fresh {
-			if _, err := s.exec(ctx, `UPDATE doc_tender_exceptions SET emailed_at = ? WHERE id = ?`, now, e.ID); err != nil {
-				return err
-			}
-		}
-		_, err := s.exec(ctx, `INSERT INTO doc_tender_mail (kind, sent_at, sent_on) VALUES ('exceptions', ?, '')
-ON CONFLICT (kind) DO UPDATE SET sent_at = excluded.sent_at`, now)
-		return err
-	})
+	return s.dailyNotice(ctx)
 }
 
 // mailReviewers sends to doctender.review_recipients: "admins" and/or addresses.
@@ -656,6 +613,9 @@ type Flag struct {
 	Kind   string `json:"kind"`
 	Label  string `json:"label"`
 	Detail string `json:"detail"`
+	// Open is true while the item is open: the file needs attention. A kept item is
+	// still shown but no longer counts.
+	Open bool `json:"-"`
 }
 
 // FileStatus is a file's Doc Tender state for the Files tab: its flags, and Not
@@ -692,7 +652,7 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 	case StatusPublished:
 		out.Label = "Processed"
 	case StatusException:
-		out.Label = "Needs review"
+		out.Label = "Needs attention"
 	case StatusHeldAISetup:
 		out.Label = "Waiting for AI setup"
 	case StatusHeldProvider:
@@ -710,7 +670,7 @@ func (s *Service) Status(ctx context.Context, p domain.Principal, fileID domain.
 		if _, ok := s.forReader(ctx, p, e, f); !ok {
 			continue
 		}
-		out.Flags = append(out.Flags, Flag{Kind: e.Kind, Label: e.Label(), Detail: e.Detail})
+		out.Flags = append(out.Flags, Flag{Kind: e.Kind, Label: e.Label(), Detail: e.Detail, Open: e.Status == "open"})
 	}
 	return out, nil
 }

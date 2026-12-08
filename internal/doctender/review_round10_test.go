@@ -110,40 +110,30 @@ func TestPhotoGroupWaitsWhileItsMatterIsClosed(t *testing.T) {
 	}
 }
 
-// Opus checkpoint P2 (on 8d2551b): with a check model set for the task, both sides of
-// a comparison can fail and fall back to the same secondary model. The comparison is
-// refused rather than passed by one model agreeing with itself.
-func TestBothSidesFallingBackToOneModelIsNotACheck(t *testing.T) {
+// When the grouping model keeps failing, the final attempt asks the check model, and
+// its valid grouping is accepted on its own; the unit records the fallback.
+func TestGroupingFallsBackToTheCheckModel(t *testing.T) {
 	e := newEnv(t)
-	e.set("ai.compatible_api_key", "test-openai-key")
-	e.set("ai.compatible_base_url", e.ai.srv.URL)
-	e.set("ai.secondary_provider", "compatible")
-	e.set("ai.secondary_strong_model", "gpt-secondary")
+	e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)
 	e.set("ai.task_overrides", `{"`+TaskGrouping+`": {"check_provider": "openai", "check_model": "gpt-test-check"}}`)
-	e.ai.set(func(f *fakeAI) { f.failGrouping = map[string]bool{"gpt-test-strong": true, "gpt-test-check": true} })
-	uploadPhotos(e)
+	e.ai.set(func(f *fakeAI) { f.badGrouping = map[string]bool{"gpt-test-strong": true} })
+	photos := uploadPhotos(e)
 	e.drain()
 	e.clock.advance(10 * minuteUnit)
 	e.drain()
 	groups, err := e.svc.jobsWhere(e.ctx, `kind = ?`, kindGroup)
-	if err != nil || len(groups) == 0 {
+	if err != nil || len(groups) != 1 {
 		t.Fatalf("no group job: %v", err)
 	}
-	for _, g := range groups {
-		if g.Status == StatusPublished {
-			t.Fatalf("group job %s was published on one model agreeing with itself", g.ID)
-		}
-		for _, u := range e.unitsFor(g.ID) {
-			if u.Name != "grouping" {
-				continue
-			}
-			if u.Status == unitPassed {
-				t.Fatalf("the grouping unit passed with both sides from one model: %+v", u)
-			}
-			if !strings.Contains(u.LastError, "both came from compatible/gpt-secondary") {
-				t.Fatalf("grouping unit error %q, want the self-comparison refusal", u.LastError)
-			}
-		}
+	if groups[0].Status != StatusPublished {
+		t.Fatalf("group job %s %s", groups[0].Status, groups[0].LastError)
+	}
+	u := e.unitsFor(groups[0].ID)[0]
+	if u.Status != unitPassed || !strings.HasPrefix(u.Method, methodCheckFallback) || u.CheckMethod != "valid_partition" || !strings.Contains(u.Model, "gpt-test-check") {
+		t.Fatalf("grouping unit %s %s %s %s", u.Status, u.Method, u.CheckMethod, u.Model)
+	}
+	if g, err := e.svc.groupOf(e.ctx, photos[0].ID); err != nil || len(g.Members) < 2 {
+		t.Fatalf("letter group %+v %v", g, err)
 	}
 }
 
@@ -151,23 +141,20 @@ func TestBothSidesFallingBackToOneModelIsNotACheck(t *testing.T) {
 // its job out of review, so the file reads as processed.
 func TestSettlingTheLastItemMarksTheFileProcessed(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(fa *fakeAI) {
-		lowName(fa)
-		fa.categoryConfidence = 0.3
-	})
-	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	f := e.upload(e.staff, e.open, "hearing.txt", "text/plain", []byte("NOTICE OF HEARING\nCase 24JE-DR01234 on 2026-12-01 for Morgan Testperson.\n"))
 	e.drain()
 	items := e.openExceptions(f.ID)
-	if len(items) != 1 || items[0].Kind != "low_confidence" {
-		t.Fatalf("items %+v, want one low-confidence item", items)
+	if len(items) != 1 || items[0].Kind != "unmatched_matter" {
+		t.Fatalf("items %+v, want one unmatched-matter item", items)
 	}
 	st, err := e.svc.Status(e.ctx, e.attorney, f.ID)
-	if err != nil || st.Label != "Needs review" {
-		t.Fatalf("status before review %+v %v, want Needs review", st, err)
+	if err != nil || st.Label != "Needs attention" {
+		t.Fatalf("status before review %+v %v, want Needs attention", st, err)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
+	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "keep"}); err != nil {
 		t.Fatal(err)
 	}
+	e.drain() // Keep confirms the matter and names the file from it.
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("job status %q after the last item was settled, want %q", j.Status, StatusPublished)
 	}
@@ -218,11 +205,7 @@ func TestSettlingAnUnresolvedPartLeavesTheFileInReview(t *testing.T) {
 // newest job too, so the file reads as processed.
 func TestSettlingAfterAReprocessMarksTheFileProcessed(t *testing.T) {
 	e := newEnv(t)
-	e.ai.set(func(fa *fakeAI) {
-		lowName(fa)
-		fa.categoryConfidence = 0.3
-	})
-	f := e.upload(e.staff, e.open, "motion.txt", "text/plain", []byte(motion))
+	f := e.upload(e.staff, e.open, "hearing.txt", "text/plain", []byte("NOTICE OF HEARING\nCase 24JE-DR01234 on 2026-12-01 for Morgan Testperson.\n"))
 	e.drain()
 	first := e.jobFor(f.ID)
 	if _, err := e.svc.Reprocess(e.ctx, e.attorney, f.ID); err != nil {
@@ -234,12 +217,13 @@ func TestSettlingAfterAReprocessMarksTheFileProcessed(t *testing.T) {
 		t.Fatalf("reprocess: newest job %s %q, first %s", newest.ID, newest.Status, first.ID)
 	}
 	items := e.openExceptions(f.ID)
-	if len(items) != 1 || items[0].Kind != "low_confidence" {
-		t.Fatalf("items %+v, want one low-confidence item", items)
+	if len(items) != 1 || items[0].Kind != "unmatched_matter" {
+		t.Fatalf("items %+v, want one unmatched-matter item", items)
 	}
-	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "accept"}); err != nil {
+	if _, err := e.svc.ResolveException(e.ctx, e.attorney, items[0].ID, Resolve{Action: "keep"}); err != nil {
 		t.Fatal(err)
 	}
+	e.drain() // Keep confirms the matter and names the file from it.
 	if j := e.jobFor(f.ID); j.Status != StatusPublished {
 		t.Fatalf("newest job %q after the item was settled, want %q", j.Status, StatusPublished)
 	}
