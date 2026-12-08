@@ -384,6 +384,9 @@ func TestBilledTimeLockedOnScreens(t *testing.T) {
 // markup never appear on them.
 func TestTimeScreensShowNoExpense(t *testing.T) {
 	f := newFx(t)
+	// Markup is the firm's option and off by default; turn it on so the expense carries
+	// a markup the time screens must still leave out.
+	defer markupOn(f.svc)()
 	a := newAPI(t, f)
 	m, _ := f.matter("AI estate", "hourly", 0, 0)
 	f.logTime(f.staff, m.ID, "2026-06-01", 5, nil)

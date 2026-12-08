@@ -1,6 +1,10 @@
 {{template "subnav" .}}
-{{with .Data}}
 <p class="muted">Lists weekdays with no court date, block or all-day event for the attorney. This never changes the calendar.</p>
+{{.Layout.Tools}}
+{{template "cal-panels" .}}
+
+{{define "available-panel"}}{{$id := .P.ID}}{{with .V.Data}}
+{{if eq $id "find-matter"}}
 <form method="get" action="/calendar/available-dates" class="inline" role="search" aria-label="Find a matter">
   <input type="hidden" name="user_id" value="{{index .Form "user_id"}}">
   <label>Find matter (name, number or case number) <input type="search" name="matter_q" value="{{.MatterQ}}"></label>
@@ -11,14 +15,15 @@
   {{with .SearchErr}}<p class="error" role="alert">{{.}}</p>{{else}}
   {{if .Matches}}
   <ul>
-    {{range .Matches}}<li><a href="/calendar/available-dates?matter_id={{.ID}}&amp;user_id={{index $.Data.Form "user_id"}}">{{.Label}}</a></li>{{end}}
+    {{range .Matches}}<li><a href="/calendar/available-dates?matter_id={{.ID}}&amp;user_id={{index $.V.Data.Form "user_id"}}">{{.Label}}</a></li>{{end}}
   </ul>
   {{else}}<p class="muted">No matters match.</p>{{end}}
   {{end}}
 </section>
 {{end}}
+{{else if eq $id "request"}}
 <form method="post" action="/calendar/available-dates" class="grid">
-  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="csrf" value="{{$.V.CSRF}}">
   {{if .HasRoster}}
   <label>Attorney
     <select name="user_id" required>
@@ -34,7 +39,7 @@
   <label><input type="checkbox" name="include_half_days"{{if .Half}} checked{{end}}> Include half days</label>
   <input type="hidden" name="matter_id" value="{{index .Form "matter_id"}}">
   <p class="picked">Matter (fills court, caption, parties and case number):
-    {{with .Picked}}<strong>{{.Label}}</strong> <a href="/calendar/available-dates?user_id={{index $.Data.Form "user_id"}}">Clear</a>{{else}}<span class="muted">none picked; use Find matter above, or fill the fields by hand</span>{{end}}
+    {{with .Picked}}<strong>{{.Label}}</strong> <a href="/calendar/available-dates?user_id={{index $.V.Data.Form "user_id"}}">Clear</a>{{else}}<span class="muted">none picked; use Find matter above, or fill the fields by hand</span>{{end}}
   </p>
   <label>Court <input name="court" value="{{index .Form "court"}}"></label>
   <label>Caption <input name="caption" value="{{index .Form "caption"}}"></label>
@@ -72,6 +77,7 @@
   <label>Salutation <input name="letter_salutation" value="{{index .Form "letter_salutation"}}"></label>
   <button type="submit">List available dates</button>
 </form>
+{{else if eq $id "result"}}
 {{with .Result}}
 <section class="result" aria-labelledby="result-h">
   <h2 id="result-h">{{len .Dates}} available date{{if ne (len .Dates) 1}}s{{end}}</h2>
@@ -87,16 +93,17 @@
       <button type="button" data-copy="letter">Copy</button>
     </div>
   </div>
-  {{$form := $.Data.Form}}
+  {{$form := $.V.Data.Form}}
   {{range $kind := (list "pleading" "letter")}}
   <form method="post" action="/calendar/available-dates/download" class="inline">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="csrf" value="{{$.V.CSRF}}">
     <input type="hidden" name="form" value="{{$kind}}">
     {{range $k, $v := $form}}<input type="hidden" name="{{$k}}" value="{{$v}}">{{end}}
-    {{if $.Data.Half}}<input type="hidden" name="include_half_days" value="on">{{end}}
+    {{if $.V.Data.Half}}<input type="hidden" name="include_half_days" value="on">{{end}}
     <button type="submit">Download {{$kind}}</button>
   </form>
   {{end}}
 </section>
 {{end}}
 {{end}}
+{{end}}{{end}}

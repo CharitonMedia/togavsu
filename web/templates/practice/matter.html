@@ -1,74 +1,233 @@
-<p>{{.Matter.Matter.Status}}
-  {{if .Matter.ClientName}} · Client {{.Matter.ClientName}}{{end}}
-  {{if .AttorneyName}} · Responsible attorney {{.AttorneyName}}{{end}}
-  {{if .Matter.Unchecked}} <span class="badge">Unchecked conflicts</span>{{end}}
-  {{range .Matter.Markers}} <span class="badge">{{.Label}}</span>{{end}}
-</p>
-{{if .CanFiles}}<nav class="page-actions" aria-label="Matter actions"><a class="button" href="/practice/matters/{{.Matter.Matter.ID}}/files">Files</a></nav>{{end}}
-<form class="card" method="post" action="/practice/matters/{{.Matter.Matter.ID}}">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <h2>Edit matter</h2>
-  <p><label>Name<br><input name="name" value="{{.Matter.Matter.Name}}" required></label></p>
-  <p><label>Court<br><input name="court" value="{{.Matter.Matter.Court}}"></label></p>
-  <p><label>Stage<br><input name="stage" value="{{.Matter.Matter.Stage}}"></label></p>
-  <p><label>Case number<br><input name="case_number" value="{{.Matter.Matter.CaseNumber}}"></label></p>
-  <p><label>Responsible attorney user id<br><input name="responsible_attorney_user_id" value="{{.Matter.Matter.ResponsibleAttorneyID}}"></label></p>
-  <button type="submit">Save matter</button>
-</form>
-<section class="glance" aria-label="At a glance">
-  <div><span class="muted">Stage</span><br>{{if .Matter.Glance.Stage}}{{.Matter.Glance.Stage}}{{else}}—{{end}}</div>
-  <div><span class="muted">Trust balance</span><br>{{.Matter.Glance.TrustCents}}</div>
-  <div><span class="muted">Time logged</span><br>{{.Matter.Glance.TimeHours}} h · {{.Matter.Glance.TimeEntries}}</div>
-  <div><span class="muted">Days open</span><br>{{.Matter.Glance.DaysOpen}}</div>
-  <div><span class="muted">Invoices</span><br>{{.Matter.Glance.Invoices}}</div>
+{{$m := .Matter.Matter}}{{$s := .Screen}}
+<header class="matter-head">
+  <nav class="crumbs" aria-label="Breadcrumb"><a href="/practice/matters">Matters</a> <span aria-hidden="true">›</span> {{$m.Name}}</nav>
+  <div class="matter-head-row">
+    <div class="matter-id">
+      <p class="matter-facts">
+        <span class="matter-number">Matter {{$m.Number}}</span>
+        {{if $s.AreaName}}<span class="sep" aria-hidden="true">·</span> <b>{{$s.AreaName}}</b>{{end}}
+        {{if $m.BillingType}}<span class="sep" aria-hidden="true">·</span> {{billing $m.BillingType}}{{if $m.FlatFeeCents}} {{money $m.FlatFeeCents}}{{end}}{{end}}
+        {{if $m.OpenedOn}}<span class="sep" aria-hidden="true">·</span> Opened <b>{{day $m.OpenedOn}}</b>{{end}}
+        {{if .AttorneyName}}<span class="sep" aria-hidden="true">·</span> Lead attorney <b>{{.AttorneyName}}</b>{{end}}
+        {{if $s.Paralegal}}<span class="sep" aria-hidden="true">·</span> Paralegal <b>{{$s.Paralegal}}</b>{{end}}
+        {{if .Matter.ClientName}}<span class="sep" aria-hidden="true">·</span> Client <b>{{.Matter.ClientName}}</b>{{end}}
+      </p>
+      <p class="matter-status"><span class="pill status-{{$m.Status}}">{{$m.Status}}</span>
+        {{if .Matter.Unchecked}} <span class="badge">Unchecked conflicts</span>{{end}}
+        {{range .Matter.Markers}} <span class="badge">{{.Label}}</span>{{end}}
+      </p>
+    </div>
+    <nav class="matter-actions" aria-label="Matter actions">
+      <a class="button" href="/calendar?matter_id={{$m.ID}}" id="act-event">New event</a>
+      {{if .CanFiles}}<a class="button" href="/practice/matters/{{$m.ID}}/files" id="act-document">New document</a>{{end}}
+      <a class="button" href="/practice/matters/{{$m.ID}}?tab=notes#note-form" id="act-note">Add note</a>
+      <a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}" id="act-time">Log time</a>
+      {{if ne $m.Status "closed"}}<a class="button" href="/practice/matters/{{$m.ID}}/close" id="act-close">Close matter</a>{{end}}
+    </nav>
+  </div>
+  {{if .CanReopen}}
+  <form class="reopen inline" method="post" action="/practice/matters/{{$m.ID}}/reopen">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label for="reopen-reason">Reopen reason</label> <input id="reopen-reason" name="reason" required>
+    <button type="submit">Reopen matter</button>
+  </form>
+  {{end}}
+</header>
+
+{{$s.Layout.Tools}}
+
+<nav class="matter-tabs" aria-label="Matter tabs">
+  {{range $s.Tabs}}<a href="{{.Href}}"{{if .Current}} class="active" aria-current="page"{{end}}{{if .Module}} data-module="{{.Module}}"{{end}}>{{.Title}}</a>{{end}}
+</nav>
+
+{{if $s.Layout.Editing}}<p class="customize-hint" id="customize-hint">Customize this tab: hide a panel, move it up or down, or move it to the other column. Each change is kept as you make it. Use Save as to keep this arrangement as a named setup.</p>{{end}}
+
+{{$main := $s.Layout.In $s.Tab false false}}{{$side := $s.Layout.In $s.Tab true false}}
+<div class="matter-grid{{if not $side}} one{{end}}">
+  <div class="matter-main">
+    {{range $i, $p := $main}}{{template "matter-panel" ($.Cell $p $i $main)}}{{else}}<p class="muted">Every panel on this tab is hidden.{{if not $s.Layout.Editing}} Use Customize to show one.{{end}}</p>{{end}}
+  </div>
+  {{if $side}}<aside class="matter-side" aria-label="Side panels">
+    {{range $i, $p := $side}}{{template "matter-panel" ($.Cell $p $i $side)}}{{end}}
+  </aside>{{end}}
+</div>
+
+{{if $s.Layout.Editing}}{{$hidden := $s.Layout.HiddenIn $s.Tab}}
+<section class="card hidden-panels" id="hidden-panels" aria-labelledby="hidden-h">
+  <h2 id="hidden-h">Hidden panels</h2>
+  {{if $hidden}}<ul>{{range $i, $p := $hidden}}<li>{{$p.Title}} {{template "panel-op" ($.Cell $p $i $hidden).Show}}</li>{{end}}</ul>{{else}}<p class="muted">No hidden panels on this tab.</p>{{end}}
 </section>
-<p><a href="/practice/matters/{{.Matter.Matter.ID}}/close">Close matter</a></p>
-{{if .CanReopen}}
-<form class="card" method="post" action="/practice/matters/{{.Matter.Matter.ID}}/reopen">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <p><label>Reopen reason<br><input name="reason" required></label></p>
-  <button type="submit">Reopen matter</button>
-</form>
 {{end}}
 
-<section class="card" id="parties">
-  <h2>Parties</h2>
-  <ul>
-  {{range .Matter.PartyLines}}<li>{{.Name}} · {{.Role}}{{if .Primary}} (primary){{end}}</li>{{else}}<li>No parties yet.</li>{{end}}
+{{define "panel-op"}}<form method="post" action="{{.Base}}/panels/{{.ID}}/{{.Op}}" class="inline panel-op"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="back" value="{{.Back}}">{{with .Past}}<input type="hidden" name="past" value="{{.}}">{{end}}<button type="submit" class="link" aria-label="{{.Label}}: {{.Title}}">{{.Label}}</button></form>{{end}}
+
+{{define "matter-panel"}}{{$m := .Pg.Matter.Matter}}{{$id := .P.ID}}
+<section class="card panel{{if .P.Module}} module-card{{end}}" id="{{if .P.Module}}module-{{.P.Module}}{{else}}{{$id}}{{end}}" data-panel="{{$id}}"{{if .P.Module}} data-module="{{.P.Module}}"{{end}}>
+  <div class="panel-head">
+    <h2>{{.P.Title}}</h2>
+    {{if .M.Layout.Editing}}<div class="panel-ops">{{if not .Top}}{{template "panel-op" .Up}}{{end}}{{if not .End}}{{template "panel-op" .Down}}{{end}}{{template "panel-op" .Move}}{{template "panel-op" .Hide}}</div>
+    {{else if eq $id "activity"}}<a class="panel-link" href="{{.M.TabHref "timeline"}}">Full timeline</a>
+    {{else if eq $id "people"}}<a class="panel-link" href="{{.M.TabHref "people"}}">All {{len .Pg.Matter.PartyLines}}</a>
+    {{else if eq $id "upcoming"}}<a class="panel-link" href="{{.M.TabHref "calendar"}}">Calendar</a>
+    {{else if and (eq $id "trust-balance") .M.Extras.HasTrust}}<a class="panel-link" href="{{.M.TabHref "trust"}}">Trust account</a>
+    {{end}}
+  </div>
+
+  {{if eq $id "glance"}}{{with .Pg.Matter.Glance}}
+  <div class="glance-grid">
+    <div><span class="label">Stage</span><span class="value">{{if .Stage}}{{.Stage}}{{else}}Not set{{end}}</span></div>
+    <div><span class="label">Time logged</span><span class="value">{{.TimeHours}} h</span><span class="sub">{{.TimeEntries}} entries</span></div>
+    <div><span class="label">Days open</span><span class="value">{{.DaysOpen}}</span></div>
+    <div><span class="label">Invoices</span><span class="value">{{.Invoices}}</span></div>
+    {{with $.M.Extras}}{{if .HasFiles}}<div><span class="label">Documents</span><span class="value">{{.Files}}{{if .FilesMore}}+{{end}}</span></div>{{end}}{{end}}
+  </div>{{end}}
+
+  {{else if eq $id "details"}}
+  {{$section := ""}}{{$c := .}}
+  {{range .M.Fields}}{{if ne .Section $section}}{{$section = .Section}}<h3 class="field-section">{{.Section}}</h3>{{end}}
+  <div class="field-row" data-field="{{.Key}}">
+    <span class="field-label">{{.Label}}</span>
+    <span class="field-value">{{if .Display}}{{.Display}}{{else}}<span class="muted">Not set</span>{{end}}</span>
+    <details class="field-edit"{{if .Open}} open{{end}}><summary aria-label="Edit {{.Label}}">Edit</summary>
+      <form method="post" action="/practice/matters/{{$m.ID}}/field" class="inline">
+        <input type="hidden" name="csrf" value="{{$c.Pg.CSRF}}"><input type="hidden" name="field" value="{{.Key}}">
+        <label class="visually-hidden" for="f-{{.Key}}">{{.Label}}</label>
+        {{if eq .Kind "select"}}<select id="f-{{.Key}}" name="value">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        {{else if eq .Kind "textarea"}}<textarea id="f-{{.Key}}" name="value" rows="3">{{.Value}}</textarea>
+        {{else if eq .Kind "date"}}<input id="f-{{.Key}}" type="date" name="value" value="{{.Value}}">
+        {{else if eq .Kind "money"}}<input id="f-{{.Key}}" name="value" value="{{.Value}}" inputmode="decimal" size="10">
+        {{else}}<input id="f-{{.Key}}" name="value" value="{{.Value}}"{{if eq .Key "name"}} required{{end}}>{{end}}
+        <button type="submit">Save</button>
+      </form>
+    </details>
+  </div>
+  {{end}}
+  <p class="muted panel-foot">Each change is kept in the edit history.</p>
+
+  {{else if eq $id "upcoming"}}
+  {{if .M.Upcoming}}<ul class="rows">{{range .M.Upcoming}}<li><span class="when">{{.When}}</span> <a href="/calendar/events/{{.ID}}">{{.Title}}</a>{{if .Location}} <span class="muted">{{.Location}}</span>{{end}}</li>{{end}}</ul>
+  {{else}}<p class="muted">No upcoming dates for this matter.</p>{{end}}
+
+  {{else if eq $id "description"}}
+  {{if $m.SituationBrief}}<p class="brief">{{$m.SituationBrief}}</p>{{else}}<p class="muted">No description yet. Add one under Details.</p>{{end}}
+
+  {{else if eq $id "activity"}}
+  {{if .M.Recent}}<ul class="rows">{{range .M.Recent}}<li{{if .ClientVisible}} class="client"{{end}}><span class="when">{{stamp .At}}</span> <b>{{if .ActorName}}{{.ActorName}}{{else}}{{.ActorKind}}{{end}}</b>{{if .ModuleID}} via {{.ModuleID}}{{end}} {{.Summary}}</li>{{end}}</ul>
+  {{else}}<p class="muted">No activity yet.</p>{{end}}
+
+  {{else if eq $id "people"}}
+  {{if .M.People}}<ul class="rows people">{{range .M.People}}<li><a href="/practice/contacts/{{.ContactID}}">{{.Name}}</a> <span class="muted">{{.Role}}{{if .Primary}}, primary{{end}}</span></li>{{end}}</ul>
+  {{else}}<p class="muted">No one is on this matter yet.</p>{{end}}
+
+  {{else if eq $id "trust-balance"}}
+  <p class="big-figure">{{money .Pg.Matter.Glance.TrustCents}}</p>
+
+  {{else if eq $id "custom-fields"}}
+  {{if .Pg.Matter.CustomFields}}
+  <form method="post" action="/practice/matters/{{$m.ID}}/custom-fields">
+    <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">
+    {{range .Pg.Matter.CustomFields}}
+      <p><label>{{.Label}}{{if .Required}} (required){{end}}<br>
+        <input name="cf_{{.DefinitionID}}" value="{{.Value}}">
+      </label></p>
+    {{end}}
+    <button type="submit">Save custom fields</button>
+  </form>
+  {{else}}<p class="muted">No custom fields for this practice area.</p>{{end}}
+
+  {{else if eq $id "markers"}}
+  {{range .Pg.Matter.Markers}}
+  <form method="post" action="/practice/matters/{{$m.ID}}/markers/remove" class="inline">
+    <input type="hidden" name="csrf" value="{{$.Pg.CSRF}}">
+    <input type="hidden" name="label" value="{{.Label}}">
+    <input type="hidden" name="practice_area_id" value="{{.PracticeAreaID}}">
+    <span class="badge">{{.Label}}{{with $.M.AreaLabel .PracticeAreaID}}: {{.}}{{end}}</span> <button type="submit" class="link" aria-label="Remove {{.Label}}">Remove</button>
+  </form>
+  {{end}}
+  <form method="post" action="/practice/matters/{{$m.ID}}/markers">
+    <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">
+    <p><label>Marker<br>
+      <select name="label">
+        {{range .Pg.MarkerChoices}}<option>{{.}}</option>{{end}}
+      </select>
+    </label></p>
+    <p><label>Also asked about (practice area)<br>
+      <select name="practice_area_id"><option value="">None</option>{{range .Pg.Areas}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+    </label></p>
+    <button type="submit">Set marker</button>
+  </form>
+
+  {{else if eq $id "parties"}}
+  <ul class="rows people">
+  {{range .Pg.Matter.PartyLines}}<li><a href="/practice/contacts/{{.ContactID}}">{{.Name}}</a> <span class="muted">{{.Role}}{{if .Primary}}, primary{{end}}</span></li>{{else}}<li class="muted">No parties yet.</li>{{end}}
   </ul>
-  <form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/parties">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p><label>Contact id<br><input name="contact_id" required></label></p>
+  <h3>Add a party</h3>
+  <form method="get" action="/practice/matters/{{$m.ID}}" class="inline find-person">
+    <input type="hidden" name="tab" value="people">
+    <label for="party-find">Find a person</label> <input id="party-find" name="find" value="{{.M.Find}}" type="search">
+    <button type="submit">Find</button>
+  </form>
+  <form method="post" action="/practice/matters/{{$m.ID}}/parties" id="party-form">
+    <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">
+    <p><label>Person<br>
+      <select name="party_contact" required>{{if not .M.Contacts}}<option value="">No matching people</option>{{end}}
+        {{range .M.Contacts}}<option value="{{.ID}}">{{.FullName}}</option>{{end}}
+      </select>
+    </label>{{if .M.More}} <span class="muted">Showing the first 50. Find narrows the list.</span>{{end}}</p>
     <p><label>Role<br>
       <select name="role">
-        {{range .PartyRoles}}<option>{{.}}</option>{{end}}
+        {{range .Pg.PartyRoles}}<option>{{.}}</option>{{end}}
       </select>
     </label></p>
     <p><label><input type="checkbox" name="primary" value="1"> Primary</label></p>
-    <button type="submit">Add party</button>
+    <button type="submit">Add party</button> <a href="/practice/contacts/new">Not listed? Add a new person</a>
   </form>
-</section>
 
-<section class="card" id="notes">
-  <h2>Notes</h2>
-  <ul>
-  {{range .MatterNotes}}<li><strong>{{.Title}}</strong> {{.Body}}</li>{{else}}<li>No notes yet.</li>{{end}}
+  {{else if eq $id "notes"}}
+  <ul class="rows">
+  {{range .Pg.MatterNotes}}<li><strong>{{.Title}}</strong> {{.Body}}</li>{{else}}<li class="muted">No notes yet.</li>{{end}}
   </ul>
-  <form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/notes">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <form method="post" action="/practice/matters/{{$m.ID}}/notes" id="note-form">
+    <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">
     <p><label>Title<br><input name="title" required></label></p>
     <p><label>Body<br><textarea name="body"></textarea></label></p>
     <button type="submit">Add note</button>
   </form>
-</section>
 
-<section class="card" id="conflicts">
-  <h2>Conflict check</h2>
-  <form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/conflict-checks">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{else if eq $id "documents"}}
+  {{with .M.Extras}}{{if .HasFiles}}<p>{{.Files}}{{if .FilesMore}}+{{end}} {{if and (eq .Files 1) (not .FilesMore)}}document{{else}}documents{{end}} on this matter.</p>{{end}}{{end}}
+  <p><a class="button" href="/practice/matters/{{$m.ID}}/files">Open files</a></p>
+
+  {{else if eq $id "time-entries"}}
+  <p><a class="button" href="/billing/time/log?matter_id={{$m.ID}}" data-popout="/billing/ui/log-time?matter_id={{$m.ID}}">Log time</a></p>
+  {{if .M.Extras.Time}}<table><thead><tr><th>Date</th><th>Who</th><th>Description</th><th class="num">Hours</th><th class="num">Amount</th></tr></thead><tbody>
+  {{range .M.Extras.Time}}<tr><td>{{day .WorkedOn}}</td><td>{{.Who}}</td><td>{{.Description}}</td><td class="num">{{.Hours}}</td><td class="num">{{if .Billable}}{{money .Amount}}{{else}}No charge{{end}}</td></tr>{{end}}
+  </tbody></table>{{else}}<p class="muted">No time logged yet.</p>{{end}}
+
+  {{else if eq $id "invoices"}}
+  {{if .M.Extras.Invoices}}<table><thead><tr><th>Invoice</th><th>Issued</th><th>Status</th><th class="num">Total</th><th class="num">Balance due</th></tr></thead><tbody>
+  {{range .M.Extras.Invoices}}<tr><td><a href="/billing/invoices/{{.ID}}">{{if .Number}}{{.Number}}{{else}}Draft{{end}}</a></td><td>{{day .IssuedOn}}</td><td>{{.Status}}</td><td class="num">{{money .Total}}</td><td class="num">{{money .Balance}}</td></tr>{{end}}
+  </tbody></table>{{else}}<p class="muted">No invoices yet.</p>{{end}}
+
+  {{else if eq $id "trust-activity"}}
+  <p class="big-figure">Balance {{money .Pg.Matter.Glance.TrustCents}}</p>
+  <p><a class="button" href="/trust/matters/{{$m.ID}}">Open trust ledger</a></p>
+  {{if .M.Extras.Trust}}<table><thead><tr><th>Date</th><th>Type</th><th class="num">Amount</th><th>Description</th><th>Method</th></tr></thead><tbody>
+  {{range .M.Extras.Trust}}<tr><td>{{dayOf .At}}</td><td>{{.Type}}</td><td class="num">{{money .Amount}}</td><td>{{.Description}}</td><td>{{.Method}}</td></tr>{{end}}
+  </tbody></table>{{else}}<p class="muted">No trust activity for this matter.</p>{{end}}
+
+  {{else if eq $id "events"}}
+  <p><a class="button" href="/calendar?matter_id={{$m.ID}}">New event</a></p>
+  {{if .M.Extras.Events}}<table><thead><tr><th>When</th><th>Event</th><th>Kind</th><th>Where</th></tr></thead><tbody>
+  {{range .M.Extras.Events}}<tr><td>{{.When}}</td><td><a href="/calendar/events/{{.ID}}">{{.Title}}</a></td><td>{{.Kind}}</td><td>{{.Location}}</td></tr>{{end}}
+  </tbody></table>{{else}}<p class="muted">No events for this matter.</p>{{end}}
+
+  {{else if eq $id "conflicts"}}
+  <form method="post" action="/practice/matters/{{$m.ID}}/conflict-checks">
+    <input type="hidden" name="csrf" value="{{.Pg.CSRF}}">
     <button type="submit">Run conflict check</button>
   </form>
-  {{range .Checks}}
+  {{range .Pg.Checks}}
     {{$check := .}}
     <ul>
     {{range .Hits}}
@@ -76,13 +235,13 @@
     {{if .NoGo}}<p>Conflict No-Go: {{if .NoGo.Success}}recorded{{else}}incomplete{{end}}{{if .NoGo.AuditRecordID}} (audit {{.NoGo.AuditRecordID}}){{end}}</p>{{range .NoGo.Errors}}<p role="status">{{.}}</p>{{end}}{{end}}
         {{if not .Decision}}
         <form method="post" action="/practice/conflict-checks/{{$check.ID}}/decisions">
-          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="csrf" value="{{$.Pg.CSRF}}">
           <input type="hidden" name="hit_id" value="{{.ID}}">
           <label>Decision
             <select name="decision">
-              <option value="clear">clear</option>
-              <option value="escalate">escalate</option>
-              <option value="no_go">no-go</option>
+              <option value="clear">Clear</option>
+              <option value="escalate">Escalate</option>
+              <option value="no_go">No-go</option>
             </select>
           </label>
           <label>Reason <input name="reason"></label>
@@ -92,82 +251,22 @@
       </li>
     {{else}}<li>No hits.</li>{{end}}
     </ul>
-  {{end}}
-</section>
+  {{else}}<p class="muted">No conflict checks yet.</p>{{end}}
 
-<section class="card" id="custom-fields">
-  <h2>Custom fields</h2>
-  {{if .Matter.CustomFields}}
-  <form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/custom-fields">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    {{range .Matter.CustomFields}}
-      <p><label>{{.Label}}{{if .Required}} (required){{end}}<br>
-        <input name="cf_{{.DefinitionID}}" value="{{.Value}}">
-      </label></p>
-    {{end}}
-    <button type="submit">Save custom fields</button>
-  </form>
-  {{else}}<p>No custom fields for this practice area.</p>{{end}}
-</section>
-
-<section class="card" id="markers">
-  <h2>Markers</h2>
-  <form method="post" action="/practice/matters/{{.Matter.Matter.ID}}/markers">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <p><label>Marker<br>
-      <select name="label">
-        {{range .MarkerChoices}}<option>{{.}}</option>{{end}}
-      </select>
-    </label></p>
-    <p><label>Practice area for Also asked about<br><input name="practice_area_id"></label></p>
-    <button type="submit">Set marker</button>
-  </form>
-  {{range .Matter.Markers}}
-  <form method="post" action="/practice/matters/{{$.Matter.Matter.ID}}/markers/remove">
-    <input type="hidden" name="csrf" value="{{$.CSRF}}">
-    <input type="hidden" name="label" value="{{.Label}}">
-    <input type="hidden" name="practice_area_id" value="{{.PracticeAreaID}}">
-    <button type="submit">Remove {{.Label}}</button>
-  </form>
-  {{end}}
-</section>
-
-<section class="card" id="timeline">
-  <h2>Case timeline</h2>
-  <ol>
-  {{range .Timeline}}
-    <li {{if .ClientVisible}}class="client"{{end}}>{{.At.Format "2006-01-02 15:04"}} · {{if .ActorName}}{{.ActorName}}{{else}}{{.ActorKind}}{{end}}{{if .ModuleID}} via {{.ModuleID}}{{end}} · {{.Summary}}</li>
-  {{else}}<li>No events yet.</li>{{end}}
+  {{else if eq $id "timeline"}}
+  <ol class="rows">
+  {{range .Pg.Timeline}}
+    <li{{if .ClientVisible}} class="client"{{end}}>{{stamp .At}} · {{if .ActorName}}{{.ActorName}}{{else}}{{.ActorKind}}{{end}}{{if .ModuleID}} via {{.ModuleID}}{{end}} · {{.Summary}}</li>
+  {{else}}<li class="muted">No events yet.</li>{{end}}
   </ol>
-</section>
 
-{{range .Panels}}
-{{$mod := .Module}}
-<section class="card" id="module-{{.Module}}" data-module="{{.Module}}">
-  <h2>{{.Name}}</h2>
-  {{range .Tabs}}<p><a href="{{.Path}}">{{.Title}}</a></p>{{end}}
-  {{range .Items}}{{if eq .Kind "panel"}}
-  <figure class="module-panel" data-item="{{.ID}}" data-module="{{$mod}}">
-    <figcaption>{{.Title}}</figcaption>
-    <iframe src="{{.Path}}" title="{{.Title}}" class="module-frame" data-module="{{$mod}}" data-staff="1" data-context-token-url="{{.ContextTokenURL}}" sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>
-  </figure>
-  {{else}}<p class="module-action" data-item="{{.ID}}"><a class="button" href="{{.Path}}">{{.Title}}</a></p>{{end}}{{end}}
-  {{range .Rows}}
-  <dl class="module-row" data-extension="{{.Extension}}">
-    {{range .Fields}}<dt>{{.Name}}</dt><dd>{{if .Value}}{{.Value}}{{else}}—{{end}}</dd>{{end}}
-  </dl>
-  {{end}}
-</section>
-{{end}}
-
-<details class="card" id="edit-history">
-  <summary>Edit history</summary>
-  <table>
+  {{else if eq $id "history"}}
+  <div class="table-wrap"><table>
     <thead><tr><th>When</th><th>Who</th><th>Role</th><th>Field</th><th>Old</th><th>New</th><th>Kind</th><th>Note</th></tr></thead>
     <tbody>
-    {{range .History}}
+    {{range .Pg.History}}
       <tr data-field="{{.Field}}" data-old="{{.Old}}" data-new="{{.New}}" data-reason="{{.Reason}}">
-        <td>{{.At.Format "2006-01-02 15:04"}}</td>
+        <td>{{stamp .At}}</td>
         <td>{{if .ActorName}}{{.ActorName}}{{else}}{{.ActorID}}{{end}}</td>
         <td>{{.Role}}</td>
         <td>{{.Field}}</td>
@@ -178,5 +277,20 @@
       </tr>
     {{else}}<tr><td colspan="8">No changes yet.</td></tr>{{end}}
     </tbody>
-  </table>
-</details>
+  </table></div>
+
+  {{else}}{{with .Module}}{{$mod := .Module}}
+  {{range .Tabs}}<p><a href="{{.Path}}">{{.Title}}</a></p>{{end}}
+  {{range .Items}}{{if eq .Kind "panel"}}
+  <figure class="module-panel" data-item="{{.ID}}" data-module="{{$mod}}">
+    <figcaption>{{.Title}}</figcaption>
+    <iframe src="{{.Path}}" title="{{.Title}}" class="module-frame" data-module="{{$mod}}" data-staff="1" data-context-token-url="{{.ContextTokenURL}}" sandbox="allow-scripts allow-forms allow-downloads allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" loading="lazy"></iframe>
+  </figure>
+  {{else}}<p class="module-action" data-item="{{.ID}}"><a class="button" href="{{.Path}}">{{.Title}}</a></p>{{end}}{{end}}
+  {{range .Rows}}
+  <dl class="module-row" data-extension="{{.Extension}}">
+    {{range .Fields}}<dt>{{.Name}}</dt><dd>{{if .Value}}{{.Value}}{{else}}Not set{{end}}</dd>{{end}}
+  </dl>
+  {{end}}
+  {{end}}{{end}}
+</section>{{end}}

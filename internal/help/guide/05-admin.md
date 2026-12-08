@@ -20,6 +20,8 @@ Change the user's name, email, phone, roles, and default hourly rate here, plus 
 
 **Deactivate** ends the user's sessions and stops their API tokens. They can't sign in after that, and their records and audit history stay. You can't deactivate yourself or the firm's last active admin.
 
+The Account, Matter walls, and Deactivate panels can be arranged and kept as named setups, the same as on the [Administrative page](/help/topics/admin).
+
 ## Security {#admin-security}
 <!-- tab: security | path: /admin?tab=security | where: Administrative > Security | keywords: two-factor, idle, lockout, rate limit -->
 By default, two-factor sign-in is optional. Require it for any role, admin included, and everyone holding that role has to use it. The other defaults:
@@ -42,7 +44,9 @@ The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
 - Timers per Person: 3 running or paused at once. You can set 1 to 20.
 - Default hourly rate for new users.
-- Expense markup: 0 percent.
+- Mark Up Expenses: off. Turn it on to add a markup percent to expenses. Turning it off later doesn't change expenses already recorded with a markup; they still bill with it.
+- Expense Markup: 0 percent. A new expense gets this markup while Mark Up Expenses is on, unless its expense type has its own.
+- Show Expense Markup on Invoices: off. Turn it on to show a marked-up expense's cost and markup percent on its invoice line.
 - Invoice number format and the starting invoice number.
 - Payment terms: 30 days.
 - Grace period before late interest: 15 days.
@@ -184,8 +188,10 @@ Open the user guide as a web page in a new tab, or as a PDF. Each role has its o
 One topic of this guide, opened from a screen's **?** icon. It explains the screen and where to find it, with links to **Open this screen** and to the same topic **In the full guide**.
 
 ## Administrative page {#admin}
-<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default -->
+<!-- template: admin/admin.html | path: /admin | where: System > Administrative | keywords: settings, tabs, reset to default, panels, customize, page setups -->
 Pick a tab across the top. Each tab's topic above says what it holds.
+
+Tabs that hold more than settings show their parts as panels: Users and roles, Home screen, Appearance, AI and inference, Help, Modules and marketplace, Agents and API, Migration import, and System. Click **Customize** to hide a panel, move it up or down, or move it to the side column. Each change is kept as you make it. **Save as** keeps the arrangement as a named setup, and **Reset**, **Manage setups**, and the **Page setup** picker sit above the panels, the same as on the [Matter screen](/help/topics/practice-matter). Your setups are yours alone: one set for the whole Administrative page and one for the Edit a user page. The settings on a tab stay where they are.
 
 ## Sign in {#sign-in}
 <!-- path: /login, /setup, /logout | where: Before sign-in | keywords: password, two-factor, first-run setup -->

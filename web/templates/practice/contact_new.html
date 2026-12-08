@@ -1,10 +1,106 @@
-<form class="card" method="post" action="/practice/contacts">
+{{$s := .ContactScreen}}{{$f := $s.Form}}{{$org := eq $s.Kind "organization"}}
+<nav class="contact-kind" aria-label="Contact kind">
+  <a href="/practice/contacts/new"{{if not $org}} aria-current="page"{{end}}>Person</a>
+  <a href="/practice/contacts/new?kind=organization"{{if $org}} aria-current="page"{{end}}>Organization</a>
+</nav>
+<div class="contact-form-layout">
+<form class="card contact-form" method="post" action="/practice/contacts">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <p><label>Kind<br>
-    <select name="kind"><option value="person">person</option><option value="organization">organization</option></select>
-  </label></p>
-  <p><label>Given name<br><input name="given_name"></label></p>
-  <p><label>Family name<br><input name="family_name"></label></p>
-  <p><label>Organization name<br><input name="organization_name"></label></p>
-  <p><button type="submit" class="primary">Create contact</button> <a href="/practice/contacts">Cancel</a></p>
+  <input type="hidden" name="kind" value="{{$s.Kind}}">
+
+  <fieldset id="contact-new-identity">
+    <legend><span class="step">1</span> Identity</legend>
+    {{if $org}}
+    <div class="field-grid">
+      <label class="span-2">Legal name<input name="organization_name" value="{{$f.Get "organization_name"}}" required autocomplete="organization"></label>
+      <label>Entity type<select name="entity_type"><option value="">Choose</option>{{range $s.EntityTypes}}<option{{if eq . ($f.Get "entity_type")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>DBA<input name="also_known_as" value="{{$f.Get "also_known_as"}}"></label>
+      <label>Formation state<select name="formation_state"><option value="">Choose</option>{{range $s.States}}<option{{if eq . ($f.Get "formation_state")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>Formation date<input type="date" name="formation_date" value="{{$f.Get "formation_date"}}"></label>
+      {{if $s.CanSetID}}<label>EIN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="12-3456789"></label>{{end}}
+    </div>
+    {{else}}
+    <div class="field-grid name-grid">
+      <label>Prefix<input name="prefix" value="{{$f.Get "prefix"}}" autocomplete="honorific-prefix"></label>
+      <label>First name<input name="given_name" value="{{$f.Get "given_name"}}" autocomplete="given-name"></label>
+      <label>Middle name<input name="middle_name" value="{{$f.Get "middle_name"}}" autocomplete="additional-name"></label>
+      <label>Last name<input name="family_name" value="{{$f.Get "family_name"}}" autocomplete="family-name"></label>
+      <label>Suffix<input name="suffix" value="{{$f.Get "suffix"}}" autocomplete="honorific-suffix"></label>
+    </div>
+    <div class="field-grid">
+      <label>Preferred name<input name="preferred_name" value="{{$f.Get "preferred_name"}}" autocomplete="nickname"></label>
+      <label>Aliases<input name="also_known_as" value="{{$f.Get "also_known_as"}}"></label>
+      <label>Date of birth<input type="date" name="date_of_birth" value="{{$f.Get "date_of_birth"}}" autocomplete="bday"></label>
+      {{if $s.CanSetID}}<label>SSN<input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" placeholder="123-45-6789"></label>{{end}}
+    </div>
+    {{end}}
+    {{if $s.Fields}}
+    <div class="field-grid custom-grid" id="contact-new-custom-fields">
+      {{range $s.Fields}}<label>{{.Label}}{{if .Required}} (required){{end}}{{template "contact_custom_input" .}}</label>
+      {{end}}
+    </div>
+    {{end}}
+  </fieldset>
+
+  <fieldset id="contact-new-info">
+    <legend><span class="step">2</span> Contact info</legend>
+    <div class="field-grid">
+      <label class="span-2">Email<input type="email" name="email" value="{{$f.Get "email"}}" autocomplete="email"></label>
+    </div>
+    <div class="phone-row">
+      <label>Phone<input type="tel" name="phone_1" value="{{$f.Get "phone_1"}}" autocomplete="tel" placeholder="(660) 555-0100"></label>
+      <label>Label<select name="phone_1_label">{{template "contact_phone_labels" ($f.Get "phone_1_label")}}</select></label>
+      <label class="check"><input type="radio" name="primary_phone" value="1"{{if ne "2" ($f.Get "primary_phone")}} checked{{end}}> Primary</label>
+    </div>
+    <details class="add-row"{{if $f.Get "phone_2"}} open{{end}}>
+      <summary>Add phone</summary>
+      <div class="phone-row">
+        <label>Phone<input type="tel" name="phone_2" value="{{$f.Get "phone_2"}}" autocomplete="tel"></label>
+        <label>Label<select name="phone_2_label">{{template "contact_phone_labels" ($f.Get "phone_2_label")}}</select></label>
+        <label class="check"><input type="radio" name="primary_phone" value="2"{{if eq "2" ($f.Get "primary_phone")}} checked{{end}}> Primary</label>
+      </div>
+    </details>
+  </fieldset>
+
+  <fieldset id="contact-new-address">
+    <legend><span class="step">3</span> Address</legend>
+    <div class="field-grid">
+      <label class="span-2">Street<input name="line1" value="{{$f.Get "line1"}}" autocomplete="address-line1"></label>
+      <label>Apt or suite<input name="line2" value="{{$f.Get "line2"}}" autocomplete="address-line2"></label>
+      <label>City<input name="city" value="{{$f.Get "city"}}" autocomplete="address-level2"></label>
+      <label>State<select name="region" autocomplete="address-level1"><option value="">Choose</option>{{range $s.States}}<option{{if eq . ($f.Get "region")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      <label>ZIP<input name="postal_code" value="{{$f.Get "postal_code"}}" autocomplete="postal-code" inputmode="numeric"></label>
+    </div>
+  </fieldset>
+
+  {{if $s.MatterChoices}}
+  <fieldset id="contact-new-matter">
+    <legend><span class="step">4</span> Matter</legend>
+    <details class="attach"{{if $f.Get "matter"}} open{{end}}>
+      <summary>Attach to a matter with a role</summary>
+      <div class="field-grid">
+        <label class="span-2">Matter<input name="matter" list="contact-matter-choices" value="{{$f.Get "matter"}}" placeholder="Search by name or number" autocomplete="off"></label>
+        <label>Role<select name="role">{{$role := $f.Get "role"}}{{range $s.Roles}}<option{{if eq . $role}} selected{{else if and (eq $role "") (eq . "client")}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      </div>
+      <datalist id="contact-matter-choices">{{range $s.MatterChoices}}<option value="{{.Label}}"></option>{{end}}</datalist>
+    </details>
+  </fieldset>
+  {{end}}
+
+  <p class="form-actions"><button type="submit" class="primary">{{if $org}}Create organization{{else}}Create person{{end}}</button> <a class="button" href="/practice/contacts">Cancel</a></p>
 </form>
+<aside class="contact-form-rail">
+  <section class="card">
+    <h2>Notes</h2>
+    <p>Email is optional and need not be unique.</p>
+    <p>Phones are saved in one format, so (660) 555-0100 and 660-555-0100 match.</p>
+    <p>Details such as gender, marital status or employer are the firm's custom fields for contacts; an admin sets which ones show here.</p>
+    <p>Every field can be changed later on the contact page.</p>
+  </section>
+  <section class="card">
+    <h2>Sensitive fields</h2>
+    {{if $s.CanSetID}}<p>The {{if $org}}EIN{{else}}SSN{{end}} is encrypted when saved and is never shown again. Only attorneys and admins can set it.</p>
+    {{else}}<p>Only attorneys and admins can set an SSN or EIN.</p>{{end}}
+  </section>
+</aside>
+</div>

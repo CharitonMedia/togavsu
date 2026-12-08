@@ -251,7 +251,7 @@ PRD_SETTING_DEFAULTS = {
     "security.api_rate_limit_per_minute": 600,
     "practice.conflict_score_floor": 60,
     "billing.time_increment_minutes": 6,
-    "billing.default_expense_markup_percent": 0,
+    "billing.expense_markup_percent": 0,
     "billing.payment_terms_days": 30,
     "billing.grace_period_days": 15,
     "billing.late_interest_enabled": False,

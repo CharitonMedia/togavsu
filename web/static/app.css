@@ -211,6 +211,118 @@ td.nowrap{white-space:nowrap}
 .glance div{background:var(--surface);border:1px solid var(--line);padding:.6rem;border-radius:6px}
 .client{background:#fff4d6}
 .area-practice form.card,.area-practice .card{max-width:64rem}
+/* Matter page (practice/matter.html) and the page setup bar every arrangeable page shares (dashboard/partials.html). */
+.page-setups{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+.page-setups .setup-picker{display:inline-flex;gap:6px;align-items:center}
+.page-setups .menu .panel{left:0;right:auto}
+.page-setups .panel.wide{min-width:min(44rem,calc(100vw - 32px))}
+.matter-head{margin:0 0 14px}
+.crumbs{font-size:.85rem;color:var(--muted);margin:0 0 6px}
+.matter-head-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.matter-facts{margin:0 0 6px;color:var(--muted);display:flex;flex-wrap:wrap;gap:6px;align-items:baseline}
+.matter-facts b{color:var(--text)}
+.matter-number{text-transform:uppercase;letter-spacing:.06em;font-size:.8rem;font-weight:600}
+.matter-status{margin:0}
+.pill{display:inline-block;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;background:#fff4d6;border:1px solid var(--accent);text-transform:capitalize}
+.pill.status-closed{background:#f2f2f2;border-color:var(--line)}
+.matter-actions{display:flex;flex-wrap:wrap;gap:6px}
+.matter-head .reopen{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}
+.matter-tabs{display:flex;gap:0;border-bottom:2px solid var(--line);margin:0 0 16px;overflow-x:auto}
+.matter-tabs a{padding:8px 14px;white-space:nowrap;text-decoration:none;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-2px}
+.matter-tabs a.active{color:var(--text);font-weight:700;border-bottom-color:var(--accent)}
+.matter-grid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:16px;align-items:start}
+.matter-grid.one{grid-template-columns:minmax(0,1fr)}
+.area-practice .matter-grid .card{max-width:none}
+.panel-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;border-bottom:1px solid var(--line);margin:0 0 10px;padding:0 0 6px}
+.panel-head h2{margin:0;font-size:1.05rem}
+.panel-link{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.panel-ops{display:flex;flex-wrap:wrap;gap:10px;font-size:.85rem}
+.customize-hint{background:#fff6dc;border-left:4px solid var(--accent);padding:8px 12px;margin:0 0 12px}
+.glance-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.glance-grid .label{display:block;font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600}
+.glance-grid .value{display:block;font-size:1.1rem;font-weight:600}
+.glance-grid .sub{display:block;font-size:.8rem;color:var(--muted)}
+.field-section{font-size:.72rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:14px 0 2px;padding-top:8px;border-top:1px dashed var(--line)}
+.field-section:first-of-type{border-top:0;margin-top:0;padding-top:0}
+.field-row{display:grid;grid-template-columns:10rem minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.field-label{color:var(--muted);font-size:.9rem}
+.field-value{font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere}
+.field-edit summary{cursor:pointer;color:var(--muted);font-size:.85rem}
+.field-edit[open]{grid-column:1/-1}
+.field-edit form{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.field-edit textarea{width:100%}
+.panel-foot{margin:10px 0 0;font-size:.8rem}
+.big-figure{font-family:var(--font-head);font-size:1.5rem;font-weight:600;margin:0 0 8px}
+/* Scoped to the practice area: Home widgets use .rows too and keep their own spacing. */
+.area-practice ul.rows,.area-practice ol.rows{list-style:none;margin:0;padding:0}
+.area-practice ul.rows li,.area-practice ol.rows li{padding:6px 0;border-bottom:1px solid var(--line)}
+.area-practice .rows .when{color:var(--muted);font-size:.85rem;margin-right:6px}
+.hidden-panels ul{list-style:none;padding:0;margin:0}
+.hidden-panels li{padding:4px 0}
+.find-person{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.table-wrap{overflow-x:auto}
+@media (max-width:800px){.matter-grid{grid-template-columns:minmax(0,1fr)}.glance-grid{grid-template-columns:1fr 1fr}.field-row{grid-template-columns:minmax(0,1fr) auto}.field-label{grid-column:1/-1}}
+/* Contacts: the new contact form and the contact page panels. */
+.contact-kind{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:0 0 14px;background:var(--surface)}
+.contact-kind a{padding:6px 16px;text-decoration:none}
+.contact-kind a[aria-current]{background:var(--sidebar);color:var(--sidebar-text);font-weight:600}
+.contact-form-layout{display:grid;grid-template-columns:minmax(0,1fr) 16rem;gap:16px;align-items:start;max-width:72rem}
+.area-practice .contact-form{max-width:none;margin:0}
+.contact-form fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 6px;min-width:0}
+.contact-form fieldset:first-of-type{border-top:0;padding-top:0}
+.contact-form legend{font-family:var(--font-head);font-weight:700;font-size:1.05rem;padding:0;margin-bottom:8px}
+.contact-form .step{display:inline-flex;align-items:center;justify-content:center;width:1.5rem;height:1.5rem;border-radius:50%;background:var(--sidebar);color:var(--sidebar-text);font-family:var(--font-body);font-size:.8rem;margin-right:6px}
+.field-grid,.address-form{display:grid;grid-template-columns:repeat(auto-fill,minmax(11rem,1fr));gap:10px 12px;margin:0 0 10px}
+.name-grid{grid-template-columns:5rem repeat(3,minmax(0,1fr)) 5rem}
+.field-grid label,.address-form label,.phone-row label,.channel-form label,.name-edit label{display:flex;flex-direction:column;gap:3px;font-size:.88rem;color:var(--muted)}
+.field-grid input,.field-grid select,.address-form input,.address-form select,.phone-row input,.phone-row select,.channel-form input,.channel-form select,.name-edit input{color:var(--text);width:100%}
+.field-grid .span-2,.address-form .span-2{grid-column:span 2}
+.contact-hub label.check,.contact-form label.check{flex-direction:row;align-items:center;gap:6px;color:var(--text)}
+.phone-row{display:grid;grid-template-columns:minmax(0,1fr) 8rem auto;gap:10px 12px;align-items:end;margin:0 0 8px}
+.contact-form details.add-row,.contact-form details.attach{margin:4px 0 8px}
+.contact-hub details.add-row>summary,.contact-form details>summary{cursor:pointer;color:var(--sidebar);font-weight:600;margin:4px 0}
+.contact-form .form-actions{border-top:1px solid var(--line);padding-top:12px;margin:8px 0 0}
+.contact-form-rail .card h2{font-size:1rem}
+.contact-form-rail p{font-size:.9rem;color:var(--muted)}
+.contact-head{display:flex;gap:14px;align-items:center;margin:0 0 16px;max-width:72rem}
+.contact-avatar{display:inline-flex;align-items:center;justify-content:center;width:3.25rem;height:3.25rem;border-radius:50%;background:var(--sidebar);color:var(--sidebar-text);font-weight:700;font-size:1.15rem;flex:none}
+.contact-head-text{flex:1;min-width:0}
+.contact-head-text p{margin:0}
+.contact-kind-line{font-size:.78rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.contact-sub{color:var(--muted)}
+.contact-head-actions form{margin:0}
+.contact-hub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start;max-width:72rem}
+.contact-col{min-width:0}
+.area-practice .contact-panel{max-width:none}
+.contact-panel h3{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-family:var(--font-body);margin:14px 0 6px}
+.id-rows{margin:0}
+.id-row{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:4px 10px;padding:6px 0;border-bottom:1px solid var(--line)}
+.id-row:last-child{border-bottom:0}
+.id-row dt{color:var(--muted);font-size:.9rem}
+.id-row dd{margin:0;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between}
+.contact-hub .muted,.contact-form-rail .muted{color:var(--muted)}
+.contact-hub .small{font-size:.85rem}
+.inline-edit>summary{cursor:pointer;font-size:.85rem;color:var(--sidebar);list-style:none}
+.inline-edit>summary::-webkit-details-marker{display:none}
+.inline-edit[open]{flex-basis:100%}
+.inline-edit form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:6px 0 4px}
+.inline-edit form>label{flex:1 1 12rem}
+.inline-edit form.address-form{display:grid}
+.name-edit label{flex:1 1 7rem}
+.channels,.matter-links{list-style:none;margin:0;padding:0}
+.channel{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:6px 0;border-bottom:1px solid var(--line)}
+.channel:last-child{border-bottom:0}
+.channel-main{flex:1 1 14rem;min-width:0;overflow-wrap:anywhere}
+.channel-remove{margin:0}
+.chip-label{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:0 8px;font-size:.78rem;color:var(--muted)}
+.chip-label.primary-tag{border-color:var(--accent);color:var(--text);background:#fff4d6}
+.chip-label.role-tag{color:var(--text)}
+.channel-form{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:end;margin:6px 0}
+.channel-form>label{flex:1 1 10rem}
+.channel-form>label.check{flex:0 0 auto}
+.matter-links li{padding:4px 0}
+.contact-hub button.link.danger{color:var(--danger);font-size:.85rem}
+@media (max-width:900px){.contact-form-layout,.contact-hub{grid-template-columns:1fr}.name-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.phone-row{grid-template-columns:1fr 1fr}.id-row{grid-template-columns:1fr}}
 .area-billing .tag-ready_to_apply{background:#fff4d6;border-color:var(--accent)}
 .area-billing .tag-collected,.area-billing .tag-paid{background:#e9f3e6;border-color:#9cc192}
 .area-billing .tag-awaiting_trust_funds,.area-billing .tag-needs_fee_amount{background:#f2f2f2}
@@ -218,6 +330,11 @@ td.nowrap{white-space:nowrap}
 .area-billing form.inline,.area-trust .inline{display:inline-flex;gap:.4rem;align-items:center;margin:0;flex-wrap:wrap}
 .area-billing .card form{margin:.6rem 0;display:flex;gap:.5rem;align-items:end;flex-wrap:wrap}
 .area-billing .card form h3{width:100%;margin:.2rem 0;font-size:1rem}
+/* Billing screens on the page layout (billing/partials.html): panels fill their column, and Customize buttons, inline row forms and the generate form keep their own flow inside a panel. */
+.area-billing .billing-grid .card{max-width:none}
+.area-billing .card form.inline,.area-billing .panel-head form,.area-billing .saved-layouts form{display:inline-flex;margin:0}
+.area-billing .card form.block{display:block}
+.area-billing .panel.fold>summary{cursor:pointer;font-weight:600}
 .area-billing .grid{display:flex;flex-wrap:wrap;gap:.6rem;align-items:end}
 .area-billing .grid label,.area-trust .grid label{display:flex;flex-direction:column;gap:.2rem;font-size:.9rem}
 .area-billing .grid .wide{flex:1 1 20rem}
@@ -230,11 +347,44 @@ td.nowrap{white-space:nowrap}
 .area-billing .timer{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;margin:.4rem 0}
 .area-billing form.draft fieldset{border:1px solid var(--line);border-radius:6px;display:flex;flex-wrap:wrap;gap:.5rem;align-items:end;width:100%}
 .area-billing form.draft fieldset label{display:flex;gap:.3rem;align-items:center}
+/* Billing panels at phone width: each table row becomes a block with its column names, and every
+   control, label and fieldset fits inside its panel. Desk layout is unchanged. */
+@media (max-width:700px){
+  .area-billing .billing-grid .scroll{overflow-x:visible}
+  .area-billing .billing-grid table,.area-billing .billing-grid tbody,.area-billing .billing-grid tfoot,.area-billing .billing-grid tr,.area-billing .billing-grid td,.area-billing .billing-grid tfoot th{display:block;width:auto;max-width:100%;box-sizing:border-box}
+  .area-billing .billing-grid thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .area-billing .billing-grid tbody tr{border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:0 0 8px}
+  .area-billing .billing-grid td{border:0;padding:3px 0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+  .area-billing .billing-grid td[data-label]::before{content:attr(data-label);display:inline-block;min-width:7rem;margin-right:6px;color:var(--muted);font-size:.85rem}
+  .area-billing .billing-grid tfoot tr{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--line)}
+  .area-billing .billing-grid tfoot th,.area-billing .billing-grid tfoot td{border:0;text-align:left}
+  .area-billing .billing-grid input:not([type=checkbox]):not([type=radio]),.area-billing .billing-grid select,.area-billing .billing-grid textarea{max-width:100%;min-width:0;box-sizing:border-box}
+  .area-billing .billing-grid td input:not([type=checkbox]):not([type=radio]),.area-billing .billing-grid td select{width:100%}
+  .area-billing .billing-grid fieldset{min-width:0;max-width:100%;box-sizing:border-box}
+  .area-billing .billing-grid form>*,.area-billing .billing-grid fieldset>*{min-width:0;max-width:100%}
+  .area-billing .billing-grid label{flex-wrap:wrap;max-width:100%}
+  .area-billing .billing-grid fieldset label{flex:1 1 100%}
+  .area-billing .billing-grid fieldset label input,.area-billing .billing-grid fieldset label select{flex:1 1 8rem}
+  .area-billing .billing-grid .panel-head,.area-billing .actions{flex-wrap:wrap}
+  .area-billing .page-setups .saved-layouts{overflow-x:auto}
+  .area-billing details.new input:not([type=checkbox]),.area-billing details.new select{max-width:100%;min-width:0}
+}
 .area-trust .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(14rem,1fr));gap:.75rem;align-items:end}
 .area-trust .grid .wide{grid-column:1/-1}
 .area-trust .debit{color:var(--danger)}
 .area-trust tr.reversal td{font-style:italic}
 .area-trust .notes li.unread{font-weight:600}
+/* Trust panels (trust/partials.html) stay inside a phone screen in both modes: grid
+   children may shrink, the setup bar and panel heads wrap, and a wide table scrolls
+   inside its panel body. */
+.area-trust .matter-grid>*,.area-trust .matter-grid .panel,.area-trust .hidden-panels,.area-trust .customize-hint{min-width:0;max-width:100%}
+.area-trust .panel-body{min-width:0;max-width:100%;overflow-x:auto}
+.area-trust .panel-head{flex-wrap:wrap;min-width:0}
+.area-trust .panel-ops{min-width:0}
+.area-trust .page-setups,.area-trust .page-setups .setup-picker{flex-wrap:wrap;max-width:100%;min-width:0}
+.area-trust .page-setups select{max-width:100%}
+.area-trust .facts{grid-template-columns:minmax(0,140px) minmax(0,1fr)}
+.area-trust .facts dd{margin:0;overflow-wrap:anywhere}
 .area-calendar .toolbar{display:flex;flex-wrap:wrap;gap:1rem;align-items:center;justify-content:space-between}
 .area-calendar .toolbar h2{margin:.4rem 0}
 .area-calendar .pager{display:flex;gap:.4rem}
@@ -271,6 +421,10 @@ td.nowrap{white-space:nowrap}
 .area-calendar .panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(22rem,1fr));gap:1rem}
 .area-calendar .panes textarea{width:100%;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
 .area-calendar .newurl{background:var(--surface);border:1px solid var(--accent);padding:.6rem .8rem;border-radius:6px}
+.area-calendar .page-setups .inline,.area-calendar .panel-op{margin:0;align-items:center}
+.area-calendar .page-setups .setup-picker label{flex-direction:row}
+.area-calendar .matter-side .panes,.area-calendar .matter-side form.grid{grid-template-columns:minmax(0,1fr)}
+.area-calendar .matter-side input:not([type=checkbox]),.area-calendar .matter-side select,.area-calendar .matter-side textarea{max-width:100%;box-sizing:border-box}
 .area-files .drop{display:block;border:2px dashed #8a94a6;border-radius:8px;padding:1.5rem;text-align:center;cursor:pointer}
 .area-files .drop.over{background:#eef4ff;border-color:#2f5fd0}
 .area-files #pick{position:absolute;left:-9999px}

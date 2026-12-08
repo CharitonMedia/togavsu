@@ -105,6 +105,7 @@ func (h *Handler) Routes() *http.ServeMux {
 	api("POST /api/v1/me/layouts/{layout_id}/default", h.defaultLayoutJSON)
 	api("POST /api/v1/me/layouts/{layout_id}/apply", h.applyLayoutJSON)
 	api("GET /api/v1/me/layout-reset-options", h.resetOptionsJSON)
+	api("GET /api/v1/layout-pages", h.layoutPagesJSON)
 	api("GET /api/v1/role-layouts/{role}", h.roleLayoutJSON)
 	api("PUT /api/v1/role-layouts/{role}", h.putRoleLayoutJSON)
 	api("GET /api/v1/settings/appearance", h.appearanceJSON)
@@ -125,6 +126,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request, rows any) {
 	case []WidgetDef:
 		help.ListPage(w, r, h.Svc.d.Settings, v)
 	case []ProblemReport:
+		help.ListPage(w, r, h.Svc.d.Settings, v)
+	case []LayoutPage:
 		help.ListPage(w, r, h.Svc.d.Settings, v)
 	}
 }
@@ -242,17 +245,36 @@ func (h *Handler) widgetJSON(w http.ResponseWriter, r *http.Request, p domain.Pr
 }
 
 // workingLayout is the working layout in the contract HomeLayout shape.
-func (h *Handler) workingLayout(r *http.Request, p domain.Principal, ws []LayoutWidget) Layout {
-	return Layout{ID: RoleOptionID, Name: "Current layout", CreatedBy: p.UserID, CreatedAt: h.Svc.d.Now().UTC(), UpdatedAt: h.Svc.d.Now().UTC(), Widgets: ws}
+func (h *Handler) workingLayout(r *http.Request, p domain.Principal, page string, ws []LayoutWidget) Layout {
+	return Layout{ID: RoleOptionID, Page: page, Name: "Current layout", CreatedBy: p.UserID, CreatedAt: h.Svc.d.Now().UTC(), UpdatedAt: h.Svc.d.Now().UTC(), Widgets: ws}
+}
+
+// pageParam is the layout API's ?page=, home when absent.
+func pageParam(r *http.Request) string {
+	if v := strings.TrimSpace(r.URL.Query().Get("page")); v != "" {
+		return v
+	}
+	return HomePage
+}
+
+// layoutPagesJSON lists the pages other than home that keep per-user layouts, with
+// their tabs and core panels, so a script can name panels in PUT /me/layout?page=.
+func (h *Handler) layoutPagesJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	if err := staff(p); err != nil {
+		help.WriteErr(w, err)
+		return
+	}
+	h.list(w, r, layoutPages(h.Svc.PagesFor(p)))
 }
 
 func (h *Handler) workingJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	ws, err := h.Svc.Working(r.Context(), p)
+	page := pageParam(r)
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, ws))
+	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
 }
 
 type layoutWrite struct {
@@ -270,16 +292,17 @@ func (h *Handler) putWorkingJSON(w http.ResponseWriter, r *http.Request, p domai
 		help.WriteErr(w, domain.Invalid("widgets", "widgets is required"))
 		return
 	}
-	ws, err := h.Svc.PutWorking(r.Context(), p, *in.Widgets)
+	page := pageParam(r)
+	ws, err := h.Svc.PutWorkingOn(r.Context(), p, page, *in.Widgets)
 	if err != nil {
 		help.WriteErr(w, err)
 		return
 	}
-	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, ws))
+	help.WriteJSON(w, http.StatusOK, h.workingLayout(r, p, page, ws))
 }
 
 func (h *Handler) layoutsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	ls, err := h.Svc.Layouts(r.Context(), p)
+	ls, err := h.Svc.LayoutsOn(r.Context(), p, pageParam(r))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -297,7 +320,7 @@ func (h *Handler) createLayoutJSON(w http.ResponseWriter, r *http.Request, p dom
 		help.WriteErr(w, domain.Invalid("body", "name and widgets are required"))
 		return
 	}
-	l, err := h.Svc.SaveLayout(r.Context(), p, *in.Name, *in.Widgets)
+	l, err := h.Svc.SaveLayoutOn(r.Context(), p, pageParam(r), *in.Name, *in.Widgets)
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -337,7 +360,9 @@ func (h *Handler) deleteLayoutJSON(w http.ResponseWriter, r *http.Request, p dom
 }
 
 func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.SetDefaultLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	// page= names the page the layout must be of; without it the id alone decides.
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	l, err := h.Svc.SetDefaultLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -346,7 +371,9 @@ func (h *Handler) defaultLayoutJSON(w http.ResponseWriter, r *http.Request, p do
 }
 
 func (h *Handler) applyLayoutJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	l, err := h.Svc.ApplyLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	// page= names the page the layout must be of; without it the id alone decides.
+	page := strings.TrimSpace(r.URL.Query().Get("page"))
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
 		help.WriteErr(w, err)
 		return
@@ -355,7 +382,7 @@ func (h *Handler) applyLayoutJSON(w http.ResponseWriter, r *http.Request, p doma
 }
 
 func (h *Handler) resetOptionsJSON(w http.ResponseWriter, r *http.Request, p domain.Principal) {
-	ls, err := h.Svc.ResetOptions(r.Context(), p)
+	ls, err := h.Svc.ResetOptionsOn(r.Context(), p, pageParam(r))
 	if err != nil {
 		help.WriteErr(w, err)
 		return

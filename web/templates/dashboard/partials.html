@@ -1,0 +1,48 @@
+{{/* The saved layout controls every arrangeable page shares (home and the pages in
+internal/pagelayout). Home calls them layouts; other pages call them setups. Each form
+posts to .Base and, off home, carries back so it returns to the page it came from. */}}
+{{define "layout-back"}}{{if not .Home}}<input type="hidden" name="back" value="{{.Back}}">{{end}}{{end}}
+
+{{define "layout-save-as"}}<details class="menu layouts" id="save-as"><summary class="button">Save as</summary>
+    <div class="panel">{{if .CanSave}}
+      <form method="post" action="{{.Base}}/layouts" id="save-as-form">
+        <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="widgets" value="" id="save-as-widgets">{{template "layout-back" .}}
+        <label for="layout-name">{{if .Home}}Layout name{{else}}Setup name{{end}}</label><input id="layout-name" name="name" required maxlength="80">
+        <label class="check"><input type="checkbox" name="default"> Make this my default</label>
+        <button type="submit">Save {{.Noun}}</button>
+      </form>{{else}}<p>You have {{.Limit}} saved {{.Noun}}s, the most allowed. Overwrite or delete one {{if .Home}}below{{else}}first{{end}}.</p>{{end}}
+    </div></details>{{end}}
+
+{{define "layout-reset"}}<details class="menu layouts" id="reset"><summary class="button">Reset</summary>
+    <div class="panel"><p>Restore a {{.Noun}} exactly as it was saved:</p>
+      <ul class="menu-list">{{range .Options}}<li><form method="post" action="{{$.Base}}/reset"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<input type="hidden" name="layout_id" value="{{.ID}}"><button type="submit" class="link">{{.Name}}{{if .Default}} (your default){{end}}</button></form></li>{{end}}</ul>
+    </div></details>{{end}}
+
+{{define "layout-manage"}}<section class="card saved-layouts" aria-labelledby="saved-h">
+  <h2 id="saved-h">Saved {{.Noun}}s <span class="muted">({{len .Layouts}} of {{.Limit}})</span></h2>
+  {{if .Layouts}}<table><thead><tr><th>Name</th><th>{{if .Home}}Widgets{{else}}Panels{{end}}</th><th></th></tr></thead><tbody>
+  {{range .Layouts}}<tr><td>{{.Name}}{{if .Default}} <span class="tag">Default</span>{{end}}</td><td>{{len .Widgets}}</td><td class="actions">
+    <form method="post" action="{{$.Base}}/layouts/{{.ID}}/apply" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit">{{if $.Home}}Restore{{else}}Open{{end}}</button></form>
+    {{if not .Default}}<form method="post" action="{{$.Base}}/layouts/{{.ID}}/default" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit">Make default</button></form>{{end}}
+    <form method="post" action="{{$.Base}}/layouts/{{.ID}}/overwrite" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit">Overwrite</button></form>
+    <form method="post" action="{{$.Base}}/layouts/{{.ID}}/rename" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<label class="visually-hidden" for="rn-{{.ID}}">New name</label><input id="rn-{{.ID}}" name="name" value="{{.Name}}" maxlength="80" size="12"><button type="submit">Rename</button></form>
+    <form method="post" action="{{$.Base}}/layouts/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">{{template "layout-back" $}}<button type="submit" class="danger">Delete</button></form>
+  </td></tr>{{end}}</tbody></table>{{else}}<p class="hint">No saved {{.Noun}}s. Save as keeps the current {{.Noun}} by name.</p>{{end}}
+</section>{{end}}
+
+{{/* layout-setups is the bar a page other than home draws above its panels: the setup
+picker, Customize (or Done), Save as, Reset and Manage setups. */}}
+{{define "layout-setups"}}<div class="page-setups" id="page-setups" data-page="{{.Page}}">
+  <form method="post" action="{{.Base}}/reset" class="inline setup-picker" id="setup-picker">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">{{template "layout-back" .}}
+    <label for="setup-choice">Page setup</label>
+    <select id="setup-choice" name="layout_id">{{range .Options}}<option value="{{.ID}}"{{if .Current}} selected{{end}}>{{.Name}}{{if .Default}} (default){{end}}</option>{{end}}</select>
+    <button type="submit">Open</button>
+    <span class="muted" id="setup-current">{{with .Current}}Showing {{.}}{{else}}Unsaved changes{{end}}</span>
+  </form>
+  {{if .Editing}}<a class="button primary" href="{{.DoneURL}}" id="edit-done">Done</a>{{else}}<a class="button" href="{{.EditURL}}" id="edit-layout">Customize</a>{{end}}
+  {{template "layout-save-as" .}}
+  {{template "layout-reset" .}}
+  <details class="menu layouts" id="manage-setups"><summary class="button">Manage setups</summary>
+    <div class="panel wide">{{template "layout-manage" .}}</div></details>
+</div>{{end}}

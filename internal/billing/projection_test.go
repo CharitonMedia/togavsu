@@ -32,7 +32,9 @@ func projectionScenario(f *fx) {
 	rate := domain.Cents(210_00)
 	f.logTime(f.attorney, m1.ID, "2026-05-01", 7, &rate)
 	f.logTime(f.staff, m1.ID, "2026-05-02", 3, nil)
+	restore := markupOn(f.svc) // this firm marks up expenses
 	f.expense(m1.ID, 12_50, 10)
+	restore()
 	inv1 := f.sent(m1.ID) // bills the work so far on m1
 	late := f.logTime(f.attorney, m1.ID, "2026-06-03", 4, &rate)
 	desc := `Quote "q" <b>&</b> café`

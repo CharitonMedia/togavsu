@@ -135,6 +135,9 @@ func TestInvoicePDFSectionsAndFormats(t *testing.T) {
 // empty section is omitted.
 func TestInvoicePDFRows(t *testing.T) {
 	f := newFx(t)
+	// The expense carries a markup, which needs the firm's markup setting on, and its
+	// line shows the cost and percent as when the firm shows markup on invoices.
+	defer markupOn(f.svc)()
 	m, _ := f.matter("Rows", "hourly", 0, 0)
 	te := f.logTime(f.attorney, m.ID, "2026-11-17", 5, nil)
 	ex := f.expense(m.ID, 10_00, 10)
@@ -142,7 +145,7 @@ func TestInvoicePDFRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spent, err := expenseLine(ex)
+	spent, err := expenseLine(ex, true)
 	if err != nil {
 		t.Fatal(err)
 	}
