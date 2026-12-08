@@ -196,6 +196,32 @@ func inflate(method int, data []byte) ([]byte, error) {
 	return nil, fmt.Errorf("compression method %d", method)
 }
 
+// coreSums checks the CRC-32 and sizes masked out of core.xml's comparison against its real
+// data: the central record always, and the local header (or, with flag bit 3, the data
+// descriptor that replaces it) too. A writer that patched the dates after writing a header
+// leaves a stale value here, which is a different file to Word.
+func coreSums(e zipEntry, text []byte) []string {
+	want := make([]byte, 12)
+	binary.LittleEndian.PutUint32(want[0:], crc32.ChecksumIEEE(text))
+	binary.LittleEndian.PutUint32(want[4:], uint32(len(e.data)))
+	binary.LittleEndian.PutUint32(want[8:], uint32(len(text)))
+	var diff []string
+	check := func(where string, got []byte) {
+		if !bytes.Equal(got, want) {
+			diff = append(diff, fmt.Sprintf("%s %s CRC-32 and sizes % x, its data gives % x", e.name, where, got, want))
+		}
+	}
+	check("central directory", e.central[16:28])
+	if u16(e.local, 6)&0x08 == 0 {
+		check("local header", e.local[14:26])
+	} else if r := descriptorSums(e.trailer); len(e.trailer) >= r[1] {
+		check("data descriptor", e.trailer[r[0]:r[1]])
+	} else {
+		diff = append(diff, e.name+" sets the data descriptor flag but has no descriptor")
+	}
+	return diff
+}
+
 // wordEvidenceDiff lists how got differs from the recorded file; empty means the same package.
 func wordEvidenceDiff(recorded, got []byte) ([]string, error) {
 	want, err := parseZip(recorded)
@@ -253,9 +279,7 @@ func wordEvidenceDiff(recorded, got []byte) ([]string, error) {
 			diff = append(diff, fmt.Sprintf("%s does not inflate: %v", h.name, err))
 			continue
 		}
-		if crc32.ChecksumIEEE(hb) != binary.LittleEndian.Uint32(h.central[16:]) {
-			diff = append(diff, h.name+" CRC-32 does not match its data")
-		}
+		diff = append(diff, coreSums(h, hb)...)
 		if hb, err = normalizeCoreDates(hb); err != nil {
 			diff = append(diff, err.Error())
 			continue
@@ -474,6 +498,17 @@ func TestWordEvidenceComparison(t *testing.T) {
 		{"core.xml with a CRC-32 that does not match", edit(func(z *zipLayout) {
 			bump(z.entry(t, coreProps).local, 14)
 			bump(z.entry(t, coreProps).central, 16)
+		}), true},
+		{"a stale core.xml local CRC-32 only", edit(func(z *zipLayout) { bump(z.entry(t, coreProps).local, 14) }), true},
+		{"a stale core.xml local compressed size only", edit(func(z *zipLayout) { bump(z.entry(t, coreProps).local, 18) }), true},
+		{"a stale core.xml local size only", edit(func(z *zipLayout) { bump(z.entry(t, coreProps).local, 22) }), true},
+		{"a stale core.xml central size only", edit(func(z *zipLayout) { bump(z.entry(t, coreProps).central, 24) }), true},
+		{"a stale core.xml central compressed size only", edit(func(z *zipLayout) { bump(z.entry(t, coreProps).central, 20) }), true},
+		{"core.xml with a stale data descriptor", edit(func(z *zipLayout) {
+			e := z.entry(t, coreProps)
+			e.local[6] |= 0x08
+			e.trailer = append([]byte{0x50, 0x4b, 0x07, 0x08}, e.local[14:26]...)
+			e.trailer[4]++
 		}), true},
 		{"a local header version only", edit(func(z *zipLayout) { bump(z.entry(t, "word/styles.xml").local, 4) }), true},
 		{"a local header data descriptor flag only", edit(func(z *zipLayout) { z.entry(t, "word/document.xml").local[6] |= 0x08 }), true},
