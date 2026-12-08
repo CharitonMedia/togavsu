@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -23,7 +24,7 @@ func DeriveCasePattern(example string) (string, error) {
 		return "", fmt.Errorf("%w: empty example", ErrInvalid)
 	}
 	// Forty characters is a format bound for one example, not a firm setting.
-	if len(ex) > 40 {
+	if utf8.RuneCountInString(ex) > 40 {
 		return "", fmt.Errorf("%w: example %q is longer than 40 characters", ErrInvalid, ex)
 	}
 	hasDigit := false
@@ -77,10 +78,10 @@ func DeriveCasePattern(example string) (string, error) {
 			if i == lastDigit {
 				b.WriteString(`\d+`)
 			} else {
-				fmt.Fprintf(&b, `\d{%d}`, len(r.text))
+				fmt.Fprintf(&b, `\d{%d}`, utf8.RuneCountInString(r.text))
 			}
 		case "letter":
-			fmt.Fprintf(&b, `[A-Z]{%d}`, len(r.text))
+			fmt.Fprintf(&b, `[A-Z]{%d}`, utf8.RuneCountInString(r.text))
 		default:
 			b.WriteString(regexp.QuoteMeta(r.text))
 		}
