@@ -24,7 +24,7 @@ Edit one entry's date, increments, description, activity type and billable flag 
 <!-- template: billing/expenses.html | path: /billing/expenses | where: Money > Time Entries > Expenses | keywords: receipts, markup, expense types -->
 The New expense button records an expense with a type, amount and billable flag; open it afterward to attach the receipt file.
 
-Expense markup is the firm's choice and is off until an admin turns on Mark Up Expenses on the Time and billing settings tab. While it is on, the form has a Markup % box. Leave it blank to use the expense type's markup, or the firm's Expense Markup setting when the type has none. An admin sets each type's markup under Markup by expense type on this screen. Invoices show only the billed amount for an expense unless Show Expense Markup on Invoices is on.
+Expense markup is the firm's choice and is off until an admin turns on Mark Up Expenses on the Time and billing settings tab. While it is on, the form has a Markup % box. Leave it blank to use the expense type's markup, or the firm's Expense Markup setting when the type has none. An admin sets each type's markup under Markup by expense type on this screen. Invoices show only the billed amount for an expense unless Show Expense Markup on Invoices is on. An install that marked up expenses before these settings existed starts with both off: an admin turns Mark Up Expenses on to keep marking up new expenses, and Show Expense Markup on Invoices on to keep showing the cost and markup on invoice lines.
 
 ## Expense {#billing-expense}
 <!-- template: billing/expense.html | path: /billing/expenses/{expense_id} | where: Money > Expenses > an expense | keywords: edit expense -->
