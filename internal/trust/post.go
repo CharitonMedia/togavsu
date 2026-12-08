@@ -501,7 +501,7 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 				lines = append(lines, fmt.Sprintf("- %s balance: %s", r.flag.Scope, domain.Cents(cents)))
 			}
 			subject = title
-			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry posted; it was not blocked.\n\n%s\n\nReview and resolve the flag with a note: %s\n",
+			text = fmt.Sprintf("A trust %s of %s on matter %s %s took a balance below zero. The entry was not blocked.\n\n%s\n\nAn attorney or admin clears the flag by typing a note on its page and clicking Resolve flag: %s\n",
 				e.EntryType, absCents(e.Signed), matter.Number, matter.Name, strings.Join(lines, "\n"), link)
 		}
 		if err := s.queueMail(ctx, who, MailKindTrustFlag, flags[0].ID, t.addr, subject, text); err != nil {
@@ -515,7 +515,7 @@ func (s *Service) raise(ctx context.Context, who domain.Principal, e Entry, bal 
 // gets this notice with no matter number, name, amount, balance or flag link.
 const (
 	walledFlagSubject = "Trust below zero on a walled matter"
-	walledFlagBody    = "A trust entry took a balance below zero on a matter that is walled from you. The entry posted; it was not blocked.\n\nA user on the matter's wall must review and resolve the flag with a note.\n"
+	walledFlagBody    = "A trust entry took a balance below zero on a matter you're walled off from. The entry was not blocked.\n\nAn attorney or admin inside the matter's wall has to clear the flag with a note.\n"
 )
 
 func absCents(c domain.Cents) domain.Cents {

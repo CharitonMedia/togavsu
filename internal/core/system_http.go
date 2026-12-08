@@ -95,7 +95,7 @@ func (a *App) testMailJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	err := a.sysMail.Send(r.Context(), billing.Message{
 		To: []string{to}, Subject: "Togavsu system mail test",
-		Text: "This is a test of Togavsu's system mail settings. No action is needed.",
+		Text: "This is a test of Togavsu's system mail. It reached you, so the settings on Administrative > Notifications and mail work. No reply is needed.",
 	})
 	if err != nil {
 		writeErr(w, domain.Invalid("mail", "the test message was not sent: "+err.Error()))

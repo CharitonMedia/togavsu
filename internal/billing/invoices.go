@@ -997,7 +997,7 @@ func invoiceMailText(inv Invoice, firm string) string {
 	if inv.ClientMessage != "" {
 		b.WriteString(inv.ClientMessage + "\n\n")
 	}
-	fmt.Fprintf(&b, "Invoice %s dated %s is attached.\nAmount due: %s, due by %s.\n", inv.Number, inv.IssuedOn, money(inv.BalanceDueCents), inv.DueOn)
+	fmt.Fprintf(&b, "Invoice %s, dated %s, is attached.\nThe balance due is $%s, payable by %s.\n", inv.Number, inv.IssuedOn, money(inv.BalanceDueCents), inv.DueOn)
 	if firm != "" {
 		b.WriteString("\n" + firm + "\n")
 	}

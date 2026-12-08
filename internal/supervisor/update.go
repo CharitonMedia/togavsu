@@ -162,7 +162,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		return UpdateResult{Status: "up_to_date", From: current.Image, To: release.Image}, nil
 	}
 	if err := ImmutableImage(release.Image); err != nil {
-		u.notify(ctx, "Update refused", "The release index did not name an immutable image digest. The running version was left in place.")
+		u.notify(ctx, "Update refused: no image digest in the release", "The release index named the new core image without a fixed digest, so Togavsu didn't install it. The current version is still running.")
 		return UpdateResult{Status: "refused", Reason: "digest", From: current.Image, To: release.Image}, err
 	}
 	if err := u.Verifier.Verify(ctx, release.Image); err != nil {
@@ -173,18 +173,18 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		if errors.Is(err, ErrReleaseKeyUnconfigured) {
 			return UpdateResult{Status: "refused", Reason: "not_configured", From: current.Image, To: release.Image}, err
 		}
-		u.notify(ctx, "Update refused", "The new core image failed signature verification. The running version was left in place.")
+		u.notify(ctx, "Update refused: signature check failed", "The new core image didn't pass the signature check against the Togavsu release key, so Togavsu didn't install it. The current version is still running.")
 		return UpdateResult{Status: "refused", Reason: "signature", From: current.Image, To: release.Image}, ErrSignature
 	}
 	if err := u.Runtime.Pull(ctx, release.Image); err != nil {
-		u.notify(ctx, "Update refused", "The verified image digest could not be pulled. The running version was left in place.")
+		u.notify(ctx, "Update refused: download failed", "The new core image passed its signature check, but Togavsu couldn't download it. The current version is still running.")
 		return UpdateResult{Status: "refused", Reason: "pull", From: current.Image, To: release.Image}, err
 	}
 	var backupID string
 	if u.Backup != nil {
 		meta, err := u.Backup(ctx, reasonPreUpdate)
 		if err != nil {
-			u.notify(ctx, "Update refused", "The pre-update backup failed. The running version was left in place.")
+			u.notify(ctx, "Update refused: pre-update backup failed", "Togavsu backs up the database before every update. That backup failed, so the update didn't start. The current version is still running.")
 			return UpdateResult{Status: "refused", Reason: "backup", From: current.Image, To: release.Image}, err
 		}
 		backupID = meta.ID
@@ -226,7 +226,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		u.notify(ctx, "Update refused", "Migrations failed. The running version was left in place.")
+		u.notify(ctx, "Update refused: database migration failed", "A database migration in the new version failed. The current version is still running. Togavsu doesn't undo a failed migration; to put the database back, restore the pre-update backup yourself.")
 		return mergeRollback(UpdateResult{Status: "refused", Reason: "migration", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
 	}
 	nextName, err := nextCoreName(u.now())
@@ -253,7 +253,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		u.notify(ctx, "Update refused", "The new core container did not start. The running version was left in place.")
+		u.notify(ctx, "Update refused: new core didn't start", "The new core container didn't start. The current version is still running.")
 		return mergeRollback(UpdateResult{Status: "refused", Reason: "start", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran}, rolled, err)
 	}
 	timeout := u.HealthTimeout
@@ -267,7 +267,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		} else {
 			_ = u.finalize(opID, "failed", "failed")
 		}
-		u.notify(ctx, "Update refused", "The new core failed its health check. The running version was left in place.")
+		u.notify(ctx, "Update refused: new core failed its health check", "The new core started but failed its health check. The current version is still running.")
 		return mergeRollback(UpdateResult{Status: "refused", Reason: "health", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: rolled.Mode}, rolled, ErrHealth)
 	}
 	upstream := next.Name + ":8080"
@@ -293,7 +293,7 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 			rec.NextID = next.ID
 			rec.NextName = next.Name
 		})
-		u.notify(ctx, "Update needs attention", "Caddy may still route to the new core, so that container was left running.")
+		u.notify(ctx, "Update needs attention: web server may still use the new core", "Togavsu couldn't confirm where Caddy, its web server, sends requests. Caddy may still send them to the new core, so that container was left running.")
 		return UpdateResult{Status: "refused", Reason: "proxy", From: current.Image, To: release.Image, BackupID: backupID, MigrationRan: ran, Rollback: "proxy_unreconciled"}, switchErr
 	}
 	routed, routeErr := u.finishSwitch(ctx, opID, current, next, upstream, switchErr)
@@ -335,7 +335,7 @@ func (u *Updater) abort(ctx context.Context, backupID string, migrated bool, sta
 		if err := confirmAbsent(started.ID, u.Runtime); err != nil {
 			out.Mode = "cleanup_unreconciled"
 			out.Err = fmt.Errorf("%w: %v", ErrCleanupUnreconciled, err)
-			u.notify(cleanCtx, "Update needs attention", "The aborted core container was not removed. It is not the serving version, and another update is refused until cleanup finishes.")
+			u.notify(cleanCtx, "Update needs attention: stopped core container not removed", "The new core container from the stopped update is still there. It isn't serving requests. Togavsu refuses another update until that container is removed.")
 		}
 	}
 	if migrated && backupID != "" {
@@ -374,14 +374,14 @@ func (u *Updater) rollback(ctx context.Context, backupID string) rollbackOutcome
 	}
 	err := fn(ctx, backupID)
 	if errors.Is(err, ErrPreserveWrites) {
-		u.notify(ctx, "Update rollback kept later writes", "Backup "+backupID+" was not replayed. Commits made after that snapshot are still in the database. Restore it only through the quiesced restore path.")
+		u.notify(ctx, "Update stopped: pre-update backup not restored", "Togavsu didn't restore backup "+backupID+", so changes made after that backup are still in the database. To go back to it, restore it yourself with POST /api/v1/restores, which stops the core first.")
 		return rollbackOutcome{Mode: "preserved_writes"}
 	}
 	if err != nil {
-		u.notify(ctx, "Update rollback failed", "The pre-update backup was not applied. "+Scrub(err.Error()))
+		u.notify(ctx, "Update rollback failed", "Togavsu couldn't restore the pre-update backup. Cause: "+Scrub(err.Error()))
 		return rollbackOutcome{Mode: "failed", Err: err}
 	}
-	u.notify(ctx, "Update rollback applied a coordinated restore", "Backup "+backupID+" was applied by the rollback coordinator.")
+	u.notify(ctx, "Update rolled back", "Togavsu restored backup "+backupID+", taken just before the update.")
 	return rollbackOutcome{Restored: true, Mode: "coordinated"}
 }
 
