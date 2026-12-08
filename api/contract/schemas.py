@@ -356,6 +356,7 @@ SCHEMAS = _register(
         "Contact": _meta(
             {
                 "kind": _KIND,
+                "prefix": {"type": "string"},
                 "given_name": {"type": "string"},
                 "middle_name": {"type": "string"},
                 "family_name": {"type": "string"},
@@ -383,6 +384,7 @@ SCHEMAS = _register(
         "ContactWrite": _obj(
             {
                 "kind": _KIND,
+                "prefix": {"type": "string"},
                 "given_name": {"type": "string"},
                 "middle_name": {"type": "string"},
                 "family_name": {"type": "string"},
@@ -887,7 +889,11 @@ SCHEMAS = _register(
                 "amount_cents": _cents(),
                 "expense_type_id": _uuid(),
                 "billable": {"type": "boolean"},
-                "markup_percent": {"type": "integer", "minimum": 0},
+                "markup_percent": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Left out on create: 0 while billing.expense_markup_enabled is off, otherwise the expense type's markup_percent or else billing.expense_markup_percent. While markup is off, a new nonzero value is refused; an update may send back the markup the expense already has.",
+                },
                 "receipt_file_id": _null(_uuid()),
                 "source": {"type": "string"},
                 "custom_fields": _arr(_ref("CustomFieldInput")),
@@ -2653,12 +2659,13 @@ SCHEMAS = _register(
         "NotificationPreferences": _obj({"items": _arr(_ref("NotificationPreference"))}, ["items"]),
         "HomeLayout": _meta(
             {
+                "page": {"type": "string", "description": "The page the layout is for: home, or a page such as matter."},
                 "name": {"type": "string"},
                 "default": {"type": "boolean"},
                 "widgets": _arr(_ref("LayoutWidget")),
             },
-            ["name", "default", "widgets"],
-            "A named layout. The cap is home.saved_layouts_per_user, starting at 10. The working layout is a different resource and does not count.",
+            ["page", "name", "default", "widgets"],
+            "A named layout of one page (a named setup, off home). The cap is home.saved_layouts_per_user, starting at 10, on each page: every page has its own count. The working layout is a different resource and does not count.",
         ),
         "HomeLayoutWrite": _obj(
             {"name": {"type": "string", "minLength": 1}, "widgets": _arr(_ref("LayoutWidget"))},
@@ -2672,8 +2679,33 @@ SCHEMAS = _register(
                 "w": {"type": "integer", "minimum": 1, "maximum": 12},
                 "h": {"type": "integer", "minimum": 1},
                 "filters": {"type": "object", "additionalProperties": True},
+                "hidden": {
+                    "type": "boolean",
+                    "description": "Off home: the panel is hidden. Home leaves a widget out of the layout instead.",
+                },
             },
             ["widget_id", "x", "y", "w", "h"],
+        ),
+        "LayoutPage": _obj(
+            {
+                "id": {"type": "string"},
+                "title": {"type": "string"},
+                "tabs": _arr(_obj({"id": {"type": "string"}, "title": {"type": "string"}}, ["id", "title"])),
+                "panels": _arr(
+                    _obj(
+                        {
+                            "id": {"type": "string"},
+                            "title": {"type": "string"},
+                            "tab": {"type": "string"},
+                            "side": {"type": "boolean"},
+                            "hidden": {"type": "boolean"},
+                        },
+                        ["id", "title", "tab", "side", "hidden"],
+                    )
+                ),
+            },
+            ["id", "title", "tabs", "panels"],
+            "A page other than home that keeps per-user layouts. In its layouts a panel is a LayoutWidget: x 0 and w 8 for the main column, x 8 and w 4 for the side column, y its order, h 1. Module panels are named module.<module>.<item>.",
         ),
         "RoleLayout": _obj({"role": _ROLE, "widgets": _arr(_ref("LayoutWidget"))}, ["role", "widgets"], "The admin-set default layout for a role."),
         "WidgetCatalogItem": _obj(
@@ -3911,8 +3943,20 @@ SCHEMAS = _register(
         ),
         "ActivityType": _meta({"name": {"type": "string"}, "active": {"type": "boolean"}}, ["name", "active"]),
         "ActivityTypeWrite": _obj({"name": {"type": "string", "minLength": 1}, "active": {"type": "boolean"}}, ["name"]),
-        "ExpenseType": _meta({"name": {"type": "string"}, "active": {"type": "boolean"}}, ["name", "active"]),
-        "ExpenseTypeWrite": _obj({"name": {"type": "string", "minLength": 1}, "active": {"type": "boolean"}}, ["name"]),
+        "ExpenseType": _meta(
+            {"name": {"type": "string"}, "active": {"type": "boolean"}, "markup_percent": _null({"type": "integer", "minimum": 0})},
+            ["name", "active", "markup_percent"],
+            "markup_percent is the type's own default markup for a new expense while billing.expense_markup_enabled is on; null means the firm default, billing.expense_markup_percent.",
+        ),
+        "ExpenseTypeWrite": _obj(
+            {
+                "name": {"type": "string", "minLength": 1},
+                "active": {"type": "boolean"},
+                "markup_percent": _null({"type": "integer", "minimum": 0, "maximum": 1000}),
+            },
+            ["name"],
+            "markup_percent sets the type's own default markup; null clears it so the type uses the firm default.",
+        ),
         "CustomFieldDefinition": _meta(
             {
                 "record_type": _enum(["matter", "contact", "time_entry", "expense"]),
@@ -4136,6 +4180,11 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 QUERY = {
  "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
+    "page": _query(
+        "page",
+        {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
+        "The page whose layout this is: home (the default) or a page GET /api/v1/layout-pages lists, such as matter.",
+    ),
     "cursor": {
         "name": "cursor",
         "in": "query",

@@ -41,6 +41,34 @@ const (
 	ActivityWindowDays          = 30
 	ActivityPageSize            = 100
 	NotesPageSize               = 25
+	APIMaxPageSize              = 200
+)
+
+// Matter page panels: how many rows each area panel shows, and the calendar window it
+// reads (months back and years ahead of today). Fixed display bounds, not firm settings.
+const (
+	MatterPanelRows        = 25
+	MatterEventsMonthsBack = 3
+	MatterEventsYearsAhead = 1
+	MatterRecentRows       = 6
+	MatterPeopleRows       = 5
+	MatterUpcomingRows     = 5
+	MatterPartyChoices     = 50
+	// MatterFilesCountMax caps the matter page's file count; more shows as "1000+".
+	MatterFilesCountMax = 1000
+)
+
+// Page layouts off home: a page's panels sit in two columns, main and side, on the same
+// 12-column grid as home, one row high each. PanelUnplaced orders a panel the saved
+// layout does not name after the named ones. Fixed geometry, not firm settings.
+const (
+	PanelMainX      = 0
+	PanelMainW      = 8
+	PanelSideX      = 8
+	PanelSideW      = 4
+	PanelHeight     = 1
+	PanelUnplaced   = 10000
+	PanelItemMaxLen = 128
 )
 
 // Time screen bounds that match the staff portal. TimersActiveMax is the default of the
@@ -107,7 +135,7 @@ func (DocCategory) TableName() string { return "doc_categories" }
 func DefaultDocCategories() []DocCategory {
 	return []DocCategory{
 		{Name: "court_filing", Description: "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing", Tier: "high", Folder: "Pleadings", Active: true},
-		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
+		{Name: "court_notice", Description: "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link", Tier: "high", Folder: "Pleadings", Active: true},
 		{Name: "discovery", Description: "Interrogatories, requests for production or admission, responses, depositions", Tier: "high", Folder: "Discovery", Active: true},
 		{Name: "correspondence", Description: "Letter or email to or from the client, counsel or a third party, including plea offers", Tier: "standard", Folder: "Correspondence", Active: true},
 		{Name: "agency_notice", Description: "Letter from a government agency, such as child support, IRS, DOR, Children's Division or MSPD", Tier: "high", Folder: "Correspondence", Active: true},

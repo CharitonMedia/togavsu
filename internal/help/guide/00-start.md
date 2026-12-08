@@ -13,15 +13,15 @@ Every staff screen has the sidebar on the left and the header across the top. Cl
 7. Add each attorney, staff member, and accountant on Administrative > Users and roles. Each one needs a starting password of 12 characters or more. Two-factor is optional for them unless you require it for their role.
 8. Enter the SMTP settings on Administrative > Notifications and mail. Until you do, Togavsu can't email trust flags, reminders, invoices, or problem reports.
 9. Set the layout each role starts with on Administrative > Home screen.
-10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Each setting shows its current value next to its default. A change takes effect on the next request, with no restart.
+10. Go through the rest of the tabs under Administrative, from Firm profile down to System. Change what you need on a tab, then click **Save changes** at the bottom. A change takes effect on the next request, with no restart.
 
 ## Getting started as an attorney {#tutorial-attorney}
 <!-- tutorial: attorney | where: Help & Training > Getting started > Attorney | path: /help/topics/tutorial-attorney | keywords: first day, approve invoices, trust withdrawals, conflicts -->
 1. Your admin creates your account. Sign in at /login. Two-factor is optional unless your admin requires it for your role. To turn it on yourself, open My profile from the user chip in the header.
 2. Home starts with your time today and this week, the running timer, unbilled time, your open matters, upcoming deadlines, today's calendar, trust alerts, and pending conflict checks. To change that, click **Edit layout**; the [Home screen](/help/topics/home) topic covers each control. **Save as** keeps a layout under a name.
-3. Find a matter with the header search box (Ctrl-K) or sidebar > Matters. The matter screen holds the parties, notes, conflict check, custom fields, markers, case timeline, and edit history. The **Files** button at the top opens the matter's files.
+3. Find a matter with the header search box (Ctrl-K) or sidebar > Matters. The matter screen has tabs for Overview, People, Notes, Documents, Time and billing, Trust, Calendar, Conflicts, and Timeline. **Open files** on the Documents tab opens the matter's files.
 4. Click **Timers** in the header to start a timer, pause it, or save it as a time entry. For time you didn't clock, use **New** > Log time.
-5. On a new matter, click **Run conflict check**. For each hit, pick clear, escalate, or no-go and click **Record decision**. Only an attorney can record a decision or read the reasons.
+5. On a new matter, open the Conflicts tab and click **Run conflict check**. For each hit, pick clear, escalate, or no-go and click **Record decision**. Only an attorney can record a decision or read the reasons.
 6. No-go can't be undone. Togavsu emails the client a conflict notice and locks the client's portal account. If the client paid a consultation fee by card through LawPay, it's refunded. The intake details get wiped.
 7. Money > Billing / Generate drafts invoices from unbilled time. Open a draft under Money > Invoices and click **Approve**. Then click **Send by email**, or **Mark sent (download)** to deliver it yourself.
 8. Trust work is under Money > Trust. Staff can post deposits. Every other ledger entry, reversals included, takes an attorney or admin. To clear a trust flag, type a note on the flag's page and click **Resolve flag**.

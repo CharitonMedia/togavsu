@@ -380,6 +380,7 @@ CORE_EXTENSION_EXCLUSIONS = {
         'computed view. PRD 8.6 lists each core widget with "the page each opens", for example "my time today and this week '
         '(time entries for that user and period)". The underlying records are targets.',
     ),
+    "LayoutPage": ("layout pages", 'computed list. PRD 8.6: "The admin sets the default layout for each role." It lists pages and their declared panels, not stored rows.'),
     "WidgetCatalogItem": ("widget catalog", 'computed list. PRD 8.6: "The admin sets the default layout for each role." It lists placeable widgets, not stored rows.'),
     "EditorCommand": (
         "editor commands",
@@ -1227,8 +1228,9 @@ SUBSCRIBED_EVENT_SCOPES = {
     **{
         f"contact.{name}": ["contacts:read"]
         for name in (
-            "address_added", "address_updated", "email_added", "email_updated", "phone_added",
-            "phone_changed", "phone_updated", "tag_added", "tag_updated",
+            "address_added", "address_removed", "address_updated", "email_added", "email_removed",
+            "email_updated", "phone_added", "phone_changed", "phone_removed", "phone_updated",
+            "tag_added", "tag_updated",
         )
     },
     **{f"invoice.{name}": ["invoices:read"] for name in ("paid", "send_undone", "viewed")},

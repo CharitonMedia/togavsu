@@ -110,6 +110,8 @@ type page struct {
 	Time        []TimeEntry
 	Timers      []Timer
 	Matters     []domain.Matter
+	// screenLayout is the arranged panels (layouts.go).
+	screenLayout
 	// MatterOptions is Matters as <option> elements, built once per page so a form with
 	// several matter pickers does not range over every matter in each (AC-017).
 	MatterOptions template.HTML
@@ -127,11 +129,16 @@ type page struct {
 	Expenses      []Expense
 	ExpenseTypes  []NamedType
 	TypeNames     map[string]string
-	Markup        int
 	DraftLines    []draftLineRow
 	FeeItems      []FeeItem
 	Unbilled      []unbilledSource
 	InterestOn    bool
+	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
+	// markup column: markup is on, or a listed expense keeps a stored markup.
+	MarkupOn     bool
+	MarkupColumn bool
+	// MarkupTypes is every expense type, for an admin to set each type's own markup.
+	MarkupTypes []NamedType
 	// The time screens (timescreens.go): the entries table, the timers popout and the
 	// Log time popout.
 	TimeView   timeScreen
@@ -158,6 +165,9 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			}
 			pg := h.basePage(w, r, p)
 			name, err := fn(w, r, p, pg)
+			if err == nil {
+				err = h.arrange(r, p, pg, name)
+			}
 			if err != nil {
 				writeErr(w, err)
 				return

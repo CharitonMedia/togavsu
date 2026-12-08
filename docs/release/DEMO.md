@@ -28,7 +28,9 @@ The stock `compose.yaml` builds `togavsu-core:local` with no build tag. That's a
 - a Caddy rule that blocks `/internal/v1/*` from outside, which the stock Caddyfile lacks. The core already refuses those paths to any caller without the supervisor's secret;
 - a mail catcher for `TOGAVSU_DEMO_SMTP` (see What the demo turns off);
 - the hourly wipe (see the last section);
-- network isolation for the demo.
+- network isolation for the demo;
+- the six preloaded modules' signed package files and their container images, already in the demo's Docker engine (see Modules in the demo);
+- a folder of signed package files for the demo marketplace to list, mounted into the core with `TOGAVSU_DEMO_CATALOG` set to its path (see The demo marketplace).
 
 ## Set up the demo stack
 
@@ -44,6 +46,14 @@ docker compose exec core /usr/local/bin/core load-sample-firm
 `setup-test-install` refuses an install that's already set up. The admin email has to end in `@example.test`. The command runs the normal first-admin setup with a random password and a random backup passphrase. Neither one is printed. It retires the setup code too. The supervisor gets its own copy of the passphrase.
 
 `load-sample-firm` adds a fictional firm: people and a business; attorney, staff, accountant, and client accounts; matters; a past No-Go conflict decision; time and expenses; draft and delivered invoices; trust activity; plain text documents; and upcoming calendar items. Dates count from the day you run it, in the firm's time zone. Invoices are delivered as files. No sample email goes out. Sample accounts get random passwords nobody sees.
+
+Then preload each of the six modules from its signed package file, one command per module:
+
+```sh
+for m in client-portal documents intake discovery workflows matter-wiki; do
+  docker compose exec -T core /usr/local/bin/core load-demo-module --package - < "$m.signed.json" || exit 1
+done
+```
 
 The sample load runs once per stack. The audit log marks the **start** of each load. A second run is refused, even after an interrupted first one. To load again, reset the stack first.
 
@@ -65,12 +75,30 @@ Set `TOGAVSU_DEMO_SMTP=host:port` under the `core` service's `environment:` in t
 
 Payments are fictional: charges and refunds post through the normal billing and trust records without touching a card. The payment form loads no third-party script.
 
-These are off: AI, running and installing modules, the marketplace, updates, outbound webhooks, backups and restores, and storage changes. Their settings are locked. So are the settings for mail, LawPay, the payment processor, security, and files, plus the editor's run limits. Eight of those stay editable:
+These are off: AI, installing modules from a file, updating modules, changing module settings, updates, outbound webhooks, backups and restores, and storage changes. Their settings are locked. So are the settings for mail, LawPay, the payment processor, security, and files, plus the editor's run limits. Eight of those stay editable:
 
 - LawPay's consult fee, emergency fee, minimum deposit, and maximum deposit;
 - the file settings for default folders, upload size, upload chunk size, and drop-folder wait.
 
 No upload can pass 10 MiB, whatever the upload size setting says. That includes resumable and editor uploads.
+
+## Modules in the demo
+
+The demo runs six modules: Client Portal, Documents, Intake, Discovery, Workflows and Matter wiki. The host's reset preloads them after the sample firm with `load-demo-module`. The Client button then lands on a working client portal with the sample client's matters, documents, invoices and messages, and the firm side gets each module's tabs and panels.
+
+`load-demo-module` takes one module's signed package file (the `.signed.json` its release publishes), on standard input with `--package -` or as a path inside the core container. It runs the same signature and package checks as an install from the Modules tab: the package has to be signed by a trusted key, such as the built-in Chariton Media key. It accepts only the six modules the demo build lists, and refuses any other package even when its signature passes. It then approves the permissions the module asks for as the sample firm's admin and turns it on. Network permissions are declined; the demo reaches nothing outside its own stack.
+
+The supervisor starts each module's container from the image and digest its package names. The demo's network has no internet, so put those images in the demo's Docker engine ahead of time; the supervisor uses a local copy when one is there.
+
+Visitors can use the modules the way a firm's staff and clients do, including Intake's public pages under `/p/intake/`. They can't update, turn off, remove or change the settings of a preloaded module. Anything a module does with AI fails, since AI is off, and modules hear no core events, so nothing that waits on an event (a workflow trigger, a wiki build when Doc Tender finishes a file) starts by itself.
+
+## The demo marketplace
+
+The demo's network has no internet, so its marketplace is a folder on the demo host. Set `TOGAVSU_DEMO_CATALOG` on the `core` service to a folder mounted into the core, and put signed package files (`*.signed.json`) in it. The Modules tab lists each file as a marketplace listing with its version, author, price, permissions and network hosts. A file that can't be read as a signed package is left out. Without the folder, the tab says the marketplace can't be reached. A release build ignores the variable.
+
+Put there the modules that need an outside account: Email, LawPay and DocuSeal, QuickBooks, Phone, Phone for Zoom and Phone for Google. Visitors can browse them; each shows "Browse only in the public demo" and can't be installed. The demo publishes no flags or pulls, and its signing keys are the core's own trusted keys.
+
+The demo build names one listing a visitor may install, `quick-notes`, so a visitor can see how a marketplace install goes. Once its signed package file is in the folder and its image is in the demo's Docker engine, the Install button installs it through the normal checks (a trusted signature, then the visitor's permission decisions, with network permissions refused), and a visitor can then turn it off, back on, or remove it. Until the reset, it stays as the visitor left it. Every other module stays out of reach of the install, permission, enable, disable and remove forms.
 
 ## The hourly reset is yours to run
 

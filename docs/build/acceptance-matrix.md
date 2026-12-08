@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 371 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 383 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -61,7 +61,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 | AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 | AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
-| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 3 | pending |
+| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 
 ## Criteria
 
@@ -2534,6 +2534,30 @@ Expect: time_increment is back to its inventoried default: 6 minutes.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-P2-expense_markup_enabled Change expense_markup_enabled applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting expense_markup_enabled on the Time and billing tab starts at its inventoried default.
+
+Action: Change expense_markup_enabled on its admin tab and issue the next request.
+
+Expect: The new value of expense_markup_enabled is in effect.; The audit row for expense_markup_enabled has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-expense_markup_enabled Reset expense_markup_enabled to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on expense_markup_enabled and issue the next request.
+
+Expect: expense_markup_enabled is back to its inventoried default: off.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-P2-expense_markup Change expense_markup applies on the next request
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -2555,6 +2579,30 @@ Arrange: expense_markup on the Time and billing tab has been changed away from i
 Action: Press Reset to default on expense_markup and issue the next request.
 
 Expect: expense_markup is back to its inventoried default: 0 percent.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-expense_markup_show_on_invoice Change expense_markup_show_on_invoice applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting expense_markup_show_on_invoice on the Time and billing tab starts at its inventoried default.
+
+Action: Change expense_markup_show_on_invoice on its admin tab and issue the next request.
+
+Expect: The new value of expense_markup_show_on_invoice is in effect.; The audit row for expense_markup_show_on_invoice has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-expense_markup_show_on_invoice Reset expense_markup_show_on_invoice to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice on the Time and billing tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on expense_markup_show_on_invoice and issue the next request.
+
+Expect: expense_markup_show_on_invoice is back to its inventoried default: off.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -3155,6 +3203,30 @@ Arrange: category_model_address on the Doc Tender tab has been changed away from
 Action: Press Reset to default on category_model_address and issue the next request.
 
 Expect: category_model_address is back to its inventoried default: http://laya:8000.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-court_email_domains Change court_email_domains applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting court_email_domains on the Doc Tender tab starts at its inventoried default.
+
+Action: Change court_email_domains on its admin tab and issue the next request.
+
+Expect: The new value of court_email_domains is in effect.; The audit row for court_email_domains has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-court_email_domains Reset court_email_domains to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains on the Doc Tender tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on court_email_domains and issue the next request.
+
+Expect: court_email_domains is back to its inventoried default: none.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4162,7 +4234,7 @@ Arrange: doc_category_court_notice on the Doc Tender tab has been changed away f
 
 Action: Press Reset to default on doc_category_court_notice and issue the next request.
 
-Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high.
+Expect: doc_category_court_notice is back to its inventoried default: court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4756,6 +4828,30 @@ Expect: A value of time_increment other than 6 minutes fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-029-F2-expense_markup_enabled Change to expense_markup_enabled requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: expense_markup_enabled still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-expense_markup_enabled Reset leaves expense_markup_enabled changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_enabled was changed away from its inventoried default.
+
+Action: Reset expense_markup_enabled and read it.
+
+Expect: A value of expense_markup_enabled other than off fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 #### AC-029-F2-expense_markup Change to expense_markup requires a restart
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
@@ -4777,6 +4873,30 @@ Arrange: expense_markup was changed away from its inventoried default.
 Action: Reset expense_markup and read it.
 
 Expect: A value of expense_markup other than 0 percent fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-expense_markup_show_on_invoice Change to expense_markup_show_on_invoice requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice on the Time and billing tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: expense_markup_show_on_invoice still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-expense_markup_show_on_invoice Reset leaves expense_markup_show_on_invoice changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: expense_markup_show_on_invoice was changed away from its inventoried default.
+
+Action: Reset expense_markup_show_on_invoice and read it.
+
+Expect: A value of expense_markup_show_on_invoice other than off fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5377,6 +5497,30 @@ Arrange: category_model_address was changed away from its inventoried default.
 Action: Reset category_model_address and read it.
 
 Expect: A value of category_model_address other than http://laya:8000 fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-court_email_domains Change to court_email_domains requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains on the Doc Tender tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: court_email_domains still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-court_email_domains Reset leaves court_email_domains changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: court_email_domains was changed away from its inventoried default.
+
+Action: Reset court_email_domains and read it.
+
+Expect: A value of court_email_domains other than none fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6384,7 +6528,7 @@ Arrange: doc_category_court_notice was changed away from its inventoried default
 
 Action: Reset doc_category_court_notice and read it.
 
-Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link; folder Pleadings; tier high fails the criterion.
+Expect: A value of doc_category_court_notice other than court_notice: Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link; folder Pleadings; tier high fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8452,7 +8596,7 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ## AC-052
 
-With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the AI call log shows gpt-6.1-sol for labeling, and the AI tab offers a local endpoint for labeling and categorizing as it does for every other task.
 
 Phases in scope: 4, 5, 7.
 Full behavior phase: 5.
@@ -8463,7 +8607,7 @@ Pending dependencies: integrate-practice, integrate-finance, doc-tender, integra
 Legacy Doc Tender failures: none.
 Status: pending.
 
-With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers no local endpoint for labeling or categorizing.
+With test keys set, the labeling call log shows gpt-6.1-sol. The AI tab offers a local endpoint for labeling and categorizing.
 
 ### Positive
 
@@ -8479,9 +8623,21 @@ Expect: The model is gpt-6.1-sol.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-052-P2 Local model alone starts Doc Tender
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set, with local picked as the primary provider. Synthetic file uploaded.
+
+Action: Let the file's jobs run, then read the AI call log for its labeling and categorizing calls.
+
+Expect: The file is labeled and categorized.; Its labeling and categorizing calls show the local provider.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 ### Failure
 
-#### AC-052-F1 AI tab offers a local endpoint for labeling
+#### AC-052-F1 AI tab leaves the local endpoint out for labeling
 
 Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
 
@@ -8489,7 +8645,7 @@ Arrange: Admin on the AI tab.
 
 Action: Open the model choices for labeling and for categorizing.
 
-Expect: A local endpoint in either list fails the criterion.
+Expect: A list without the local endpoint fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -8502,6 +8658,18 @@ Arrange: Test keys set.
 Action: Read the labeling call.
 
 Expect: Any model other than gpt-6.1-sol fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-052-F3 Jobs run with no usable model
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set while a cloud provider is still the primary one. Synthetic file uploaded.
+
+Action: Look at the file and the AI call log.
+
+Expect: Any AI call for the file, or the file leaving its held state, fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

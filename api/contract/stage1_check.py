@@ -469,6 +469,11 @@ def write_stage1_documents() -> None:
                 "change": "The settings catalog and SettingKey enum publish security.password_optional, default false, for Sign In Without a Password.",
             },
             {
+                "id": "expense-markup-option",
+                "files": ["api/openapi/v1/openapi.json"],
+                "change": "Expense markup is the firm's option (decision 2026-12-08). The settings catalog renames billing.default_expense_markup_percent to the runtime key billing.expense_markup_percent (maximum 1000) and adds billing.expense_markup_enabled and billing.expense_markup_show_on_invoice, both default false. ExpenseType and ExpenseTypeWrite gain a nullable markup_percent; ExpenseWrite.markup_percent describes the refusal while markup is off.",
+            },
+            {
                 "id": "doc-tender-summaries",
                 "files": ["api/openapi/v1/openapi.json", "api/openapi/v1/mcp-tools.json", "docs/api/coverage.md"],
                 "change": "getDocTenderSummaries (GET /api/v1/doc-tender/summaries, staff, doc_tender:read) returns the newest Doc Tender summary of up to api.max_page_size files (default 200) named by file_id, leaving out files the caller cannot read and files with no summary. The file wall applies.",

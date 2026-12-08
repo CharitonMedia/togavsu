@@ -828,7 +828,7 @@ func (s *Service) matterView(ctx context.Context, p domain.Principal, row domain
 		if contact, err := s.db.Contact(ctx, party.ContactID); err == nil && contact.FullName != "" {
 			name = contact.FullName
 		}
-		view.PartyLines = append(view.PartyLines, PartyLine{Role: party.Role, Name: name, Primary: party.Primary})
+		view.PartyLines = append(view.PartyLines, PartyLine{ContactID: party.ContactID, Role: party.Role, Name: name, Primary: party.Primary})
 		if party.Role == "client" && party.Primary {
 			view.ClientName = name
 		}

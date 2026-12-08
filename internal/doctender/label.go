@@ -341,7 +341,7 @@ func (s *Service) categories(ctx context.Context, activeOnly bool) ([]Category, 
 const categoryRules = `Rules:
 - The category is what the document IS, not what it mentions.
 - A party's captioned Notice of Hearing is court_filing.
-- Filing confirmations, Case.net pages and notices the court itself issues are court_notice.
+- Filing confirmations, online case record pages and notices the court itself issues are court_notice.
 - Prosecutor plea offers and plea memoranda are correspondence.
 - Public defender disposition, close-out and time forms are engagement_intake.
 - SATOP, victim impact panel, community service and other completion certificates are personal_record.
@@ -391,10 +391,15 @@ func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 		for _, cat := range cats {
 			byKey[cat.Key] = cat
 		}
+		rawDomains, err := s.setting(ctx, "doctender.court_email_domains")
+		if err != nil {
+			return unitWork{}, err
+		}
+		domains := courtDomains(rawDomains)
 		// An email's sender is at the top of the original and of its Markdown copy.
-		key := ruleCategory(w.file.Source, firstBytes(c.Body, categoryHead))
+		key := ruleCategory(w.file.Source, firstBytes(c.Body, categoryHead), domains)
 		if key == "" && (w.kind == typeText || w.kind == typeHTML || w.kind == typeMarkdown) {
-			key = ruleCategory(w.file.Source, firstBytes(string(w.data), categoryHead))
+			key = ruleCategory(w.file.Source, firstBytes(string(w.data), categoryHead), domains)
 		}
 		if key != "" {
 			if _, ok := byKey[key]; ok {

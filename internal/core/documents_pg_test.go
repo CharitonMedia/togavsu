@@ -1379,15 +1379,12 @@ func testDocTenderCorpus(t *testing.T) {
 		if len(list) == 0 {
 			t.Fatalf("no %s choices: %v", task, choices)
 		}
+		local := false
 		for _, c := range list {
-			if strings.HasPrefix(c.(string), "local") {
-				t.Fatalf("the AI tab offers %s for %s", c, task)
-			}
+			local = local || strings.HasPrefix(c.(string), "local")
 		}
-	}
-	for _, key := range []string{"ai.labeling_allow_local", "ai.categorizing_allow_local"} {
-		if r := d.admin.do("PATCH", "/api/v1/settings/"+key, map[string]any{"value": true}); r.code < 400 {
-			t.Fatalf("%s could be turned on: %d", key, r.code)
+		if !local {
+			t.Fatalf("the AI tab leaves the local endpoint out for %s: %v", task, list)
 		}
 	}
 

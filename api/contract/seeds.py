@@ -2,7 +2,7 @@
 
 DOC_CATEGORIES = [
     {"key": "court_filing", "tier": "high", "folder_name": "Pleadings", "description": "Pleading, motion, petition, order, judgment, exhibit, or a party's notice of hearing."},
-    {"key": "court_notice", "tier": "high", "folder_name": "Pleadings", "description": "Clerk or e-filing notice: filing confirmation, Case.net page, hearing notice or link."},
+    {"key": "court_notice", "tier": "high", "folder_name": "Pleadings", "description": "Clerk or e-filing notice: filing confirmation, online case record page, hearing notice or link."},
     {"key": "discovery", "tier": "high", "folder_name": "Discovery", "description": "Interrogatories, requests for production or admission, responses, depositions."},
     {"key": "correspondence", "tier": "standard", "folder_name": "Correspondence", "description": "Letter or email to or from the client, counsel, or a third party, including plea offers."},
     {"key": "agency_notice", "tier": "high", "folder_name": "Correspondence", "description": "Letter from a government agency, such as child support, IRS, DOR, Children's Division, or MSPD."},

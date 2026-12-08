@@ -50,31 +50,35 @@ func (a *App) claimSample(ctx context.Context) (domain.Principal, error) {
 		if len(rows) > 0 {
 			return domain.Conflict("sample firm already loaded or a previous load was interrupted; reset this demo install")
 		}
-		users, err := identity.NewPG(a.Pool).Users().List(ctx, repository.Filter{})
-		if err != nil {
+		if who, err = a.firstAdmin(ctx); err != nil {
 			return err
-		}
-		for _, u := range users.Items {
-			if !u.Active || u.ID == domain.SystemUserID {
-				continue
-			}
-			roles, err := domain.ParseRoles(u.Roles)
-			if err != nil {
-				return err
-			}
-			p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceService}
-			if p.HasRole(domain.RoleAdmin) {
-				who = p
-				break
-			}
-		}
-		if who.UserID.IsZero() {
-			return domain.Conflict("an active admin is required")
 		}
 		_, err = a.Audit.Record(ctx, who, audit.Change{Entity: "demo", EntityID: sampleMarker, Field: "sample_firm", New: "loading", Reason: "demo sample firm load"})
 		return err
 	})
 	return who, err
+}
+
+// firstAdmin is the first active admin account; the host's demo setup commands act as it.
+func (a *App) firstAdmin(ctx context.Context) (domain.Principal, error) {
+	users, err := identity.NewPG(a.Pool).Users().List(ctx, repository.Filter{})
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	for _, u := range users.Items {
+		if !u.Active || u.ID == domain.SystemUserID {
+			continue
+		}
+		roles, err := domain.ParseRoles(u.Roles)
+		if err != nil {
+			return domain.Principal{}, err
+		}
+		p := domain.Principal{UserID: u.ID, Roles: roles, Source: domain.SourceService}
+		if p.HasRole(domain.RoleAdmin) {
+			return p, nil
+		}
+	}
+	return domain.Principal{}, domain.Conflict("an active admin is required")
 }
 
 // LoadSampleFirm is deliberately bounded, fictional data through the product's real
@@ -120,9 +124,15 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 	date := func(days int) string { return today.AddDate(0, 0, days).Format("2006-01-02") }
 	var clients []domain.Contact
 	for i, family := range []string{"Story", "Meadow", "Lantern", "Pebble", "Cloud", "Brook", "Willow", "Paper Lantern Bakery"} {
-		in := practice.ContactInput{Kind: practice.KindPerson, GivenName: "Fictional", FamilyName: family}
+		in := practice.ContactInput{
+			Kind: practice.KindPerson, GivenName: "Fictional", FamilyName: family,
+			DateOfBirth: fmt.Sprintf("19%02d-%02d-%02d", 58+i*4, i+2, 10+i),
+		}
 		if i == 7 {
-			in = practice.ContactInput{Kind: practice.KindOrganization, FullName: "Fictional Paper Lantern Bakery LLC", EntityType: "LLC"}
+			in = practice.ContactInput{
+				Kind: practice.KindOrganization, FullName: "Fictional Paper Lantern Bakery LLC", EntityType: "LLC",
+				AlsoKnownAs: "Fictional Paper Lantern", FormationState: "MO", FormationDate: "2016-05-02",
+			}
 		}
 		c, e := a.Practice.CreateContact(ctx, admin, in)
 		if e != nil {
@@ -133,6 +143,12 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			return summary, e
 		}
 		if _, e = a.Practice.AddPhone(ctx, admin, c.ID, "demo", fmt.Sprintf("+131255501%02d", i+10), date(-28), true); e != nil {
+			return summary, e
+		}
+		if _, e = a.Practice.AddAddress(ctx, admin, domain.ContactAddress{
+			ContactID: c.ID, Label: "home", Primary: true, Line1: fmt.Sprintf("%d Fictional Demo Lane", 100+i*7),
+			City: "Springfield", Region: "MO", PostalCode: "65801", Country: "US", EffectiveFrom: date(-28),
+		}); e != nil {
 			return summary, e
 		}
 		clients = append(clients, c)
@@ -289,6 +305,22 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			}
 			summary.Deadlines++
 		}
+	}
+	// Three items on the run day, so a home screen view of today has something to show
+	// after every hourly reset. The admin, Attorney, and Staff sign-ins attend each one.
+	for _, item := range []struct {
+		title, kind, place   string
+		hour, minute, matter int
+	}{
+		{"Fictional check-in call with the Story family", calendar.KindClientMeeting, "Fictional Demo Office, Room A", 9, 0, 0},
+		{"Fictional status hearing on the Meadow parenting plan", calendar.KindCourtDate, "Fictional Demo Courthouse, Courtroom 2", 11, 30, 1},
+		{"Fictional lease signing with the Lantern client", calendar.KindClientMeeting, "Fictional Demo Office, Room B", 14, 0, 2},
+	} {
+		at := time.Date(today.Year(), today.Month(), today.Day(), item.hour, item.minute, 0, 0, a.Calendar.Zone(ctx))
+		if _, e = a.Calendar.CreateEvent(ctx, admin, calendar.EventInput{Title: item.title, Kind: item.kind, StartsAt: at, EndsAt: at.Add(time.Hour), MatterID: matters[item.matter].ID, Attendees: []domain.ID{admin.UserID, attorneys[0].ID, staff[0].ID}, Location: item.place}); e != nil {
+			return summary, e
+		}
+		summary.Events++
 	}
 	for _, index := range []int{3, 8} {
 		if _, _, e = a.Practice.CloseMatter(ctx, admin, matters[index].ID, practice.CloseInput{Reason: "Fictional example completed", Acknowledge: true}); e != nil {

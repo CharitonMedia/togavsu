@@ -18,6 +18,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/pagelayout"
 	"github.com/CharitonMedia/togavsu/internal/qrcode"
 	"github.com/CharitonMedia/togavsu/internal/settings"
 )
@@ -402,6 +403,14 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /home/layouts/{layout_id}/overwrite", h.form(h.overwriteLayoutPost))
 	m.HandleFunc("POST /home/layouts/{layout_id}/delete", h.form(h.deleteLayoutPost))
 	m.HandleFunc("POST /home/reset", h.form(h.resetPost))
+	m.HandleFunc("POST /pages/{page}/layouts", h.form(h.saveLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/apply", h.form(h.applyLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/default", h.form(h.defaultLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/rename", h.form(h.renameLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/overwrite", h.form(h.overwriteLayoutPost))
+	m.HandleFunc("POST /pages/{page}/layouts/{layout_id}/delete", h.form(h.deleteLayoutPost))
+	m.HandleFunc("POST /pages/{page}/reset", h.form(h.resetPost))
+	m.HandleFunc("POST /pages/{page}/panels/{panel}/{op}", h.form(h.panelPost))
 	m.HandleFunc("POST /home/widgets", h.form(h.addWidgetPost))
 	m.HandleFunc("POST /home/widgets/{index}/remove", h.form(h.removeWidgetPost))
 	m.HandleFunc("GET /search", h.screen(h.searchPage))
@@ -426,6 +435,7 @@ func (h *Handler) pageRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /admin/settings", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/admin?tab="+url.QueryEscape(r.URL.Query().Get("tab")), http.StatusSeeOther)
 	})
+	m.HandleFunc("POST /admin/settings", h.screen(h.settingsSavePost))
 	m.HandleFunc("POST /admin/settings/{setting_key}", h.form(h.settingPost))
 	m.HandleFunc("POST /admin/settings/{setting_key}/reset", h.form(h.settingResetPost))
 	m.HandleFunc("POST /admin/appearance", h.form(h.appearancePost))
@@ -535,6 +545,7 @@ type widgetView struct {
 }
 
 type homeView struct {
+	Bar      layoutBar
 	Widgets  []widgetView
 	Layouts  []Layout
 	Options  []Layout
@@ -585,7 +596,11 @@ func (h *Handler) homePage(w http.ResponseWriter, r *http.Request, p domain.Prin
 	}
 	picker, _ := h.Svc.Widgets(ctx, p)
 	limit := h.Svc.LayoutLimit(ctx)
-	v := homeView{Widgets: h.loadWidgets(ctx, p, ws), Layouts: ls, Options: opts, Picker: picker, Limit: limit,
+	bar, err := h.bar(r, p, HomePage, "/")
+	if err != nil {
+		return "", "", nil, err
+	}
+	v := homeView{Bar: bar, Widgets: h.loadWidgets(ctx, p, ws), Layouts: ls, Options: opts, Picker: picker, Limit: limit,
 		CanSave: len(ls) < limit, Editing: r.URL.Query().Get("edit") == "1", ErrorMsg: r.URL.Query().Get("error")}
 	if h.Svc.d.HomeAlerts != nil {
 		// A banner that can't be read is left off; the home screen still draws.
@@ -608,88 +623,150 @@ func formWidgets(r *http.Request) ([]LayoutWidget, error) {
 	return ws, nil
 }
 
+// The saved layout forms serve home (/home/...) and every other page (/pages/{page}/...)
+// with the same handlers; a page's forms carry back, the page path to return to.
+
+func noun(page string) string {
+	if page == HomePage {
+		return "layout"
+	}
+	return "setup"
+}
+
 func (h *Handler) saveLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
 	ws, err := formWidgets(r)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	if ws == nil {
-		if ws, err = h.Svc.Working(r.Context(), p); err != nil {
-			return "/", "", err
+		if ws, err = h.Svc.WorkingOn(r.Context(), p, page); err != nil {
+			return back, "", err
 		}
 	}
-	l, err := h.Svc.SaveLayout(r.Context(), p, r.FormValue("name"), ws)
+	l, err := h.Svc.SaveLayoutOn(r.Context(), p, page, r.FormValue("name"), ws)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	if r.FormValue("default") == "on" {
 		if _, err := h.Svc.SetDefaultLayout(r.Context(), p, l.ID); err != nil {
-			return "/", "", err
+			return back, "", err
 		}
 	}
-	return "/", "Saved layout " + l.Name + ".", nil
+	return back, "Saved " + noun(page) + " " + l.Name + ".", nil
+}
+
+// ownLayout is a saved layout of the form's page, or not_found.
+func (h *Handler) ownLayout(r *http.Request, p domain.Principal, page string) (Layout, error) {
+	l, err := h.Svc.Layout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	if err != nil {
+		return Layout{}, err
+	}
+	if l.Page != page {
+		return Layout{}, domain.NotFound("layout")
+	}
+	return l, nil
 }
 
 func (h *Handler) applyLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	l, err := h.Svc.ApplyLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Restored " + l.Name + ".", nil
+	if page != HomePage && l.ID != RoleOptionID {
+		return back, "Opened " + l.Name + ".", nil
+	}
+	return back, "Restored " + l.Name + ".", nil
 }
 
 func (h *Handler) defaultLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
 	l, err := h.Svc.SetDefaultLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")))
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", l.Name + " is your default layout.", nil
+	if page != HomePage {
+		// Off home the default setup is the one the page opens with, so choosing it
+		// opens it now as well.
+		if _, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, l.ID); err != nil {
+			return back, "", err
+		}
+		return back, l.Name + " is your default setup and is open now.", nil
+	}
+	return back, l.Name + " is your default " + noun(page) + ".", nil
 }
 
 func (h *Handler) renameLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
 	name := r.FormValue("name")
 	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), &name, nil)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Renamed to " + l.Name + ".", nil
+	return back, "Renamed to " + l.Name + ".", nil
 }
 
 func (h *Handler) overwriteLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	ws, err := h.Svc.Working(r.Context(), p)
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
+	}
+	ws, err := h.Svc.WorkingOn(r.Context(), p, page)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
 	l, err := h.Svc.UpdateLayout(r.Context(), p, domain.ID(r.PathValue("layout_id")), nil, &ws)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Overwrote " + l.Name + " with the current layout.", nil
+	return back, "Overwrote " + l.Name + " with the current " + noun(page) + ".", nil
 }
 
 func (h *Handler) deleteLayoutPost(r *http.Request, p domain.Principal) (string, string, error) {
-	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
-		return "/", "", err
+	page := pageFromPath(r)
+	back := backFor(r, page)
+	if _, err := h.ownLayout(r, p, page); err != nil {
+		return back, "", err
 	}
-	return "/", "Deleted the saved layout.", nil
+	if err := h.Svc.DeleteLayout(r.Context(), p, domain.ID(r.PathValue("layout_id"))); err != nil {
+		return back, "", err
+	}
+	return back, "Deleted the saved " + noun(page) + ".", nil
 }
 
-// resetPost applies the chosen reset option; with no saved layouts it goes straight to
-// the role default.
+// resetPost applies the chosen option (the setup picker posts here too); with no
+// choice it applies the first option, the standard layout when nothing is saved.
 func (h *Handler) resetPost(r *http.Request, p domain.Principal) (string, string, error) {
+	page := pageFromPath(r)
+	back := backFor(r, page)
 	id := domain.ID(r.FormValue("layout_id"))
 	if id.IsZero() {
-		opts, err := h.Svc.ResetOptions(r.Context(), p)
+		opts, err := h.Svc.ResetOptionsOn(r.Context(), p, page)
 		if err != nil {
-			return "/", "", err
+			return back, "", err
 		}
 		id = opts[0].ID
 	}
-	l, err := h.Svc.ApplyLayout(r.Context(), p, id)
+	l, err := h.Svc.ApplyLayoutOn(r.Context(), p, page, id)
 	if err != nil {
-		return "/", "", err
+		return back, "", err
 	}
-	return "/", "Restored " + l.Name + ".", nil
+	if page != HomePage {
+		return back, "Opened " + l.Name + ".", nil
+	}
+	return back, "Restored " + l.Name + ".", nil
 }
 
 func (h *Handler) addWidgetPost(r *http.Request, p domain.Principal) (string, string, error) {
@@ -1028,6 +1105,52 @@ var adminTabs = []struct{ ID, Label string }{
 	{settings.TabMigration, "Migration import"}, {"system", "System"},
 }
 
+// adminTabGroup is one headed group of tabs in the admin page's left-hand list.
+type adminTabGroup struct {
+	Label string
+	Tabs  []struct{ ID, Label string }
+}
+
+// adminGroupOrder places each tab under a sidebar heading. A tab missing here lands in
+// System, so a new tab is never left out of the list.
+var adminGroupOrder = []struct {
+	Label string
+	IDs   []string
+}{
+	{"Firm", []string{settings.TabFirm, tabUsers, settings.TabSecurity}},
+	{"Practice", []string{settings.TabPractice, settings.TabCalendar, settings.TabTrust, settings.TabBilling, settings.TabPayments}},
+	{"Documents", []string{settings.TabFiles, settings.TabEditor, settings.TabDocTender}},
+	{"Look and screens", []string{settings.TabHome, settings.TabAppearance, settings.TabSearch, "help"}},
+	{"System", []string{settings.TabMail, settings.TabAI, settings.TabModules, settings.TabUpdates, settings.TabBackups, settings.TabAPI, settings.TabMigration, "system"}},
+}
+
+// adminTabGroups returns the sidebar groups; every tab in adminTabs appears once.
+func adminTabGroups() []adminTabGroup {
+	byID := map[string]struct{ ID, Label string }{}
+	for _, t := range adminTabs {
+		byID[t.ID] = t
+	}
+	placed := map[string]bool{}
+	out := make([]adminTabGroup, 0, len(adminGroupOrder))
+	for _, g := range adminGroupOrder {
+		grp := adminTabGroup{Label: g.Label}
+		for _, id := range g.IDs {
+			if t, ok := byID[id]; ok && !placed[id] {
+				grp.Tabs = append(grp.Tabs, t)
+				placed[id] = true
+			}
+		}
+		out = append(out, grp)
+	}
+	last := &out[len(out)-1]
+	for _, t := range adminTabs {
+		if !placed[t.ID] {
+			last.Tabs = append(last.Tabs, t)
+		}
+	}
+	return out
+}
+
 // AdminTabIDs lists every admin tab id, for the guide coverage check.
 func AdminTabIDs() []string {
 	out := make([]string, len(adminTabs))
@@ -1048,6 +1171,22 @@ func tabLabel(id string) string {
 
 type PaymentProcessorChoice struct{ ID, Label string }
 
+// withStoredProcessor keeps the stored processor in the dropdown when it is no
+// longer offered (its module was disabled or lost payments:write). Without it the
+// browser would post the first choice, and saving any other field on the tab would
+// quietly move the firm to that processor.
+func withStoredProcessor(choices []PaymentProcessorChoice, stored string) []PaymentProcessorChoice {
+	if stored == "" {
+		return choices
+	}
+	for _, c := range choices {
+		if c.ID == stored {
+			return choices
+		}
+	}
+	return append([]PaymentProcessorChoice{{ID: stored, Label: stored + " (not enabled)"}}, choices...)
+}
+
 type settingRow struct {
 	ProcessorChoices []PaymentProcessorChoice
 	settings.Entry
@@ -1056,7 +1195,7 @@ type settingRow struct {
 	DefaultPlain   string
 	ValuePlain     string
 	CustomPatterns bool
-	Amount         int64
+	Amount         string // the number in an amount-and-unit field
 	Unit           string
 	Lines          string
 	Notify         []settings.NotifyRow
@@ -1064,6 +1203,9 @@ type settingRow struct {
 	NamingSample   string
 	ReadOnlyPlain  bool
 	AdvancedHelp   string
+	Money          string // dollar amount shown after the $ sign
+	Error          string // why the last Save refused this field
+	Shown          string // stored value the form was drawn from; Save writes only what differs from it
 }
 
 type roleLayoutView struct {
@@ -1076,6 +1218,7 @@ type roleLayoutView struct {
 type adminView struct {
 	DemoUnavailable  string
 	Tabs             []struct{ ID, Label string }
+	TabGroups        []adminTabGroup
 	Tab              string
 	LawPayWebhookURL string
 	Settings         []settingRow
@@ -1101,6 +1244,9 @@ type adminView struct {
 	AICalls          any
 	MigrationPreview []MigrationPreviewRow
 	MigrationNotice  string
+	// Layout is the viewer's arrangement of this tab's panels (admin_layout.go).
+	Layout pagelayout.Arrangement
+	csrf   string
 }
 
 func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {
@@ -1118,11 +1264,13 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 	if !known {
 		tab = adminTabs[0].ID
 	}
-	v := adminView{Tabs: adminTabs, Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
+	v := adminView{Tabs: adminTabs, TabGroups: adminTabGroups(), Tab: tab, Error: r.URL.Query().Get("error"), AdvancedOpen: r.URL.Query().Get("advanced") == "1"}
 	if demo.Enabled {
 		switch tab {
-		case settings.TabModules, settings.TabAI, settings.TabUpdates, settings.TabBackups:
+		case settings.TabAI, settings.TabUpdates, settings.TabBackups:
 			v.DemoUnavailable = demo.Unavailable
+		case settings.TabModules:
+			v.DemoUnavailable = demo.ModulesBrowseOnly
 		}
 	}
 	if tab == settings.TabPayments {
@@ -1174,6 +1322,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			if err != nil {
 				return "", "", nil, err
 			}
+			row.ProcessorChoices = withStoredProcessor(row.ProcessorChoices, e.Value)
 		}
 		if settings.AdvancedOnly(e.Definition) || settings.HasAdvancedJSON(e.Definition) {
 			adv := row
@@ -1214,7 +1363,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			}
 		}
 	case settings.TabModules:
-		if h.Modules != nil && !demo.Enabled {
+		if h.Modules != nil {
 			if v.Modules, err = h.Modules.Panel(r, p); err != nil {
 				return "", "", nil, err
 			}
@@ -1271,6 +1420,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 			}
 		}
 	}
+	if err := h.arrangeAdminTab(r, p, &v); err != nil {
+		return "", "", nil, err
+	}
 	return "admin.html", "Administrative · " + tabLabel(tab), v, nil
 }
 
@@ -1307,31 +1459,24 @@ func (h *Handler) settingPost(r *http.Request, p domain.Principal) (string, stri
 	}
 	key := r.PathValue("setting_key")
 	value := r.FormValue("value")
-	if r.FormValue("kind") == settings.KindBool && value == "" {
-		value = "false"
-	}
 	if plain := r.FormValue("plain"); plain != "" && plain != settings.PlainRaw && plain != settings.PlainAdvancedOnly {
-		var def settings.Definition
-		for _, d := range settings.Definitions() {
-			if d.Key == key {
-				def = d
-				break
-			}
-		}
-		if def.Key == "" {
+		def, ok := definitionOf(key)
+		if !ok {
 			return back, "", settingErr(key, settings.ErrUnknown)
 		}
-		parsed, err := settings.ParsePlainForm(def, r.Form)
+		parsed, err := formSettingValue(def, r.Form)
 		if err != nil {
 			return back, "", settingErr(key, err)
 		}
 		value = parsed
+	} else if r.FormValue("kind") == settings.KindBool && value == "" {
+		value = "false"
 	}
 	ch, err := h.Svc.d.Settings.Set(r.Context(), key, value, p)
 	if err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, fmt.Sprintf("Saved %s: %s → %s.", settings.LabelOf(key), ch.Old, ch.New), nil
+	return back, savedNotice([]settings.Change{ch}), nil
 }
 
 func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string, string, error) {
@@ -1343,7 +1488,7 @@ func (h *Handler) settingResetPost(r *http.Request, p domain.Principal) (string,
 	if _, err := h.Svc.d.Settings.Reset(r.Context(), key, p); err != nil {
 		return back, "", settingErr(key, err)
 	}
-	return back, "Reset " + settings.LabelOf(key) + " to its default.", nil
+	return back, "Reset " + settings.MessageLabel(key) + " to its default.", nil
 }
 
 func (h *Handler) appearancePost(r *http.Request, p domain.Principal) (string, string, error) {
