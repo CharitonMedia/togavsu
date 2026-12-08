@@ -466,7 +466,7 @@ Doc Tender is the core's file processor. It receives every file that lands in a 
 - **Settled stays settled.** A name, category, matter or grouping a person sets is locked, and Doc Tender never changes it. A step that passed is never redone unless an admin or attorney asks, and each decision is made once.
 - **Routine items need no person.** Only exceptions reach the review queue.
 - **A category never acts.** No deadline, filing, notice or client message comes from a category.
-- **Before AI is set up:** until the AI tab has a provider key, Doc Tender stores and lists every file and holds its jobs; it starts on its own once a key is set. The first-run setup offers the AI tab for this.
+- **Before AI is set up:** until the AI tab has a provider key, or a local endpoint's address with local picked as the primary provider, Doc Tender stores and lists every file and holds its jobs; it starts on its own once either is set. The first-run setup offers the AI tab for this.
 
 **Sources:** staff uploads, client uploads, the editor, mail filed by the email module, recordings from the Zoom module, importers, the drop folder (section 8.19), and files any module writes.
 

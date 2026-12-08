@@ -14741,6 +14741,26 @@
         "criterion": "AC-052",
         "polarity": "positive",
         "expected_exit_code": 0
+      },
+      {
+        "phase": 4,
+        "kind": "integration",
+        "title": "Local model alone starts Doc Tender",
+        "arrange": "No cloud provider key. A local endpoint's address set, with local picked as the primary provider. Synthetic file uploaded.",
+        "action": "Let the file's jobs run, then read the AI call log for its labeling and categorizing calls.",
+        "expect": [
+          "The file is labeled and categorized.",
+          "Its labeling and categorizing calls show the local provider."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-052-P2",
+        "criterion": "AC-052",
+        "polarity": "positive",
+        "expected_exit_code": 0
       }
     ],
     "failure": [
@@ -14778,6 +14798,25 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-052-F2",
+        "criterion": "AC-052",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 4,
+        "kind": "integration",
+        "title": "Jobs run with no usable model",
+        "arrange": "No cloud provider key. A local endpoint's address set while a cloud provider is still the primary one. Synthetic file uploaded.",
+        "action": "Look at the file and the AI call log.",
+        "expect": [
+          "Any AI call for the file, or the file leaving its held state, fails the criterion."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-052-F3",
         "criterion": "AC-052",
         "polarity": "failure",
         "expected_exit_code": 0

@@ -61,7 +61,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-049 | 4 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 | AC-050 | 7 | none | integrate-practice, files, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 | AC-051 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 4 | pending |
-| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 3 | pending |
+| AC-052 | 5 | 7 | integrate-practice, integrate-finance, doc-tender, integrate-documents, integrate-extensions, alpha-doc-tender | 5 | pending |
 
 ## Criteria
 
@@ -8623,6 +8623,18 @@ Expect: The model is gpt-6.1-sol.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
+#### AC-052-P2 Local model alone starts Doc Tender
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set, with local picked as the primary provider. Synthetic file uploaded.
+
+Action: Let the file's jobs run, then read the AI call log for its labeling and categorizing calls.
+
+Expect: The file is labeled and categorized.; Its labeling and categorizing calls show the local provider.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
 ### Failure
 
 #### AC-052-F1 AI tab leaves the local endpoint out for labeling
@@ -8646,6 +8658,18 @@ Arrange: Test keys set.
 Action: Read the labeling call.
 
 Expect: Any model other than gpt-6.1-sol fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-052-F3 Jobs run with no usable model
+
+Phase 4. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: No cloud provider key. A local endpoint's address set while a cloud provider is still the primary one. Synthetic file uploaded.
+
+Action: Look at the file and the AI call log.
+
+Expect: Any AI call for the file, or the file leaving its held state, fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
