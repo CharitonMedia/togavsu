@@ -403,7 +403,7 @@ func fitPrefix(w string, f pdfFont, size, width float64) int {
 	var used float64
 	for i, r := range w {
 		used += textWidth(string(r), f, size)
-		if used > width && i > cut {
+		if used > width && cut > 0 {
 			return cut
 		}
 		cut = i + len(string(r))

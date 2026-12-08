@@ -345,4 +345,9 @@ func TestInvoicePDFLongRowContinues(t *testing.T) {
 	if len(lines) < 2 || strings.Join(lines, "") != long {
 		t.Fatalf("long word wrap lost text: %d lines", len(lines))
 	}
+	for i, l := range lines {
+		if w := textWidth(l, fontRegular, 10); w > 286 {
+			t.Fatalf("line %d is %.1fpt wide, past the 286pt column", i, w)
+		}
+	}
 }
