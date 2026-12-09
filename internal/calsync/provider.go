@@ -157,6 +157,14 @@ type PushReader interface {
 	ReadPush(r *http.Request) (token, validation string, err error)
 }
 
+// OwnerReader is the optional part of a Provider that says whose calendar one is. It
+// lets a user who isn't an admin link a calendar of their own other than the primary
+// one at their Togavsu email. CalendarOwner returns the owner's email address, or empty
+// when the provider names none.
+type OwnerReader interface {
+	CalendarOwner(ctx context.Context, calendarID string) (string, error)
+}
+
 // Connector signs in to an account's provider with its secret from the sealed store.
 // The google and msgraph lanes register theirs; tests register calfake.
 type Connector func(ctx context.Context, a Account, secret string) (Provider, error)

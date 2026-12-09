@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ const (
 	SettingProtectedKinds = "calendar.sync_protected_kinds"
 	SettingWindowAhead    = "calendar.sync_window_days"
 	SettingWindowBack     = "calendar.sync_window_back_days"
+	SettingRetryLimit     = "calendar.sync_retry_limit"
 	SecretGoogle          = "calendar.google_service_account_key"
 	SecretMicrosoft       = "calendar.microsoft_client_secret"
 )
@@ -600,7 +602,7 @@ func (e *Engine) queue(ctx context.Context, w *write, c Copy, op string, busy bo
 	if err != nil {
 		return err
 	}
-	c.State, c.Pending, c.Seq, c.Busy, c.LastError = StateNotSent, op, seq, busy, ""
+	c.State, c.Pending, c.Seq, c.Busy, c.LastError, c.Attempts = StateNotSent, op, seq, busy, "", noTries
 	w.saves = append(w.saves, c)
 	return nil
 }
@@ -650,7 +652,7 @@ func (e *Engine) pushOne(ctx context.Context, w *write, c Copy, t target, prev, 
 	}
 	w.steps = append(w.steps, s)
 	c.ExternalID, c.ETag, c.ExternalUpdated, c.LastPushed = r.ID, r.ETag, r.Updated, e.now()
-	c.State, c.Pending, c.LastError, c.Busy = StateSent, "", "", t.detail == DetailBusy
+	c.State, c.Pending, c.LastError, c.Busy, c.Attempts = StateSent, "", "", t.detail == DetailBusy, noTries
 	w.saves = append(w.saves, c)
 	w.notes = append(w.notes, auditNote{link: t.link.ID, field: "push", text: fmt.Sprintf("Sent event %s to %s", next.ID, lk.label())})
 	return nil
@@ -704,8 +706,12 @@ func plainError(err error) string {
 // --- paused changes ---
 
 // Flush sends the copies marked not sent, in the order they were changed (PRD 6.2:
-// turning calendar.sync_writes_paused off sends them in order). It stops at the first
-// failure, so later changes never overtake it.
+// turning calendar.sync_writes_paused off sends them in order). A copy the outside
+// calendar refuses keeps its place and is tried again on the next flush; after
+// calendar.sync_retry_limit tries it is marked failed, shown on the Connected calendars
+// page, and left out of the queue. Either way the rest of the queue still goes out, so
+// one refused change never holds up other events' writes or the pulls. Only a failure
+// of Togavsu's own store stops the flush.
 func (e *Engine) Flush(ctx context.Context) error {
 	e.flushMu.Lock()
 	defer e.flushMu.Unlock()
@@ -713,23 +719,27 @@ func (e *Engine) Flush(ctx context.Context) error {
 	if err != nil || paused {
 		return err
 	}
+	limit, err := e.number(ctx, SettingRetryLimit)
+	if err != nil {
+		return err
+	}
 	pending, err := e.d.Store.Pending(ctx)
 	if err != nil {
 		return err
 	}
 	for _, c := range pending {
-		if err := e.flushOne(ctx, c); err != nil {
+		if err := e.flushOne(ctx, c, limit); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (e *Engine) flushOne(ctx context.Context, c Copy) error {
+func (e *Engine) flushOne(ctx context.Context, c Copy, limit int) error {
 	w := &write{e: e}
 	if c.Pending == OpDelete {
 		if err := e.deleteOne(ctx, w, c); err != nil {
-			return e.markFailed(ctx, c, err)
+			return e.markFailed(ctx, c, limit, err)
 		}
 		return w.Save(ctx)
 	}
@@ -762,18 +772,65 @@ func (e *Engine) flushOne(ctx context.Context, c Copy) error {
 		}
 	}
 	if err := e.pushOne(ctx, w, c, target{link: link, detail: detail}, calendar.Event{}, row); err != nil {
-		return e.markFailed(ctx, c, err)
+		return e.markFailed(ctx, c, limit, err)
 	}
 	return w.Save(ctx)
 }
 
-// markFailed keeps a copy waiting, with the provider's message.
-func (e *Engine) markFailed(ctx context.Context, c Copy, err error) error {
+// markFailed records one refused try on a waiting copy, with the provider's message.
+// The copy keeps waiting until it has been refused limit times; then it is marked
+// failed and the audit log says so. The refusal itself is not returned: it belongs to
+// this copy alone. Only an error saving the copy is.
+func (e *Engine) markFailed(ctx context.Context, c Copy, limit int, err error) error {
 	c.LastError = plainError(err)
+	c.Attempts++
+	if c.Attempts >= limit {
+		c.State = StateFailed
+	}
 	if perr := e.d.Store.PutCopy(ctx, c); perr != nil {
 		return errors.Join(err, perr)
 	}
-	return err
+	if c.State == StateFailed {
+		return e.auditNote(ctx, auditNote{link: c.LinkID, field: "failure",
+			text: fmt.Sprintf("Event %s: gave up after %d tries and marked it failed: %s", c.EventID, c.Attempts, c.LastError)})
+	}
+	return nil
+}
+
+// retryFailed puts one linked calendar's failed copies back in the queue with fresh tries,
+// in the order they were changed. Sync now calls it before it flushes.
+func (e *Engine) retryFailed(ctx context.Context, link domain.ID) error {
+	copies, err := e.d.Store.LinkCopies(ctx, link)
+	if err != nil {
+		return err
+	}
+	for _, c := range copies {
+		if c.State != StateFailed {
+			continue
+		}
+		c.State, c.Attempts = StateNotSent, noTries
+		if err := e.d.Store.PutCopy(ctx, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// failedCopies lists one linked calendar's copies marked failed, in the order they were
+// changed.
+func (e *Engine) failedCopies(ctx context.Context, link domain.ID) ([]Copy, error) {
+	copies, err := e.d.Store.LinkCopies(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	var out []Copy
+	for _, c := range copies {
+		if c.State == StateFailed {
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	return out, nil
 }
 
 func isMissing(err error) bool {

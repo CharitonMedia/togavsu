@@ -12295,7 +12295,7 @@
           "body"
         ]
       },
-      "description": "Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft."
+      "description": "Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on: their primary calendar at their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of. Anyone else's calendar, the firm calendar included, is forbidden. A calendar already linked to someone else or to the firm calendar is a validation problem. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft."
     },
     {
       "name": "deleteCalendarLink",
@@ -12382,7 +12382,7 @@
           "context_token"
         ]
       },
-      "description": "MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message."
+      "description": "MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. Changes the calendar kept refusing until they were marked failed get fresh tries first. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message."
     },
     {
       "name": "testCalendarLink",

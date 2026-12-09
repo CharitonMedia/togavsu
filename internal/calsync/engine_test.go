@@ -139,7 +139,7 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return MatterFacts{Number: m.Matter.Number, ResponsibleAttorney: m.Matter.ResponsibleAttorneyID}, nil
 		},
-		Providers: map[string]Connector{ProviderGoogle: f.fake.Connector()},
+		Providers: map[string]Connector{ProviderGoogle: f.fake.Connector(), ProviderMicrosoft: f.fake.Connector()},
 		PublicURL: "https://firm.example-law.test", Now: f.clock.Now, IDs: ids,
 	})
 	if err != nil {
@@ -877,5 +877,149 @@ func TestPushChannels(t *testing.T) {
 	}
 	if l, _ := f.mem.Link(f.ctx, f.firm.ID); l.WatchID != "" || l.WatchTokenHash != "" {
 		t.Fatalf("watch not stopped %+v", l)
+	}
+}
+
+// CAL-08 (PRD 6.3 and 6.7): a user who isn't an admin links only a calendar of their
+// own. Another person's calendar and the firm calendar are the admin's, and no outside
+// calendar can be linked twice.
+func TestCAL08UserLinksOnlyTheirOwnCalendar(t *testing.T) {
+	f := newFixture(t)
+	refused := []struct{ name, cal string }{
+		{"Jordan's calendar", jordanCal},
+		{"the firm calendar", firmCal},
+		{"a calendar the provider says is Jordan's", "litigation@group.example-law.test"},
+		{"a calendar the provider names no owner for", "unknown@group.example-law.test"},
+	}
+	f.fake.SetOwner("litigation@group.example-law.test", "jordan@example-law.test")
+	for _, c := range refused {
+		_, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID, CalendarID: c.cal})
+		if code(err) != domain.CodeForbidden {
+			t.Fatalf("Riley linked %s: %v", c.name, err)
+		}
+	}
+	if links, _ := f.sync.Links(f.ctx, f.jordan); len(links) != 1 || !links[0].Firm() {
+		t.Fatalf("a refused link was saved: %+v", links)
+	}
+	// Her own address in any case, and a calendar the provider says is hers, are fine.
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID, CalendarID: "Riley@Example-Law.test"}); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.SetOwner("riley-court@group.example-law.test", "riley@example-law.test")
+	l, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID, CalendarID: "riley-court@group.example-law.test"})
+	if err != nil || l.ExternalCalendarID != "riley-court@group.example-law.test" {
+		t.Fatalf("Riley's own second calendar: %+v %v", l, err)
+	}
+	// On Microsoft, a calendar in her own mailbox is hers and one in Jordan's isn't.
+	ms, err := f.sync.SaveAccount(f.ctx, f.jordan, AccountInput{Provider: ProviderMicrosoft, TenantID: "tenant-synthetic", ClientID: "client-synthetic",
+		Secret: "synthetic-client-secret"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: ms.ID, OwnerUserID: f.riley.UserID, CalendarID: "jordan@example-law.test/AAMkCourt"}); code(err) != domain.CodeForbidden {
+		t.Fatalf("Riley linked a calendar in Jordan's mailbox: %v", err)
+	}
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: ms.ID, OwnerUserID: f.riley.UserID, CalendarID: "riley@example-law.test/AAMkCourt"}); err != nil {
+		t.Fatalf("Riley's own Outlook calendar: %v", err)
+	}
+	// An admin may link anyone's calendar, but not the firm calendar a second time.
+	if _, err := f.sync.SaveLink(f.ctx, f.jordan, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID, CalendarID: firmCal}); code(err) != domain.CodeValidation {
+		t.Fatalf("the firm calendar linked again as Jordan's: %v", err)
+	}
+	if _, err := f.sync.SaveLink(f.ctx, f.jordan, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID, CalendarID: jordanCal}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// CAL-04 (PRD 6.2): once the pause ends, a waiting change the outside calendar keeps
+// refusing doesn't hold up other events' writes or the pulls. After
+// calendar.sync_retry_limit tries it is marked failed and the rest go out; Sync now on
+// that calendar tries it again.
+func TestCAL04RefusedCopyDoesNotBlockTheQueue(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingRetryLimit, "2")
+	riley, err := f.sync.SaveLink(f.ctx, f.jordan, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.pull(riley)
+	f.set(SettingPaused, "true")
+	team := f.event(f.jordan, calendar.EventInput{Title: "Team meeting", Kind: calendar.KindClientMeeting, StartsAt: f.at(18, 15), EndsAt: f.at(18, 16),
+		Attendees: []domain.ID{f.riley.UserID}})
+	solo := f.event(f.jordan, calendar.EventInput{Title: "Jordan alone", Kind: calendar.KindClientMeeting, StartsAt: f.at(19, 15), EndsAt: f.at(19, 16)})
+	f.fake.Refuse(rileyCal, calfake.Errorf("Forbidden: the calendar is no longer shared"))
+	f.set(SettingPaused, "false")
+	// A new event with no tie to Riley's calendar saves, and the queue goes out around
+	// the refused copy.
+	later := f.event(f.jordan, calendar.EventInput{Title: "After the pause", Kind: calendar.KindClientMeeting, StartsAt: f.at(20, 15), EndsAt: f.at(20, 16)})
+	for _, e := range []calendar.Event{team, solo, later} {
+		f.remote(firmCal, e)
+	}
+	waiting, _ := f.mem.Pending(f.ctx)
+	if len(waiting) != 1 || waiting[0].EventID != team.ID || waiting[0].LinkID != riley.ID || waiting[0].Attempts != 1 ||
+		!strings.Contains(waiting[0].LastError, "no longer shared") {
+		t.Fatalf("waiting %+v", waiting)
+	}
+	// Pulls run, and the second refusal marks it failed.
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, _ := f.mem.Pending(f.ctx); len(waiting) != 0 {
+		t.Fatalf("still queued after the retry limit: %+v", waiting)
+	}
+	copies, _ := f.mem.Copies(f.ctx, team.ID)
+	failed := 0
+	for _, c := range copies {
+		if c.LinkID == riley.ID && c.State == StateFailed && c.Attempts == 2 {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Fatalf("copies %+v", copies)
+	}
+	// A failed copy isn't tried again on its own, and other writes and syncs work.
+	before := len(f.fake.Calls())
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	title := "Jordan alone, moved"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, solo.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sync.SyncNow(f.ctx, f.jordan, f.firm.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.fake.Calls()[before:] {
+		if c.Calendar == rileyCal && c.Op != "list" {
+			t.Fatalf("the failed copy was tried again: %+v", c)
+		}
+	}
+	if r := f.remote(firmCal, solo); r.Title != title {
+		t.Fatal(r.Title)
+	}
+	var shown []string
+	rows, err := f.audit.Rows(f.ctx, audit.RowQuery{Entity: "calendar_link", EntityID: riley.ID, Field: "failure"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		shown = append(shown, row.NewValue)
+	}
+	if !strings.Contains(strings.Join(shown, "\n"), "gave up after 2 tries") {
+		t.Fatalf("no audit row for the failed copy: %v", shown)
+	}
+	// Once the calendar is shared again, Sync now on it sends the failed change.
+	f.fake.Refuse(rileyCal, nil)
+	if _, err := f.sync.SyncNow(f.ctx, f.jordan, riley.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.remote(rileyCal, team); r.Title != "Team meeting" {
+		t.Fatal(r.Title)
+	}
+	copies, _ = f.mem.Copies(f.ctx, team.ID)
+	for _, c := range copies {
+		if c.State != StateSent || c.Attempts != 0 {
+			t.Fatalf("copy after retry %+v", c)
+		}
 	}
 }

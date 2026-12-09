@@ -272,7 +272,7 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 		}
 		next.Location = r.Location
 	}
-	c.ETag, c.ExternalUpdated, c.LastPushed, c.State, c.Pending, c.LastError = r.ETag, r.Updated, now, StateSent, "", ""
+	c.ETag, c.ExternalUpdated, c.LastPushed, c.State, c.Pending, c.LastError, c.Attempts = r.ETag, r.Updated, now, StateSent, "", "", noTries
 	if sameFields(row, next) {
 		res.Unneeded++
 		return e.d.Store.PutCopy(ctx, c)

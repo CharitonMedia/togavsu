@@ -141,6 +141,7 @@ var expectedLabels = map[string]string{
 	"calendar.sync_protected_kinds":            "Kinds put back when deleted outside",
 	"calendar.sync_window_days":                "Days ahead to bring in",
 	"calendar.sync_window_back_days":           "Days back to bring in",
+	"calendar.sync_retry_limit":                "Tries before a change is marked failed",
 	"calendar.google_service_account_key":      "Google service account key",
 	"calendar.microsoft_client_secret":         "Microsoft 365 client secret",
 	"files.default_backend":                    "Default storage",

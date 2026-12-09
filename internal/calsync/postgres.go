@@ -185,7 +185,7 @@ func (p *Postgres) DeleteLink(ctx context.Context, id domain.ID) error {
 }
 
 const copyCols = `id, event_id, link_id, external_event_id, external_etag, external_updated_at, last_pushed_at, state, last_error,
-pending_op, pending_seq, busy, source`
+pending_op, pending_seq, busy, source, attempts`
 
 func scanCopy(sc interface{ Scan(...any) error }) (Copy, error) {
 	var c Copy
@@ -193,7 +193,7 @@ func scanCopy(sc interface{ Scan(...any) error }) (Copy, error) {
 	var updated, pushed sql.NullTime
 	var busy, source int
 	if err := sc.Scan(&c.ID, &c.EventID, &c.LinkID, &external, &c.ETag, &updated, &pushed, &c.State, &c.LastError,
-		&c.Pending, &c.Seq, &busy, &source); err != nil {
+		&c.Pending, &c.Seq, &busy, &source, &c.Attempts); err != nil {
 		return Copy{}, err
 	}
 	c.ExternalID, c.ExternalUpdated, c.LastPushed, c.Busy, c.Source = external.String, timeOf(updated), timeOf(pushed), busy == pgTrue, source == pgTrue
@@ -232,13 +232,13 @@ func (p *Postgres) CopyByExternal(ctx context.Context, link domain.ID, external 
 }
 
 func (p *Postgres) PutCopy(ctx context.Context, c Copy) error {
-	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO calendar_event_copies (`+copyCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+	_, err := p.q(ctx).ExecContext(ctx, `INSERT INTO calendar_event_copies (`+copyCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 ON CONFLICT (id) DO UPDATE SET external_event_id = EXCLUDED.external_event_id, external_etag = EXCLUDED.external_etag,
 external_updated_at = EXCLUDED.external_updated_at, last_pushed_at = EXCLUDED.last_pushed_at, state = EXCLUDED.state,
 last_error = EXCLUDED.last_error, pending_op = EXCLUDED.pending_op, pending_seq = EXCLUDED.pending_seq, busy = EXCLUDED.busy,
-source = EXCLUDED.source`,
+source = EXCLUDED.source, attempts = EXCLUDED.attempts`,
 		string(c.ID), string(c.EventID), string(c.LinkID), nullText(c.ExternalID), c.ETag, nullTime(c.ExternalUpdated), nullTime(c.LastPushed),
-		c.State, c.LastError, c.Pending, c.Seq, bit(c.Busy), bit(c.Source))
+		c.State, c.LastError, c.Pending, c.Seq, bit(c.Busy), bit(c.Source), c.Attempts)
 	return err
 }
 

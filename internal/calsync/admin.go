@@ -280,21 +280,40 @@ func (e *Engine) SaveLink(ctx context.Context, p domain.Principal, in LinkInput)
 		return Link{}, err
 	}
 	in.CalendarID = strings.TrimSpace(in.CalendarID)
+	var owner domain.User
 	if !in.OwnerUserID.IsZero() {
-		u, err := e.d.Users.Get(ctx, in.OwnerUserID)
-		if err != nil || !u.Active {
+		owner, err = e.d.Users.Get(ctx, in.OwnerUserID)
+		if err != nil || !owner.Active {
 			return Link{}, domain.Invalid("owner_user_id", "pick an active user")
 		}
 		if in.CalendarID == "" && (a.Provider == ProviderMicrosoft || a.DelegatedAdmin != "") {
-			in.CalendarID = u.Email
+			in.CalendarID = owner.Email
 		}
 	}
 	if in.CalendarID == "" {
 		return Link{}, domain.Invalid("calendar_id", "enter the outside calendar's id, such as its email address")
 	}
+	if admin(p) != nil {
+		// A user who isn't an admin links only a calendar of their own (PRD 6.3 and
+		// 6.7); anyone else's, the firm calendar included, is the admin's to link.
+		own, err := e.ownCalendar(ctx, a, owner.Email, in.CalendarID)
+		if err != nil {
+			return Link{}, domain.Conflict("Togavsu couldn't check whose calendar that is: " + plainError(err))
+		}
+		if !own {
+			return Link{}, domain.Forbidden("you can link only your own calendar. Leave the calendar blank to use yours, or ask an admin")
+		}
+	}
 	links, err := e.d.Store.Links(ctx)
 	if err != nil {
 		return Link{}, err
+	}
+	for _, l := range links {
+		if l.OwnerUserID != in.OwnerUserID && l.AccountID == in.AccountID && strings.EqualFold(l.ExternalCalendarID, in.CalendarID) {
+			// Two links on one outside calendar would copy each event into it twice and
+			// let one side's busy copies overwrite the other's titles.
+			return Link{}, domain.Invalid("calendar_id", "that calendar is already linked to someone else or to the firm calendar. Unlink it there first")
+		}
 	}
 	for _, l := range links {
 		if l.OwnerUserID == in.OwnerUserID {
@@ -319,6 +338,40 @@ func (e *Engine) SaveLink(ctx context.Context, p domain.Principal, in LinkInput)
 		return err
 	})
 	return l, err
+}
+
+// ownCalendar reports whether calendar belongs to the user with email: their primary
+// calendar at that email, a Microsoft calendar in their own mailbox ("email/calendar
+// id"), or one the provider names them the owner of.
+func (e *Engine) ownCalendar(ctx context.Context, a Account, email, calendar string) (bool, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return false, nil
+	}
+	if strings.EqualFold(calendar, email) {
+		return true, nil
+	}
+	if a.Provider == ProviderMicrosoft {
+		if mailbox, _, ok := strings.Cut(calendar, "/"); ok && strings.EqualFold(mailbox, email) {
+			return true, nil
+		}
+	}
+	p, err := e.provider(ctx, a)
+	if err != nil {
+		return false, err
+	}
+	r, ok := p.(OwnerReader)
+	if !ok {
+		return false, nil
+	}
+	got, err := r.CalendarOwner(ctx, calendar)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return strings.EqualFold(strings.TrimSpace(got), email), nil
 }
 
 // DeleteLink unlinks a calendar. Its push registration stops; the outside events stay
@@ -350,9 +403,13 @@ func (e *Engine) SyncNow(ctx context.Context, p domain.Principal, id domain.ID) 
 	if _, err := e.LinkFor(ctx, p, id); err != nil {
 		return PullResult{}, err
 	}
-	// Changes waiting from a pause go out first, in the order they were made.
+	// Changes this calendar refused until they were marked failed get fresh tries, and
+	// every waiting change goes out first, in the order they were made.
+	if err := e.retryFailed(detached(ctx), id); err != nil {
+		return PullResult{}, err
+	}
 	if err := e.Flush(detached(ctx)); err != nil {
-		return PullResult{}, domain.Conflict("a change waiting to be sent was refused: " + plainError(err))
+		return PullResult{}, domain.Conflict("the changes waiting to be sent couldn't be sent: " + plainError(err))
 	}
 	res, err := e.SyncLink(ctx, id)
 	if err != nil {

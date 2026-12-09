@@ -188,12 +188,18 @@ func (h *Handler) accountJSON(ctx context.Context, a Account) map[string]any {
 	}
 }
 
-func linkJSON(l Link) map[string]any {
+// linkJSON is the CalendarLink body. failed_changes counts the changes the calendar
+// kept refusing until they were marked failed; Sync now tries them again.
+func (h *Handler) linkJSON(ctx context.Context, l Link) (map[string]any, error) {
+	failed, err := h.Sync.failedCopies(ctx, l.ID)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]any{
 		"id": l.ID, "account_id": l.AccountID, "owner_user_id": nullID(l.OwnerUserID), "calendar_id": l.ExternalCalendarID,
 		"last_sync_at": rfc(l.LastSyncAt), "last_error": l.LastError, "push_active": l.WatchID != "", "push_expires_at": rfc(l.WatchExpires),
-		"created_at": rfc(l.CreatedAt),
-	}
+		"failed_changes": len(failed), "created_at": rfc(l.CreatedAt),
+	}, nil
 }
 
 func deletedJSON(p domain.Principal, d Deleted) map[string]any {
@@ -270,7 +276,12 @@ func (h *Handler) listLinks(w http.ResponseWriter, r *http.Request) {
 	}
 	data := make([]map[string]any, 0, len(rows))
 	for _, l := range rows {
-		data = append(data, linkJSON(l))
+		row, err := h.linkJSON(r.Context(), l)
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		data = append(data, row)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"data": data})
 }
@@ -295,7 +306,11 @@ func (h *Handler) saveLink(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return 0, nil, err
 		}
-		return http.StatusCreated, linkJSON(l), nil
+		row, err := h.linkJSON(ctx, l)
+		if err != nil {
+			return 0, nil, err
+		}
+		return http.StatusCreated, row, nil
 	})
 }
 

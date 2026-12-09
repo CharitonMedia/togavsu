@@ -896,3 +896,60 @@ func TestCalendarSyncScreens(t *testing.T) {
 		t.Fatal("the Microsoft account is still connected")
 	}
 }
+
+// CAL-08 (PRD 6.3 and 6.7): through the API and the page form, a user who isn't an
+// admin links only a calendar of their own. CAL-04 (PRD 6.2): a waiting change that
+// Riley's calendar keeps refusing is marked failed after calendar.sync_retry_limit
+// tries, doesn't hold up other writes, shows on the Connected calendars page and in
+// failed_changes, and Sync now sends it once the calendar takes changes again.
+func TestCalendarSyncOwnLinksAndFailedChanges(t *testing.T) {
+	s := newSyncSuite(t)
+	for _, cal := range []string{"admin@firm.example", firmCalendar} {
+		s.riley.must(http.StatusForbidden, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.rileyID, "calendar_id": cal})
+	}
+	page := s.riley.must(http.StatusOK, "GET", "/calendar/connected", nil).body
+	bad := submit(t, s.riley, form(t, page, "/calendar/connected/links", "Link your calendar"), map[string]string{"calendar_id": "admin@firm.example"}, http.StatusForbidden)
+	if !strings.Contains(bad.body, "You can link only your own calendar. Leave the calendar blank to use yours, or ask an admin.") {
+		t.Fatalf("refused link form: %s", bad.body)
+	}
+	if links := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil).json["data"].([]any); len(links) != 0 {
+		t.Fatalf("a refused link was saved: %v", links)
+	}
+	link := s.riley.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.rileyID}).json
+	rileyLink := str(t, link, "id")
+	if link["failed_changes"] != float64(0) {
+		t.Fatalf("new link %v", link)
+	}
+	s.sync(s.riley, rileyLink)
+
+	s.setting(calsync.SettingRetryLimit, 1)
+	s.setting(calsync.SettingPaused, true)
+	meeting := s.event(s.admin, map[string]any{"title": "Team meeting", "kind": "other", "starts_at": s.at(4, 15), "ends_at": s.at(4, 16),
+		"attendee_user_ids": []string{s.rileyID}})
+	s.fake.Refuse("riley@firm.example", calfake.Errorf("Forbidden: the calendar is no longer shared"))
+	s.setting(calsync.SettingPaused, false)
+	other := s.event(s.admin, map[string]any{"title": "Filing day", "kind": "other", "starts_at": s.at(5, 15), "ends_at": s.at(5, 16)})
+	s.remote(firmCalendar, meeting)
+	s.remote(firmCalendar, other)
+	s.sync(s.admin, s.firm)
+	mine := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil).json["data"].([]any)
+	if len(mine) != 1 || mine[0].(map[string]any)["failed_changes"] != float64(1) {
+		t.Fatalf("Riley's links %v", mine)
+	}
+	page = s.riley.must(http.StatusOK, "GET", "/calendar/connected", nil).body
+	if !strings.Contains(page, "This calendar kept refusing 1 change, so Togavsu stopped trying.") ||
+		!strings.Contains(page, `<a href="/calendar/events/`+meeting+`">Team meeting</a>: Forbidden: the calendar is no longer shared`) {
+		t.Fatalf("the page doesn't show the failed change: %s", page)
+	}
+	s.fake.Refuse("riley@firm.example", nil)
+	synced := submit(t, s.riley, form(t, page, "/calendar/connected/links/"+rileyLink+"/sync", "Sync now"), nil, http.StatusOK)
+	if !strings.Contains(synced.body, "The calendar is up to date") {
+		t.Fatalf("sync result %s", synced.body)
+	}
+	if r := s.remote("riley@firm.example", meeting); r.Title != "Team meeting" {
+		t.Fatal(r.Title)
+	}
+	if mine := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil).json["data"].([]any); mine[0].(map[string]any)["failed_changes"] != float64(0) {
+		t.Fatalf("after Sync now %v", mine)
+	}
+}
