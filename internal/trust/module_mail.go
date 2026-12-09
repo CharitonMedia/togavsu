@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -120,7 +121,7 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 		for _, p := range s.practice.Parties(in.MatterID, "") {
 			parties[p.ContactID] = true
 		}
-		today := s.now().UTC().Format("2006-01-02")
+		today := s.firmDate(ctx, s.now())
 		for _, id := range in.ToContactIDs {
 			if !parties[id] {
 				dests = append(dests, dest{contactID: id, skipReason: "not a party on the matter"})
@@ -255,6 +256,17 @@ func (s *Service) moduleMailMatter(ctx context.Context, who domain.Principal, ma
 		return nil
 	}
 	return s.allow(ctx, who, domain.ResMatter, domain.ActionRead, matter)
+}
+
+// firmDate is t's date in the firm's time zone, or its UTC date when no zone is set or
+// the zone doesn't load.
+func (s *Service) firmDate(ctx context.Context, t time.Time) string {
+	if zone := s.setting(ctx, "firm.time_zone"); zone != "" {
+		if in, err := domain.InZone(t, zone); err == nil {
+			return in.Format("2006-01-02")
+		}
+	}
+	return t.UTC().Format("2006-01-02")
 }
 
 func currentPrimaryEmail(emails []domain.ContactEmail, today string) string {

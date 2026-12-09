@@ -39,8 +39,8 @@ type ContactScreen struct {
 	Subline         string
 	EntityTypes     []string
 	States          []string
-	// Fields are the firm's contact custom fields (PRD 8.14) the new contact form draws
-	// in its identity section. The contact page draws them from the page's ContactFields.
+	// Fields are the custom fields the firm defined for contacts, which the new contact
+	// form draws in its identity section. The contact page draws them from the page's ContactFields.
 	Fields []ShownField
 }
 

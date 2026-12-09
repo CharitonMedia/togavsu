@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ type contactFixture struct {
 	admin, attorney, staff domain.Principal
 	area                   domain.ID
 	matter, other          domain.Matter
-	// The firm's contact custom fields (PRD 8.14) the fixture defines: details such as
+	// The contact custom fields the fixture defines: details such as
 	// gender, marital status, citizenship and employer are not core contact columns.
 	gender, marital, citizen, employer FieldDef
 }
@@ -191,7 +192,7 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 		t.Fatal("attorney page shows the SSN")
 	}
 	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Attorneys and admins only") || strings.Contains(staffPage, "On file") {
+	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
 		t.Fatal("staff page shows the SSN or its status")
 	}
 	// The label is true: an admin sees whether the SSN is on file.
@@ -1024,6 +1025,33 @@ func TestNewContactFormShowsCurrentWording(t *testing.T) {
 		if code != http.StatusUnprocessableEntity || !strings.Contains(body, html.EscapeString(c.want)) ||
 			strings.Contains(body, "is required") || strings.Contains(body, "Use YYYY-MM-DD") {
 			t.Fatalf("%v: %d %s", c.form, code, body)
+		}
+	}
+}
+
+// The phone, start date and tag refusals read as plain instructions and keep the
+// validation code and field an API caller matches on.
+func TestContactRefusalsUsePlainWording(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Nell", FamilyName: "Gray"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phoneErr := f.svc.AddPhone(ctx, f.staff, row.ID, "", "660-555-0100", "2026-03-14", true)
+	_, dateErr := f.svc.AddPhone(ctx, f.staff, row.ID, "", "+16605550100", "3/14/2026", true)
+	_, tagErr := f.svc.AddContactTag(ctx, f.staff, row.ID, "  ")
+	for _, c := range []struct {
+		err          error
+		field, words string
+	}{
+		{phoneErr, "phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100"},
+		{dateErr, "effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14"},
+		{tagErr, "tag", "enter a tag"},
+	} {
+		var api *domain.APIError
+		if !errors.As(c.err, &api) || api.Code != domain.CodeValidation || api.Field != c.field || api.Message != c.words {
+			t.Fatalf("want %s %q, got %v", c.field, c.words, c.err)
 		}
 	}
 }

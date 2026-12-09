@@ -578,9 +578,9 @@ func TestDocAndRTFCountsAreTheDocumentsOwn(t *testing.T) {
 	}
 }
 
-// A Word-family conversion that works is accepted, as in the staff portal. The
-// document's own word and page counts are kept as a note on the unit and never fail it,
-// even when they differ from the conversion. A conversion that fails is an exception.
+// A Word-family conversion that works passes. The document's own word and page counts
+// are kept as a note on the unit and never fail it, even when they differ from the
+// conversion. A conversion that fails is an exception.
 func TestWordFamilyConversionIsAcceptedCountsAreNotes(t *testing.T) {
 	e := newEnv(t)
 	e.set("doctender.retry_schedule", `["0s","0s","0s","0s","0s","0s"]`)

@@ -12,7 +12,7 @@ import (
 // Regression tests for the fifth Codex checkpoint findings on PR #27: expense screens, the
 // time-entry screen, bulk entry, the draft-invoice editor, and complete Edit history cards.
 
-// historyHeader is the PRD 8.14 column set every Edit history card must render.
+// historyHeader is the column set every Edit history card must render.
 const historyHeader = "<th>When</th><th>Who</th><th>Role</th><th>Field</th><th>Old</th><th>New</th><th>Kind</th><th>Note</th>"
 
 // historyHas reports a history row with these cells in order (who, role, field, old, new, kind,
@@ -324,7 +324,7 @@ func TestInvoiceHistoryCardShowsWhoKindAndNote(t *testing.T) {
 	}
 	_, body := a.page(f.attorney, "/billing/invoices/"+string(inv.ID))
 	if !strings.Contains(body, historyHeader) {
-		t.Fatal("invoice history card is missing PRD 8.14 columns")
+		t.Fatal("invoice history card is missing its columns")
 	}
 	if !historyHas(body, "Sam Staff", "staff", "create", "", "*", "create", "") {
 		t.Fatal("create row must show who drafted it")
