@@ -336,7 +336,19 @@ func TestCORE05SupervisorOutboxRetrySameKey(t *testing.T) {
 	if left[0].Attempts != 1 || left[0].LastError == "" {
 		t.Fatalf("after 5xx notice attempts=%d last_error=%q, want the try recorded", left[0].Attempts, left[0].LastError)
 	}
+	if left[0].LastTry == nil {
+		t.Fatal("after 5xx notice has no last try time")
+	}
 
+	// The next try waits its share of api.webhook_window_hours.
+	if _, err := x.app.DeliverMail(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if left, err = box.List(); err != nil || len(left) != 1 || left[0].Attempts != 1 {
+		t.Fatalf("drain before the next try was due: %+v %v, want the notice untouched", left, err)
+	}
+
+	retryDue(t, x)
 	if _, err := x.app.DeliverMail(context.Background()); err != nil {
 		t.Fatal(err)
 	}

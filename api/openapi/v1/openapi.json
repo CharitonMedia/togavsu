@@ -96340,7 +96340,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 100,
-      "help": "How many times Togavsu tries to deliver each module event. Default 8. Queued system mail sent through the email module gets the same number of tries before it goes by SMTP."
+      "help": "How many times Togavsu tries to deliver each module event. Default 8. Queued system mail sent through the email module gets the same number of tries, then goes by SMTP. Mail the module may already have sent is held instead: it never goes by SMTP, and the admins get one notice when its tries run out."
     },
     {
       "key": "api.webhook_window_hours",
