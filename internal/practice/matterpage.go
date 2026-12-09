@@ -162,13 +162,13 @@ type EventLine struct {
 	Location string
 }
 
-// The staff portal's display formats, as the calendar pages show dates and times.
+// The staff pages' display formats, as the calendar pages show dates and times.
 const (
 	dayLayout   = "Jan 2, 2006"
 	stampLayout = "Jan 2, 2006 3:04 PM"
 )
 
-// Day shows a stored YYYY-MM-DD date as the staff portal does; any other value shows
+// Day shows a stored YYYY-MM-DD date as the staff pages do; any other value shows
 // as it is.
 func Day(v string) string {
 	t, err := time.Parse(time.DateOnly, v)
@@ -178,10 +178,10 @@ func Day(v string) string {
 	return t.Format(dayLayout)
 }
 
-// DayOf shows a time's date as the staff portal does.
+// DayOf shows a time's date as the staff pages do.
 func DayOf(t time.Time) string { return t.Format(dayLayout) }
 
-// Stamp shows a time's date and clock time as the staff portal does.
+// Stamp shows a time's date and clock time as the staff pages do.
 func Stamp(t time.Time) string { return t.Format(stampLayout) }
 
 // When is the event's start as the page shows it.

@@ -101,7 +101,7 @@ func TestCategoryModelDecidesWhenSure(t *testing.T) {
 }
 
 // Below the confidence setting, or on a category that is not active, the language
-// model decides with the staff rules, and its answer is applied without review.
+// model decides with categoryRules, and its answer is applied without review.
 func TestLanguageModelDecidesWhenTheCategoryModelIsUnsure(t *testing.T) {
 	for _, tc := range []struct {
 		name, laya string
@@ -157,7 +157,7 @@ func TestCategoryModelOffOrDown(t *testing.T) {
 	}
 }
 
-// The staff portal's rules come first: a Zoom recording is a call or meeting and mail
+// The fixed rules come first: a Zoom recording is a call or meeting and mail
 // from one of the firm's court email domains is a court notice. No model is asked. The
 // list is empty by default, so no state's courts are built in.
 func TestCategoryRules(t *testing.T) {
@@ -231,7 +231,7 @@ func TestCategoryFailedGoesToReview(t *testing.T) {
 	}
 }
 
-// The category prompt carries the staff portal's rules.
+// The category prompt carries categoryRules.
 func TestCategoryPromptCarriesTheRules(t *testing.T) {
 	p := categoryPrompt([]Category{{Key: "court_filing", Description: "Filed pleadings"}})
 	for _, want := range []string{"You file documents", "- court_filing: Filed pleadings", "Depositions are discovery", "only the pleading itself is court_filing", `"confidence"`} {
