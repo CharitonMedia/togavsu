@@ -1,6 +1,9 @@
 package trust
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Egress digests can grow while pending. Refresh the body under a row lock and
 // keep it locked through delivery and the sent marker. Concurrent cores then
@@ -25,6 +28,9 @@ func (s *Service) deliverEgressMail(ctx context.Context, sender Sender, m Mail) 
 		sendErr = os.SendOutbox(ctx, m)
 	} else {
 		sendErr = sender.Send(ctx, m.To, m.Subject, m.Body)
+	}
+	if errors.Is(sendErr, ErrNotDue) {
+		return false, nil // the deferred rollback leaves the row as it was
 	}
 	now := micro(s.now())
 	sent := sendErr == nil

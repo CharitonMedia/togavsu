@@ -384,6 +384,12 @@ func IsPermanentMail(err error) bool {
 	return errors.As(err, &p)
 }
 
+// ErrNotDue is a send the mailer put off because the mail's next try isn't due yet
+// (CORE-05 spreads module tries over api.webhook_window_hours), a setting it needs
+// can't be read, or another drain claimed the row first. DeliverMail leaves the row as
+// it is, so the skip doesn't count as a try.
+var ErrNotDue = errors.New("trust: the mail's next try isn't due yet")
+
 // Mail is one outbox row.
 type Mail struct {
 	ID       domain.ID
@@ -395,12 +401,18 @@ type Mail struct {
 	SentAt   *time.Time
 	Attempts int
 	Error    string
+	// UpdatedAt is when the row last changed, which is its last try once Attempts > 0.
+	UpdatedAt time.Time
+	// Claim, set by DeliverMail, takes the row for this drain before the mailer sends
+	// held mail by SMTP. It reports false when the row's attempts or updated_at changed
+	// since it was read, which means another drain has it; the mailer then sends nothing.
+	Claim func(ctx context.Context) (bool, error)
 }
 
 // Outbox lists queued system mail for record (all records when empty), oldest first.
 // It is for the admin problem view and tests; it does not check a principal.
 func (s *Service) Outbox(ctx context.Context, record domain.ID) ([]Mail, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, record_id, to_address, subject, body, sent_at, attempts, last_error FROM mail_outbox WHERE ($1 = '' OR record_id = $1) ORDER BY id`, string(record))
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, record_id, to_address, subject, body, sent_at, attempts, last_error, updated_at FROM mail_outbox WHERE ($1 = '' OR record_id = $1) ORDER BY id`, string(record))
 	if err != nil {
 		return nil, err
 	}
@@ -408,10 +420,11 @@ func (s *Service) Outbox(ctx context.Context, record domain.ID) ([]Mail, error) 
 	var out []Mail
 	for rows.Next() {
 		var m Mail
-		var sent int64
-		if err := rows.Scan(&m.ID, &m.Kind, &m.RecordID, &m.To, &m.Subject, &m.Body, &sent, &m.Attempts, &m.Error); err != nil {
+		var sent, updated int64
+		if err := rows.Scan(&m.ID, &m.Kind, &m.RecordID, &m.To, &m.Subject, &m.Body, &sent, &m.Attempts, &m.Error, &updated); err != nil {
 			return nil, err
 		}
+		m.UpdatedAt = fromMicro(updated)
 		if sent != int64(0) {
 			t := fromMicro(sent)
 			m.SentAt = &t
@@ -451,11 +464,15 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 			continue
 		}
 		now := micro(s.now())
+		m.Claim = func(ctx context.Context) (bool, error) { return s.claimMail(ctx, m) }
 		var sendErr error
 		if os, ok := sender.(OutboxSender); ok {
 			sendErr = os.SendOutbox(ctx, m)
 		} else {
 			sendErr = sender.Send(ctx, m.To, m.Subject, m.Body)
+		}
+		if errors.Is(sendErr, ErrNotDue) {
+			continue
 		}
 		if sendErr != nil {
 			// A send cut off by ctx's deadline or cancellation is still recorded, so the
@@ -480,6 +497,23 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 		sent++
 	}
 	return sent, nil
+}
+
+// claimMail takes an unsent row for one drain by moving its updated_at, but only if
+// its attempts and updated_at are still what m read. A second drain that read the same
+// row then finds it changed and gets false.
+func (s *Service) claimMail(ctx context.Context, m Mail) (bool, error) {
+	seen := micro(m.UpdatedAt)
+	now := micro(s.now())
+	if now <= seen {
+		now = seen + 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE mail_outbox SET updated_at = $1 WHERE id = $2 AND sent_at = 0 AND attempts = $3 AND updated_at = $4`, now, string(m.ID), m.Attempts, seen)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // SMTP sends through the admin's mail.smtp_* settings, read on every send so a change

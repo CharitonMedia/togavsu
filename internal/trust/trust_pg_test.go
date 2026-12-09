@@ -2,12 +2,14 @@ package trust
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -803,5 +805,108 @@ VALUES ($1,$2,$2,'system','trust_flag','synthetic',$3,'Synthetic','Synthetic')`,
 		if !tried && (m.Attempts != 0 || m.Error != "" || m.SentAt != nil) {
 			t.Fatalf("an untried row changed: %+v", m)
 		}
+	}
+}
+
+// notDueSender puts off every queued mail, as the system mailer does before a module
+// retry is due (CORE-05).
+type notDueSender struct{ seen []Mail }
+
+func (s *notDueSender) Send(context.Context, string, string, string) error { return ErrNotDue }
+func (s *notDueSender) SendOutbox(_ context.Context, m Mail) error {
+	s.seen = append(s.seen, m)
+	return ErrNotDue
+}
+
+// A send put off as not yet due leaves the row as it was: no attempt, no error and the
+// same updated_at, so the wait isn't reset. The sender sees the row's last try time.
+func TestPGDeliverMailLeavesNotDueRowAlone(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
+VALUES ('mail-notdue',1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',2,'synthetic module failure')`); err != nil {
+		t.Fatal(err)
+	}
+	s := &notDueSender{}
+	if n, err := e.svc.DeliverMail(e.ctx, s); err != nil || n != 0 {
+		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	}
+	if len(s.seen) != 1 || !s.seen[0].UpdatedAt.Equal(time.UnixMicro(1700000000000000)) {
+		t.Fatalf("sender saw %+v, want the row's updated_at", s.seen)
+	}
+	mail, err := e.svc.Outbox(e.ctx, "")
+	if err != nil || len(mail) != 1 {
+		t.Fatalf("outbox %+v %v", mail, err)
+	}
+	if m := mail[0]; m.SentAt != nil || m.Attempts != 2 || m.Error != "synthetic module failure" || !m.UpdatedAt.Equal(time.UnixMicro(1700000000000000)) {
+		t.Fatalf("not-due row changed: %+v", m)
+	}
+}
+
+// claimSender stands in for the system mailer on a held mail's last try: before it
+// sends by SMTP it claims the row. raced changes the row first, as another drain would.
+type claimSender struct {
+	db     *sql.DB
+	raced  bool
+	claims []bool
+	smtp   int
+}
+
+func (s *claimSender) Send(context.Context, string, string, string) error { return nil }
+func (s *claimSender) SendOutbox(ctx context.Context, m Mail) error {
+	if s.raced {
+		if _, err := s.db.ExecContext(ctx, `UPDATE mail_outbox SET attempts = attempts + 1 WHERE id = $1`, string(m.ID)); err != nil {
+			return err
+		}
+	}
+	ok, err := m.Claim(ctx)
+	if err != nil {
+		return err
+	}
+	s.claims = append(s.claims, ok)
+	if !ok {
+		return ErrNotDue
+	}
+	s.smtp++
+	return nil
+}
+
+// A row whose attempts changed since DeliverMail read it can't be claimed, so it isn't
+// sent by SMTP and DeliverMail leaves it as the other drain left it. An unchanged row
+// is claimed and sent.
+func TestPGDeliverMailClaimsRowBeforeSMTP(t *testing.T) {
+	e := newEnv(t)
+	insert := func(id string) {
+		t.Helper()
+		if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
+VALUES ($1,1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',7,'held: synthetic timeout')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("mail-raced")
+	raced := &claimSender{db: e.db, raced: true}
+	if n, err := e.svc.DeliverMail(e.ctx, raced); err != nil || n != 0 {
+		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	}
+	if len(raced.claims) != 1 || raced.claims[0] || raced.smtp != 0 {
+		t.Fatalf("raced row: claims %v, smtp %d, want a lost claim and no send", raced.claims, raced.smtp)
+	}
+	mail, err := e.svc.Outbox(e.ctx, "")
+	if err != nil || len(mail) != 1 {
+		t.Fatalf("outbox %+v %v", mail, err)
+	}
+	if m := mail[0]; m.SentAt != nil || m.Attempts != 8 || m.Error != "held: synthetic timeout" {
+		t.Fatalf("raced row changed by the losing drain: %+v", m)
+	}
+
+	if _, err := e.db.ExecContext(e.ctx, `DELETE FROM mail_outbox`); err != nil {
+		t.Fatal(err)
+	}
+	insert("mail-claimed")
+	clean := &claimSender{db: e.db}
+	if n, err := e.svc.DeliverMail(e.ctx, clean); err != nil || n != 1 {
+		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	}
+	if len(clean.claims) != 1 || !clean.claims[0] || clean.smtp != 1 {
+		t.Fatalf("unchanged row: claims %v, smtp %d, want one claim and one send", clean.claims, clean.smtp)
 	}
 }

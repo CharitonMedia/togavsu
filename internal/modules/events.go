@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -563,14 +564,21 @@ func (s *Service) Publish(ctx context.Context, events ...domain.Event) (int, err
 	return total, err
 }
 
+// RetryDelay is the wait after failed try number attempt of attempts, spread over
+// window the same way as module event delivery. Core's queued system mail uses it.
+func RetryDelay(attempt, attempts int, window time.Duration) time.Duration {
+	return retryDelay(attempt, attempts, window)
+}
+
 // retryDelay spreads attempts over the webhook window: delays double, and all of them
 // together add up to the window (PRD 8.7 default: 8 attempts over 24 hours).
 func retryDelay(attempt, attempts int, window time.Duration) time.Duration {
 	if attempts <= one {
 		return window
 	}
-	total := float64(uint64(one)<<uint(attempts-one)) - float64(one)
-	return time.Duration(float64(window) * float64(uint64(one)<<uint(attempt-one)) / total)
+	// Floats, not shifts: api.webhook_attempts goes to 100, past what a uint64 holds.
+	total := math.Exp2(float64(attempts-one)) - float64(one)
+	return time.Duration(float64(window) * math.Exp2(float64(attempt-one)) / total)
 }
 
 func (s *Service) intSetting(ctx context.Context, key string) (int, error) {
