@@ -20,6 +20,7 @@ contact_phones
 contact_tags
 contacts
 core_field_key
+core_file_share_links
 core_idempotency
 core_setup_code
 counties

@@ -118,7 +118,7 @@ func TestSwitchPreservesCaddyfilePolicy(t *testing.T) {
 			}
 			logging := initial["logging"].(map[string]any)["logs"].(map[string]any)["default"].(map[string]any)
 			fields := logging["encoder"].(map[string]any)["fields"].(map[string]any)
-			if fields["request>uri"].(map[string]any)["regexp"] != `\?.*` || fields["request>headers>Referer"].(map[string]any)["filter"] != "delete" {
+			if fields["request>uri"].(map[string]any)["regexp"] != `^/share/f/[^?]*|\?.*` || fields["request>headers>Referer"].(map[string]any)["filter"] != "delete" {
 				t.Fatalf("redaction: %v", fields)
 			}
 			live, _ := json.Marshal(initial)

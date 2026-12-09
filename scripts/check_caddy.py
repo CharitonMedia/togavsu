@@ -49,7 +49,7 @@ def check():
         secure = next(server for server in servers if ":443" in server["listen"])
         assert all(policy["default_sni"] == host.strip("[]") for policy in secure["tls_connection_policies"]), host
         filters = config["logging"]["logs"]["default"]["encoder"]["fields"]
-        assert filters["request>uri"] == {"filter": "regexp", "regexp": r"\?.*"}, filters["request>uri"]
+        assert filters["request>uri"] == {"filter": "regexp", "regexp": r"^/share/f/[^?]*|\?.*"}, filters["request>uri"]
         assert filters["request>headers>Referer"]["filter"] == "delete"
     invalid = subprocess.run(["sh", "-eu", "-c", '. "$1"', "sh", str(ROOT / "deploy/caddy/tls-mode.sh")],
                              env=dict(os.environ, TOGAVSU_TLS="invalid"), capture_output=True)

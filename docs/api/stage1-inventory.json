@@ -79,10 +79,10 @@
     "runtime_fixtures": 52
   },
   "artifacts": {
-    "api/openapi/v1/openapi.json": "eab5aec7f9ef43ef2af947cbe49cc5ec06b10a3037d8233b60b6017bc6124bd6",
+    "api/openapi/v1/openapi.json": "b6d600e5ea2eb00bc22107525cea40a79d3e0746b7aba17336b28dc6490f225a",
     "api/openapi/marketplace/openapi.json": "3045a28ac8fd836dac67be0ec650ef1c7ebad92762aaf0a46ab3e28947ac6952",
-    "api/openapi/v1/mcp-tools.json": "560a13cc0695655fd9a6759a3bd82e2ba33132ab526846352a0960cb7076ec00",
-    "docs/api/coverage.md": "d5c10714aa79f889d967bde2c695994ffa02fa95b04e67540558281ebede98dc"
+    "api/openapi/v1/mcp-tools.json": "728e5f02c168fde19c6b93f5780fe4253ba169ae727408a3c15c0be883f6bda5",
+    "docs/api/coverage.md": "bdab908548ebd66ff249eba99e64bc0b81772294e7250f0a640262d0d8d8f2df"
   },
   "intentional_generated_deltas": [
     {
@@ -266,6 +266,15 @@
         "docs/api/coverage.md"
       ],
       "change": "rerunDocTenderFile (POST /api/v1/files/{file_id}/doc-tender-rerun, admin or attorney, doc_tender:write, 202 with the queued DocTenderJob, emits doc_tender.retry_scheduled) re-runs naming and category on the file's current version, keeping its reads; a closed matter is refused and the file wall applies."
+    },
+    {
+      "id": "core-update-3-events-and-portal-links",
+      "files": [
+        "api/openapi/v1/openapi.json",
+        "api/openapi/v1/mcp-tools.json",
+        "docs/api/coverage.md"
+      ],
+      "change": "CORE-41 and CORE-42. getPortalLink (GET /api/v1/portal/links, staff or a module, invoices:read, kind invoice, plan or payment_method) returns the client portal address the invoice email carries, after the caller's read of the record. x-togavsu-event-scopes adds invoices.sent and invoices.due_soon (invoices:read), calendar.event_created, calendar.event_updated and calendar.event_deleted (calendar:read) and the payments.* plan and autopay events (payments:read), and WebhookEvent gains invoice_id, plan_id, occurrence_id, autopay_id, payment_id and amount_cents."
     },
     {
       "id": "settings-and-manifest-match-core",
