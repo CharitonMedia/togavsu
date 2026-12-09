@@ -149,6 +149,45 @@ func TestIntakeModuleSettingsFormAndQuickCreateOnPostgres(t *testing.T) {
 	c.Staff.Must(404, "GET", "/modules/intake-ui/quick/phone-intake", nil)
 }
 
+func TestAccountantModuleQuickCreateMenuOnPostgres(t *testing.T) {
+	c := coretest.New(t)
+	const module = "accountant-quick-create"
+	const path = "/modules/accountant-quick-create/quick/report"
+	checkMenu := func(want bool) {
+		t.Helper()
+		page := c.Accountant.Must(200, "GET", "/", nil)
+		start := strings.Index(page.Body, `<details class="menu quick">`)
+		if !want {
+			if start >= 0 || strings.Contains(page.Body, path) {
+				t.Fatal("accountant has an empty or unavailable New menu")
+			}
+			return
+		}
+		if start < 0 {
+			t.Fatal("accountant has no New menu for an allowed module entry")
+		}
+		menu, _, ok := strings.Cut(page.Body[start:], "</details>")
+		if !ok || !strings.Contains(menu, `href="`+path+`"`) || !strings.Contains(menu, "New report") {
+			t.Fatal("allowed module entry is missing from New")
+		}
+		for _, forbidden := range []string{"plugin-staff-only", "/practice/matters/new", "/practice/contacts/new", "/billing/time/log"} {
+			if strings.Contains(menu, forbidden) {
+				t.Fatalf("accountant New menu exposes %s", forbidden)
+			}
+		}
+	}
+	checkMenu(false)
+	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	install2d(t, c, module, nil, "quick_create:\n  - id: report\n    title: New report\n    path: /report\n    roles: [accountant]\n  - id: plugin-staff-only\n    title: Staff entry\n    path: /staff\n    roles: [staff]\n")
+	checkMenu(true)
+	opened := c.Accountant.Must(200, "GET", path, nil)
+	if !strings.Contains(opened.Body, "/m/"+module+"/report?context=") {
+		t.Fatal("accountant quick-create link did not open its module frame")
+	}
+	c.Admin.Must(200, "POST", "/api/v1/modules/"+module+"/disable", nil)
+	checkMenu(false)
+}
+
 func TestConsultFeeSettingsRenderedFormOnPostgres(t *testing.T) {
 	c := coretest.New(t)
 	page := c.Admin.Must(200, "GET", "/admin?tab=payments", nil)

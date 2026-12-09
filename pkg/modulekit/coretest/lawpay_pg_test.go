@@ -115,3 +115,63 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestAttachedIntakeReceiptUsesMatterWallOnPostgres(t *testing.T) {
+	c := coretest.New(t)
+	c.LawPay.Configure()
+	const module = "receipt-wall-intake"
+	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	install2d(t, c, module, []string{"payments:read", "payments:write"}, "")
+	for key, value := range map[string]any{"lawpay.consult_fee_enabled": true, "lawpay.consult_fee_cents": 15000} {
+		c.Admin.Must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
+	}
+	// The same contact belongs to an accessible matter and a walled matter.
+	c.Attorney.Must(201, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact, "role": "client"})
+	bot := c.ModuleClient(module)
+	staff := []string{coretest.ContextHeader, c.ContextFor(coretest.Staff, module, "")}
+	attorney := []string{coretest.ContextHeader, c.ContextFor(coretest.Attorney, module, "")}
+	charge := func(contact, reference string) string {
+		t.Helper()
+		r := bot.Do("POST", "/api/v1/operating/pay", map[string]any{"token_id": "synthetic-card-token", "fee_type": "standard_consultation", "contact_id": contact, "intake_reference": reference}, staff...)
+		if r.Code != 200 {
+			t.Fatal(r.Body)
+		}
+		return str(t, r.JSON, "payment_id")
+	}
+	attached := charge(c.ClientContact, "attached-call")
+	unattached := charge(c.ClientContact, "unattached-call")
+	referenceOnly := charge("", "reference-only-call")
+	read := func(id string, code int, headers []string) coretest.Resp {
+		t.Helper()
+		r := bot.Do("GET", "/api/v1/operating/payments/"+id, nil, headers...)
+		if r.Code != code {
+			t.Fatalf("read receipt: %d want %d: %s", r.Code, code, r.Body)
+		}
+		return r
+	}
+	read(attached, 200, staff)
+	body := map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact}
+	if r := bot.Do("POST", "/api/v1/operating/payments/"+attached+"/attach", body, append(attorney, "Idempotency-Key", "wall-attach")...); r.Code != 200 {
+		t.Fatal(r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM billing_records WHERE kind='operating_payment' AND id=$1`, attached) != 1 {
+		t.Fatal("attached receipt was not retained")
+	}
+	permitted := read(attached, 200, attorney)
+	if permitted.JSON["matter_id"] != c.Walled || permitted.JSON["amount_cents"] != float64(15000) {
+		t.Fatal(permitted.Body)
+	}
+	denied := read(attached, 404, staff)
+	for _, secret := range []string{c.Walled, "transaction_id", "amount_cents", "intake_reference"} {
+		if strings.Contains(denied.Body, secret) {
+			t.Fatalf("refused receipt exposed %s: %s", secret, denied.Body)
+		}
+	}
+	// Contact-only receipts still use any accessible matter for that contact.
+	read(unattached, 200, staff)
+	read(referenceOnly, 200, staff)
+	c.Wall(c.Open, c.Attorney)
+	read(unattached, 404, staff)
+	read(unattached, 200, attorney)
+	read(referenceOnly, 200, staff)
+}

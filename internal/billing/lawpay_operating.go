@@ -99,8 +99,8 @@ func (s *Service) IntakePayment(ctx context.Context, p domain.Principal, id doma
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, ""); err != nil {
 		return OperatingPayment{}, err
 	}
-	if !row.ContactID.IsZero() {
-		if err := s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{ContactID: row.ContactID}}); err != nil {
+	if !row.MatterID.IsZero() || !row.ContactID.IsZero() {
+		if err := s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{MatterID: row.MatterID, ContactID: row.ContactID}}); err != nil {
 			return OperatingPayment{}, err
 		}
 	}
