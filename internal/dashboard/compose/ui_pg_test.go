@@ -1399,6 +1399,8 @@ func altValue(d settings.Definition) (string, bool) {
 	switch d.Special {
 	case "day_list":
 		return "3", true
+	case "event_kinds":
+		return "court_date", true
 	case "zone":
 		return "America/Denver", true
 	case "time_of_day":
