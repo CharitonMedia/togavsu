@@ -330,7 +330,8 @@ VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0) ON CONFLICT (module_id, eve
 // Payments, files and books keep their live record checks. A core action with no scope
 // entry is not delivered. An appended timeline action, which is never a core action
 // (api.CoreReservedAction), needs events:read and the subscription, like reading it from
-// listEvents, plus the same wall and money record checks. A contact event (record type
+// listEvents, plus the same wall and money record checks; under the payment or trust root
+// it also needs payments:read or trust:read (moneyReadScopes). A contact event (record type
 // contact, a contact's address, email, phone or tag, or any contact.* action) goes only
 // to a module that could read the contact itself: a contact only on walled matters is
 // hidden, as getContact hides it from the module. Targeted grants
@@ -423,6 +424,19 @@ var customFieldReadScopes = map[string][]string{
 	"expense":    {"expenses:read"},
 }
 
+// moneyReadScopes is the floor for any payment or trust event, an appended timeline
+// action under those roots included: payments:read for a payment, trust:read for trust.
+func moneyReadScopes(ev domain.Event) []string {
+	var out []string
+	if ev.PaymentEvent() || strings.HasPrefix(ev.Action, "payment.") {
+		out = append(out, "payments:read")
+	}
+	if strings.HasPrefix(ev.Action, "trust.") || strings.HasPrefix(ev.RecordType, "trust") {
+		out = append(out, "trust:read")
+	}
+	return out
+}
+
 // mayRead is moduleMayRead with a cache for one request (nil for a single check).
 func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, cache *readCache) (bool, error) {
 	if cache == nil {
@@ -448,7 +462,9 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, ca
 		// action's or root's scope stands in for it.
 		return false, nil
 	}
-	for _, scope := range scopes {
+	// A fresh slice, so the shared registry's slice is never appended to.
+	need := append(append([]string(nil), scopes...), moneyReadScopes(ev)...)
+	for _, scope := range need {
 		if !m.Approved[scope] {
 			return false, nil
 		}

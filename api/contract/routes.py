@@ -4723,7 +4723,7 @@ def _admin(api: Contract) -> None:
         "/api/v1/ai/providers/{provider}/key",
         operation_id="putAiProviderKey",
         summary="Set an AI provider key",
-        description="Stores the key encrypted. The response doesn't echo it.",
+        description="Stores the key encrypted. The response doesn't echo it. The local provider can run with no key.",
         tag="AI",
         features=["ai"],
         roles=ADMIN,

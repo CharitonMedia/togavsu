@@ -35,11 +35,31 @@ const grantPrefix = "tpa1."
 type Processors interface {
 	Processor(ctx context.Context, module string) (approved map[string]bool, destinations []string, registered bool, err error)
 	DeliverGrant(ctx context.Context, module string, ev domain.Event, field string, grant any, credential string) error
+	// ProcessorSetting is the module's saved value for a non-secret setting, or the
+	// manifest default; "" when the module or setting is unknown.
+	ProcessorSetting(ctx context.Context, module, key string) (string, error)
 }
 
 // SetProcessors wires the module runtime, which the core opens after billing. Until it is
 // set every processor initialization is refused.
 func (s *Service) SetProcessors(p Processors) { s.processors = p }
+
+// invoicePaySetting is the processor module setting that sends a client's invoice payment
+// to operating instead of trust.
+const invoicePaySetting = "invoice_pay_destination"
+
+// invoicePayOperating reports whether the processor's own settings send a client's invoice
+// payment to operating. With no module runtime, or the setting unset, it's trust.
+func (s *Service) invoicePayOperating(ctx context.Context, module string) (bool, error) {
+	if s.processors == nil {
+		return false, nil
+	}
+	v, err := s.processors.ProcessorSetting(ctx, module, invoicePaySetting)
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(v) == DestOperating, nil
+}
 
 // ProcessorInput asks the core to authorize one processor for one payment.
 type ProcessorInput struct {
@@ -109,9 +129,15 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			return ProcessorInit{}, domain.Forbidden("use the selected payment processor")
 		}
 		if !in.InvoiceID.IsZero() {
-			return ProcessorInit{}, domain.Invalid("invoice_id", "Direct invoice payment not enabled on client portal. Use trust deposit.")
+			operating, err := s.invoicePayOperating(ctx, in.ProcessorModuleID)
+			if err != nil {
+				return ProcessorInit{}, err
+			}
+			if in.Destination != DestOperating || !operating {
+				return ProcessorInit{}, domain.Invalid("invoice_id", "Direct invoice payment not enabled on client portal. Use trust deposit.")
+			}
 		}
-		if in.Destination == DestOperating {
+		if in.Destination == DestOperating && in.InvoiceID.IsZero() {
 			amount, err := s.OperatingFee(ctx, in.FeeType)
 			if err != nil {
 				return ProcessorInit{}, err
@@ -148,7 +174,18 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 			if !in.TrustAccountID.IsZero() {
 				return ProcessorInit{}, domain.Invalid("trust_account_id", "an operating payment has no trust account")
 			}
-
+			if !in.InvoiceID.IsZero() {
+				inv, err := s.invoice(ctx, in.InvoiceID)
+				if err != nil || inv.MatterID != in.MatterID || !sharedWithClient(inv) {
+					return ProcessorInit{}, domain.NotFound("invoice")
+				}
+				if !inv.Open() {
+					return ProcessorInit{}, domain.Conflict("payments apply only to a sent invoice with a balance")
+				}
+				if in.AmountCents > inv.BalanceDueCents {
+					return ProcessorInit{}, domain.Invalid("amount_cents", "is more than the invoice's balance due")
+				}
+			}
 		case DestTrust:
 			if in.TrustAccountID.IsZero() {
 				return ProcessorInit{}, domain.Invalid("trust_account_id", "a trust payment names its trust account")

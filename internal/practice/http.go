@@ -202,6 +202,7 @@ type page struct {
 	NoteNext      string
 	NoteMatter    string
 	NoteAuthor    string
+	NoteAuthors   []StaffChoice // author picker; empty falls back to a user id field
 	NoteTag       string
 	NoteFrom      string
 	NoteTo        string
@@ -491,7 +492,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.render(w, r, "notes.html", page{
 		Title: "Notes", CSRF: h.csrf(w, r), Notes: notes, Query: q.Get("q"), NoteNext: next,
-		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteTag: q.Get("tag"),
+		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.staffChoices(r.Context()), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
 	})
 }

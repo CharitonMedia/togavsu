@@ -451,3 +451,43 @@ VALUES ($1,$2,$2,$3,'staff',$3,$4,$5,$6,NULLIF($7,''),'synthetic',0)`
 		}
 	}
 }
+
+// TestModuleAppendedMoneyEvents: a timeline action appended under the payment or trust
+// root, which the contract gives no scope entry, still needs payments:read or trust:read,
+// so a module with only events:read never learns of the payment or trust record.
+func TestModuleAppendedMoneyEvents(t *testing.T) {
+	x := newExt(t)
+	ctx := context.Background()
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	for id, extra := range map[string]string{"watcher": "", "trustee": "  - scope: trust:read\n  - scope: payments:read\n"} {
+		x.rt.Handle(id, &processorInbox{})
+		if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(watcherManifest(id, extra)))); problem != "" {
+			t.Fatalf("install %s: %s", id, problem)
+		}
+		x.approveOnTab(id)
+	}
+	open, client := x.matter("Appended Money Estate", "appended.money@client.example", nil)
+	pay := x.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{
+		"contact_id": client, "matter_id": open, "amount_cents": 25_00, "destination": "operating", "method": "check",
+	})
+	for _, ev := range []map[string]any{
+		{"action": "payment.note_added", "record_type": "payment", "record_id": str(t, pay.json, "id"), "matter_id": open, "summary": "Noted the check"},
+		{"action": "trust.note_added", "record_type": "trust_entry", "record_id": "entry-1", "matter_id": open, "summary": "Noted the deposit"},
+	} {
+		x.staff.must(http.StatusCreated, "POST", "/api/v1/events", ev)
+	}
+	if _, err := x.app.Modules.Pump(ctx); err != nil {
+		t.Fatal(err)
+	}
+	count := func(module, action string) int {
+		return x.count(`SELECT COUNT(*) FROM core.module_deliveries WHERE module_id = $1 AND action = $2`, module, action)
+	}
+	for _, action := range []string{"payment.note_added", "trust.note_added"} {
+		if n := count("watcher", action); n != 0 {
+			t.Fatalf("watcher without money scopes was queued %s %d times", action, n)
+		}
+		if n := count("trustee", action); n != 1 {
+			t.Fatalf("trustee with money scopes: %s queued %d times, want 1", action, n)
+		}
+	}
+}
