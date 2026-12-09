@@ -17,6 +17,7 @@ type LawPay struct {
 	server  *httptest.Server
 	decline bool
 	charges []LawPayCharge
+	sched   lawPaySchedules
 	core    *Core
 }
 type LawPayCharge struct {
@@ -29,6 +30,9 @@ func newLawPay(c *Core) *LawPay {
 	l := &LawPay{core: c}
 	l.server = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if l.serveScheduled(w, r) {
+			return
+		}
 		if r.Method != "POST" || r.URL.Path != "/charges" {
 			http.NotFound(w, r)
 			return
