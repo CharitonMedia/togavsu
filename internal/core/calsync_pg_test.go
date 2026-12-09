@@ -71,6 +71,39 @@ func (s *syncSuite) setting(key string, value any) {
 	s.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 }
 
+// tablesHolding names the core tables with a row whose text holds marker.
+func (s *syncSuite) tablesHolding(marker string) []string {
+	s.t.Helper()
+	super := s.superuser()
+	rows, err := super.Query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'core' AND table_type = 'BASE TABLE' ORDER BY table_name`)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	var tables []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			s.t.Fatal(err)
+		}
+		tables = append(tables, name)
+	}
+	rows.Close()
+	if len(tables) < 10 {
+		s.t.Fatalf("schema core lists %d tables", len(tables))
+	}
+	var out []string
+	for _, table := range tables {
+		var n int
+		if err := super.QueryRow(`SELECT COUNT(*) FROM core.`+table+` t WHERE t::text LIKE '%' || $1 || '%'`, marker).Scan(&n); err != nil {
+			s.t.Fatal(table, err)
+		}
+		if n != 0 {
+			out = append(out, "core."+table)
+		}
+	}
+	return out
+}
+
 func (s *syncSuite) at(days, hour int) string {
 	d := time.Now().UTC().AddDate(0, 0, days)
 	return time.Date(d.Year(), d.Month(), d.Day(), hour, 0, 0, 0, time.UTC).Format(time.RFC3339)
@@ -312,7 +345,9 @@ func testCalendarSyncAcceptance(t *testing.T, b syncBackend) {
 
 // CAL-08 and CORE-45: an event only on Riley's calendar is busy to others with no
 // title, counts in busy blocks, and Riley links it to 2026-0001.
-func TestCalendarSyncOutsideOnlyEvents(t *testing.T) { forEachBackend(t, testCalendarSyncOutsideOnlyEvents) }
+func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
+	forEachBackend(t, testCalendarSyncOutsideOnlyEvents)
+}
 
 func testCalendarSyncOutsideOnlyEvents(t *testing.T, b syncBackend) {
 	s := newSyncSuite(t, b)
@@ -499,34 +534,12 @@ func testCalendarSyncCredentialsStaySealed(t *testing.T, b syncBackend) {
 	if leaks(logs.String()) {
 		t.Fatal("CAL-12 the log holds a credential")
 	}
+	for _, marker := range markers {
+		if held := s.tablesHolding(marker); len(held) != 0 {
+			t.Fatalf("CAL-12 %v hold a credential in plain text", held)
+		}
+	}
 	super := s.superuser()
-	rows, err := super.Query(`SELECT table_name FROM information_schema.tables WHERE table_schema = 'core' AND table_type = 'BASE TABLE' ORDER BY table_name`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatal(err)
-		}
-		tables = append(tables, name)
-	}
-	rows.Close()
-	if len(tables) < 10 {
-		t.Fatalf("schema core lists %d tables", len(tables))
-	}
-	for _, table := range tables {
-		for _, marker := range markers {
-			var n int
-			if err := super.QueryRow(`SELECT COUNT(*) FROM core.`+table+` t WHERE t::text LIKE '%' || $1 || '%'`, marker).Scan(&n); err != nil {
-				t.Fatal(table, err)
-			}
-			if n != 0 {
-				t.Fatalf("CAL-12 core.%s holds a credential in plain text", table)
-			}
-		}
-	}
 	var sealedKey string
 	if err := super.QueryRow(`SELECT value FROM core.settings WHERE key = $1`, calsync.SecretGoogle).Scan(&sealedKey); err != nil || !strings.HasPrefix(sealedKey, "enc:") {
 		t.Fatalf("CAL-12 the Google key is not sealed: %v", err)

@@ -1,12 +1,16 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"html"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -54,6 +58,8 @@ type syncBackend interface {
 	outsideDelete(cal, id, by string)
 	// failNext makes the next call of op (insert, patch) fail with message.
 	failNext(op, message string)
+	// refuseRead makes the next read of events fail as access denied.
+	refuseRead()
 	calls() []syncCall
 	// changedBy is whom a history line names for an outside change made by by.
 	changedBy(cal, by string) string
@@ -61,6 +67,9 @@ type syncBackend interface {
 	serve(base string)
 	// deliver sends the push notices waiting for cal and returns each answer's status.
 	deliver(t *testing.T, base, cal string) []int
+	// forge copies the last notice delivered twice: once with marker added to its body,
+	// once with a token that doesn't match.
+	forge(t *testing.T, base, marker string) (withMarker, wrong *http.Request)
 }
 
 // forEachBackend runs f once per outside calendar service.
@@ -112,6 +121,7 @@ func (b *fakeBackend) outsideDelete(cal, id, by string) {
 	}
 }
 func (b *fakeBackend) failNext(op, message string) { b.f.FailNext(op, calfake.Errorf("%s", message)) }
+func (b *fakeBackend) refuseRead()                 { b.f.FailNext("list", calfake.Errorf("Access denied")) }
 func (b *fakeBackend) calls() []syncCall {
 	var out []syncCall
 	for _, c := range b.f.Calls() {
@@ -124,6 +134,9 @@ func (b *fakeBackend) serve(string)                  {}
 func (b *fakeBackend) deliver(*testing.T, string, string) []int {
 	return nil
 }
+func (b *fakeBackend) forge(*testing.T, string, string) (*http.Request, *http.Request) {
+	return nil, nil
+}
 
 // --- Google Calendar client and the Google fake ---
 
@@ -134,6 +147,7 @@ type googleBackend struct {
 	key    []byte
 	marker string
 	firm   string
+	last   googlefake.Notice
 }
 
 func newGoogleBackend(t *testing.T) syncBackend {
@@ -179,12 +193,19 @@ func googleRemote(ev googlefake.Event) calsync.Remote {
 	if ev.ExtendedProperties != nil {
 		r.TogavsuID = ev.ExtendedProperties.Private[google.TogavsuIDProperty]
 	}
-	if ev.Start != nil && ev.Start.DateTime != "" {
-		r.Start, _ = time.Parse(time.RFC3339, ev.Start.DateTime)
+	read := func(t *googlefake.EventTime) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		if t.Date != "" {
+			r.AllDay = true
+			at, _ := time.Parse(time.DateOnly, t.Date)
+			return at
+		}
+		at, _ := time.Parse(time.RFC3339, t.DateTime)
+		return at
 	}
-	if ev.End != nil && ev.End.DateTime != "" {
-		r.End, _ = time.Parse(time.RFC3339, ev.End.DateTime)
-	}
+	r.Start, r.End = read(ev.Start), read(ev.End)
 	return r
 }
 
@@ -203,11 +224,14 @@ func (b *googleBackend) events(cal string) []calsync.Remote {
 	}
 	return out
 }
-func googleTime(t time.Time) *googlefake.EventTime {
+func googleTime(t time.Time, allDay bool) *googlefake.EventTime {
+	if allDay {
+		return &googlefake.EventTime{Date: t.UTC().Format(time.DateOnly)}
+	}
 	return &googlefake.EventTime{DateTime: t.UTC().Format(time.RFC3339)}
 }
 func (b *googleBackend) outsideAdd(cal string, r calsync.Remote, by string) string {
-	ev, err := b.f.PutEvent(cal, googlefake.Event{Summary: r.Title, Location: r.Location, Description: r.Description, Start: googleTime(r.Start), End: googleTime(r.End)}, by)
+	ev, err := b.f.PutEvent(cal, googlefake.Event{Summary: r.Title, Location: r.Location, Description: r.Description, Start: googleTime(r.Start, r.AllDay), End: googleTime(r.End, r.AllDay)}, by)
 	if err != nil {
 		panic(err)
 	}
@@ -215,7 +239,7 @@ func (b *googleBackend) outsideAdd(cal string, r calsync.Remote, by string) stri
 }
 func (b *googleBackend) outsideSeries(cal string, first calsync.Remote, every time.Duration, count int, by string) {
 	rule := "RRULE:FREQ=DAILY;INTERVAL=" + strconv.Itoa(int(every/(24*time.Hour))) + ";COUNT=" + strconv.Itoa(count)
-	if _, err := b.f.PutEvent(cal, googlefake.Event{Summary: first.Title, Start: googleTime(first.Start), End: googleTime(first.End), Recurrence: []string{rule}}, by); err != nil {
+	if _, err := b.f.PutEvent(cal, googlefake.Event{Summary: first.Title, Start: googleTime(first.Start, first.AllDay), End: googleTime(first.End, first.AllDay), Recurrence: []string{rule}}, by); err != nil {
 		panic(err)
 	}
 }
@@ -223,7 +247,7 @@ func (b *googleBackend) outsideEdit(cal, id, by string, change func(*calsync.Rem
 	if _, err := b.f.EditEvent(cal, id, by, func(ev *googlefake.Event) {
 		r := googleRemote(*ev)
 		change(&r)
-		ev.Summary, ev.Description, ev.Location, ev.Start, ev.End = r.Title, r.Description, r.Location, googleTime(r.Start), googleTime(r.End)
+		ev.Summary, ev.Description, ev.Location, ev.Start, ev.End = r.Title, r.Description, r.Location, googleTime(r.Start, r.AllDay), googleTime(r.End, r.AllDay)
 	}); err != nil {
 		panic(err)
 	}
@@ -235,6 +259,9 @@ func (b *googleBackend) outsideDelete(cal, id, _ string) {
 }
 func (b *googleBackend) failNext(op, message string) {
 	b.f.Fail("events."+op, http.StatusTooManyRequests, "rateLimitExceeded", message)
+}
+func (b *googleBackend) refuseRead() {
+	b.f.Fail("events.list", http.StatusForbidden, "forbidden", "The caller does not have access to this calendar.")
 }
 func (b *googleBackend) calls() []syncCall {
 	var out []syncCall
@@ -283,8 +310,29 @@ func (b *googleBackend) deliver(t *testing.T, base, _ string) []int {
 		}
 		resp.Body.Close()
 		out = append(out, resp.StatusCode)
+		b.last = n
 	}
 	return out
+}
+
+func (b *googleBackend) forge(t *testing.T, base, marker string) (*http.Request, *http.Request) {
+	t.Helper()
+	u, err := url.Parse(b.last.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withMarker, err := http.NewRequest(http.MethodPost, base+u.Path, strings.NewReader(`{"summary":"`+marker+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	withMarker.Header = b.last.Header.Clone()
+	wrong, err := http.NewRequest(http.MethodPost, base+u.Path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong.Header = b.last.Header.Clone()
+	wrong.Header.Set("X-Goog-Channel-Token", "not-the-channel-token")
+	return withMarker, wrong
 }
 
 // --- Microsoft Graph client and the Graph fake ---
@@ -292,6 +340,9 @@ func (b *googleBackend) deliver(t *testing.T, base, _ string) []int {
 type graphBackend struct {
 	f    *msgraphfake.Server
 	firm string
+	mu   sync.Mutex
+	last *http.Request // the last change notice sent, and its body
+	body []byte
 }
 
 func newGraphBackend(t *testing.T) syncBackend {
@@ -318,7 +369,7 @@ func (b *graphBackend) addUser(email string) { b.f.AddUser(email) }
 
 func graphRemote(e msgraphfake.Event) calsync.Remote {
 	return calsync.Remote{ID: e.ID, Title: e.Subject, Description: e.Body, Location: e.Location, Start: e.Start, End: e.End,
-		TogavsuID: e.Properties[msgraph.TogavsuIDProperty]}
+		AllDay: e.IsAllDay, TogavsuID: e.Properties[msgraph.TogavsuIDProperty]}
 }
 
 func (b *graphBackend) find(cal, id string) (calsync.Remote, bool) {
@@ -338,24 +389,30 @@ func (b *graphBackend) events(cal string) []calsync.Remote {
 }
 func (b *graphBackend) outsideAdd(cal string, r calsync.Remote, by string) string {
 	return b.f.OutsideCreate(cal, b.f.DefaultCalendar(cal), msgraphfake.Event{Subject: r.Title, Location: r.Location, Body: r.Description,
-		Start: r.Start, End: r.End, Organizer: by})
+		Start: r.Start, End: r.End, IsAllDay: r.AllDay, Organizer: by})
 }
 func (b *graphBackend) outsideSeries(cal string, first calsync.Remote, every time.Duration, count int, by string) {
-	b.f.OutsideCreate(cal, b.f.DefaultCalendar(cal), msgraphfake.Event{Subject: first.Title, Start: first.Start, End: first.End, Organizer: by,
+	b.f.OutsideCreate(cal, b.f.DefaultCalendar(cal), msgraphfake.Event{Subject: first.Title, Start: first.Start, End: first.End, IsAllDay: first.AllDay, Organizer: by,
 		Recurrence: &msgraphfake.Recurrence{Pattern: "daily", Interval: int(every / (24 * time.Hour)), Count: count}})
 }
 func (b *graphBackend) outsideEdit(cal, id, _ string, change func(*calsync.Remote)) {
 	b.f.OutsideUpdate(cal, b.f.DefaultCalendar(cal), id, func(e *msgraphfake.Event) {
 		r := graphRemote(*e)
 		change(&r)
-		e.Subject, e.Body, e.Location, e.Start, e.End = r.Title, r.Description, r.Location, r.Start, r.End
+		e.Subject, e.Body, e.Location, e.Start, e.End, e.IsAllDay = r.Title, r.Description, r.Location, r.Start, r.End, r.AllDay
 	})
 }
-func (b *graphBackend) outsideDelete(cal, id, _ string) { b.f.OutsideDelete(cal, b.f.DefaultCalendar(cal), id) }
+func (b *graphBackend) outsideDelete(cal, id, _ string) {
+	b.f.OutsideDelete(cal, b.f.DefaultCalendar(cal), id)
+}
 func (b *graphBackend) failNext(op, message string) {
 	method := map[string]string{"insert": http.MethodPost, "patch": http.MethodPatch, "delete": http.MethodDelete}[op]
 	b.f.Fail(msgraphfake.Fault{Method: method, Host: "graph.microsoft.com", PathContains: "/events", Status: http.StatusTooManyRequests,
 		Code: "ApplicationThrottled", Message: message, Times: 1})
+}
+func (b *graphBackend) refuseRead() {
+	b.f.Fail(msgraphfake.Fault{Method: http.MethodGet, Host: "graph.microsoft.com", PathContains: "/events", Status: http.StatusForbidden,
+		Code: "ErrorAccessDenied", Message: "Access is denied. Check credentials and try again.", Times: 1})
 }
 func (b *graphBackend) calls() []syncCall {
 	var out []syncCall
@@ -386,7 +443,7 @@ func (b *graphBackend) calls() []syncCall {
 		}
 		c := syncCall{Op: op, Calendar: user}
 		var body struct {
-			Subject  string `json:"subject"`
+			Subject  string                   `json:"subject"`
 			Body     struct{ Content string } `json:"body"`
 			Location struct {
 				DisplayName string `json:"displayName"`
@@ -410,7 +467,52 @@ func (b *graphBackend) serve(base string) {
 	if err != nil {
 		panic(err)
 	}
-	b.f.SetNotifyClient(&http.Client{Transport: rewriteHost{to: target}})
+	b.f.SetNotifyClient(&http.Client{Transport: rewriteHost{to: target, sent: b.sent}})
+}
+
+// sent keeps the last change notice, so forge can copy it.
+func (b *graphBackend) sent(r *http.Request, body []byte) {
+	if r.URL.Query().Has("validationToken") {
+		return
+	}
+	b.mu.Lock()
+	b.last, b.body = r, body
+	b.mu.Unlock()
+}
+
+func (b *graphBackend) forge(t *testing.T, base, marker string) (*http.Request, *http.Request) {
+	t.Helper()
+	b.mu.Lock()
+	last, body := b.last, b.body
+	b.mu.Unlock()
+	if last == nil {
+		t.Fatal("no notice was sent")
+	}
+	edit := func(change func(n map[string]any)) *http.Request {
+		var msg struct {
+			Value []map[string]any `json:"value"`
+		}
+		if err := json.Unmarshal(body, &msg); err != nil || len(msg.Value) == 0 {
+			t.Fatalf("notice body %s: %v", body, err)
+		}
+		change(msg.Value[0])
+		out, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequest(http.MethodPost, base+last.URL.Path, strings.NewReader(string(out)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		return req
+	}
+	withMarker := edit(func(n map[string]any) {
+		n["resourceData"].(map[string]any)["subject"] = marker
+		n["resource"] = n["resource"].(string) + "/" + marker
+	})
+	wrong := edit(func(n map[string]any) { n["clientState"] = "not-the-client-state" })
+	return withMarker, wrong
 }
 
 // deliver sends a created notice for the newest event on cal to every subscription.
@@ -432,13 +534,25 @@ func (b *graphBackend) deliver(t *testing.T, _ string, cal string) []int {
 }
 
 // rewriteHost sends a request for the firm's public address to the test server.
-type rewriteHost struct{ to *url.URL }
+type rewriteHost struct {
+	to   *url.URL
+	sent func(*http.Request, []byte)
+}
 
 func (r rewriteHost) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.URL.Host != "firm.example" {
 		return nil, &url.Error{Op: req.Method, URL: req.URL.String(), Err: errOnlyFirm}
 	}
 	out := req.Clone(req.Context())
+	if req.Body != nil {
+		body, err := io.ReadAll(req.Body)
+		req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		r.sent(req, body)
+		out.Body = io.NopCloser(bytes.NewReader(body))
+	}
 	out.URL.Scheme, out.URL.Host, out.Host = r.to.Scheme, r.to.Host, ""
 	return http.DefaultTransport.RoundTrip(out)
 }
@@ -449,3 +563,158 @@ func (onlyFirmErr) Error() string { return "the test client only reaches the fir
 
 var errOnlyFirm = onlyFirmErr{}
 
+// Push notices (PRD 6.4) on the real clients: a Google watch notice and a Graph change
+// notice start a pull of that calendar, a notice with the wrong token or client state
+// is refused, and nothing in a notice's body is stored.
+func TestCalendarSyncPushNotices(t *testing.T) {
+	for _, mk := range []func(*testing.T) syncBackend{newGoogleBackend, newGraphBackend} {
+		b := mk(t)
+		t.Run(b.name(), func(t *testing.T) { testCalendarSyncPushNotices(t, b) })
+	}
+}
+
+func testCalendarSyncPushNotices(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	s.setting(calsync.SettingPush, true)
+	ctx := context.Background()
+	if err := s.app.CalSync.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC().AddDate(0, 0, 3).Truncate(24 * time.Hour)
+	b.outsideAdd(s.firmCal, calsync.Remote{Title: "Bar association lunch", Start: day.Add(17 * time.Hour), End: day.Add(18 * time.Hour)}, "riley@firm.example")
+	codes := b.deliver(t, s.srv.URL, s.firmCal)
+	if len(codes) == 0 {
+		t.Fatal("no push registration sent a notice")
+	}
+	for _, code := range codes {
+		if code != http.StatusAccepted {
+			t.Fatalf("notice answers %v", codes)
+		}
+	}
+	s.app.CalSync.WaitPulls()
+	if body := s.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external", nil).body; !strings.Contains(body, "Bar association lunch") {
+		t.Fatalf("the notice didn't pull the firm calendar: %s", body)
+	}
+	const marker = "SYNTHETIC-PUSH-BODY-5d1e"
+	withMarker, wrong := b.forge(t, s.srv.URL, marker)
+	for _, c := range []struct {
+		req  *http.Request
+		want int
+	}{{wrong, http.StatusNotFound}, {withMarker, http.StatusAccepted}} {
+		resp, err := http.DefaultClient.Do(c.req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != c.want || strings.Contains(string(text), marker) {
+			t.Fatalf("forged notice: %d %s, want %d", resp.StatusCode, text, c.want)
+		}
+	}
+	s.app.CalSync.WaitPulls()
+	if held := s.tablesHolding(marker); len(held) != 0 {
+		t.Fatalf("%v keep text from a notice body", held)
+	}
+	resp, err := http.Post(s.srv.URL+"/calendar-sync/push/"+s.account, "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("a notice for no link answers %d", resp.StatusCode)
+	}
+}
+
+// The admin's screens on the real clients (PRD 6.6): the account form picks the
+// provider, the firm calendar links, Test runs the client's own connection check and
+// says plainly when it fails, and Sync now pulls.
+func TestCalendarSyncScreensRealClients(t *testing.T) {
+	for _, mk := range []func(*testing.T) syncBackend{newGoogleBackend, newGraphBackend} {
+		b := mk(t)
+		t.Run(b.name(), func(t *testing.T) { testCalendarSyncScreensRealClients(t, b) })
+	}
+}
+
+func testCalendarSyncScreensRealClients(t *testing.T, b syncBackend) {
+	d := newDocs(t, func(c *Config) {
+		c.NoBackground = true
+		c.CalendarProviders = b.connectors()
+	})
+	fields := map[string]string{}
+	button := "Save Google account"
+	for k, v := range b.account() {
+		if k == "provider" {
+			if v == calsync.ProviderMicrosoft {
+				button = "Save Microsoft 365 account"
+			}
+			continue
+		}
+		fields[k] = v.(string)
+	}
+	page := d.admin.must(http.StatusOK, "GET", "/calendar/connected", nil).body
+	if done := submit(t, d.admin, form(t, page, "/calendar/connected/accounts", button), fields, http.StatusOK); !strings.Contains(done.body, b.label()+" is connected") {
+		t.Fatalf("account result %s", done.body)
+	}
+	page = d.admin.must(http.StatusOK, "GET", "/calendar/connected", nil).body
+	if linked := submit(t, d.admin, form(t, page, "/calendar/connected/links", "Link firm calendar"), map[string]string{"calendar_id": b.firmCalendar()}, http.StatusOK); !strings.Contains(linked.body, "The firm calendar is linked") {
+		t.Fatalf("firm link result %s", linked.body)
+	}
+	page = d.admin.must(http.StatusOK, "GET", "/calendar/connected", nil).body
+	var firmID string
+	for _, f := range pageForms(t, page) {
+		if strings.HasSuffix(f.Action, "/test") {
+			firmID = strings.TrimSuffix(strings.TrimPrefix(f.Action, "/calendar/connected/links/"), "/test")
+		}
+	}
+	test := form(t, page, "/calendar/connected/links/"+firmID+"/test", "Test")
+	before := len(b.calls())
+	tested := submit(t, d.admin, test, nil, http.StatusOK)
+	if !strings.Contains(tested.body, "The test worked") || !strings.Contains(tested.body, b.label()+": ") || !strings.Contains(tested.body, "test event") {
+		t.Fatalf("test result %s", tested.body)
+	}
+	var ops []string
+	for _, c := range b.calls()[before:] {
+		ops = append(ops, c.Op)
+	}
+	if !strings.Contains(strings.Join(ops, " "), "insert") || !strings.Contains(strings.Join(ops, " "), "delete") {
+		t.Fatalf("Test didn't write and delete a test event on the outside calendar: %v", ops)
+	}
+	if len(b.events(b.firmCalendar())) != 0 {
+		t.Fatalf("the test event stayed: %+v", b.events(b.firmCalendar()))
+	}
+	b.refuseRead()
+	failed := html.UnescapeString(submit(t, d.admin, test, nil, http.StatusOK).body)
+	if !strings.Contains(failed, "The test didn't work") || !strings.Contains(failed, "couldn't read this calendar") {
+		t.Fatalf("failed test result %s", failed)
+	}
+	// All-day events keep their dates in a firm zone behind UTC, both ways.
+	d.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/firm.time_zone", map[string]any{"value": "America/Chicago"})
+	chicago, err := time.LoadLocation("America/Chicago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := time.Now().UTC().AddDate(0, 0, 4).Truncate(24 * time.Hour)
+	b.outsideAdd(b.firmCalendar(), calsync.Remote{Title: "Office closed", Start: day, End: day.AddDate(0, 0, 1), AllDay: true}, "riley@firm.example")
+	next := day.AddDate(0, 0, 1)
+	local := time.Date(next.Year(), next.Month(), next.Day(), 0, 0, 0, 0, chicago)
+	retreat := str(t, d.admin.must(http.StatusCreated, "POST", "/api/v1/calendar-events", map[string]any{"title": "Firm retreat", "kind": "other", "all_day": true,
+		"starts_at": local.UTC().Format(time.RFC3339), "ends_at": local.AddDate(0, 0, 1).UTC().Format(time.RFC3339)}).json, "id")
+	if r, ok := b.find(b.firmCalendar(), retreat); !ok || !r.AllDay || r.Start.Format(time.DateOnly) != next.Format(time.DateOnly) {
+		t.Fatalf("the all-day event went out as %+v, want %s", r, next.Format(time.DateOnly))
+	}
+	if synced := submit(t, d.admin, form(t, page, "/calendar/connected/links/"+firmID+"/sync", "Sync now"), nil, http.StatusOK); !strings.Contains(synced.body, "The calendar is up to date") {
+		t.Fatalf("sync result %s", synced.body)
+	}
+	got := d.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external", nil).json["data"].([]any)
+	if len(got) != 1 {
+		t.Fatalf("outside events after Sync now: %v", got)
+	}
+	ev := got[0].(map[string]any)
+	starts := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, chicago).UTC().Format(time.RFC3339)
+	if ev["title"] != "Office closed" || ev["all_day"] != true || ev["starts_at"] != starts {
+		t.Fatalf("the all-day outside event came in as %v, want it to start %s", ev, starts)
+	}
+	if back := d.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+retreat, nil).json; back["starts_at"] != local.UTC().Format(time.RFC3339) || back["all_day"] != true {
+		t.Fatalf("the firm retreat moved on the pull: %v", back)
+	}
+}
