@@ -531,3 +531,43 @@ func TestRemovedPictureSurvivesConcurrentPhoneSaves(t *testing.T) {
 		}
 	}
 }
+
+type emailChangeIdentity struct {
+	IdentityAPI
+	guard     error
+	passwords []string
+}
+
+func (e *emailChangeIdentity) GuardEmailChange(context.Context, domain.ID) error { return e.guard }
+
+func (e *emailChangeIdentity) CheckPassword(_ context.Context, _ identity.Caller, current string) error {
+	e.passwords = append(e.passwords, current)
+	if current != "right password" {
+		return domain.Unauthenticated("wrong email or password")
+	}
+	return nil
+}
+
+// The email change request checks the demo guard, then the current password, and only
+// then sends the token. A wrong password gets the Change password form's message.
+func TestRequestEmailChangeChecksGuardThenPassword(t *testing.T) {
+	a, _, _ := accountsFixture(t)
+	id := &emailChangeIdentity{}
+	a.Identity = id
+	sent := 0
+	a.EmailChange = func(_ context.Context, _ domain.Principal, email string) (string, error) {
+		sent++
+		return email, nil
+	}
+	ctx := context.Background()
+	if _, err := a.RequestEmailChange(ctx, pStaff, "stf.next@firm.example", "wrong"); err == nil || err.Error() != domain.Forbidden("the current password is not correct").Error() || sent != 0 {
+		t.Fatalf("wrong password: err=%v sent=%d", err, sent)
+	}
+	if got, err := a.RequestEmailChange(ctx, pStaff, " stf.next@firm.example ", "right password"); err != nil || got != "stf.next@firm.example" || sent != 1 {
+		t.Fatalf("right password: %q %v sent=%d", got, err, sent)
+	}
+	id.guard, id.passwords = domain.Forbidden("locked in the demo"), nil
+	if _, err := a.RequestEmailChange(ctx, pStaff, "stf.next@firm.example", "wrong"); err == nil || err.Error() != id.guard.Error() || len(id.passwords) != 0 || sent != 1 {
+		t.Fatalf("demo guard: err=%v passwords=%v sent=%d", err, id.passwords, sent)
+	}
+}

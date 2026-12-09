@@ -55,6 +55,8 @@ func (h *Handler) accountRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /me/picture/remove", h.form(h.pictureRemovePost))
 	m.HandleFunc("GET /ui/pictures/{user_id}", h.picture)
 	m.HandleFunc("POST /me/password", h.form(h.passwordPost))
+	m.HandleFunc("POST /me/email-change", h.form(h.emailChangePost))
+	m.HandleFunc("POST /me/email-change/confirm", h.form(h.emailConfirmPost))
 	m.HandleFunc("POST /me/totp/reset", h.screen(h.totpResetPost))
 	m.HandleFunc("POST /me/totp/reset/confirm", h.screen(h.totpConfirmPost))
 	m.HandleFunc("POST /me/recovery-codes", h.screen(h.recoveryPost))
@@ -433,6 +435,32 @@ func (h *Handler) passwordPost(r *http.Request, p domain.Principal) (string, str
 		return back, "", err
 	}
 	return back, "Changed your password. Your other sessions were signed out.", nil
+}
+
+func (h *Handler) emailChangePost(r *http.Request, p domain.Principal) (string, string, error) {
+	back := "/me/profile"
+	a, err := h.accounts()
+	if err != nil {
+		return back, "", err
+	}
+	email, err := a.RequestEmailChange(r.Context(), p, r.FormValue("email"), r.FormValue("current_password"))
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Sent a token to " + email + ". Paste it under Change email to finish. Your email stays the same until then.", nil
+}
+
+func (h *Handler) emailConfirmPost(r *http.Request, p domain.Principal) (string, string, error) {
+	back := "/me/profile"
+	a, err := h.accounts()
+	if err != nil {
+		return back, "", err
+	}
+	email, err := a.ConfirmEmailChange(r.Context(), p, r.FormValue("token"))
+	if err != nil {
+		return back, "", err
+	}
+	return back, "Changed your email to " + email + ". Use it the next time you sign in.", nil
 }
 
 func (h *Handler) totpResetPost(w http.ResponseWriter, r *http.Request, p domain.Principal) (string, string, any, error) {

@@ -87,7 +87,7 @@ In a load test, an update with no database change swapped cores with zero failed
 
 If the signature check, a migration, or the health check fails, the update stops. The old version keeps running. Every admin gets an email about the failure once mail is set up; until then, the notice waits in the supervisor's outbox (`mail-outbox.jsonl` in the `mail_outbox` volume).
 
-**A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Automatic rollback of a failed migration is pending.
+**A failed migration isn't undone for you.** The supervisor keeps every change made after its pre-update backup. It doesn't replay that backup. If a migration fails, restore the pre-update backup yourself (see Restore a backup). Togavsu can't roll back a failed migration on its own.
 
 Administrative > Updates sets the window and has **Pause automatic updates**. The supervisor reads them before each scheduled update, in the firm's time zone, so a change needs no restart. Starting an update now and reading the update history are API calls; see [Six jobs that run only through the API](#six-jobs-that-run-only-through-the-api). An update an admin starts runs right away, even outside the window or while updates are paused. Nothing else updates outside the window.
 
@@ -161,13 +161,13 @@ These have no screen in the alpha. Make a token under Administrative > Agents an
 
 ## Restore a backup
 
-A restore interrupts everyone. Tell staff before you start. It runs only through the API for now: the dashboard warning, upload and destination picker for restore are pending.
+A restore interrupts everyone. Tell staff before you start; Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen.
 
 1. Find the backup. `GET /api/v1/backups` lists the ones this install holds. For a downloaded file, send its bytes to `POST /api/v1/backup-uploads?backup_id=<the file name without .tgbk>`. The answer holds an `upload_token`.
 2. Start the restore: `POST /api/v1/restores` with `backup_id` or `upload_token`, plus `passphrase`. The passphrase must match this install's backup passphrase.
 3. Follow it with `GET /api/v1/restores/{restore_id}`.
 
-The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes are not restored yet (pending).
+The supervisor checks the file and takes a safety backup of the current state. Then it restores the database and the file bytes and brings the core back with no step from you. Until the files are back in place, Togavsu shows "Togavsu is finishing a restore" and takes no work. Module data volumes stay as they are, since no backup holds them.
 
 To move Togavsu to a new computer, install it there ([Install](#install)), finish first-run setup with a throwaway admin, and restore the latest backup from the old computer. The restored firm's users, settings, and files replace the throwaway setup.
 
