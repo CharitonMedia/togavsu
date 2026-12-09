@@ -126,6 +126,58 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 	}
 }
 
+func TestUnattachedIntakeReceiptCannotCrossMatterWallOnPostgres(t *testing.T) {
+	c := coretest.New(t)
+	c.LawPay.Configure()
+	const module = "attach-wall-intake"
+	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	install2d(t, c, module, []string{"payments:read", "payments:write"}, "")
+	// Use a valid client on the target matter so only the wall prevents attachment.
+	c.Attorney.Must(http.StatusCreated, "POST", "/api/v1/matter-parties", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact, "role": "client"})
+	c.Staff.Must(http.StatusNotFound, "GET", "/api/v1/matters/"+c.Walled, nil)
+	bot := c.ModuleClient(module)
+	for _, actor := range []struct {
+		name    string
+		headers []string
+	}{
+		{"staff viewer", []string{coretest.ContextHeader, c.ContextFor(coretest.Staff, module, "")}},
+		{"service principal", nil},
+	} {
+		t.Run(actor.name, func(t *testing.T) {
+			r := bot.Do("POST", "/api/v1/operating/pay", map[string]any{"token_id": "synthetic-card-token", "fee_type": "standard_consultation", "intake_reference": actor.name}, actor.headers...)
+			if r.Code != http.StatusOK {
+				t.Fatalf("charge: %d %s", r.Code, r.Body)
+			}
+			id := str(t, r.JSON, "payment_id")
+			path := "/api/v1/operating/payments/" + id
+			assertUnattached := func() {
+				t.Helper()
+				if c.Count(`SELECT count(*) FROM core.payments WHERE id=$1`, id) != 0 {
+					t.Fatal("walled attachment recorded a payment")
+				}
+				if c.Count(`SELECT count(*) FROM billing_records WHERE kind='operating_payment' AND id=$1 AND COALESCE(body::jsonb->>'matter_id', '')=''`, id) != 1 {
+					t.Fatal("receipt no longer exists without a matter")
+				}
+				receipt := bot.Do("GET", path, nil, actor.headers...)
+				if receipt.Code != http.StatusOK || receipt.JSON["matter_id"] != nil {
+					t.Fatalf("receipt must remain unattached: %d %s", receipt.Code, receipt.Body)
+				}
+			}
+			assertUnattached()
+			calls := len(c.LawPay.Charges())
+			headers := append(append([]string{}, actor.headers...), "Idempotency-Key", "wall-attach-refused")
+			refused := bot.Do("POST", path+"/attach", map[string]any{"matter_id": c.Walled, "contact_id": c.ClientContact}, headers...)
+			if refused.Code != http.StatusNotFound {
+				t.Fatalf("walled attachment: %d %s", refused.Code, refused.Body)
+			}
+			assertUnattached()
+			if len(c.LawPay.Charges()) != calls {
+				t.Fatal("refused attachment called the gateway")
+			}
+		})
+	}
+}
+
 func TestAttachedIntakeReceiptUsesMatterWallOnPostgres(t *testing.T) {
 	c := coretest.New(t)
 	c.LawPay.Configure()
