@@ -28,6 +28,14 @@ The admin approves both and links texting to each provider. Calls follow the bro
   `too_large` (the file is over the core's modules.contract_call_max_bytes setting) and `expired` (the provider
   no longer holds the file).
 
+  A successful media answer (`"ok": true`) is texting's confirmation that the file is filed. Texting saves the
+  bytes before it does anything else with the answer: it files them as a core file on the conversation's matter,
+  or holds them in its own staging until the conversation is linked (PRD 8.9). A provider that keeps its own
+  copy of inbound files deletes the file once it has sent that answer, or when its own limit runs out if texting
+  never fetches it (30 days for texting-telnyx, PRD 10.2). After deletion every media call for that `media_ref`
+  answers `expired`, including a replay of the same `request_id`. An error answer confirms nothing and the
+  provider keeps the file.
+
 ## Events (provider to consumer)
 
 - **message.received:** `{ "provider": "<provider module id>", "provider_message_id", "provider_number_id",
@@ -42,7 +50,10 @@ Every linked texting consumer receives these events. Texting takes the provider 
 `X-Togavsu-Sender`. The `provider` field in message.received is a copy for display; when it differs from the
 verified sender, texting drops the event.
 
-## Exception to the shared rules
+## Exceptions to the shared rules
 
-Each entry in send's `media` is a CORE-44 file share link, a signed URL. It is the only one this contract
-carries. Neither side stores, logs or shows it, and no response or event repeats it.
+- **No secrets in bodies.** Each entry in send's `media` is a CORE-44 file share link, a signed URL. It is the
+  only one this contract carries. Neither side stores, logs or shows it, and no response or event repeats it.
+- **Request envelope replay.** Once a provider has deleted a file after a successful media answer, a replay of
+  that media call's `request_id` answers `expired` instead of the saved result. This covers only the media
+  operation.
