@@ -1806,7 +1806,16 @@ def _admin_lists(api: Contract) -> None:
             write_scope="settings:write",
             include=schema in section5,
             filters=["active"] if schema != "CustomFieldDefinition" else ["record_type", "practice_area_id"],
-            events={"created": "setting.updated", "updated": "setting.updated"},
+            events={"created": "setting.updated", "updated": "setting.updated", "deleted": "setting.updated"},
+            delete=schema in ("ActivityType", "ExpenseType"),
+        )
+    for feature, id_param, uses in (
+        ("activity-types", "activity_type_id", "a time entry or an open timer"),
+        ("expense-types", "expense_type_id", "an expense"),
+    ):
+        api.spec["paths"][f"/api/v1/{feature}/{{{id_param}}}"]["delete"]["description"] = (
+            f"Deletes a type that no record uses. A type on {uses} returns conflict; "
+            "set active to false to take it off the forms instead. The deletion is audited."
         )
     # CORE-20: settings catalog reads are viewer-delegable; writes stay undelegated.
     for operation_id in (

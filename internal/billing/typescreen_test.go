@@ -217,3 +217,50 @@ func TestNeedsFeeLinksToMatterField(t *testing.T) {
 		t.Fatal("Needs fee amount row must link to the matter's Flat fee field")
 	}
 }
+
+// A type nothing uses can be deleted, on the screen or the API. A type an entry, timer or
+// expense uses is refused and points the admin to Active.
+func TestDeleteUnusedType(t *testing.T) {
+	f := newFx(t)
+	a := newAPI(t, f)
+	m, _ := f.matter("Delete types", "hourly", 0, 0)
+	f.logTime(f.staff, m.ID, "2026-06-01", 2, nil)
+	f.expense(m.ID, 5_00, 0)
+
+	code, loc := a.form(f.admin, "/billing/types/activity/"+string(f.activity)+"/delete", url.Values{}, true)
+	if code != http.StatusSeeOther || !strings.Contains(errOf(loc), "is on 1 time entry, so it can't be deleted. Untick Active") {
+		t.Fatalf("a used activity type must be refused: %d %s", code, loc)
+	}
+	if code, body, _ := a.do(f.admin, "DELETE", "/api/v1/expense-types/"+string(f.expType), nil); code != http.StatusConflict || !strings.Contains(string(body), "is on 1 expense") {
+		t.Fatalf("a used expense type must be refused: %d %s", code, body)
+	}
+
+	name := "Spare"
+	spare, err := f.svc.CreateType(f.ctx, f.admin, false, TypeInput{Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, loc = a.form(f.staff, "/billing/types/activity/"+string(spare.ID)+"/delete", url.Values{}, true); errOf(loc) == "" || !strings.Contains(typesJoined(t, f, false), "Spare") {
+		t.Fatalf("staff deleted a type: %s", loc)
+	}
+	_, page := a.page(f.admin, "/billing/types")
+	if !strings.Contains(page, `action="/billing/types/activity/`+string(spare.ID)+`/delete"`) {
+		t.Fatal("the types screen must offer Delete")
+	}
+	code, loc = a.form(f.admin, "/billing/types/activity/"+string(spare.ID)+"/delete", url.Values{}, true)
+	if code != http.StatusSeeOther || errOf(loc) != "" || strings.Contains(typesJoined(t, f, false), "Spare") {
+		t.Fatalf("delete an unused type: %d %s", code, loc)
+	}
+
+	other := "Courier"
+	courier, err := f.svc.CreateType(f.ctx, f.admin, true, TypeInput{Name: &other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := a.do(f.admin, "DELETE", "/api/v1/expense-types/"+string(courier.ID), nil); code != http.StatusNoContent {
+		t.Fatalf("API delete of an unused expense type: %d", code)
+	}
+	if code, _, _ := a.do(f.admin, "GET", "/api/v1/expense-types/"+string(courier.ID), nil); code != http.StatusNotFound {
+		t.Fatalf("a deleted type must be gone: %d", code)
+	}
+}

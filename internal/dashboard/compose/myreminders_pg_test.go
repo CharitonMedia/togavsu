@@ -61,6 +61,37 @@ func TestUIMySettingsFollowsFirmReminders(t *testing.T) {
 	}
 }
 
+// TestUIMySettingsBlankFirmReminders: with no firm days, the hint says a blank box
+// follows the firm, and saving it blank does follow the firm once it adds days.
+func TestUIMySettingsBlankFirmReminders(t *testing.T) {
+	e := newEnv(t)
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/calendar.deadline_reminder_days", map[string]any{"value": "7,1"})
+	if _, err := e.app.Pool.Exec(`UPDATE settings SET value = '' WHERE key = 'calendar.deadline_reminder_days'`); err != nil {
+		t.Fatal(err)
+	}
+	page := e.staff.must(http.StatusOK, "GET", "/me/settings", nil).body
+	i := strings.Index(page, `id="deadline_reminders_source"`)
+	if i < 0 {
+		t.Fatal("no deadline reminder hint")
+	}
+	hint, _, _ := strings.Cut(page[i:], "</p>")
+	if !strings.Contains(hint, "The firm has no days set, so a blank box follows the firm") || strings.Contains(hint, "Leave it blank for no reminders") {
+		t.Fatalf("deadline hint with no firm days: %s", hint)
+	}
+	if !strings.Contains(page, "Following the firm's setting, so a change there reaches you. Enter other days to set your own. Leave it blank for no reminders.") {
+		t.Fatal("the event hint must keep its own wording while the firm has days")
+	}
+	v := url.Values{"mode": {"firm"}, "text_size": {"firm"}, "event_reminders": {"1"}, "deadline_reminders": {""}}
+	if loc := e.staff.form("/me/settings", v).loc; strings.Contains(loc, "error=") {
+		t.Fatalf("save refused: %s", loc)
+	}
+	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/calendar.deadline_reminder_days", map[string]any{"value": "10,2"})
+	ms := e.staff.must(http.StatusOK, "GET", "/api/v1/me/settings", nil)
+	if dl := fmt.Sprint(ms.json["deadline_reminder_offsets_days"]); dl != "[10 2]" {
+		t.Fatalf("a blank box saved while the firm had no days must follow the firm: %s", dl)
+	}
+}
+
 // TestPGMigration2101DropsOldReminderDays: lists saved before users' own reminder days
 // counted, blank ones included, are dropped, so those users follow the firm; the rest
 // of My settings stays.
