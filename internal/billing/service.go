@@ -224,6 +224,9 @@ type Service struct {
 	lawpay     LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
+	// PortalLink is an invoice's client portal address for the invoice email, the same
+	// address GET /api/v1/portal/links returns (CORE-42). Nil or "" leaves the link out.
+	PortalLink func(ctx context.Context, invoice domain.ID) string
 }
 
 // New returns a service.

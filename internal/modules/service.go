@@ -76,7 +76,10 @@ type Deps struct {
 	// extensions and views. Nil refuses those rows.
 	PaymentRecordReadable func(context.Context, domain.Principal, domain.ID) (bool, error)
 	// PaymentReadable checks money events against their current parent payment policy.
-	PaymentReadable        func(context.Context, string, domain.Event) (bool, error)
+	PaymentReadable func(context.Context, string, domain.Event) (bool, error)
+	// EventDetail fills the ids and amount an invoices.* or payments.* delivery carries
+	// (CORE-41). Nil sends those events with their record ids only.
+	EventDetail            func(context.Context, domain.Event) (EventDetail, error)
 	RecordProcessorPayment func(context.Context, domain.Principal, ProcessorPaymentRecord, string, ProcessorPaymentResult, json.RawMessage) (json.RawMessage, error)
 	HTTP                   *http.Client
 	Now                    func() time.Time

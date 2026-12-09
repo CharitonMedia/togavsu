@@ -143,11 +143,16 @@ type App struct {
 	// billing own their reports ahead of practice's mirrored ones.
 	domains []*http.ServeMux
 	// uiMuxes are the ui's help and dashboard routes, for MCP's mounted check.
-	uiMuxes  []*http.ServeMux
-	mux      *http.ServeMux
-	ready    atomic.Bool
-	mailMu   sync.Mutex
-	stopMail context.CancelFunc
+	uiMuxes []*http.ServeMux
+	mux     *http.ServeMux
+	ready   atomic.Bool
+	mailMu  sync.Mutex
+	// clock is the core's Config.Now; dueSoon guards the daily invoices.due_soon pass.
+	clock   func() time.Time
+	dueSoon dueSoon
+	// portalPlanCheck guards plan portal links (SetPortalPlanCheck).
+	portalPlanCheck func(ctx context.Context, p domain.Principal, plan domain.ID) error
+	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
 	svcHitMu sync.Mutex
@@ -326,7 +331,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{setupKey: append([]byte(nil), cfg.Key...),
+	app := &App{clock: now, setupKey: append([]byte(nil), cfg.Key...),
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
@@ -377,6 +382,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	})
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
+	app.Billing.PortalLink = app.invoicePortalLink
 	app.Trust.MailSender = sysMail.AsSender()
 	if cli == "" {
 		cli = WordcraftCLI

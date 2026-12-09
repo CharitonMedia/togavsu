@@ -4107,6 +4107,43 @@ def _shell(api: Contract) -> None:
     )
     api.add(
         "get",
+        "/api/v1/portal/links",
+        operation_id="getPortalLink",
+        summary="Get a client portal address",
+        description=(
+            "CORE-42. Returns the client portal address for one record so a module that texts or emails a client "
+            "never builds one. kind invoice gives the address the core's invoice email carries, "
+            "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
+            "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
+            "on the same host. The caller must be able to read the record, so walls apply. Every address needs "
+            "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
+            "the client portal module is off. invoices:read covers all three kinds because the address carries "
+            "no record data."
+        ),
+        tag="Modules",
+        features=["client-portal", "modules"],
+        roles=STAFF,
+        scopes=["invoices:read"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "id", "url"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method"]},
+                "id": {"$ref": "#/components/schemas/Uuid"},
+                "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
+            },
+        },
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "not_found", "validation_failed", "conflict"],
+        extra_parameters=[
+            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
+            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
+        ],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "get",
         "/api/v1/nav/context",
         operation_id="getNavContext",
         summary="Sidebar context",

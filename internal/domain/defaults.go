@@ -17,6 +17,10 @@ const (
 	// MarketplaceAddress is a sentinel until the marketplace task publishes a hostname.
 	// ponytail: sentinel is not a URL. Upgrade path: replace it with the marketplace origin. trigger: marketplace task publishes the service URL.
 	MarketplaceAddress = "togavsu-marketplace"
+	// InvoicesDueSoonDays is the invoices.due_soon module event window (PRD batch 3,
+	// CORE-41): each open invoice due today or in the next 14 days. It is part of the
+	// module event contract, so modules can pick their own reminder days inside it.
+	InvoicesDueSoonDays = 14
 )
 
 // Registry fallbacks. Practice uses these only when the settings registry is absent.
