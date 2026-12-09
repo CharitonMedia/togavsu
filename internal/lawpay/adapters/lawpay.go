@@ -11,28 +11,46 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // LawPay is the LawPay gateway (Unified's src/lib/lawpay.ts): charge an account, refund all
-// or part of a charge, read a transaction.
+// or part of a charge, read a transaction, and run 8am's recurring and scheduled charges
+// (PRD 5.3). A gateway that has no schedules answers ErrNotSupported.
 type LawPay interface {
 	Charge(ctx context.Context, r ChargeRequest) (Transaction, error)              // POST /charges
 	Refund(ctx context.Context, chargeID string, cents int64) (Transaction, error) // POST /charges/{id}/refund
 	Transaction(ctx context.Context, id string) (Transaction, error)               // GET /transactions/{id}
+
+	CreateRecurring(ctx context.Context, r RecurringRequest) (Recurring, error)                                   // POST /recurring/charges
+	GetRecurring(ctx context.Context, id string) (Recurring, error)                                               // GET /recurring/charges/{id}
+	ListOccurrences(ctx context.Context, id string) ([]Occurrence, error)                                         // GET /recurring/charges/{id}/occurrences
+	UpdateRecurringMethod(ctx context.Context, id, tokenID, idempotencyKey string) (Recurring, error)             // PATCH /recurring/charges/{id}
+	UpdateRecurringSchedule(ctx context.Context, id string, s Schedule, idempotencyKey string) (Recurring, error) // PATCH /recurring/charges/{id}
+	CancelRecurring(ctx context.Context, id, idempotencyKey string) (Recurring, error)                            // PATCH /recurring/charges/{id}
+	ScheduleFromCharge(ctx context.Context, r ScheduleRequest) (Recurring, error)                                 // POST /charges/{id}/schedule
+	GetScheduled(ctx context.Context, id string) (Recurring, error)                                               // GET /recurring/charges/{id}
+	CancelScheduled(ctx context.Context, id, idempotencyKey string) (Recurring, error)                            // PATCH /recurring/charges/{id}
 }
 
 // ChargeRequest charges one LawPay account. TokenID is the hosted fields token; card or bank
-// data never reaches the module. Reference is the module's charge id.
+// data never reaches the module. Reference is the module's charge id. Recurring, when set,
+// adds 8am's recurring element so the same token also sets up later charges. A non-empty
+// IdempotencyKey is sent as the Idempotency-Key header.
 type ChargeRequest struct {
 	AccountID, TokenID, Reference string
 	AmountCents                   int64
+	Recurring                     *RecurringElement
+	IdempotencyKey                string
 }
 
 // Transaction is a LawPay transaction as the module needs it. Type is CHARGE or REFUND;
-// MethodType is card or bank; ChargeID is set on a refund.
+// MethodType is card or bank; ChargeID is set on a refund. RecurringChargeID is the
+// recurring charge a charge with a recurring element set up; empty when 8am made none.
 type Transaction struct {
 	ID, Type, Status, AccountID, ChargeID, MethodType, Reference string
 	AmountCents                                                  int64
+	RecurringChargeID                                            string
 }
 
 // LawPayError is a non-2xx LawPay answer: LawPay's message and code, and the HTTP status.
@@ -46,10 +64,14 @@ func (e *LawPayError) Error() string {
 }
 
 // LawPayHTTP is the live adapter: Basic auth with the secret key and an empty password,
-// amounts as the decimal string of integer cents.
+// amounts as the decimal string of integer cents. Zone is the firm's time zone (nil is
+// UTC) and Now the clock (nil is time.Now); together they refuse a schedule that starts
+// today or earlier before 8am is called.
 type LawPayHTTP struct {
 	Base, SecretKey string
 	HTTP            *http.Client
+	Zone            *time.Location
+	Now             func() time.Time
 }
 
 // NewLawPayHTTP uses the supplied transport without adding a request deadline.
@@ -68,6 +90,7 @@ type lawpayTx struct {
 	ChargeID  string          `json:"charge_id"`
 	Reference string          `json:"reference"`
 	Amount    json.RawMessage `json:"amount"`
+	Recurring string          `json:"recurring_charge_id"`
 	Method    struct {
 		Type string `json:"type"`
 	} `json:"method"`
@@ -79,19 +102,21 @@ func (t lawpayTx) transaction() (Transaction, error) {
 		return Transaction{}, err
 	}
 	return Transaction{ID: t.ID, Type: strings.ToUpper(t.Type), Status: strings.ToUpper(t.Status), AccountID: t.AccountID,
-		ChargeID: t.ChargeID, Reference: t.Reference, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents}, nil
+		ChargeID: t.ChargeID, Reference: t.Reference, MethodType: strings.ToLower(t.Method.Type), AmountCents: cents, RecurringChargeID: t.Recurring}, nil
 }
 
-func (l *LawPayHTTP) do(ctx context.Context, method, path string, body any) (_ Transaction, err error) {
-
+func (l *LawPayHTTP) do(ctx context.Context, method, path, key string, body any) (_ Transaction, err error) {
 	var tx lawpayTx
-	if err := l.request(ctx, method, path, body, &tx); err != nil {
+	if err := l.requestKey(ctx, method, path, key, body, &tx); err != nil {
 		return Transaction{}, err
 	}
 	return tx.transaction()
 }
 
-func (l *LawPayHTTP) request(ctx context.Context, method, path string, body, result any) error {
+// IdempotencyHeader carries a caller's idempotency key on a write.
+const IdempotencyHeader = "Idempotency-Key"
+
+func (l *LawPayHTTP) requestKey(ctx context.Context, method, path, key string, body, result any) error {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -108,6 +133,9 @@ func (l *LawPayHTTP) request(ctx context.Context, method, path string, body, res
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set(IdempotencyHeader, key)
 	}
 	resp, err := l.HTTP.Do(req)
 	if err != nil {
@@ -139,18 +167,32 @@ func (l *LawPayHTTP) request(ctx context.Context, method, path string, body, res
 	return json.Unmarshal(raw, result)
 }
 
-// Charge charges AmountCents to AccountID with the hosted fields token.
+// Charge charges AmountCents to AccountID with the hosted fields token. With a recurring
+// element it also sets up later charges on the same card or bank account; a schedule that
+// starts today or earlier is refused before 8am is called.
 func (l *LawPayHTTP) Charge(ctx context.Context, r ChargeRequest) (Transaction, error) {
-	return l.do(ctx, http.MethodPost, "/charges", map[string]string{"amount": strconv.FormatInt(r.AmountCents, decimalBase),
-		"account_id": r.AccountID, "method": r.TokenID})
+	if r.Recurring == nil {
+		return l.do(ctx, http.MethodPost, "/charges", r.IdempotencyKey, map[string]string{"amount": strconv.FormatInt(r.AmountCents, decimalBase),
+			"account_id": r.AccountID, "method": r.TokenID})
+	}
+	if err := l.checkSchedule(r.Recurring.Schedule); err != nil {
+		return Transaction{}, err
+	}
+	return l.do(ctx, http.MethodPost, "/charges", r.IdempotencyKey, struct {
+		Amount    string                `json:"amount"`
+		AccountID string                `json:"account_id"`
+		Method    string                `json:"method"`
+		Reference string                `json:"reference,omitempty"`
+		Recurring *wireRecurringElement `json:"recurring"`
+	}{cents(r.AmountCents), r.AccountID, r.TokenID, r.Reference, r.Recurring.wire()})
 }
 
 // Refund refunds cents of a charge.
 func (l *LawPayHTTP) Refund(ctx context.Context, chargeID string, cents int64) (Transaction, error) {
-	return l.do(ctx, http.MethodPost, "/charges/"+url.PathEscape(chargeID)+"/refund", map[string]string{"amount": strconv.FormatInt(cents, decimalBase)})
+	return l.do(ctx, http.MethodPost, "/charges/"+url.PathEscape(chargeID)+"/refund", "", map[string]string{"amount": strconv.FormatInt(cents, decimalBase)})
 }
 
 // Transaction reads one transaction.
 func (l *LawPayHTTP) Transaction(ctx context.Context, id string) (Transaction, error) {
-	return l.do(ctx, http.MethodGet, "/transactions/"+url.PathEscape(id), nil)
+	return l.do(ctx, http.MethodGet, "/transactions/"+url.PathEscape(id), "", nil)
 }
