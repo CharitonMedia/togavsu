@@ -410,6 +410,9 @@ func TestEmailChange(t *testing.T) {
 	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "email"); got != next {
 		t.Fatalf("me after confirm: %s", got)
 	}
+	if got := x.smtp.to("sam@firm.example"); len(got) != 1 || !strings.Contains(got[0].Data, "Your Togavsu email changed") {
+		t.Fatalf("the old address's change notice: %d messages", len(got))
+	}
 	if r := x.staff.do("POST", "/api/v1/me/email-change/confirm", map[string]any{"token": token}); r.code != http.StatusUnauthorized {
 		t.Fatalf("token reused: %d %s", r.code, r.body)
 	}

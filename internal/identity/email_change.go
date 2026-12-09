@@ -59,6 +59,11 @@ func (s *Service) RequestEmailChange(ctx context.Context, caller Caller, raw str
 	if err != nil || !user.Active {
 		return "", domain.Unauthenticated("sign in is required")
 	}
+	// ConfirmEmailChange can't change a demo sign-in button's account, so don't mail a
+	// token for one.
+	if err := guardDemoButtonChange(ctx, s.users, user.ID); err != nil {
+		return "", err
+	}
 	email, err := s.checkNewEmail(ctx, user, raw)
 	if err != nil {
 		return "", err
@@ -79,6 +84,12 @@ func (s *Service) RequestEmailChange(ctx context.Context, caller Caller, raw str
 		return "", err
 	}
 	return email, nil
+}
+
+// GuardEmailChange refuses up front an email change the demo keeps locked, so My profile
+// can say so before it checks the password. Outside the demo build it always passes.
+func (s *Service) GuardEmailChange(ctx context.Context, userID domain.ID) error {
+	return guardDemoButtonChange(ctx, s.users, userID)
 }
 
 // ConfirmEmailChange consumes the token and sets only the caller's email. A token issued

@@ -27,6 +27,8 @@ import (
 type IdentityAPI interface {
 	CreateUser(ctx context.Context, caller identity.Caller, in identity.NewUser) (domain.User, error)
 	ChangePassword(ctx context.Context, caller identity.Caller, current, next string) error
+	CheckPassword(ctx context.Context, caller identity.Caller, current string) error
+	GuardEmailChange(ctx context.Context, userID domain.ID) error
 	ResetTOTP(ctx context.Context, caller identity.Caller, factor identity.Factor) (identity.Enrollment, error)
 	ConfirmReset(ctx context.Context, caller identity.Caller, enrollmentToken, code string) ([]string, error)
 	RegenerateRecovery(ctx context.Context, caller identity.Caller, factor identity.Factor) ([]string, error)
@@ -94,6 +96,10 @@ type Accounts struct {
 	WallSvc  WallService
 	Profiles ProfileStore
 	Now      func() time.Time
+	// EmailChange and ConfirmEmail are the core's verified email change, each with its
+	// event: one mails a token to the new address, the other applies it.
+	EmailChange  func(ctx context.Context, p domain.Principal, email string) (string, error)
+	ConfirmEmail func(ctx context.Context, p domain.Principal, token string) (string, error)
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last
@@ -861,13 +867,49 @@ func (a *Accounts) ChangePassword(ctx context.Context, p domain.Principal, curre
 	if utf8.RuneCountInString(next) < fixed.PasswordMin {
 		return domain.Invalid("new_password", "the new password needs at least "+strconv.Itoa(fixed.PasswordMin)+" characters")
 	}
-	if err := a.Identity.ChangePassword(ctx, caller(p), current, next); err != nil {
-		if isCode(err, domain.CodeUnauthenticated) || isCode(err, domain.CodeForbidden) {
-			return domain.Forbidden("the current password is not correct")
-		}
-		return err
+	return currentPasswordErr(a.Identity.ChangePassword(ctx, caller(p), current, next))
+}
+
+// currentPasswordErr gives a wrong current password the screen's one message.
+func currentPasswordErr(err error) error {
+	if isCode(err, domain.CodeUnauthenticated) || isCode(err, domain.CodeForbidden) {
+		return domain.Forbidden("the current password is not correct")
 	}
-	return nil
+	return err
+}
+
+// RequestEmailChange checks the current password the way ChangePassword does, then mails
+// a confirmation token to the new address. The account keeps its email until
+// ConfirmEmailChange. A demo sign-in button's account is refused before the password.
+func (a *Accounts) RequestEmailChange(ctx context.Context, p domain.Principal, email, current string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	if a.EmailChange == nil {
+		return "", domain.NotFound("email change")
+	}
+	if err := a.Identity.GuardEmailChange(ctx, p.UserID); err != nil {
+		return "", err
+	}
+	if err := currentPasswordErr(a.Identity.CheckPassword(ctx, caller(p), current)); err != nil {
+		return "", err
+	}
+	return a.EmailChange(ctx, p, strings.TrimSpace(email))
+}
+
+// ConfirmEmailChange applies the mailed token and returns the new email.
+func (a *Accounts) ConfirmEmailChange(ctx context.Context, p domain.Principal, token string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", domain.Invalid("token", "paste the token from the email")
+	}
+	if a.ConfirmEmail == nil {
+		return "", domain.NotFound("email change")
+	}
+	return a.ConfirmEmail(ctx, p, token)
 }
 
 // StartTOTPReset proves the password and returns the new secret, shown once. The current

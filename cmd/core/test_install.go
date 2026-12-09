@@ -66,7 +66,7 @@ func testInstallCommand(ctx context.Context, command string, args []string, stdo
 			return 1
 		}
 		fmt.Fprintf(stdout, "Demo install ready: %s; admin %s; sign in with the demo role buttons.\n", in.FirmName, in.AdminEmail)
-		fmt.Fprintln(stdout, "Admins can find the generated backup passphrase in Admin > Backups (backups.passphrase).")
+		fmt.Fprintln(stdout, "The demo takes no backups, so nobody needs its backup passphrase. Setup made a random one that's never shown.")
 	} else {
 		summary, err := app.LoadSampleFirm(ctx)
 		if err != nil {
