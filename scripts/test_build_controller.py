@@ -3478,6 +3478,9 @@ class LaneBackendTests(unittest.TestCase):
             "marketplace safety decision record": {"docs/decisions/2026-12-06-marketplace-safety.md": "scope\n"},
             "batch 3 PRD": {"togavsu-features-batch3-prd.md": "scope\n"},
             "batch 3 acceptance index": {"docs/build/acceptance-batch3.json": "[]\n"},
+            "module review gate": {".github/workflows/module-checkpoint.yml": safe},
+            "module review policy": {"docs/build/prompts/module-review.md": "scope\n"},
+            "batch 3 module assignments": {"docs/build/module-tasks-batch3.json": "{}\n"},
             "module spec": {"docs/modules/email/SPEC.md": "scope\n"},
         }
         for label, files in cases.items():
