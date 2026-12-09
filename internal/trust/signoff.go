@@ -247,13 +247,19 @@ func (s *Service) signRoles(ctx context.Context) ([]domain.Role, error) {
 	return settings.RoleList(raw)
 }
 
-// allowSign checks that who may sign: trust read, not a client, and a role the firm
-// lists in trust.recon_signoff_roles.
-func (s *Service) allowSign(ctx context.Context, who domain.Principal) error {
+// allowRead is the first check on every sign-off call: trust read, not a client.
+func (s *Service) allowRead(ctx context.Context, who domain.Principal) error {
 	if clientOnly(who) {
 		return domain.Forbidden("role does not allow this trust operation")
 	}
-	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
+	return s.allow(ctx, who, domain.ResTrust, domain.ActionRead, "")
+}
+
+// allowSign checks that who holds a role the firm lists in trust.recon_signoff_roles.
+// Callers check the account's walls first, so someone outside a wall gets not_found
+// whatever their role.
+func (s *Service) allowSign(ctx context.Context, who domain.Principal) error {
+	if err := s.allowRead(ctx, who); err != nil {
 		return err
 	}
 	roles, err := s.signRoles(ctx)
@@ -275,10 +281,13 @@ func (s *Service) CanSign(ctx context.Context, who domain.Principal) bool {
 
 // allowReopen checks that who is an admin with trust read.
 func (s *Service) allowReopen(ctx context.Context, who domain.Principal) error {
-	if clientOnly(who) || !who.HasRole(domain.RoleAdmin) {
+	if err := s.allowRead(ctx, who); err != nil {
+		return err
+	}
+	if !who.HasRole(domain.RoleAdmin) {
 		return domain.Forbidden("Only an admin can reopen a signed reconciliation.")
 	}
-	return s.allow(ctx, who, domain.ResTrust, domain.ActionRead, "")
+	return nil
 }
 
 // unbalancedAllowed reads trust.recon_allow_unbalanced_signoff.
@@ -322,7 +331,7 @@ func (s *Service) reconForWrite(ctx context.Context, who domain.Principal, id do
 // and the report PDF is saved. A reconciliation that doesn't balance needs an
 // explanation, and is refused when trust.recon_allow_unbalanced_signoff is off.
 func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, id domain.ID, in SignoffInput, key string) (Signoff, error) {
-	if err := s.allowSign(ctx, who); err != nil {
+	if err := s.allowRead(ctx, who); err != nil {
 		return Signoff{}, err
 	}
 	var out Signoff
@@ -333,6 +342,9 @@ func (s *Service) SignReconciliation(ctx context.Context, who domain.Principal, 
 		}
 		r, err := s.reconForWrite(ctx, who, id)
 		if err != nil {
+			return err
+		}
+		if err := s.allowSign(ctx, who); err != nil {
 			return err
 		}
 		out, _, err = idem(ctx, s, who, "trust.signoff/"+string(id), key, in, func() (Signoff, error) {
@@ -361,7 +373,7 @@ type SignWorksheetInput struct {
 // SignWorksheet saves a reconciliation for the worksheet through the Reconcile service
 // and signs it, in one transaction, so a refused sign-off stores nothing.
 func (s *Service) SignWorksheet(ctx context.Context, who domain.Principal, in SignWorksheetInput, key string) (Signoff, error) {
-	if err := s.allowSign(ctx, who); err != nil {
+	if err := s.allowRead(ctx, who); err != nil {
 		return Signoff{}, err
 	}
 	if !validDate(in.EndOn) {
@@ -375,6 +387,9 @@ func (s *Service) SignWorksheet(ctx context.Context, who domain.Principal, in Si
 		}
 		b, _, err := s.readBook(ctx, who, in.TrustAccountID)
 		if err != nil {
+			return err
+		}
+		if err := s.allowSign(ctx, who); err != nil {
 			return err
 		}
 		out, _, err = idem(ctx, s, who, "trust.signoff_worksheet", key, in, func() (Signoff, error) {
@@ -421,7 +436,7 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 	if err != nil {
 		return Signoff{}, err
 	}
-	version := 1
+	var version int
 	for _, row := range rows {
 		if row.Action == signoffAction && row.Reconciliation == r.ID {
 			return Signoff{}, domain.Conflict("This reconciliation is already signed. Open it to see the report.")
@@ -430,6 +445,7 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 			version++
 		}
 	}
+	version++
 	for _, row := range liveSignoffs(rows) {
 		if row.StatementOn == r.StatementOn {
 			return Signoff{}, domain.Conflict("The reconciliation for " + r.StatementOn + " is already signed. An admin can reopen it to sign a new version.")
@@ -461,7 +477,7 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 		if err := s.fillMatchAmounts(ctx, &m); err != nil {
 			return Signoff{}, err
 		}
-		groups = append(groups, b.signedMatch(m))
+		groups = append(groups, s.signedMatch(ctx, b, m))
 	}
 	snap, err := json.Marshal(signoffSnapshot{Worksheet: ws, MatchGroups: groups})
 	if err != nil {
@@ -507,13 +523,10 @@ func (s *Service) signOne(ctx context.Context, who domain.Principal, r Reconcili
 // writes a reopen row and a new, unsigned reconciliation through the Reconcile service;
 // the signed version and its report stay. Matches in the period can change again.
 func (s *Service) ReopenReconciliation(ctx context.Context, who domain.Principal, id domain.ID, in ReopenInput, key string) (ReopenResult, error) {
-	if err := s.allowReopen(ctx, who); err != nil {
+	if err := s.allowRead(ctx, who); err != nil {
 		return ReopenResult{}, err
 	}
 	reason := strings.TrimSpace(in.Reason)
-	if reason == "" {
-		return ReopenResult{}, domain.Invalid("reason", "Write why you're reopening it. The reason is kept with the signed version.")
-	}
 	var out ReopenResult
 	var events []Event
 	joined, err := s.tx(ctx, func(ctx context.Context) error {
@@ -523,6 +536,12 @@ func (s *Service) ReopenReconciliation(ctx context.Context, who domain.Principal
 		r, err := s.reconForWrite(ctx, who, id)
 		if err != nil {
 			return err
+		}
+		if err := s.allowReopen(ctx, who); err != nil {
+			return err
+		}
+		if reason == "" {
+			return domain.Invalid("reason", "Write why you're reopening it. The reason is kept with the signed version.")
 		}
 		out, _, err = idem(ctx, s, who, "trust.reopen/"+string(id), key, in, func() (ReopenResult, error) {
 			rows, err := s.signoffRows(ctx, r.TrustAccountID)
@@ -613,10 +632,7 @@ func signoffView(row signoffRow, all []signoffRow) (Signoff, error) {
 // readSignoffs checks trust read and the account's walls for a reconciliation, then
 // answers it with every sign-off row of its account.
 func (s *Service) readSignoffs(ctx context.Context, who domain.Principal, id domain.ID) (Reconciliation, []signoffRow, error) {
-	if clientOnly(who) {
-		return Reconciliation{}, nil, domain.Forbidden("role does not allow this trust operation")
-	}
-	if err := s.allow(ctx, who, domain.ResTrust, domain.ActionRead, ""); err != nil {
+	if err := s.allowRead(ctx, who); err != nil {
 		return Reconciliation{}, nil, err
 	}
 	r, err := s.reconForWrite(ctx, who, id)
@@ -762,4 +778,26 @@ func (s *Service) ReportCSV(ctx context.Context, who domain.Principal, id domain
 	}
 	cw.Flush()
 	return buf.Bytes(), so, cw.Error()
+}
+
+// signoffLabels says, for each reconciliation, whether it is signed, which version, and
+// whether that version was reopened. The history screen and its CSV show the same words.
+func (s *Service) signoffLabels(ctx context.Context, recons []Reconciliation) (map[domain.ID]string, error) {
+	out := map[domain.ID]string{}
+	signed, reopened, err := s.signoffByRecon(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range recons {
+		row, ok := signed[rec.ID]
+		switch {
+		case ok && reopened[rec.ID]:
+			out[rec.ID] = fmt.Sprintf("Version %d, reopened", row.Version)
+		case ok:
+			out[rec.ID] = fmt.Sprintf("Signed, version %d", row.Version)
+		default:
+			out[rec.ID] = "Not signed"
+		}
+	}
+	return out, nil
 }

@@ -3,6 +3,7 @@ package trust
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -12,7 +13,7 @@ import (
 // are opened, and a reopened version keeps its own report.
 
 // signedMatch writes a match group out for the snapshot.
-func (b *book) signedMatch(m Match) SignedMatch {
+func (s *Service) signedMatch(ctx context.Context, b *book, m Match) SignedMatch {
 	out := SignedMatch{ID: m.ID, Automatic: m.Automatic, AmountCents: m.AmountCents, BankLineIDs: m.BankLineIDs, LedgerIDs: m.LedgerIDs,
 		BankLines: []string{}, LedgerEntries: []string{}}
 	for _, id := range m.BankLineIDs {
@@ -22,7 +23,8 @@ func (b *book) signedMatch(m Match) SignedMatch {
 	}
 	for _, id := range m.LedgerIDs {
 		if e, ok := b.entry(id); ok {
-			out.LedgerEntries = append(out.LedgerEntries, e.BookOn+" "+e.ClientName+", "+e.MatterLabel+": "+e.Description+" "+e.Signed.String())
+			who := clientMatter(s.clientName(ctx, e.ClientID), s.matterLabel(ctx, e.MatterID))
+			out.LedgerEntries = append(out.LedgerEntries, e.BookOn+" "+who+": "+e.Description+" "+e.Signed.String())
 		}
 	}
 	return out
@@ -110,21 +112,10 @@ func (s *Service) reportDoc(ctx context.Context, a Account, so Signoff) ReportDo
 		}
 		bank := "None"
 		if len(m.BankLines) > 0 {
-			bank = joinLines(m.BankLines)
+			bank = strings.Join(m.BankLines, "; ")
 		}
-		rows = append(rows, []string{bank, joinLines(m.LedgerEntries), how, money(m.AmountCents)})
+		rows = append(rows, []string{bank, strings.Join(m.LedgerEntries, "; "), how, money(m.AmountCents)})
 	}
 	doc.Sections = append(doc.Sections, ReportSection{key: SectionMatches, Heading: "Match groups", Columns: groups, Rows: rows, Empty: "No matches in this period."})
 	return doc
-}
-
-func joinLines(v []string) string {
-	out := ""
-	for i, l := range v {
-		if i > 0 {
-			out += "; "
-		}
-		out += l
-	}
-	return out
 }

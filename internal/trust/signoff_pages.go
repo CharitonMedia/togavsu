@@ -235,22 +235,9 @@ func (h *Handler) worksheetSignCard(r *http.Request, p domain.Principal, account
 
 // signoffStates labels each listed reconciliation's sign-off for the history table.
 func (h *Handler) signoffStates(r *http.Request, recons []Reconciliation) map[domain.ID]string {
-	out := map[domain.ID]string{}
-	signed, reopened, err := h.Svc.signoffByRecon(r.Context())
+	out, err := h.Svc.signoffLabels(r.Context(), recons)
 	if err != nil {
-		return out
-	}
-	for _, rec := range recons {
-		row, ok := signed[rec.ID]
-		switch {
-		case ok && reopened[rec.ID]:
-			out[rec.ID] = fmt.Sprintf("Version %d, reopened", row.Version)
-		case ok:
-			out[rec.ID] = fmt.Sprintf("Signed, version %d", row.Version)
-		default:
-			out[rec.ID] = "Not signed"
-		}
+		return map[domain.ID]string{}
 	}
 	return out
 }
-

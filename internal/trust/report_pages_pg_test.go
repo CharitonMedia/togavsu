@@ -85,7 +85,7 @@ func TestPGReportPageAccountFilters(t *testing.T) {
 					}
 					expected := []string{row["client"], row["matter"], row["balance"]}
 					if page.path == "reconciliation" {
-						expected = []string{row["statement_on"], "Other account ****5555", row["statement_balance"], row["ledger_total"], row["client_balances_sum"], row["statement_difference"]}
+						expected = []string{row["statement_on"], "Other account ****5555", row["statement_balance"], row["ledger_total"], row["client_balances_sum"], row["statement_difference"], row["signoff"]}
 					}
 					var cells []string
 					for _, cell := range regexp.MustCompile(`(?s)<td[^>]*>(.*?)</td>`).FindAllSubmatch(tbody, -1) {
