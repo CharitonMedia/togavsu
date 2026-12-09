@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -802,8 +803,13 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms = append(ms, eventModuleMigration(t)...)
-	if len(ms) != 4 || ms[len(ms)-1].Version != 1550 {
-		t.Fatalf("event module migration not last: %v", ms)
+	sort.Slice(ms, func(i, j int) bool { return ms[i].Version < ms[j].Version })
+	var versions []int
+	for _, m := range ms {
+		versions = append(versions, m.Version)
+	}
+	if !reflect.DeepEqual(versions, []int{1, 200, 1550, 2150}) {
+		t.Fatalf("unexpected migration versions: %v", versions)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
 		t.Fatal(err)

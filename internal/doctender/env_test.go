@@ -70,58 +70,33 @@ func testDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
-		t.Fatal(err)
-	}
-	if err := files.Migrate(ctx, plain); err != nil {
-		t.Fatalf("files migrations: %v", err)
-	}
-	// Doc Tender's own migrations are split around the core ones below so
-	// schema_migrations stays ordered: its 800-range first, later ones after.
-	dtAll, err := Migrations()
+	fileMigrations, err := files.Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var dtEarly, dtLate []db.Migration
-	for _, m := range dtAll {
-		if m.Version < 1302 {
-			dtEarly = append(dtEarly, m)
-		} else {
-			dtLate = append(dtLate, m)
-		}
-	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtEarly}); err != nil {
-		t.Fatalf("doc tender migrations: %v", err)
-	}
-	// CORE-17 library column (module-core 1300-1399) after Doc Tender's 800-range so
-	// schema_migrations stays ordered when packages migrate separately.
-	libSQL, err := os.ReadFile("../core/migrations/1302_library_files.sql")
+	dtMigrations, err := Migrations()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib, err := db.LoadFS(fstest.MapFS{"1302_library_files.sql": {Data: libSQL}})
-	if err != nil {
+	if err := db.ValidateMigrationVersions(fileMigrations); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: lib}); err != nil {
-		t.Fatalf("library migration: %v", err)
-	}
-	// Apply the core migrations used by this standalone domain after its tables.
-	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
+	ms = append(ms, fileMigrations...)
+	ms = append(ms, dtMigrations...)
+	// Apply the same migrations as one ordered set, including later embedded core updates.
+	for _, name := range []string{"1302_library_files.sql", "1550_event_module.sql", "1801_matter_intake.sql"} {
 		raw, err := os.ReadFile("../core/migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ms, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
-			t.Fatal(err)
-		}
+		ms = append(ms, release...)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: dtLate}); err != nil {
-		t.Fatalf("doc tender migrations: %v", err)
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
 	}
 
 	_ = plain.Close()
