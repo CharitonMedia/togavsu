@@ -170,6 +170,7 @@ SETTINGS: list[dict] = [
     _s('files.encrypt_s3', 'boolean', 'files_storage', True, 'Files on S3-compatible storage are always encrypted.', locked=True),
     _s('files.encrypt_dropbox', 'boolean', 'files_storage', True, 'Files on Dropbox storage are always encrypted.', locked=True),
     _s('files.publication_grant_minutes', 'integer', 'files_storage', 60, "How long a module's permission to add files on its own lasts. Each permission covers one matter, or files with no matter yet. It's counted from when Togavsu gives it.", minimum=1, maximum=1440),
+    _s('files.share_link_minutes', 'integer', 'files_storage', 60, 'How long a file share link works. Default 60 minutes. A texting module asks for these links to hand a picture or PDF to its provider. Each link opens the file once, and stops working when this time runs out.', minimum=1, maximum=1440),
     _s('editor.lock_timeout', 'string', 'document_editor', '5m0s', 'How long a file stays locked for editing after the editor stops renewing the lock. It takes a duration such as 90s, 15m, or 12h.'),
     _s('editor.max_runs', 'integer', 'document_editor', 2, 'How many editor runs can go at the same time. Default 2.', minimum=1, maximum=32),
     _s('editor.run_timeout', 'string', 'document_editor', '1m0s', 'Longest time one editor run can take. Default 60 seconds. It takes a duration such as 90s, 15m, or 12h.'),

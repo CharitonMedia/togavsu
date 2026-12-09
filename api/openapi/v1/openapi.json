@@ -11046,6 +11046,130 @@
         }
       }
     },
+    "/api/v1/contacts/lookup-phone": {
+      "get": {
+        "operationId": "lookupContactPhone",
+        "summary": "Find contacts by phone number",
+        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; the running core sends the code validation.",
+        "tags": [
+          "Contacts"
+        ],
+        "parameters": [
+          {
+            "name": "e164",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\+[1-9][0-9]{6,14}$"
+            },
+            "description": "Phone number in E.164 form, such as +15555550100. Encode the plus as %2B."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneLookupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "contacts",
+          "contact-channels"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "contacts:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "lookupContactPhone",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation"
+        ]
+      }
+    },
     "/api/v1/contacts/{contact_id}/merge": {
       "post": {
         "operationId": "mergeContact",
@@ -45156,6 +45280,230 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/share-link": {
+      "get": {
+        "operationId": "getFileShareLink",
+        "summary": "Get a file share link",
+        "description": "Returns url and expires_at: a short-lived address that serves this file's current version once, with no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. The link stops working after files.share_link_minutes (60 by default) or after its first use. Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never appears in the audit log, events or another response. Returns the code validation on the firm domain when the install has no domain set.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter file_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileShareLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "file-share-links"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "files:read",
+            "files:share"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "file",
+          "attorney_only_files": "not_found",
+          "access_cases": [
+            {
+              "role": "staff",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "staff",
+              "matter_walled": true,
+              "on_wall": false,
+              "result": "not_found"
+            }
+          ],
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getFileShareLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation"
+        ]
+      }
+    },
+    "/share/f/{share_token}": {
+      "get": {
+        "operationId": "downloadFileShareLink",
+        "summary": "Open a file share link",
+        "description": "The address from getFileShareLink is the credential. The first request within files.share_link_minutes returns the file's current version. Later requests, and any request after the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is checked again for the person or module that made the link, so a file walled, trashed or quarantined since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, plain text) opens inline, and anything else, HTML and SVG included, is an attachment with Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked against the version's SHA-256 as they stream, and a failed check breaks the transfer.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "share_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "description": "Path parameter share_token."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "file-share-links"
+        ],
+        "x-togavsu-access": {
+          "roles": [],
+          "scopes": [],
+          "public": true,
+          "matter_wall": false,
+          "client": "public"
+        },
+        "x-togavsu-events": [
+          "file.downloaded"
+        ],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "downloadFileShareLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "base64",
+              "media_type": "application/octet-stream"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [],
+        "x-togavsu-error-codes": [
+          "gone"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/versions/{version_id}/restore": {
       "post": {
         "operationId": "restoreFileVersion",
@@ -53104,6 +53452,169 @@
           {
             "bearerAuth": []
           }
+        ]
+      }
+    },
+    "/api/v1/portal/links": {
+      "get": {
+        "operationId": "getPortalLink",
+        "summary": "Get a client portal address",
+        "description": "CORE-42. Returns the client portal address for one record so a module that texts or emails a client never builds one. kind invoice gives the address the core's invoice email carries, https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or payment_method link is checked against a plan record only once the payment plan work registers its check; until then any well-formed id gets an address. A bad id or kind returns the code validation. Every address needs the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, the client portal module is off. invoices:read covers all three kinds because the address carries no record data.",
+        "tags": [
+          "Modules"
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "invoice",
+                "plan",
+                "payment_method"
+              ]
+            },
+            "description": "The record the address is for."
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "The invoice or payment plan id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "id",
+                    "url"
+                  ],
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "invoice",
+                        "plan",
+                        "payment_method"
+                      ]
+                    },
+                    "id": {
+                      "$ref": "#/components/schemas/Uuid"
+                    },
+                    "url": {
+                      "type": "string",
+                      "format": "uri",
+                      "description": "Absolute https address on the firm's host."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "client-portal",
+          "modules"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "invoices:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getPortalLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "not_found",
+          "validation",
+          "conflict"
         ]
       }
     },
@@ -74338,6 +74849,86 @@
           "e164"
         ]
       },
+      "PhoneLookupMatter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "on_hold"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "name",
+          "status"
+        ],
+        "description": "An open or on-hold matter the caller may read."
+      },
+      "PhoneLookupContact": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "name": {
+            "type": "string",
+            "description": "The contact's display name."
+          },
+          "phone_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhoneLookupMatter"
+            }
+          }
+        },
+        "required": [
+          "contact_id",
+          "name",
+          "phone_id",
+          "matters"
+        ],
+        "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out."
+      },
+      "PhoneLookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhoneLookupContact"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Every contact holding the number, by name."
+      },
       "ContactTag": {
         "type": "object",
         "additionalProperties": false,
@@ -83778,6 +84369,7 @@
           "files.encrypt_s3",
           "files.encrypt_dropbox",
           "files.publication_grant_minutes",
+          "files.share_link_minutes",
           "editor.lock_timeout",
           "editor.max_runs",
           "editor.run_timeout",
@@ -85398,6 +85990,26 @@
         ],
         "description": "Mail filing task authorization, valid for 15 minutes."
       },
+      "FileShareLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Absolute address that serves the file once. Shown only in this response."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "description": "A short-lived single-file address (CORE-44)."
+      },
       "ModuleMailResult": {
         "type": "object",
         "additionalProperties": false,
@@ -86440,6 +87052,77 @@
                 "type": "null"
               }
             ]
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "invoices.* and payments.*: the invoice the event is about."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "payments.plan_*: the payment plan."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "occurrence_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "payments.plan_occurrence_*: the installment."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "autopay_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "payments.autopay_*: the autopay source."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid",
+                "description": "payments.*: the recorded payment, when there is one."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "amount_cents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "description": "invoices.*: the invoice's balance due when the event was queued. payments.*: the amount of the installment or charge. In cents."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -86451,7 +87134,7 @@
           "record_id",
           "summary"
         ],
-        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nX-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
+        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nCore update 3 (CORE-41) adds invoices.sent (sent beside invoice.sent), invoices.due_soon (once a day for each open invoice due today or in the next 14 days), calendar.event_created, calendar.event_updated, and calendar.event_deleted (sent beside calendar_event.*), and the payments.* plan and autopay events. They need the same read scope as the record they name (invoices:read, calendar:read, payments:read) and follow the same wall rules. invoices.* and payments.* add invoice_id, plan_id, occurrence_id, autopay_id, payment_id, and amount_cents where they apply. None carries card or bank details. An event sent under a second name has its own id, so a module that subscribes to both names gets both.\n\nX-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
       },
       "Backup": {
         "type": "object",
@@ -95268,6 +95951,45 @@
     "invoice.viewed": [
       "invoices:read"
     ],
+    "invoices.sent": [
+      "invoices:read"
+    ],
+    "invoices.due_soon": [
+      "invoices:read"
+    ],
+    "calendar.event_created": [
+      "calendar:read"
+    ],
+    "calendar.event_updated": [
+      "calendar:read"
+    ],
+    "calendar.event_deleted": [
+      "calendar:read"
+    ],
+    "payments.plan_offered": [
+      "payments:read"
+    ],
+    "payments.plan_activated": [
+      "payments:read"
+    ],
+    "payments.plan_occurrence_paid": [
+      "payments:read"
+    ],
+    "payments.plan_occurrence_failed": [
+      "payments:read"
+    ],
+    "payments.plan_completed": [
+      "payments:read"
+    ],
+    "payments.plan_cancelled": [
+      "payments:read"
+    ],
+    "payments.autopay_scheduled": [
+      "payments:read"
+    ],
+    "payments.autopay_failed": [
+      "payments:read"
+    ],
     "doc_tender.exception_opened": [
       "doc_tender:read"
     ]
@@ -95923,6 +96645,17 @@
       "minimum": 1,
       "maximum": 1440,
       "help": "How long a module's permission to add files on its own lasts. Each permission covers one matter, or files with no matter yet. It's counted from when Togavsu gives it."
+    },
+    {
+      "key": "files.share_link_minutes",
+      "type": "integer",
+      "tab": "files_storage",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 1440,
+      "help": "How long a file share link works. Default 60 minutes. A texting module asks for these links to hand a picture or PDF to its provider. Each link opens the file once, and stops working when this time runs out."
     },
     {
       "key": "editor.lock_timeout",
@@ -97775,6 +98508,10 @@
       "description": "Read file metadata, versions, and renditions."
     },
     {
+      "scope": "files:share",
+      "description": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service."
+    },
+    {
       "scope": "files:write",
       "description": "Upload, rename, move, and trash files."
     },
@@ -97985,6 +98722,9 @@
     "backup_destination.updated",
     "backup_upload.created",
     "calendar.*",
+    "calendar.event_created",
+    "calendar.event_deleted",
+    "calendar.event_updated",
     "calendar_event.created",
     "calendar_event.deleted",
     "calendar_event.updated",
@@ -98065,6 +98805,8 @@
     "invoice.updated",
     "invoice.viewed",
     "invoice.voided",
+    "invoices.due_soon",
+    "invoices.sent",
     "layout.applied",
     "layout.created",
     "layout.default_set",
@@ -98118,6 +98860,14 @@
     "payment.refunded",
     "payment.reversed",
     "payment.updated",
+    "payments.autopay_failed",
+    "payments.autopay_scheduled",
+    "payments.plan_activated",
+    "payments.plan_cancelled",
+    "payments.plan_completed",
+    "payments.plan_occurrence_failed",
+    "payments.plan_occurrence_paid",
+    "payments.plan_offered",
     "practice_area.created",
     "practice_area.updated",
     "problem_report.created",
