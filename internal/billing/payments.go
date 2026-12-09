@@ -509,6 +509,12 @@ func (s *Service) ReversePayment(ctx context.Context, p domain.Principal, id dom
 // any rest is a second transfer and payment for the invoice's other lines. The fee payment
 // is returned when there is one.
 func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents) (Payment, TrustPosted, error) {
+	return s.applyTrust(ctx, p, invoiceID, client, account, amount, "", nil)
+}
+
+// applyTrust is ApplyTrust with the transfer's description, when the system applies trust
+// for a reason of its own (autopay), and a step that joins the same transaction.
+func (s *Service) applyTrust(ctx context.Context, p domain.Principal, invoiceID, client, account domain.ID, amount domain.Cents, desc string, after func(t *txn, applied Payment) error) (Payment, TrustPosted, error) {
 	if err := amountField("amount_cents", amount); err != nil {
 		return Payment{}, TrustPosted{}, err
 	}
@@ -561,14 +567,22 @@ func (s *Service) ApplyTrust(ctx context.Context, p domain.Principal, invoiceID,
 				rest -= fee
 			}
 		}
-		if !positive(int64(rest)) {
-			return nil
+		if positive(int64(rest)) {
+			if desc == "" {
+				desc = "Applied to invoice " + inv.Number
+			}
+			other, otherPosted, err := s.transfer(t, inv, client, account, rest, desc, false)
+			if err != nil {
+				return err
+			}
+			if out.ID.IsZero() {
+				out, posted = other, otherPosted
+			}
 		}
-		other, otherPosted, err := s.transfer(t, inv, client, account, rest, "Applied to invoice "+inv.Number, false)
-		if out.ID.IsZero() {
-			out, posted = other, otherPosted
+		if after != nil {
+			return after(t, out)
 		}
-		return err
+		return nil
 	})
 	return out, posted, err
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"database/sql"
 	"io"
 	"sort"
 	"strconv"
@@ -228,6 +229,13 @@ type Service struct {
 	// PortalLink is an invoice's client portal address for the invoice email, the same
 	// address GET /api/v1/portal/links returns (CORE-42). Nil or "" leaves the link out.
 	PortalLink func(ctx context.Context, invoice domain.ID) string
+	// autopayDB holds the invoice autopay tables (autopay_store.go); nil turns autopay off.
+	autopayDB *sql.DB
+	// autopayMu serializes autopay's LawPay calls, so a send, a balance change, the poll
+	// and a stop never act on one scheduled charge at the same time.
+	autopayMu     sync.Mutex
+	autopayPollMu sync.Mutex
+	autopayPolled time.Time
 }
 
 // New returns a service.
@@ -464,6 +472,8 @@ func (s *Service) write(ctx context.Context, p domain.Principal, fn func(t *txn)
 	if len(t.trust) > 0 && s.d.Trust != nil {
 		s.d.Trust.Committed(context.WithoutCancel(ctx), t.trust...)
 	}
+	// Invoice autopay follows each sent invoice and each balance change (PRD 5.7).
+	s.afterCommit(ctx, t)
 	return nil
 }
 

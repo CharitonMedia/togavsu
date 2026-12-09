@@ -1,0 +1,251 @@
+package billing
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// Invoice autopay rows (batch 3 PRD 5.9) live in the invoice_autopay and
+// invoice_autopay_charges tables of core migration 2240. Every query goes through
+// audit.Conn, so a write inside a billing transaction commits with its audit rows and
+// events. No column holds a card number, bank account number, token or LawPay key.
+
+// Autopay and autopay charge statuses (PRD 5.9).
+const (
+	AutopayActive  = "active"
+	AutopayStopped = "stopped"
+
+	AutopayChargeScheduled = "scheduled"
+	AutopayChargePaid      = "paid"
+	AutopayChargeFailed    = "failed"
+	AutopayChargeCancelled = "cancelled"
+)
+
+// InvoiceAutopay is a client's standing authorization to pay a matter's future invoices
+// from the card or bank account of one LawPay charge, up to CapCents per invoice.
+// MatterName and ContactName are read for display and not stored.
+type InvoiceAutopay struct {
+	ID                domain.ID       `json:"id"`
+	MatterID          domain.ID       `json:"matter_id"`
+	MatterName        string          `json:"matter_name"`
+	ContactID         domain.ID       `json:"contact_id"`
+	ContactName       string          `json:"contact_name"`
+	ClientUserID      domain.ID       `json:"client_user_id"`
+	SourceChargeID    string          `json:"source_charge_id"`
+	SourcePaymentID   domain.ID       `json:"source_payment_id,omitempty"`
+	CapCents          domain.Cents    `json:"cap_cents"`
+	AuthorizationText string          `json:"authorization_text"`
+	AuthorizedAt      time.Time       `json:"authorized_at"`
+	AuthorizedIP      string          `json:"authorized_ip"`
+	Status            string          `json:"status"`
+	StoppedAt         *time.Time      `json:"stopped_at,omitempty"`
+	StoppedBy         domain.ID       `json:"stopped_by,omitempty"`
+	CreatedAt         time.Time       `json:"created_at"`
+	UpdatedAt         time.Time       `json:"updated_at"`
+	Charges           []AutopayCharge `json:"charges"`
+}
+
+// AutopayCharge is one invoice charge LawPay holds for an autopay. ScheduledID is the
+// LawPay scheduled charge id; TransactionID is set once LawPay has charged it.
+// InvoiceNumber is read for display and not stored.
+type AutopayCharge struct {
+	ID            domain.ID    `json:"id"`
+	AutopayID     domain.ID    `json:"autopay_id"`
+	InvoiceID     domain.ID    `json:"invoice_id"`
+	InvoiceNumber string       `json:"invoice_number"`
+	MatterID      domain.ID    `json:"matter_id"`
+	ScheduledID   string       `json:"scheduled_id"`
+	AmountCents   domain.Cents `json:"amount_cents"`
+	ScheduledFor  string       `json:"scheduled_for"`
+	Status        string       `json:"status"`
+	TransactionID string       `json:"lawpay_transaction_id,omitempty"`
+	PaymentID     domain.ID    `json:"payment_id,omitempty"`
+	FailureReason string       `json:"failure_reason,omitempty"`
+	CreatedAt     time.Time    `json:"created_at"`
+	UpdatedAt     time.Time    `json:"updated_at"`
+}
+
+// SetAutopayStore turns invoice autopay on with the core database that holds its tables.
+// While it is unset, the pay page offers no autopay and nothing is scheduled.
+func (s *Service) SetAutopayStore(pool *sql.DB) { s.autopayDB = pool }
+
+func (s *Service) apConn(ctx context.Context) audit.Querier { return audit.Conn(ctx, s.autopayDB) }
+
+const autopayColumns = `id, matter_id, contact_id, client_user_id, source_charge_id, source_payment_id, cap_cents,
+ authorization_text, authorized_at, authorized_ip, status, stopped_at, stopped_by, created_at, updated_at`
+
+const chargeColumns = `id, autopay_id, invoice_id, matter_id, scheduled_id, amount_cents, to_char(scheduled_for, 'YYYY-MM-DD'),
+ status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at`
+
+type rowScanner interface{ Scan(dest ...any) error }
+
+func scanAutopay(r rowScanner) (InvoiceAutopay, error) {
+	var a InvoiceAutopay
+	var stopped sql.NullTime
+	err := r.Scan(&a.ID, &a.MatterID, &a.ContactID, &a.ClientUserID, &a.SourceChargeID, &a.SourcePaymentID, &a.CapCents,
+		&a.AuthorizationText, &a.AuthorizedAt, &a.AuthorizedIP, &a.Status, &stopped, &a.StoppedBy, &a.CreatedAt, &a.UpdatedAt)
+	if stopped.Valid {
+		at := stopped.Time.UTC()
+		a.StoppedAt = &at
+	}
+	a.AuthorizedAt, a.CreatedAt, a.UpdatedAt = a.AuthorizedAt.UTC(), a.CreatedAt.UTC(), a.UpdatedAt.UTC()
+	a.Charges = []AutopayCharge{}
+	return a, err
+}
+
+func scanCharge(r rowScanner) (AutopayCharge, error) {
+	var c AutopayCharge
+	err := r.Scan(&c.ID, &c.AutopayID, &c.InvoiceID, &c.MatterID, &c.ScheduledID, &c.AmountCents, &c.ScheduledFor,
+		&c.Status, &c.TransactionID, &c.PaymentID, &c.FailureReason, &c.CreatedAt, &c.UpdatedAt)
+	c.CreatedAt, c.UpdatedAt = c.CreatedAt.UTC(), c.UpdatedAt.UTC()
+	return c, err
+}
+
+func (s *Service) queryAutopay(ctx context.Context, where string, args ...any) ([]InvoiceAutopay, error) {
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT `+autopayColumns+` FROM invoice_autopay `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []InvoiceAutopay
+	for rows.Next() {
+		a, err := scanAutopay(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) queryCharges(ctx context.Context, where string, args ...any) ([]AutopayCharge, error) {
+	rows, err := s.apConn(ctx).QueryContext(ctx, `SELECT `+chargeColumns+` FROM invoice_autopay_charges `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AutopayCharge
+	for rows.Next() {
+		c, err := scanCharge(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func first[T any](rows []T, err error) (*T, error) {
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return &rows[0], nil
+}
+
+// autopayRow reads one autopay; lock takes a row lock inside a billing transaction.
+func (s *Service) autopayRow(ctx context.Context, id domain.ID, lock bool) (InvoiceAutopay, error) {
+	q := `WHERE id = $1`
+	if lock {
+		q += ` FOR UPDATE`
+	}
+	a, err := first(s.queryAutopay(ctx, q, id))
+	if err != nil {
+		return InvoiceAutopay{}, err
+	}
+	if a == nil {
+		return InvoiceAutopay{}, domain.NotFound("invoice_autopay")
+	}
+	return *a, nil
+}
+
+// matterAutopay is the active autopay that pays matter's invoices: the newest one when
+// two clients on the matter each turned it on.
+func (s *Service) matterAutopay(ctx context.Context, matter domain.ID) (*InvoiceAutopay, error) {
+	return first(s.queryAutopay(ctx, `WHERE matter_id = $1 AND status = 'active' ORDER BY authorized_at DESC, id DESC`, matter))
+}
+
+func (s *Service) chargeRow(ctx context.Context, id domain.ID, lock bool) (*AutopayCharge, error) {
+	q := `WHERE id = $1`
+	if lock {
+		q += ` FOR UPDATE`
+	}
+	return first(s.queryCharges(ctx, q, id))
+}
+
+// scheduledCharge is the invoice's charge LawPay still holds, if any.
+func (s *Service) scheduledCharge(ctx context.Context, invoice domain.ID) (*AutopayCharge, error) {
+	return first(s.queryCharges(ctx, `WHERE invoice_id = $1 AND status = 'scheduled'`, invoice))
+}
+
+func (s *Service) insertAutopay(ctx context.Context, a InvoiceAutopay) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay (`+autopayColumns+`)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+		a.ID, a.MatterID, a.ContactID, a.ClientUserID, a.SourceChargeID, a.SourcePaymentID, int64(a.CapCents),
+		a.AuthorizationText, a.AuthorizedAt, a.AuthorizedIP, a.Status, nullTime(a.StoppedAt), a.StoppedBy, a.CreatedAt, a.UpdatedAt)
+	return err
+}
+
+func (s *Service) updateAutopay(ctx context.Context, a InvoiceAutopay) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay SET status = $2, stopped_at = $3, stopped_by = $4, updated_at = $5 WHERE id = $1`,
+		a.ID, a.Status, nullTime(a.StoppedAt), a.StoppedBy, a.UpdatedAt)
+	return err
+}
+
+func (s *Service) insertCharge(ctx context.Context, c AutopayCharge) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `INSERT INTO invoice_autopay_charges (id, autopay_id, invoice_id, matter_id, scheduled_id,
+ amount_cents, scheduled_for, status, lawpay_transaction_id, payment_id, failure_reason, created_at, updated_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		c.ID, c.AutopayID, c.InvoiceID, c.MatterID, c.ScheduledID, int64(c.AmountCents), c.ScheduledFor, c.Status,
+		c.TransactionID, c.PaymentID, c.FailureReason, c.CreatedAt, c.UpdatedAt)
+	return err
+}
+
+func (s *Service) updateCharge(ctx context.Context, c AutopayCharge) error {
+	_, err := s.apConn(ctx).ExecContext(ctx, `UPDATE invoice_autopay_charges SET status = $2, lawpay_transaction_id = $3, payment_id = $4,
+ failure_reason = $5, updated_at = $6 WHERE id = $1`, c.ID, c.Status, c.TransactionID, c.PaymentID, c.FailureReason, c.UpdatedAt)
+	return err
+}
+
+// notFound reports a missing record, which a read skips instead of failing.
+func notFound(err error) bool {
+	var api *domain.APIError
+	return errors.Is(err, ErrNotFound) || errors.As(err, &api) && api.Code == domain.CodeNotFound
+}
+
+func nullTime(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return *t
+}
+
+// chargesOf reads the charges of the given autopays, newest first.
+func (s *Service) chargesOf(ctx context.Context, ids []domain.ID) (map[domain.ID][]AutopayCharge, error) {
+	out := map[domain.ID][]AutopayCharge{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	list := make([]string, len(ids))
+	for i, id := range ids {
+		list[i] = string(id)
+	}
+	rows, err := s.queryCharges(ctx, `WHERE autopay_id = ANY(string_to_array($1, ',')) ORDER BY created_at DESC, id DESC`, strings.Join(list, ","))
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range rows {
+		if inv, err := s.invoice(ctx, c.InvoiceID); err == nil {
+			c.InvoiceNumber = inv.Number
+		} else if !notFound(err) {
+			return nil, err
+		}
+		out[c.AutopayID] = append(out[c.AutopayID], c)
+	}
+	return out, nil
+}

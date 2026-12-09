@@ -103,6 +103,8 @@ type PayInit struct {
 	SessionToken string       `json:"session_token,omitempty"`
 	AmountCents  domain.Cents `json:"amount_cents"`
 	Processor    string       `json:"processor"`
+	// Autopay is the autopay box the pay page shows, when it is offered (PRD 5.7).
+	Autopay *AutopayOffer `json:"autopay,omitempty"`
 }
 
 func (s *Service) depositAmount(ctx context.Context, n domain.Cents, optional bool) error {
@@ -168,6 +170,9 @@ func (s *Service) InitPortalPay(ctx context.Context, p domain.Principal, in PayR
 		return out, err
 	}
 	out.SessionToken, err = s.signPaySession(PaySession{ContactID: u.ContactID, MatterID: in.MatterID, Destination: DestTrust, Purpose: in.Purpose, AmountCents: in.AmountCents, ReplenishmentRequestID: in.ReplenishmentRequestID, IssuedAt: s.now()})
+	if offer := s.autopayOffer(ctx); offer.Offered {
+		out.Autopay = &offer
+	}
 	return out, err
 }
 func (s *Service) signPaySession(v PaySession) (string, error) {
@@ -207,6 +212,14 @@ type PayInput struct {
 	TokenID      string        `json:"token_id"`
 	SessionToken string        `json:"session_token"`
 	AmountCents  *domain.Cents `json:"amount_cents,omitempty"`
+	// Autopay is the pay page's autopay box: with it ticked, this charge becomes the source
+	// for the matter's future invoices up to AutopayCapCents each, under the words the
+	// client saw (PRD 5.7). The words must match the current setting.
+	Autopay                  bool          `json:"autopay,omitempty"`
+	AutopayCapCents          *domain.Cents `json:"autopay_cap_cents,omitempty"`
+	AutopayAuthorizationText string        `json:"autopay_authorization_text,omitempty"`
+	// ClientIP is the address the request came from, set by the core's handler.
+	ClientIP string `json:"-"`
 }
 type PayResult struct {
 	OK            bool         `json:"ok"`
@@ -215,6 +228,10 @@ type PayResult struct {
 	TransactionID string       `json:"lawpay_transaction_id"`
 	AmountCents   domain.Cents `json:"amount_cents"`
 	Status        string       `json:"status"`
+	// AutopayID is the autopay this payment turned on. AutopayNote says why it didn't
+	// turn on when the payment went through but autopay couldn't be saved.
+	AutopayID   domain.ID `json:"autopay_id,omitempty"`
+	AutopayNote string    `json:"autopay_note,omitempty"`
 }
 
 // PaymentError preserves the PMS error body and its HTTP status, including the
@@ -263,6 +280,9 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.depositAmount(ctx, amount, false); err != nil {
 		return PayResult{}, err
 	}
+	if err = s.checkAutopayInput(ctx, in); err != nil {
+		return PayResult{}, err
+	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {
 		return PayResult{}, err
@@ -279,7 +299,15 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.chargeError(ctx, tx, err, amount, v.MatterID, userAgent); err != nil {
 		return PayResult{}, err
 	}
-	return s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
+	res, err := s.recordChargedPayment(ctx, p, v.ContactID, v.MatterID, st.trustID, repl, amount, DestTrust, "trust_deposit", tx, userAgent)
+	if err != nil || !in.Autopay {
+		return res, err
+	}
+	if res.AutopayID, err = s.turnOnAutopay(context.WithoutCancel(ctx), p, in, v.ContactID, v.MatterID, res); err != nil {
+		s.logPaymentError(ctx, v.MatterID, "PAY-AUTOPAY-SAVE", "Autopay could not be saved after LawPay charge "+tx.ID+": "+err.Error(), userAgent, "")
+		res.AutopayNote = "Your payment went through, but autopay couldn't be turned on. Pay again with the box ticked, or contact the firm."
+	}
+	return res, nil
 }
 
 // activePayReplenishment preserves the session's matter/client binding while
@@ -523,6 +551,9 @@ func (s *Service) LawPayWebhook(ctx context.Context, raw []byte) error {
 		log.Printf("lawpay_webhook_log insert failed: %v", err)
 		return err
 	}
+	// A notice that names a scheduled autopay charge makes Togavsu read that charge from
+	// LawPay; the notice itself records nothing.
+	defer s.autopayNudge(ctx, raw)
 	if parseErr != nil || transactionID == "unknown" {
 		return nil
 	}
