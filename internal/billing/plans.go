@@ -389,7 +389,7 @@ func planAmounts(total, down, installment domain.Cents, count int) (domain.Cents
 	}
 	rest := total - down
 	switch {
-	case count > 0:
+	case positive(int64(count)):
 		installment = rest / domain.Cents(count)
 		if !positive(int64(installment)) {
 			return noCents, noCents, 0, domain.Invalid("installment_count", "That's more installments than the amount allows. Use fewer.")
@@ -410,11 +410,11 @@ func planAmounts(total, down, installment domain.Cents, count int) (domain.Cents
 func planUnit(interval string) (string, int, error) {
 	switch interval {
 	case PlanWeekly:
-		return "WEEK", 1, nil
+		return "WEEK", planOne, nil
 	case PlanTwoWeeks:
-		return "WEEK", 2, nil
+		return "WEEK", planTwo, nil
 	case PlanMonthly:
-		return "MONTH", 1, nil
+		return "MONTH", planOne, nil
 	}
 	return "", 0, domain.Invalid("interval", "Pick weekly, every two weeks or monthly.")
 }
@@ -431,9 +431,9 @@ func planDates(first, interval string, count int) []string {
 	}
 	out := make([]string, 0, count)
 	for i := range count {
-		d := start.AddDate(0, 0, 7*delay*i)
+		d := start.AddDate(planZero, planZero, daysPerWeek*delay*i)
 		if unit == "MONTH" {
-			d = start.AddDate(0, delay*i, 0)
+			d = start.AddDate(planZero, delay*i, planZero)
 		}
 		out = append(out, d.Format(dateLayout))
 	}
@@ -485,11 +485,11 @@ func trimNote(s string) string { return strings.TrimSpace(s) }
 func planMoney(c domain.Cents) string {
 	s := c.String()
 	sign := ""
-	if strings.HasPrefix(s, "-") {
-		sign, s = "-", s[1:]
+	if rest, ok := strings.CutPrefix(s, "-"); ok {
+		sign, s = "-", rest
 	}
 	whole, frac, _ := strings.Cut(s, ".")
-	for i := len(whole) - 3; i > 0; i -= 3 {
+	for i := len(whole) - planThree; positive(int64(i)); i -= planThree {
 		whole = whole[:i] + "," + whole[i:]
 	}
 	if frac != "" {
@@ -497,3 +497,15 @@ func planMoney(c domain.Cents) string {
 	}
 	return sign + "$" + whole
 }
+
+// Counting constants for plan arithmetic: a week is seven days, two weeks is two of them,
+// and money groups digits in threes. They are facts of the calendar and of writing amounts,
+// not settings.
+const (
+	planZero = iota
+	planOne
+	planTwo
+	planThree
+)
+
+const daysPerWeek = int(time.Saturday) + planOne

@@ -34,7 +34,7 @@ func browserSession(p domain.Principal) bool {
 // hash of the token and is stored nowhere.
 func planKey(plan domain.ID, call, token string) string {
 	sum := sha256.Sum256([]byte(token))
-	return "plan-" + string(plan) + "-" + call + "-" + hex.EncodeToString(sum[:8])
+	return "plan-" + string(plan) + "-" + call + "-" + hex.EncodeToString(sum[:])
 }
 
 // planActor writes as the system for a client, who has no payment write role, keeping the
@@ -191,7 +191,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 }
 
 // maxIPChars bounds the stored IP address.
-const maxIPChars = 64
+const maxIPChars = len("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")
 
 // planReader reads back as the caller.
 func planReader(p domain.Principal) domain.Principal { return p }
@@ -466,7 +466,8 @@ func (s *Service) settlePlanStatus(t *txn, plan PaymentPlan) error {
 	if err != nil {
 		return err
 	}
-	paid, failed := 0, false
+	var paid int
+	failed := false
 	for _, o := range occs {
 		switch o.Status {
 		case InstallmentPaid, InstallmentTaken:

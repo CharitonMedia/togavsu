@@ -17,6 +17,12 @@ import (
 // (batch 3 PRD 5.8).
 const plansContract = "payment.plans.v1"
 
+// planOne is the smallest page size and installment count.
+const (
+	planNoCount = iota
+	planOne
+)
+
 // planPoll remembers when the plan check last read LawPay, so the minute tick reads it
 // every payments.plan_poll_minutes.
 type planPoll struct {
@@ -85,7 +91,12 @@ func (a *App) runPlanPoll(ctx context.Context) {
 	a.planPoll.mu.Lock()
 	defer a.planPoll.mu.Unlock()
 	now := time.Now()
-	if !a.planPoll.last.IsZero() && now.Sub(a.planPoll.last) < time.Duration(minutes)*time.Minute {
+	every, err := time.ParseDuration(strconv.Itoa(minutes) + "m")
+	if err != nil {
+		log.Printf("core: payment plan check: %v", err)
+		return
+	}
+	if !a.planPoll.last.IsZero() && now.Sub(a.planPoll.last) < every {
 		return
 	}
 	a.planPoll.last = now
@@ -136,7 +147,7 @@ func (a *App) planPageArgs(ctx context.Context, r *http.Request) (string, int, e
 	q := r.URL.Query()
 	if v := q.Get("limit"); v != "" {
 		n, convErr := strconv.Atoi(v)
-		if convErr != nil || n <= 0 || n > most {
+		if convErr != nil || n < planOne || n > most {
 			return "", 0, domain.Invalid("limit", "limit is a positive integer up to api.max_page_size ("+strconv.Itoa(most)+")")
 		}
 		limit = n

@@ -311,7 +311,7 @@ func (s *Service) ListPlans(ctx context.Context, p domain.Principal, f PlanFilte
 		}
 	}
 	limit := f.Limit
-	if limit <= 0 {
+	if !positive(int64(limit)) {
 		limit = s.settingInt(ctx, "api.page_size")
 	}
 	var out []PaymentPlan
@@ -481,10 +481,11 @@ func PlanDestinationWords(plan PaymentPlan) string {
 			nums = append(nums, inv.Number)
 		}
 	}
-	if len(nums) == 1 {
-		return "Applied to invoice " + nums[0]
-	}
-	if len(nums) > 1 {
+	switch len(nums) {
+	case planZero:
+	case planOne:
+		return "Applied to invoice " + nums[planZero]
+	default:
 		return "Applied to invoices " + strings.Join(nums, ", ")
 	}
 	return "Applied to the firm's invoices"

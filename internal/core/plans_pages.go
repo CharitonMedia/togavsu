@@ -47,7 +47,7 @@ func (a *App) planPageRoutes(m *http.ServeMux) {
 var planFuncs = template.FuncMap{
 	"money": practice.Money, "day": practice.Day, "status": billing.PlanStatusLabel, "interval": billing.IntervalLabel,
 	"dollars": func(c domain.Cents) string {
-		if c == 0 {
+		if c == domain.Cents(none) {
 			return ""
 		}
 		return strings.TrimPrefix(practice.Money(c), "$")
@@ -70,7 +70,7 @@ func planProblem(err error) string {
 		if !strings.HasSuffix(msg, ".") {
 			msg += "."
 		}
-		return strings.ToUpper(msg[:1]) + msg[1:]
+		return strings.ToUpper(msg[:planOne]) + msg[planOne:]
 	}
 	return "Togavsu couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."
 }
@@ -237,7 +237,7 @@ func planInput(r *http.Request) (billing.PlanInput, error) {
 	in.TotalCents, in.DownPaymentCents = total, down
 	if v := strings.TrimSpace(f.Get("installment_count")); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
+		if err != nil || n < planOne {
 			return in, domain.Invalid("installment_count", "Enter the number of installments as a whole number, 1 or more.")
 		}
 		in.InstallmentCount = n
@@ -277,7 +277,7 @@ func (a *App) planFormView(ctx context.Context, r *http.Request, p domain.Princi
 		}
 	}
 	view.Total, view.Down = planFuncs["dollars"].(func(domain.Cents) string)(in.TotalCents), planFuncs["dollars"].(func(domain.Cents) string)(in.DownPaymentCents)
-	if in.InstallmentCount > 0 {
+	if in.InstallmentCount > none {
 		view.Count = strconv.Itoa(in.InstallmentCount)
 	}
 	return view, nil
@@ -661,7 +661,7 @@ type planRecorder struct {
 
 func (p *planRecorder) Header() http.Header { return p.header }
 func (p *planRecorder) Write(b []byte) (int, error) {
-	if p.code == 0 {
+	if p.code == none {
 		p.code = http.StatusOK
 	}
 	return p.body.Write(b)

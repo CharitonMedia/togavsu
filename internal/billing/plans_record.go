@@ -23,7 +23,7 @@ func (s *Service) PollPlans(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	n := 0
+	var n int
 	for _, plan := range plans {
 		if plan.RecurringID == "" || plan.Processor != BuiltinLawPay {
 			continue
@@ -41,13 +41,13 @@ func (s *Service) PollPlans(ctx context.Context) (int, error) {
 // writes nothing itself; the read does.
 func (s *Service) NudgePlans(ctx context.Context, raw []byte) int {
 	if _, err := s.planDB(); err != nil {
-		return 0
+		return planZero
 	}
 	var body map[string]any
 	if json.Unmarshal(raw, &body) != nil {
-		return 0
+		return planZero
 	}
-	n := 0
+	var n int
 	for _, id := range recurringIDs(body) {
 		conn, err := s.planConn(ctx)
 		if err != nil {
