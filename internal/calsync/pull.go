@@ -458,15 +458,23 @@ func (e *Engine) Tick(ctx context.Context) error {
 }
 
 // Run ticks every calendar.sync_poll_minutes until ctx ends. A changed setting takes
-// effect on the next wait.
+// effect on the next wait; if the setting can't be read, the last good wait is kept.
 func (e *Engine) Run(ctx context.Context, logf func(string, ...any)) {
+	var every time.Duration
 	for {
-		every, err := e.PollEvery(ctx)
-		if err != nil || every <= time.Duration(pgFalse) {
+		next, err := e.PollEvery(ctx)
+		switch {
+		case err == nil && next > time.Duration(pgFalse):
+			every = next
+		case every <= time.Duration(pgFalse):
+			if logf != nil {
+				logf("calendar sync: stopped, calendar.sync_poll_minutes can't be read: %v", err)
+			}
+			return
+		default:
 			if logf != nil {
 				logf("calendar sync: reading calendar.sync_poll_minutes: %v", err)
 			}
-			return
 		}
 		t := time.NewTimer(every)
 		select {

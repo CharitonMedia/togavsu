@@ -152,6 +152,24 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	if s.count(`SELECT COUNT(*) FROM calendar_event_copies WHERE event_id NOT IN (SELECT id FROM calendar_events)`) != 0 {
 		t.Fatal("a copy row outlived the failed save")
 	}
+	// A bulk save whose second item fails rolls back the first too, and the first
+	// item's Google copy is deleted again.
+	before = len(s.fake.Calls())
+	batch := map[string]any{"items": []any{
+		map[string]any{"title": "Bulk first", "kind": "client_meeting", "starts_at": s.at(8, 9), "ends_at": s.at(8, 10)},
+		map[string]any{"title": "Breaks the save", "kind": "client_meeting", "starts_at": s.at(8, 11), "ends_at": s.at(8, 12)},
+	}}
+	if res := s.staff.do("POST", "/api/v1/calendar-events:bulk", batch, "Idempotency-Key", "calsync-bulk-1"); res.code < http.StatusInternalServerError {
+		t.Fatalf("bulk with a failing item: %d %s", res.code, res.body)
+	}
+	for _, r := range s.fake.Events(firmCalendar) {
+		if r.Title == "Bulk first" || r.Title == "Breaks the save" {
+			t.Fatalf("CAL-01 %q outlived the rolled-back bulk save", r.Title)
+		}
+	}
+	if s.count(`SELECT COUNT(*) FROM calendar_events`) != events {
+		t.Fatal("the bulk save left rows")
+	}
 
 	// CAL-02: Google refuses the patch; the update rolls back and the message shows.
 	s.fake.FailNext("patch", calfake.Errorf("Rate Limit Exceeded"))

@@ -4,17 +4,20 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
 // calSyncIdem runs one calendar sync write through the core's Idempotency-Key
-// transaction (calsync.Handler.Idem).
+// transaction (calsync.Handler.Idem). When that transaction fails after a calendar
+// write inside it reached Google or Microsoft, the outside copy is put back.
 func (a *App) calSyncIdem(ctx context.Context, p domain.Principal, op, key string, body []byte, fn func(ctx context.Context) (int, any, error)) (int, any, error) {
+	ctx, finish := calendar.CollectUndo(ctx)
 	res, _, err := a.idempotentTx(ctx, p, op, key, body, func(ctx context.Context) (idemResult, error) {
 		status, out, err := fn(ctx)
 		return idemResult{Status: status, Body: out}, err
 	})
-	return res.Status, res.Body, err
+	return res.Status, res.Body, finish(err)
 }
 
 // firmUsers lists every user, for the admin's table of people's calendars. The page

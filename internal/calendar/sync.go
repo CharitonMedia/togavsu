@@ -297,6 +297,14 @@ func collectUndo(ctx context.Context) (context.Context, *undoList) {
 	return context.WithValue(ctx, undoKey{}, l), l
 }
 
+// CollectUndo returns ctx carrying an undo list for an outer transaction that wraps
+// calendar writes, and finish, which the caller runs with the transaction's error: on
+// an error it puts back the outside writes those calendar writes made.
+func CollectUndo(ctx context.Context) (context.Context, func(error) error) {
+	ctx, l := collectUndo(ctx)
+	return ctx, func(err error) error { return l.finish(ctx, err) }
+}
+
 // addUndo records fn on ctx's undo list, if it carries one.
 func addUndo(ctx context.Context, w SyncWrite) {
 	l, ok := ctx.Value(undoKey{}).(*undoList)
