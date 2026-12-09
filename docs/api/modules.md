@@ -196,6 +196,10 @@ A module that publishes a file may set its `origin`.
 
 When a module asks for a zip archive, the core checks each of its `entries` as the viewer before the first byte goes out.
 
+### File share links
+
+`GET /api/v1/files/{file_id}/share-link` (`getFileShareLink`, CORE-44) needs `files:read` and `files:share`, and the caller must be able to read the file, so walls and attorney-only rules apply. It returns `{url, expires_at}`. The address, `https://{firm host}/share/f/{secret}`, needs no sign-in and serves the file's current version once; a second open, or an open after `files.share_link_minutes` (60 by default), answers 410. A file trashed, quarantined or walled away from the maker since answers 410 too. The core keeps only a hash of the secret and audits the link without it. The address appears only in the response that made it: hand it to the provider and never store, log or show it. The kit has `modulekit.GetFileShareLink` and `modulekit.FileShareScope`.
+
 ### Publishing as a person
 
 Publication can name an author with `on_behalf_of_user_id`. The core checks the caller's access to the placement before it looks up the author. A hidden matter, contact, or file returns the same `not_found` with or without an author. Once the caller may write there, every author failure returns `validation` on `on_behalf_of_user_id`. The author must be an active staff, attorney, or admin user who can also write the actual matter or contact and the attorney-only placement, contact-only and library files included (a library file has no matter and no contact).

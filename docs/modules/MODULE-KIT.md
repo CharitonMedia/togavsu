@@ -1333,3 +1333,24 @@ invoice email carries, `https://{firm host}/portal/client-portal/invoices?invoic
 and needs the client portal module turned on. Send the address as it comes back and
 never build one. Every address needs the client to sign in; a signed-out browser lands on
 the sign-in page. In coretest, `c.PortalLink(module, kind, id)` makes the call.
+
+### Phone lookup
+
+`modulekit.PhoneLookupPath(e164)` is `GET /api/v1/contacts/lookup-phone?e164=` with the
+plus encoded. With `contacts:read` it returns `[]modulekit.PhoneLookupContact`: every
+contact whose current phone is that E.164 number, each with its open and on-hold matters
+(`modulekit.PhoneLookupMatter`: id, number, name, status). Stored numbers typed with
+spaces, dashes or brackets match. A walled matter is left out for a caller outside the
+wall, so a module's own token can get a contact back with no matter; never treat that
+contact as unmatched to the walled matter. In coretest, `c.LookupPhone(module, e164)`.
+
+### File share links
+
+Ask for `files:share` next to `files:read`. `modulekit.GetFileShareLink(ctx, client,
+coreURL, token, contextToken, fileID)` returns a `modulekit.FileShareLink` (`url`,
+`expires_at`). The address serves the file's current version once, with no sign-in,
+until `files.share_link_minutes` runs out (60 by default); after that, or after the one
+use, it answers 410. Hand it straight to the provider that fetches the file. Never store
+it, log it, put it in an event, or show it on a page: the core keeps only a hash, and
+your module must keep nothing.
+
