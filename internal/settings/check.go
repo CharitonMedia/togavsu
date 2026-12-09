@@ -847,6 +847,19 @@ func fixedSite(path, fn string) bool {
 			"unknownPosted", "addressPosted", "repeatingPosted", "applyUnknownClear":
 			return true
 		}
+	case strings.Contains(slash, "internal/trust/bankstatement/"):
+		// PRD 7.4 statement file formats: OFX date and zone widths, cent scale and the
+		// int64 digit bound, Windows-1252 and UTF-16 code points, CSV column positions
+		// and the mapping preview's row count. File grammar, not firm settings.
+		switch fn {
+		case "DetectFormat", "Error", "FormatCents", "LineID", "ParseCSV", "ParseDate", "ParseOFX",
+			"ProposeMapping", "capitalize", "countLines", "cp1252Rune", "csvAmount", "decimalComma",
+			"decodeCP1252", "decodeEntities", "decodeOFX", "decodeUTF16", "direction", "entity", "find",
+			"grouped", "guessColumns", "indexFold", "maskCell", "newAccount", "parseAmount", "parseDecimal",
+			"parseOFXAmount", "parseOFXDate", "parseOFXOffset", "parseTree", "quoteList", "readCSV",
+			"sniffDelimiter", "unBOM", "unsignedWithDirection":
+			return true
+		}
 	case strings.HasSuffix(slash, "internal/practice/service.go"):
 		// AES-256-GCM key width and the position of @ in an email address.
 		switch fn {
