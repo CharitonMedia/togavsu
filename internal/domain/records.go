@@ -636,6 +636,21 @@ func (e Event) PaymentEvent() bool {
 		e.RecordType == "processor_initialization"
 }
 
+// UploadOwner reports whether p owns the upload a file_upload event is about. It
+// matches the pair the upload itself is bound to: the module and the user that opened
+// it. Two people working through the same module don't see each other's uploads, and a
+// module acting on its own sees only the uploads it opened on its own. Admins get no
+// bypass.
+func (e Event) UploadOwner(p Principal) bool {
+	if p.ModuleID != e.ModuleID {
+		return false
+	}
+	if p.UserID.IsZero() {
+		return p.ModuleID != "" && e.ActorID == ID(e.ModuleID)
+	}
+	return e.ActorID == p.UserID
+}
+
 // StorageBackend is one place file bytes can live.
 type StorageBackend struct {
 	Meta

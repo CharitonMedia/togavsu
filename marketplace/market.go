@@ -44,6 +44,8 @@ var (
 	ErrUnauthorized = errors.New("unauthenticated")
 	ErrForbidden    = errors.New("forbidden")
 	ErrConflict     = errors.New("conflict")
+	// ErrKeyRevoked is the author's own signing key, revoked by a ban.
+	ErrKeyRevoked = errors.New("key_revoked")
 	// ErrTokenMismatch is a form whose security token doesn't match; it is still forbidden.
 	ErrTokenMismatch = fmt.Errorf("%w: token mismatch", ErrForbidden)
 )
@@ -344,7 +346,7 @@ func (m *Market) AddKey(a Author, publicKeyPEM string) (KeyView, error) {
 		}
 		if own != nil {
 			if own.Revoked {
-				return ErrForbidden
+				return ErrKeyRevoked
 			}
 			k = *own
 			return nil
@@ -395,7 +397,7 @@ func (m *Market) VerifyKey(a Author, keyID, signature string) (KeyView, error) {
 			return ErrNotFound
 		}
 		if k.Revoked {
-			return ErrForbidden
+			return ErrKeyRevoked
 		}
 		if k.Verified {
 			out = *k

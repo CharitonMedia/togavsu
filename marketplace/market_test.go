@@ -299,6 +299,33 @@ func TestSigningKeyRegistrationIsVerified(t *testing.T) {
 	}
 }
 
+// A revoked key gets its own error, not the message about another author.
+func TestRevokedSigningKeyHasItsOwnError(t *testing.T) {
+	e := newEnv(t)
+	a := e.author("A", "a@example.test")
+	if err := e.m.commit(func(st *State) error {
+		for i := range st.Keys {
+			if st.Keys[i].KeyID == a.keyID {
+				st.Keys[i].Revoked = true
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pub := a.priv.Public().(ed25519.PublicKey)
+	for _, r := range []resp{
+		e.do("POST", "/v1/authors/me/keys", a.token, map[string]any{"public_key_pem": shared.PublicKeyPEM(pub)}),
+		e.do("POST", "/v1/authors/me/keys/"+a.keyID+"/verify", a.token, map[string]any{"signature": "unused"}),
+	} {
+		expectCode(t, r, http.StatusForbidden, "key_revoked")
+		body := string(r.body)
+		if !strings.Contains(body, "This signing key was revoked. Sign with an active key.") || strings.Contains(body, "another author") {
+			t.Fatalf("revoked key message: %s", body)
+		}
+	}
+}
+
 func TestUploadAndListing(t *testing.T) {
 	e := newEnv(t)
 	a := e.author("Synthetic Author", "author@example.test")

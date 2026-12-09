@@ -327,3 +327,19 @@ func TestGuideTermsAndScreenPaths(t *testing.T) {
 		}
 	}
 }
+
+// TestModuleGuidesUseTheManifestModuleID: guide writes and reads refuse a module id the
+// manifest pattern refuses, such as a 64-character id.
+func TestModuleGuidesUseTheManifestModuleID(t *testing.T) {
+	long := "a" + strings.Repeat("b", 63)
+	admin := domain.Principal{UserID: "admin", Roles: []domain.Role{domain.RoleAdmin}}
+	if err := moduleWriter(admin, long); err == nil {
+		t.Fatal("a 64-character module id passed the guide write check")
+	}
+	if err := moduleReader(admin, long); err == nil {
+		t.Fatal("a 64-character module id passed the guide read check")
+	}
+	if err := moduleWriter(admin, "matter-clock"); err != nil {
+		t.Fatalf("matter-clock: %v", err)
+	}
+}

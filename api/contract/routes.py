@@ -331,10 +331,11 @@ def _platform(api: Contract) -> None:
             "except notifications/initialized needs the session cookie or a bearer token, initialize and "
             "tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. "
             "A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in "
-            "params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a "
-            "tool result with isError true and the core's error body in structuredContent. The security list on this "
-            "operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; "
-            "the running core refuses both."
+            "params.arguments doesn't count. A bearer request never sends it. notifications/initialized gets HTTP "
+            "202 with no body. A failed operation comes back as a tool result with isError true and the core's "
+            "error body in structuredContent. A request that isn't JSON-RPC 2.0 gets error -32600, an unknown "
+            "method -32601, and bad tool arguments -32602: an unknown tool, a missing path argument, or an "
+            "idempotency_key or header the operation doesn't take."
         ),
         tag="Platform",
         features=["mcp"],
@@ -347,11 +348,11 @@ def _platform(api: Contract) -> None:
         extra_access={
             "client": "own",
             "tool_authorization": "underlying_http_operation",
-            "anonymous_when": "target_operation_security_empty",
+            "anonymous_methods": ["notifications/initialized"],
         },
     )
     mcp_transport = api.spec["paths"]["/mcp"]["post"]
-    mcp_transport["security"] = [{"sessionCookie": []}, {"bearerAuth": []}, {}]
+    mcp_transport["security"] = [{"sessionCookie": []}, {"bearerAuth": []}]
     mcp_transport["parameters"] = [{"$ref": "#/components/parameters/csrfToken"}]
     api.add(
         "get",
@@ -3456,8 +3457,7 @@ def _files(api: Contract) -> None:
             "SHA-256 and the bytes hash to something else, the call returns 409 conflict and the upload resets to "
             "byte 0; send the bytes again. No file, version, or Doc Tender job exists yet. publishFile, "
             "addFileVersion, or bulkFile publishes the staged upload in a later transaction, and that publish "
-            "reports a matching hash already on the matter. The x-togavsu-events list names file_upload.staged "
-            "for this call; the running core doesn't emit it."
+            "reports a matching hash already on the matter. This call emits no event."
         ),
         tag="Files",
         features=["file-uploads"],
@@ -3465,7 +3465,6 @@ def _files(api: Contract) -> None:
         scopes=["files:write"],
         response="FileUpload",
         success="200",
-        events=["file_upload.staged"],
         extra_access={
             **WALL,
             "client": "shared",
@@ -4655,6 +4654,7 @@ def _admin(api: Contract) -> None:
         scopes=["settings:read"],
         response_schema=_page("Setting"),
         paginate=True,
+        query=["tab"],
         writes=False,
     )
     api.add(

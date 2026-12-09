@@ -99,7 +99,7 @@ func validSection(s string) bool {
 // AddModuleNav registers an enabled module's sidebar entries. count answers each entry's
 // badge for the viewer; nil means the entries carry no count.
 func (s *Service) AddModuleNav(module string, es []ModuleNavEntry, count func(ctx context.Context, p domain.Principal, entryID string) (int, bool, error)) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	var out []NavEntry

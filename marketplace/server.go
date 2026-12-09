@@ -153,6 +153,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		problem(w, http.StatusUnauthorized, "unauthenticated", "sign in")
 	case errors.Is(err, ErrTokenMismatch):
 		problem(w, http.StatusForbidden, "forbidden", "This form's security token doesn't match. Reload the page and try again.")
+	case errors.Is(err, ErrKeyRevoked):
+		problem(w, http.StatusForbidden, "key_revoked", "This signing key was revoked. Sign with an active key.")
 	case errors.Is(err, ErrForbidden):
 		problem(w, http.StatusForbidden, "forbidden", "another author publishes this module id")
 	case errors.Is(err, ErrConflict):
