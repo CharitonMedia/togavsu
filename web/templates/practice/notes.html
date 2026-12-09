@@ -1,6 +1,7 @@
 <form method="get" action="/practice/notes">
   <label>Search <input name="q" value="{{.Query}}"></label>
-  <label>Matter id <input name="matter" value="{{.NoteMatter}}"></label>
+  {{if .NoteMatterPick}}<label>Matter {{.NoteMatters.Field "matter" "" "All matters" false .NoteMatter}}</label>
+  {{else}}<label>Matter id <input name="matter" value="{{.NoteMatter}}"></label>{{end}}
   {{if .NoteAuthors}}{{$author := .NoteAuthor}}
   <label>Author
     <select name="author">

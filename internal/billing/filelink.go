@@ -87,11 +87,11 @@ func (l *FileLink) DocumentDownloadPath(ctx context.Context, p domain.Principal,
 }
 
 // ReadDocumentBytes implements DocumentOfRecordFiles using the immutable pinned version.
-func (l *FileLink) ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) ([]byte, string, error) {
+func (l *FileLink) ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID, confirm bool) ([]byte, string, error) {
 	if versionID.IsZero() {
 		return nil, "", domain.NotFound("document of record version")
 	}
-	d, err := l.Svc.OpenVersion(ctx, p, fileID, versionID, false)
+	d, err := l.Svc.OpenVersion(ctx, p, fileID, versionID, confirm)
 	if err != nil {
 		return nil, "", err
 	}

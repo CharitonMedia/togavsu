@@ -32,7 +32,7 @@ type CitedField struct {
 }
 
 // Label is the labeling model's answer: one call gives everything the name, the
-// summary and a later discovery module need (the staff portal's label, PRD 8.21).
+// summary and a later discovery module need (PRD 8.21).
 type Label struct {
 	// WhatItIs is the docname: 2 to 6 words, never the client, matter number, a date or
 	// a status word.
@@ -60,8 +60,7 @@ type Discovery struct {
 	Kind  string `json:"kind"`
 }
 
-// The label's closed lists (the staff portal's, kept identical so the discovery
-// module reads one vocabulary).
+// The label's closed lists. The discovery module reads the same vocabulary.
 var (
 	labelStatuses   = []string{"draft", "approved", "final", "filed"}
 	labelProvenance = []string{"client_upload", "court", "opposing_counsel", "government_agency", "firm_generated", "third_party", "unknown"}
@@ -115,8 +114,8 @@ type timedLine struct {
 	Text string
 }
 
-// labelPrompt is the staff portal's label prompt (label_corpus.build_prompt), with
-// cited fields kept for matter matching and the discovery module.
+// labelPrompt asks the labeling model for a Label, with cited fields kept for matter
+// matching and the discovery module.
 func labelPrompt(w *work, today string) string {
 	m := w.matter
 	client := strings.TrimSpace(m.ClientFirst + " " + m.ClientLast)
@@ -182,9 +181,9 @@ func (s *Service) labelUnit(w *work, c *content) unitSpec {
 	}}
 }
 
-// normalizeLabel trims the answer and lists what makes it unusable (the staff portal's
-// label_acceptable): a name, a summary of at most 600 characters, a date that is a
-// date, and status, provenance and discovery tags from their lists.
+// normalizeLabel trims the answer and lists what makes it unusable. It needs a name,
+// a summary of at most 600 characters, a date that is a date, and status, provenance
+// and discovery tags from their lists.
 func normalizeLabel(l *Label) []string {
 	var out []string
 	l.WhatItIs = strings.TrimSpace(l.WhatItIs)
@@ -336,7 +335,7 @@ func (s *Service) categories(ctx context.Context, activeOnly bool) ([]Category, 
 	return out, rows.Err()
 }
 
-// categoryRules are the staff portal's tie-breakers for the language model, which
+// categoryRules are the tie-breakers for the language model, which
 // decides when the category model is unsure or unreachable.
 const categoryRules = `Rules:
 - The category is what the document IS, not what it mentions.
@@ -366,7 +365,7 @@ func categoryPrompt(cats []Category) string {
 	return b.String()
 }
 
-// categoryHead is how much of the text the rules read, as the staff portal does.
+// categoryHead is how much of the text the rules read.
 const categoryHead = domain.DocTenderRuleHeadChars
 
 func firstBytes(s string, n int) string {
@@ -376,10 +375,10 @@ func firstBytes(s string, n int) string {
 	return s
 }
 
-// categorizeUnit picks one category the way the staff portal does (PRD 8.21 step 4):
+// categorizeUnit picks one category (PRD 8.21 step 4):
 // a rule when one applies; otherwise the category model, whose pick is applied when it
 // is at least doctender.review_confidence sure and names an active category; otherwise
-// the language model with the staff rules. On the last attempt the language model is
+// the language model with categoryRules. On the last attempt the language model is
 // the fallback model. A passed answer is applied; nothing goes to review.
 func (s *Service) categorizeUnit(w *work, c *content) unitSpec {
 	return unitSpec{Name: "categorize", Tasks: []string{TaskCategorizing}, Exception: "category_failed", Run: func(ctx context.Context, fallback bool) (unitWork, error) {

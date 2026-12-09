@@ -253,6 +253,10 @@ func (s *Service) BulkTime(ctx context.Context, p domain.Principal, items []Time
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for _, row := range out {
+			// Checked again under the lock, so a type deleted since the check above isn't saved.
+			if err := s.activeType(t.ctx, false, domain.ID(row.ActivityType), "activity_type_id"); err != nil {
+				return err
+			}
 			if err := t.put(kindTime, row.ID, row); err != nil {
 				return err
 			}
@@ -350,7 +354,7 @@ func (s *Service) Timer(ctx context.Context, p domain.Principal, id domain.ID) (
 }
 
 // timersMax is how many active timers one person holds at once: the firm setting
-// billing.timers_active_max, three by default as in the staff portal.
+// billing.timers_active_max, three by default as in the PMS.
 func (s *Service) timersMax(ctx context.Context) int {
 	return s.settingInt(ctx, "billing.timers_active_max")
 }
@@ -362,7 +366,7 @@ type TimerInput struct {
 	ActivityTypeID *domain.ID
 }
 
-// StartTimer starts the caller's timer, on a matter or, as in the staff portal, with no matter
+// StartTimer starts the caller's timer, on a matter or, as in the PMS, with no matter
 // yet (the matter is picked before the timer saves as a time entry). A paused timer on the same
 // matter resumes and keeps its seconds; a running one is a conflict. One active timer per user
 // per matter, and at most billing.timers_active_max active timers per user. Timers with no matter are separate.
@@ -683,7 +687,7 @@ func (s *Service) DiscardTimer(ctx context.Context, p domain.Principal, id domai
 }
 
 // SaveTimer stops the caller's timer and saves it as one finished time entry in the same
-// step, as the staff portal's Stop and save does. A matter, a description and an activity
+// step, as the PMS's Stop and save does. A matter, a description and an activity
 // type are required, from in or the timer. The matter defaults to the timer's, the date to today and the duration to the
 // timed seconds rounded up to the firm increment; in may change any of them, and UserID
 // logs the time for another person.

@@ -28,8 +28,8 @@ func (s *Service) AssertReadableClientParty(ctx context.Context, p domain.Princi
 }
 
 // PrimaryContactEmail is the contact's current primary email, or empty.
-func (s *Service) PrimaryContactEmail(contact domain.ID) string {
-	today := s.clock().Format("2006-01-02")
+func (s *Service) PrimaryContactEmail(ctx context.Context, contact domain.ID) string {
+	today := s.today(ctx)
 	if e := currentPrimaryEmailRow(s.db.Emails(contact), today); e != nil {
 		return e.Email
 	}

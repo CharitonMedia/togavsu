@@ -222,6 +222,10 @@ func (s *Service) BulkExpenses(ctx context.Context, p domain.Principal, items []
 	}
 	err := s.write(ctx, p, func(t *txn) error {
 		for _, row := range out {
+			// Checked again under the lock, so a type deleted since the check above isn't saved.
+			if err := s.activeType(t.ctx, true, domain.ID(row.ExpenseType), "expense_type_id"); err != nil {
+				return err
+			}
 			if err := t.put(kindExpense, row.ID, row); err != nil {
 				return err
 			}
