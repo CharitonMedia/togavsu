@@ -403,7 +403,8 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 	}
 	var status int
 	var enc []byte
-	err = h.Svc.d.Audit.Atomic(r.Context(), func(ctx context.Context) error {
+	ctx, undo := collectUndo(r.Context())
+	err = undo.finish(ctx, h.Svc.d.Audit.Atomic(ctx, func(ctx context.Context) error {
 		var out any
 		var err error
 		if status, out, err = run(ctx); err != nil {
@@ -414,7 +415,7 @@ func (h *Handler) idempotent(w http.ResponseWriter, r *http.Request, p domain.Pr
 		}
 		enc = append(enc, '\n')
 		return store.IdemPut(ctx, scope, IdemRecord{Hash: hash, Status: status, Body: enc})
-	})
+	}))
 	if err != nil {
 		writeErr(w, err)
 		return

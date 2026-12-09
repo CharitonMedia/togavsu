@@ -1,0 +1,879 @@
+package calsync_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/audit"
+	"github.com/CharitonMedia/togavsu/internal/calendar"
+	. "github.com/CharitonMedia/togavsu/internal/calsync"
+	"github.com/CharitonMedia/togavsu/internal/calsync/calfake"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
+	"github.com/CharitonMedia/togavsu/internal/settings"
+)
+
+type quiet struct{}
+
+func (quiet) SettingChanged(context.Context, settings.Change) error { return nil }
+
+type clock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *clock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *clock) Add(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+// breakable is the calendar Memory store with a save that can be made to fail, the
+// way the database write fails in CAL-01.
+type breakable struct {
+	*calendar.Memory
+	mu        sync.Mutex
+	failTitle string
+	onPut     func(calendar.Event)
+	onDelete  func(domain.ID)
+}
+
+func (b *breakable) PutEvent(ctx context.Context, row calendar.Event) error {
+	b.mu.Lock()
+	fail, on := b.failTitle, b.onPut
+	b.mu.Unlock()
+	if on != nil {
+		on(row)
+	}
+	if fail != "" && row.Title == fail {
+		return errors.New("synthetic database write failure")
+	}
+	return b.Memory.PutEvent(ctx, row)
+}
+
+func (b *breakable) DeleteEvent(ctx context.Context, id domain.ID) error {
+	b.mu.Lock()
+	on := b.onDelete
+	b.mu.Unlock()
+	if on != nil {
+		on(id)
+	}
+	return b.Memory.DeleteEvent(ctx, id)
+}
+
+// fixture is Example Law LLC: Jordan Testwell (admin and attorney) and Riley
+// Placeholder (staff), matter 2026-0001 Sample v. Placeholder, the firm calendar and
+// each person's own calendar on the Google fake.
+type fixture struct {
+	t      *testing.T
+	ctx    context.Context
+	clock  *clock
+	reg    *settings.Registry
+	pm     *practice.Memory
+	ps     *practice.Service
+	cal    *calendar.Service
+	store  *breakable
+	sync   *Engine
+	mem    *Memory
+	fake   *calfake.Fake
+	audit  *audit.Memory
+	n      uint64
+	jordan domain.Principal
+	riley  domain.Principal
+	matter domain.Matter
+	area   domain.ID
+	firm   Link
+	acct   Account
+}
+
+const (
+	firmCal   = "firm@example-law.test"
+	jordanCal = "jordan@example-law.test"
+	rileyCal  = "riley@example-law.test"
+)
+
+func tid(n uint64) domain.ID {
+	id, err := domain.ComposeV7(1_767_000_000_000, uint16(n), n+77)
+	if err != nil {
+		panic(err)
+	}
+	return id
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	reg, err := settings.New(settings.NewMemory(), quiet{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := practice.NewMemory()
+	ps := practice.New(pm, reg)
+	am := audit.NewMemory()
+	f := &fixture{t: t, ctx: ctx, reg: reg, pm: pm, ps: ps, audit: am, clock: &clock{t: time.Date(2026, 12, 9, 15, 0, 0, 0, time.UTC)}, n: 100}
+	aud, err := audit.New(am, f.clock.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.jordan = f.user(1, "Jordan Testwell", "jordan@example-law.test", domain.RoleAdmin, domain.RoleAttorney)
+	f.riley = f.user(2, "Riley Placeholder", "riley@example-law.test", domain.RoleStaff)
+	if _, err := reg.Set(ctx, "firm.time_zone", "America/Chicago", f.jordan); err != nil {
+		t.Fatal(err)
+	}
+	ids := func() (domain.ID, error) { f.n++; return tid(f.n), nil }
+	f.store = &breakable{Memory: calendar.NewMemory(calendar.UsersFunc(pm.User))}
+	f.mem = NewMemory()
+	f.fake = calfake.New()
+	f.fake.Now = f.clock.Now
+	f.sync, err = New(Deps{
+		Store: f.mem, Settings: reg, Audit: aud, Policy: ps.Policy, Users: calendar.UsersFunc(pm.User),
+		Matter: func(ctx context.Context, id domain.ID) (MatterFacts, error) {
+			m, err := ps.GetMatter(ctx, domain.Principal{UserID: domain.SystemUserID, Source: domain.SourceSystem}, id)
+			if err != nil {
+				return MatterFacts{}, err
+			}
+			return MatterFacts{Number: m.Matter.Number, ResponsibleAttorney: m.Matter.ResponsibleAttorneyID}, nil
+		},
+		Providers: map[string]Connector{ProviderGoogle: f.fake.Connector()},
+		PublicURL: "https://firm.example-law.test", Now: f.clock.Now, IDs: ids,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cal, err = calendar.New(calendar.Deps{
+		Store: f.store, Policy: ps.Policy, Matters: calendar.PracticeMatters{Svc: ps}, Users: calendar.UsersFunc(pm.User),
+		Settings: reg, Audit: aud, Sync: f.sync, Now: f.clock.Now, IDs: ids,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sync.UseCalendar(f.cal)
+	area, err := ps.CreateArea(ctx, f.jordan, "Litigation", "", []string{"Intake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.area = area.ID
+	f.matter = f.newMatter("Sample v. Placeholder")
+	f.acct, err = f.sync.SaveAccount(ctx, f.jordan, AccountInput{Provider: ProviderGoogle,
+		Secret: `{"type":"service_account","client_email":"togavsu@example-law.iam.test","private_key":"synthetic-not-a-key"}`, DelegatedAdmin: "jordan@example-law.test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.firm = f.link(LinkInput{AccountID: f.acct.ID, CalendarID: firmCal})
+	return f
+}
+
+func (f *fixture) user(n uint64, name, email string, roles ...domain.Role) domain.Principal {
+	f.t.Helper()
+	p := domain.Principal{UserID: tid(n), Roles: roles, Source: domain.SourceUI}
+	enc, err := domain.MarshalRoles(roles)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.pm.PutUser(f.ctx, domain.User{Meta: domain.Meta{ID: p.UserID}, Name: name, Email: email, Roles: enc, Active: true}); err != nil {
+		f.t.Fatal(err)
+	}
+	return p
+}
+
+func (f *fixture) newMatter(name string) domain.Matter {
+	f.t.Helper()
+	m, err := f.ps.CreateMatter(f.ctx, f.jordan, practice.MatterInput{Name: name, PracticeAreaID: f.area, BillingType: practice.BillingHourly,
+		ResponsibleAttorneyID: f.jordan.UserID})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m
+}
+
+func (f *fixture) link(in LinkInput) Link {
+	f.t.Helper()
+	l, err := f.sync.SaveLink(f.ctx, f.jordan, in)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	// The first pull backfills; later ones only read changes.
+	if _, err := f.sync.SyncLink(f.ctx, l.ID); err != nil {
+		f.t.Fatal(err)
+	}
+	return l
+}
+
+func (f *fixture) set(key, value string) {
+	f.t.Helper()
+	if _, err := f.reg.Set(f.ctx, key, value, f.jordan); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) at(day int, hour int) time.Time {
+	return time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC)
+}
+
+func (f *fixture) event(p domain.Principal, in calendar.EventInput) calendar.Event {
+	f.t.Helper()
+	e, err := f.cal.CreateEvent(f.ctx, p, in)
+	if err != nil {
+		f.t.Fatalf("create %q: %v", in.Title, err)
+	}
+	return e
+}
+
+func (f *fixture) hearing(title string) calendar.Event {
+	return f.event(f.jordan, calendar.EventInput{Title: title, Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
+		StartsAt: f.at(15, 15), EndsAt: f.at(15, 16), Location: "Testcounty Courthouse", Notes: "Bring the work product binder",
+		Attendees: []domain.ID{f.jordan.UserID}})
+}
+
+func (f *fixture) pull(l Link) PullResult {
+	f.t.Helper()
+	res, err := f.sync.SyncLink(f.ctx, l.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return res
+}
+
+func (f *fixture) remote(cal string, e calendar.Event) calsync_Remote {
+	f.t.Helper()
+	r, ok := f.fake.Find(cal, string(e.ID))
+	if !ok {
+		f.t.Fatalf("%s has no copy of %q", cal, e.Title)
+	}
+	return r
+}
+
+type calsync_Remote = Remote
+
+func (f *fixture) history() []string {
+	var out []string
+	for _, row := range f.store.Stream() {
+		out = append(out, row.Summary)
+	}
+	return out
+}
+
+func ops(calls []calfake.Call) []string {
+	var out []string
+	for _, c := range calls {
+		if c.Op != "list" && c.Op != "test" {
+			out = append(out, c.Op)
+		}
+	}
+	return out
+}
+
+func code(err error) string {
+	var api *domain.APIError
+	if errors.As(err, &api) {
+		return api.Code
+	}
+	if err == nil {
+		return ""
+	}
+	return "other"
+}
+
+// CAL-01: creating an event writes the outside calendar first; when the database write
+// then fails, the outside event is deleted and nothing is saved.
+func TestCAL01CreateWritesOutsideFirstAndRollsBack(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	if r.TogavsuID != string(e.ID) {
+		t.Fatalf("private Togavsu id %q, want %q", r.TogavsuID, e.ID)
+	}
+	before := len(f.fake.Calls())
+	var outsideFirst bool
+	f.store.onPut = func(row calendar.Event) {
+		for _, c := range f.fake.Calls()[before:] {
+			outsideFirst = outsideFirst || c.Op == "insert" && c.Payload.Title == row.Title
+		}
+	}
+	f.store.failTitle = "Breaks the save"
+	_, err := f.cal.CreateEvent(f.ctx, f.jordan, calendar.EventInput{Title: "Breaks the save", Kind: calendar.KindClientMeeting,
+		StartsAt: f.at(16, 15), EndsAt: f.at(16, 16)})
+	if err == nil {
+		t.Fatal("create with a failing database write succeeded")
+	}
+	if !outsideFirst {
+		t.Fatal("the database was written before Google")
+	}
+	if got := ops(f.fake.Calls()[before:]); strings.Join(got, ",") != "insert,delete" {
+		t.Fatalf("Google calls %v, want insert then delete", got)
+	}
+	for _, r := range f.fake.Events(firmCal) {
+		if r.Title == "Breaks the save" {
+			t.Fatal("the Google event outlived the failed save")
+		}
+	}
+	rows, _ := f.store.Events(f.ctx)
+	if len(rows) != 1 {
+		t.Fatalf("%d events saved, want only the first", len(rows))
+	}
+	pending, _ := f.mem.Pending(f.ctx)
+	copies, _ := f.mem.Copies(f.ctx, rows[0].ID)
+	if len(pending) != 0 || len(copies) != 1 {
+		t.Fatalf("copies %d pending %d", len(copies), len(pending))
+	}
+}
+
+// CAL-02: when Google refuses a patch, the update rolls back and the person sees the
+// provider's message.
+func TestCAL02PatchFailureRollsBackWithProviderMessage(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Status hearing")
+	f.fake.FailNext("patch", calfake.Errorf("Rate Limit Exceeded"))
+	moved := f.at(17, 15)
+	_, err := f.cal.UpdateEvent(f.ctx, f.jordan, e.ID, calendar.EventPatch{StartsAt: &moved, EndsAt: ptr(f.at(17, 16))})
+	if err == nil || !strings.Contains(err.Error(), "Rate Limit Exceeded") {
+		t.Fatalf("update error %v, want Google's message", err)
+	}
+	got, _ := f.cal.StoredEvent(f.ctx, e.ID)
+	if got.StartsAt != e.StartsAt {
+		t.Fatal("the update was kept after Google refused it")
+	}
+	if r := f.remote(firmCal, e); !r.Start.Equal(e.Start()) {
+		t.Fatal("Google's copy moved")
+	}
+	// A later update goes through and moves both.
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, e.ID, calendar.EventPatch{StartsAt: &moved, EndsAt: ptr(f.at(17, 16))}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.remote(firmCal, e); !r.Start.Equal(moved) {
+		t.Fatalf("Google copy at %v, want %v", r.Start, moved)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// CAL-03: deleting deletes in Google first; 404 and 410 count as success.
+func TestCAL03DeleteOutsideFirstNotFoundIsSuccess(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Pretrial conference")
+	r := f.remote(firmCal, e)
+	var goneFirst bool
+	f.store.onDelete = func(id domain.ID) {
+		if id == e.ID {
+			_, still := f.fake.Find(firmCal, string(e.ID))
+			goneFirst = !still
+		}
+	}
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, e.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !goneFirst {
+		t.Fatal("the Togavsu row was deleted before Google's copy")
+	}
+	// Already gone outside (404): the delete still succeeds.
+	e2 := f.hearing("Second conference")
+	r2 := f.remote(firmCal, e2)
+	if err := f.fake.OutsideDelete(firmCal, r2.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, e2.ID); err != nil {
+		t.Fatalf("delete of an event already gone outside: %v", err)
+	}
+	// A provider that reports 410 Gone as ErrNotFound also counts as deleted.
+	e3 := f.hearing("Third conference")
+	f.fake.FailNext("delete", ErrNotFound)
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, e3.ID); err != nil {
+		t.Fatalf("delete with 410 from Google: %v", err)
+	}
+	// Any other failure keeps the event.
+	e4 := f.hearing("Fourth conference")
+	f.fake.FailNext("delete", calfake.Errorf("Backend Error"))
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, e4.ID); err == nil || !strings.Contains(err.Error(), "Backend Error") {
+		t.Fatalf("delete with a Google failure: %v", err)
+	}
+	if _, err := f.cal.StoredEvent(f.ctx, e4.ID); err != nil {
+		t.Fatal("the event was deleted though Google refused")
+	}
+	_ = r
+}
+
+// CAL-04: with writes paused, saves succeed locally and are marked not sent; turning it
+// off sends them in the order they were changed.
+func TestCAL04PausedWritesQueueAndReplayInOrder(t *testing.T) {
+	f := newFixture(t)
+	sent := f.hearing("Sent before the pause")
+	f.set(SettingPaused, "true")
+	before := len(f.fake.Calls())
+	a := f.event(f.jordan, calendar.EventInput{Title: "First while paused", Kind: calendar.KindClientMeeting, StartsAt: f.at(18, 15), EndsAt: f.at(18, 16)})
+	b := f.event(f.jordan, calendar.EventInput{Title: "Second while paused", Kind: calendar.KindClientMeeting, StartsAt: f.at(19, 15), EndsAt: f.at(19, 16)})
+	title := "Renamed while paused"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, sent.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := ops(f.fake.Calls()[before:]); len(got) != 0 {
+		t.Fatalf("Google got %v while writes were paused", got)
+	}
+	pending, _ := f.mem.Pending(f.ctx)
+	var order []string
+	for _, c := range pending {
+		if c.State != StateNotSent {
+			t.Fatalf("copy %s state %s", c.ID, c.State)
+		}
+		order = append(order, c.Pending)
+	}
+	// a's create was dropped when a was deleted before it was ever sent.
+	if strings.Join(order, ",") != "create,update" {
+		t.Fatalf("pending %v", order)
+	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var replay []string
+	for _, c := range f.fake.Calls()[before:] {
+		if c.Op == "insert" || c.Op == "patch" {
+			replay = append(replay, c.Op+":"+c.Payload.Title)
+		}
+	}
+	if strings.Join(replay, ",") != "insert:Second while paused,patch:Renamed while paused" {
+		t.Fatalf("replay %v", replay)
+	}
+	if r := f.remote(firmCal, b); r.Title != "Second while paused" {
+		t.Fatal(r.Title)
+	}
+	if pending, _ := f.mem.Pending(f.ctx); len(pending) != 0 {
+		t.Fatalf("%d still pending", len(pending))
+	}
+	// A delete of an event that was sent waits too, and goes out on replay.
+	f.set(SettingPaused, "true")
+	if err := f.cal.DeleteEvent(f.ctx, f.jordan, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.fake.Find(firmCal, string(b.ID)); !ok {
+		t.Fatal("deleted in Google while paused")
+	}
+	f.set(SettingPaused, "false")
+	if err := f.sync.Flush(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.fake.Find(firmCal, string(b.ID)); ok {
+		t.Fatal("the paused delete was never sent")
+	}
+}
+
+// CAL-05: a time change made in Google comes in on the next poll with a history entry
+// naming Google and the email; notes are unchanged.
+func TestCAL05OutsideTimeChangeComesIn(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	f.clock.Add(time.Minute)
+	moved := f.at(22, 14)
+	if err := f.fake.OutsideEdit(firmCal, r.ID, "riley@example-law.test", func(x *Remote) {
+		x.Start, x.End = moved, moved.Add(time.Hour)
+		x.Description = "Outside notes never come in"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := f.pull(f.firm)
+	if res.Changed != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+	got, _ := f.cal.StoredEvent(f.ctx, e.ID)
+	if !got.Start().Equal(moved) || got.Notes != e.Notes || got.MatterID != e.MatterID {
+		t.Fatalf("event %v notes %q matter %s", got.Start(), got.Notes, got.MatterID)
+	}
+	if !contains(f.history(), "Changed in Google Calendar by riley@example-law.test") {
+		t.Fatalf("history %v", f.history())
+	}
+	// The next pull has nothing new: Togavsu's own echo is not a change.
+	if res := f.pull(f.firm); res.Changed != 0 {
+		t.Fatalf("second pull %+v", res)
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+// Both sides changed since the last sync: the later change wins and history says so.
+func TestBothChangedLaterWins(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	f.set(SettingPaused, "true")
+	f.clock.Add(time.Minute)
+	title := "Renamed in Togavsu"
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, e.ID, calendar.EventPatch{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Add(time.Minute)
+	if err := f.fake.OutsideEdit(firmCal, r.ID, "riley@example-law.test", func(x *Remote) { x.Title = "Renamed in Google" }); err != nil {
+		t.Fatal(err)
+	}
+	f.pull(f.firm)
+	got, _ := f.cal.StoredEvent(f.ctx, e.ID)
+	if got.Title != "Renamed in Google" {
+		t.Fatalf("title %q, want the later outside change", got.Title)
+	}
+	if !contains(f.history(), "Changed in Google Calendar by riley@example-law.test; it was later than the change made in Togavsu") {
+		t.Fatalf("history %v", f.history())
+	}
+}
+
+// CAL-07: a court date deleted outside is put back with a notice to the owner and the
+// responsible attorney; a client meeting deleted outside is deleted in Togavsu and can
+// be restored from history.
+func TestCAL07ProtectedKindsPutBackOthersRestorable(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPaused, "false")
+	court := f.event(f.riley, calendar.EventInput{Title: "Trial setting", Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
+		StartsAt: f.at(20, 15), EndsAt: f.at(20, 16), Attendees: []domain.ID{f.riley.UserID}})
+	meeting := f.event(f.jordan, calendar.EventInput{Title: "Client meeting with Avery Sample", Kind: calendar.KindClientMeeting,
+		MatterID: f.matter.ID, StartsAt: f.at(21, 15), EndsAt: f.at(21, 16)})
+	rc, rm := f.remote(firmCal, court), f.remote(firmCal, meeting)
+	for _, id := range []string{rc.ID, rm.ID} {
+		if err := f.fake.OutsideDelete(firmCal, id, "riley@example-law.test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := f.pull(f.firm)
+	if res.PutBack != 1 || res.Removed != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+	back := f.remote(firmCal, court)
+	if back.ID == rc.ID || back.Title != "Trial setting" {
+		t.Fatalf("court date not put back: %+v", back)
+	}
+	if _, err := f.cal.StoredEvent(f.ctx, court.ID); err != nil {
+		t.Fatal("the court date left Togavsu")
+	}
+	want := "A court date was deleted in Google Calendar and Togavsu put it back."
+	for _, p := range []domain.Principal{f.riley, f.jordan} {
+		notes, err := f.cal.Notices(f.ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, n := range notes {
+			found = found || n.Body == want
+		}
+		if !found {
+			t.Fatalf("%s got no notice: %+v", p.UserID, notes)
+		}
+	}
+	if _, err := f.cal.StoredEvent(f.ctx, meeting.ID); err == nil {
+		t.Fatal("the client meeting is still in Togavsu")
+	}
+	gone, err := f.sync.DeletedEvents(f.ctx, f.jordan)
+	if err != nil || len(gone) != 1 || gone[0].Event.ID != meeting.ID || gone[0].Summary != "Deleted in Google Calendar by riley@example-law.test" {
+		t.Fatalf("deleted list %+v %v", gone, err)
+	}
+	restored, err := f.sync.RestoreDeleted(f.ctx, f.jordan, meeting.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restored.ID != meeting.ID || restored.Notes != meeting.Notes || restored.Title != meeting.Title {
+		t.Fatalf("restored %+v", restored)
+	}
+	if r := f.remote(firmCal, meeting); r.Title != meeting.Title {
+		t.Fatal("the restored meeting was not sent back out")
+	}
+	if gone, _ := f.sync.DeletedEvents(f.ctx, f.jordan); len(gone) != 0 {
+		t.Fatal("restored event still listed as deleted")
+	}
+}
+
+// CAL-08 and CORE-45: an event made only on Riley's calendar shows to others as busy
+// with no title, counts against Riley's available dates and busy blocks, and Riley can
+// link it to 2026-0001.
+func TestCAL08OutsideOnlyEventIsBusyAndLinkable(t *testing.T) {
+	f := newFixture(t)
+	riley := f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	if riley.ExternalCalendarID != "riley@example-law.test" {
+		t.Fatalf("default calendar %q, want Riley's own email", riley.ExternalCalendarID)
+	}
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	r := f.fake.OutsideAdd(rileyCal, Remote{Title: "Dentist", Location: "Main Street", Start: day.Add(15 * time.Hour), End: day.Add(16 * time.Hour)}, "riley@example-law.test")
+	if res := f.pull(riley); res.Added != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+	mine, err := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal})
+	if err != nil || len(mine) != 1 || mine[0].Title != "Dentist" {
+		t.Fatalf("Riley's view %+v %v", mine, err)
+	}
+	others, err := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginExternal})
+	if err != nil || len(others) != 1 || others[0].Title != calendar.BusyTitle || others[0].Location != "" {
+		t.Fatalf("Jordan's view %+v %v", others, err)
+	}
+	if all, _ := f.cal.ListEvents(f.ctx, f.jordan, calendar.EventFilter{Origin: calendar.OriginTogavsu}); len(all) != 0 {
+		t.Fatalf("origin=togavsu listed %d", len(all))
+	}
+	if _, err := f.cal.UpdateEvent(f.ctx, f.jordan, mine[0].ID, calendar.EventPatch{Title: ptr("Peek")}); code(err) != domain.CodeForbidden {
+		t.Fatalf("someone else changed Riley's own event: %v", err)
+	}
+	busy, err := f.cal.ListBusy(f.ctx, f.jordan, calendar.EventFilter{UserID: f.riley.UserID, From: day, To: day.AddDate(0, 0, 1)})
+	if err != nil || len(busy) != 1 {
+		t.Fatalf("busy blocks %+v %v", busy, err)
+	}
+	// Available dates are listed for attorneys, so Jordan's own outside event shows
+	// that an imported event takes the day there too (CORE-45).
+	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID})
+	f.fake.OutsideAdd(jordanCal, Remote{Title: "Bar association lunch", Start: day.AddDate(0, 0, 1).Add(17 * time.Hour), End: day.AddDate(0, 0, 1).Add(18 * time.Hour)}, "jordan@example-law.test")
+	links, _ := f.sync.Links(f.ctx, f.jordan)
+	for _, l := range links {
+		if l.OwnerUserID == f.jordan.UserID {
+			f.pull(l)
+		}
+	}
+	avail, err := f.cal.AvailableDates(f.ctx, f.jordan, calendar.AvailableRequest{UserID: f.jordan.UserID, StartDate: "2026-12-14", EndDate: "2026-12-18"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(avail.Dates) != 4 {
+		t.Fatalf("available dates %+v", avail.Dates)
+	}
+	for _, d := range avail.Dates {
+		if d.Date == "2026-12-17" {
+			t.Fatalf("Jordan is busy on Dec 17 but it is listed available: %+v", avail.Dates)
+		}
+	}
+	if strings.Contains(avail.Pleading+avail.Letter, "Bar association") {
+		t.Fatal("available dates show the outside title")
+	}
+	linked, err := f.sync.LinkEvent(f.ctx, f.riley, mine[0].ID, f.matter.ID, calendar.KindClientMeeting)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linked.IsExternal() || linked.BusyOnly || linked.MatterID != f.matter.ID {
+		t.Fatalf("linked %+v", linked)
+	}
+	if got, err := f.cal.GetEvent(f.ctx, f.jordan, linked.ID); err != nil || got.Title != "Dentist" {
+		t.Fatalf("after linking Jordan sees %+v %v", got, err)
+	}
+	src, ok := f.fake.Find(rileyCal, string(linked.ID))
+	if !ok || src.ID != r.ID || !strings.Contains(src.Description, "Matter "+f.matter.Number) {
+		t.Fatalf("Riley's copy %+v", src)
+	}
+	if fr := f.remote(firmCal, linked); fr.Title != "Dentist" {
+		t.Fatalf("firm copy %+v", fr)
+	}
+}
+
+// CAL-09: a walled matter's event is Busy with no title on the firm calendar and on the
+// calendar of a user outside the wall, and in full on a calendar inside it.
+func TestCAL09WalledEventsAreBusyOutsideTheWall(t *testing.T) {
+	f := newFixture(t)
+	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID})
+	f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	sealed := f.newMatter("Sealed Guardianship")
+	if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship hearing", Kind: calendar.KindCourtDate, MatterID: sealed.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16), Location: "Testcounty Courthouse", Notes: "Sealed",
+		Attendees: []domain.ID{f.jordan.UserID, f.riley.UserID}})
+	for _, cal := range []string{firmCal, rileyCal} {
+		r := f.remote(cal, e)
+		if r.Title != calendar.BusyTitle || r.Location != "" || r.Description != "" {
+			t.Fatalf("%s holds %+v", cal, r)
+		}
+	}
+	if r := f.remote(jordanCal, e); r.Title != "Guardianship hearing" || r.Location != "Testcounty Courthouse" {
+		t.Fatalf("Jordan's calendar holds %+v", r)
+	}
+	for _, c := range f.fake.Calls() {
+		if c.Calendar != jordanCal && strings.Contains(c.Payload.Title+c.Payload.Description+c.Payload.Location, "Guardianship") {
+			t.Fatalf("%s received the walled title", c.Calendar)
+		}
+	}
+}
+
+// CAL-10: title_and_matter sends no notes, busy_only no title, full the notes.
+func TestCAL10DetailLevels(t *testing.T) {
+	f := newFixture(t)
+	e := f.hearing("Motion hearing")
+	r := f.remote(firmCal, e)
+	if strings.Contains(r.Description, e.Notes) || r.Title != "Motion hearing" || !strings.Contains(r.Description, "Matter "+f.matter.Number) {
+		t.Fatalf("title_and_matter sent %+v", r)
+	}
+	f.set(SettingDetail, DetailBusy)
+	e2 := f.hearing("Busy only hearing")
+	if r := f.remote(firmCal, e2); r.Title != calendar.BusyTitle || r.Location != "" || r.Description != "" {
+		t.Fatalf("busy_only sent %+v", r)
+	}
+	f.set(SettingDetail, DetailFull)
+	e3 := f.hearing("Full hearing")
+	if r := f.remote(firmCal, e3); !strings.Contains(r.Description, e3.Notes) || r.Title != "Full hearing" {
+		t.Fatalf("full sent %+v", r)
+	}
+	f.set(SettingDetail, DetailTitle)
+	for _, c := range f.fake.Calls() {
+		if c.Payload.Title == "Motion hearing" && strings.Contains(c.Payload.Description, e.Notes) {
+			t.Fatal("notes went out at title_and_matter")
+		}
+	}
+}
+
+// CAL-11: a recurring series comes in as individual events inside the window and none
+// outside it.
+func TestCAL11RecurringSeriesInsideWindowOnly(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingWindowAhead, "60")
+	f.set(SettingWindowBack, "10")
+	first := f.clock.Now().AddDate(0, 0, -30)
+	f.fake.OutsideSeries(firmCal, Remote{Title: "Weekly staff meeting", Start: first, End: first.Add(time.Hour)}, 7*24*time.Hour, 20, "jordan@example-law.test")
+	res := f.pull(f.firm)
+	from, to := f.clock.Now().AddDate(0, 0, -10), f.clock.Now().AddDate(0, 0, 60)
+	rows, _ := f.store.Events(f.ctx)
+	want := 0
+	for i := range 20 {
+		s := first.Add(time.Duration(i) * 7 * 24 * time.Hour)
+		if s.Before(to) && s.Add(time.Hour).After(from) {
+			want++
+		}
+	}
+	if len(rows) != want || res.Added != want || res.Outside != 20-want {
+		t.Fatalf("%d events came in (pull %+v), want %d", len(rows), res, want)
+	}
+	for _, row := range rows {
+		if row.Start().Before(from) || !row.Start().Before(to) {
+			t.Fatalf("instance outside the window came in: %v", row.Start())
+		}
+		if row.Kind != calendar.KindOther || !row.MatterID.IsZero() || row.BusyOnly {
+			t.Fatalf("firm outside event %+v", row)
+		}
+	}
+	// Togavsu pushes nothing back for them, recurring or not.
+	for _, c := range f.fake.Calls() {
+		if c.Op == "insert" && c.Payload.Title == "Weekly staff meeting" {
+			t.Fatal("an outside series was pushed back")
+		}
+	}
+}
+
+// An expired sync token starts a full sync, which notices an event deleted meanwhile.
+func TestExpiredTokenResyncs(t *testing.T) {
+	f := newFixture(t)
+	e := f.event(f.jordan, calendar.EventInput{Title: "Client call", Kind: calendar.KindClientMeeting, StartsAt: f.at(18, 15), EndsAt: f.at(18, 16)})
+	r := f.remote(firmCal, e)
+	if err := f.fake.OutsideDelete(firmCal, r.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.ExpireToken(firmCal)
+	if res := f.pull(f.firm); res.Removed != 1 {
+		t.Fatalf("pull %+v", res)
+	}
+}
+
+// The Test button reads one event, writes and deletes a test event, and says so.
+func TestTestLinkSaysWhatHappened(t *testing.T) {
+	f := newFixture(t)
+	f.hearing("Motion hearing")
+	res, err := f.sync.TestLink(f.ctx, f.jordan, f.firm.ID)
+	if err != nil || !res.OK || res.Message != "Google Calendar works. Read one event, then wrote and deleted a test event." {
+		t.Fatalf("test %+v %v", res, err)
+	}
+	f.fake.FailNext("insert", calfake.Errorf("The caller does not have permission"))
+	res, err = f.sync.TestLink(f.ctx, f.jordan, f.firm.ID)
+	if err != nil || res.OK || res.Message != "Writing a test event failed: The caller does not have permission" {
+		t.Fatalf("failed test %+v %v", res, err)
+	}
+	if a, _ := f.mem.Account(f.ctx, f.acct.ID); a.Status != StatusError {
+		t.Fatalf("account status %s", a.Status)
+	}
+}
+
+// Users pick their own calendar only while calendar.sync_users_choose is on; the firm
+// calendar and other people's are the admin's.
+func TestLinkPermissions(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, CalendarID: "other@example-law.test"}); code(err) != domain.CodeForbidden {
+		t.Fatalf("staff set the firm calendar: %v", err)
+	}
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.jordan.UserID}); code(err) != domain.CodeForbidden {
+		t.Fatalf("staff set Jordan's calendar: %v", err)
+	}
+	if _, err := f.sync.Accounts(f.ctx, f.riley); code(err) != domain.CodeForbidden {
+		t.Fatalf("staff read accounts: %v", err)
+	}
+	links, err := f.sync.Links(f.ctx, f.riley)
+	if err != nil || len(links) != 1 || links[0].OwnerUserID != f.riley.UserID {
+		t.Fatalf("Riley's links %+v %v", links, err)
+	}
+	if _, err := f.sync.SyncNow(f.ctx, f.riley, f.firm.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("staff synced the firm calendar: %v", err)
+	}
+	f.set(SettingUsersChoose, "false")
+	if _, err := f.sync.SaveLink(f.ctx, f.riley, LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID, CalendarID: "x@example-law.test"}); code(err) != domain.CodeForbidden {
+		t.Fatalf("users_choose off: %v", err)
+	}
+}
+
+// A user outside a wall can't see or restore a walled event deleted outside.
+func TestDeletedWalledEventStaysBehindTheWall(t *testing.T) {
+	f := newFixture(t)
+	sealed := f.newMatter("Sealed Guardianship")
+	if err := f.ps.SetWall(f.ctx, f.jordan, sealed.ID, []domain.ID{f.jordan.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.event(f.jordan, calendar.EventInput{Title: "Guardianship meeting", Kind: calendar.KindClientMeeting, MatterID: sealed.ID,
+		StartsAt: f.at(23, 15), EndsAt: f.at(23, 16)})
+	r := f.remote(firmCal, e)
+	if err := f.fake.OutsideDelete(firmCal, r.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	f.pull(f.firm)
+	if gone, _ := f.sync.DeletedEvents(f.ctx, f.riley); len(gone) != 0 {
+		t.Fatal("Riley sees a walled deleted event")
+	}
+	if _, err := f.sync.RestoreDeleted(f.ctx, f.riley, e.ID); code(err) != domain.CodeNotFound {
+		t.Fatalf("Riley restored a walled event: %v", err)
+	}
+	if gone, _ := f.sync.DeletedEvents(f.ctx, f.jordan); len(gone) != 1 {
+		t.Fatal("Jordan can't see it")
+	}
+}
+
+// Push notices: with calendar.sync_push on and a public address, each link gets a
+// channel; a notice with the right token pulls the calendar, a wrong one is refused.
+func TestPushChannels(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPush, "true")
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := f.mem.Link(f.ctx, f.firm.ID)
+	token := f.fake.WatchToken(l.WatchID)
+	if l.WatchID == "" || token == "" || l.WatchTokenHash == token || l.WatchTokenHash == "" {
+		t.Fatalf("watch %+v", l)
+	}
+	if err := f.sync.Pushed(f.ctx, l.ID, "wrong"); code(err) != domain.CodeNotFound {
+		t.Fatalf("wrong token: %v", err)
+	}
+	f.fake.OutsideAdd(firmCal, Remote{Title: "Office closed", Start: f.at(24, 0), End: f.at(25, 0), AllDay: true}, "jordan@example-law.test")
+	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(rows) != 1 || rows[0].Title != "Office closed" {
+		t.Fatalf("firm outside event %+v", rows)
+	}
+	f.set(SettingPush, "false")
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := f.mem.Link(f.ctx, f.firm.ID); l.WatchID != "" || l.WatchTokenHash != "" {
+		t.Fatalf("watch not stopped %+v", l)
+	}
+}
