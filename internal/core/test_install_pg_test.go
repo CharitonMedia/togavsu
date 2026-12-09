@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
 	"github.com/CharitonMedia/togavsu/internal/db"
+	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/identity"
 	"github.com/CharitonMedia/togavsu/internal/repository"
@@ -131,6 +132,19 @@ func TestLoadSampleFirmOnSealedPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for key, want := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "15000", "lawpay.emergency_fee_cents": "40000"} {
+		got, err := a.Settings.Get(ctx, key)
+		if err != nil || got != want {
+			t.Fatalf("sample %s=%q: %v", key, got, err)
+		}
+		if demo.LockedSetting(key) {
+			t.Fatalf("sample fee %s is locked", key)
+		}
+		if _, err := a.Settings.Set(ctx, key, want, admin); err != nil {
+			t.Fatalf("sample fee %s is not editable: %v", key, err)
+		}
+	}
+
 	if summary.Users != 8 || summary.Clients != 8 || summary.Matters != 10 || summary.TimeEntries != 27 || summary.Expenses != 9 || summary.Invoices != 6 || summary.TrustDeposits != 3 || summary.TrustPayments != 3 || summary.ConflictDecisions != 1 || summary.Documents != 4 || summary.Events != 9 || summary.Deadlines != 6 {
 		t.Fatalf("wrong sample summary: %+v", summary)
 	}

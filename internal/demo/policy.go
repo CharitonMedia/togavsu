@@ -60,7 +60,7 @@ func LockedSetting(key string) bool {
 		return false
 	}
 	switch key {
-	case "lawpay.consult_fee_cents", "lawpay.emergency_fee_cents", "lawpay.min_deposit_cents", "lawpay.max_deposit_cents", "files.default_folders", "files.max_upload_bytes", "files.upload_chunk_bytes", "files.drop_steady_seconds":
+	case "lawpay.consult_fee_enabled", "lawpay.consult_fee_cents", "lawpay.emergency_fee_cents", "lawpay.min_deposit_cents", "lawpay.max_deposit_cents", "files.default_folders", "files.max_upload_bytes", "files.upload_chunk_bytes", "files.drop_steady_seconds":
 		return false
 	}
 	switch key {

@@ -510,6 +510,13 @@ func fieldDoc(row FieldDef) map[string]any {
 	}
 }
 
+func areaReadDoc(p domain.Principal, row domain.PracticeArea, publicStep bool) map[string]any {
+	if p.ModuleID != "" && (p.UserID.IsZero() || publicStep) {
+		return map[string]any{"id": row.ID, "name": row.Name, "active": row.Active}
+	}
+	return areaDoc(row)
+}
+
 func areaDoc(row domain.PracticeArea) map[string]any {
 	var stages []string
 	_ = json.Unmarshal([]byte(row.Stages), &stages)

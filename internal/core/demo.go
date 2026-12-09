@@ -163,6 +163,7 @@ func demoBanner(now time.Time, zone string) []byte {
 // Inserting after the body tag also covers the independently rendered editor shell,
 // client portal, error pages and standalone fragments, without changing their templates.
 type demoHTMLWriter struct {
+	api     bool
 	browser bool
 	escape  bool
 	partial bool // htmx swap: a fragment gets no banner of its own
@@ -180,7 +181,10 @@ func (w *demoHTMLWriter) WriteHeader(code int) {
 	w.started = true
 	w.code = code
 	w.html = strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") && !strings.HasPrefix(w.Header().Get("Content-Disposition"), "attachment")
-	if w.browser && code >= http.StatusBadRequest && !w.html {
+	if w.api || strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") {
+		w.html = false
+	}
+	if !w.api && !strings.HasPrefix(w.Header().Get("Content-Type"), "application/json") && w.browser && code >= http.StatusBadRequest && !w.html {
 		w.html, w.escape = true, true
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
@@ -249,7 +253,7 @@ func (a *App) demoSurface(next http.Handler) http.Handler {
 				return
 			}
 		}
-		dw := &demoHTMLWriter{ResponseWriter: w, browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
+		dw := &demoHTMLWriter{ResponseWriter: w, api: strings.Contains(r.URL.Path, "/api/"), browser: !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/mcp" && !strings.HasPrefix(r.URL.Path, "/hooks/") && !strings.HasPrefix(r.URL.Path, "/internal/"), partial: r.Header.Get("HX-Request") != ""}
 		if r.URL.Path == "/hooks/lawpay" {
 			http.NotFound(dw, r)
 		} else if demoUnavailable(r.Method, r.URL.Path) {

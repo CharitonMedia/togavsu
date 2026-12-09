@@ -103,3 +103,5 @@ The demo build names one listing a visitor may install, `quick-notes`, so a visi
 ## The hourly reset is yours to run
 
 The core shows the reset time but never runs the wipe. At the top of every hour, destroy and rebuild the demo's database and file volumes. Every session and stored secret goes with them.
+
+Consultation fees stay editable: `lawpay.consult_fee_enabled`, `lawpay.consult_fee_cents`, and `lawpay.emergency_fee_cents`. Fresh installs start with charging on, a $175 standard fee and a $500 emergency fee. The demo sample firm loader keeps charging on and sets fictional standard and emergency fees of $150 and $400.

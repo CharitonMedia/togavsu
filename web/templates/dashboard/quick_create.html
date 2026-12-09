@@ -1,6 +1,7 @@
 {{define "quick_create.html"}}{{template "shell-top" .}}
 <ul class="card menu-list">
-  {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
+  {{range .ModuleQuickCreates}}<li><a href="{{.Path}}">{{.Title}}</a></li>{{end}}
+ {{if .CanNewMatter}}<li><a href="/practice/matters/new">New matter</a></li>{{end}}
   {{if .CanNewPerson}}<li><a href="/practice/contacts/new">New person</a></li>{{end}}
   {{if .CanTime}}<li><a href="/billing/time/log" data-popout="/billing/ui/log-time">Log time</a></li>{{end}}
 </ul>

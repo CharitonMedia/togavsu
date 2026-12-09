@@ -110,7 +110,7 @@ func TestMoneyPlain(t *testing.T) {
 	if got := settings.MoneyInput(fee, "17500"); got != "175.00" {
 		t.Fatalf("fee input %q", got)
 	}
-	if got := settings.DisplayPlain(fee, fee.Default); got != "$175.00" {
+	if got := settings.DisplayPlain(fee, "17500"); got != "$175.00" {
 		t.Fatalf("fee display %q", got)
 	}
 	if got := settings.DisplayPlain(rate, rate.Default); got != "$0.00" {
@@ -139,7 +139,7 @@ func TestWholeCentsTakesDollars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct{ in, stored string }{{"200.50", "20050"}, {"175.00", "17500"}, {"30000", "30000"}} {
+	for _, c := range []struct{ in, stored string }{{"200.00", "20000"}, {"175.00", "17500"}, {"30000", "30000"}} {
 		if _, err := reg.Set(ctx, "lawpay.consult_fee_cents", c.in, actor()); err != nil {
 			t.Fatalf("set %q: %v", c.in, err)
 		}

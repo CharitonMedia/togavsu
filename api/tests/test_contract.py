@@ -956,8 +956,8 @@ class ContractTest(unittest.TestCase):
                 continue
             if operation["x-togavsu-mcp"]["parity"] == "transport":
                 continue
-            names = [_param_name(parameter) for parameter in operation["parameters"]]
-            self.assertIn("idempotencyKey", names, f"{method} {path}")
+            parameters = [self.spec["components"]["parameters"][parameter["$ref"].rsplit("/", 1)[1]] if "$ref" in parameter else parameter for parameter in operation["parameters"]]
+            self.assertTrue(any(parameter.get("in") == "header" and parameter.get("name") == "Idempotency-Key" for parameter in parameters), f"{method} {path}")
 
     def test_list_operations_use_cursor_pages(self):
         for _method, path, operation in _ops(self.spec):
@@ -4826,8 +4826,8 @@ class ContractTest(unittest.TestCase):
             branches = schema.get("oneOf") or [schema]
             return all("id" in (branch.get("properties") or {}) for branch in branches)
 
-        projections = {"InvoiceClient": "Invoice", "FileGrantView": "File", "FileVersionGrantView": "FileVersion"}
-        # The client invoice allowlist and grant views return only their listed fields, so they do not carry included.
+        projections = {"InvoiceClient": "Invoice", "FileGrantView": "File", "FileVersionGrantView": "FileVersion", "PracticeAreaDirectoryEntry": "PracticeArea"}
+        # Projections return only their listed fields, so they do not carry included.
         for projection in projections:
             self.assertNotIn("included", schemas[projection].get("properties") or {}, projection)
         unclassified = {}
@@ -10571,6 +10571,54 @@ def _param_name(parameter: dict) -> str:
     if "$ref" in parameter:
         return parameter["$ref"].rsplit("/", 1)[1]
     return parameter["name"]
+
+
+class PracticeAreaDirectoryContractTest(unittest.TestCase):
+    def test_module_practice_area_directory_contract(self):
+        spec = build_spec()
+        # AC-029 directory access changes only these two settings reads.
+        directory = spec["components"]["schemas"]["PracticeAreaDirectoryEntry"]
+        self.assertEqual(set(directory["properties"]), {"id", "name", "active"})
+        self.assertEqual(set(directory["required"]), {"id", "name", "active"})
+        self.assertFalse(directory["additionalProperties"])
+        self.assertEqual(directory["properties"]["id"]["format"], "uuid")
+        self.assertEqual(directory["properties"]["name"]["type"], "string")
+        self.assertEqual(directory["properties"]["active"]["type"], "boolean")
+        for operation_id in ("listPracticeArea", "getPracticeArea"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:read"])
+            tool = next(tool for tool in render_mcp(spec)["tools"] if tool["name"] == operation_id)
+            for transfer in (operation["x-togavsu-mcp"]["transfer"], tool["transfer"]):
+                bearer = transfer["credentials"]["module_bearer"]
+                self.assertEqual(bearer["header"], "Authorization")
+                self.assertEqual(bearer["scheme"], "Bearer")
+                self.assertFalse(bearer["viewer_required"])
+                self.assertIn("context_token", transfer["arguments"])
+                context = transfer["credentials"]["context_token"]
+                self.assertEqual(context["header"], "X-Togavsu-Context-Token")
+                self.assertEqual(context["argument"], "context_token")
+            self.assertIn("public_operations", operation["description"])
+            self.assertIn("only id, name and active", operation["description"])
+            self.assertIn("even when include is requested", operation["description"])
+            response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+            row = response["properties"]["data"]["items"] if operation_id == "listPracticeArea" else response
+            self.assertEqual(row["oneOf"], [
+                {"$ref": "#/components/schemas/PracticeArea"},
+                {"$ref": "#/components/schemas/PracticeAreaDirectoryEntry"},
+            ])
+            if operation_id == "listPracticeArea":
+                self.assertIn("active", [_param_name(p) for p in operation["parameters"]])
+        for operation_id in ("createPracticeArea", "updatePracticeArea"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:write"])
+            self.assertFalse(operation["x-togavsu-access"].get("module_delegation"))
+        for operation_id in ("listCounty", "listReferralSource", "getReferralSource", "listFeeItem", "getFeeItem", "listActivityType", "getActivityType", "listExpenseType", "getExpenseType"):
+            operation = _operation(spec, operation_id)
+            self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:read"])
+            self.assertNotIn(operation["x-togavsu-access"].get("module_delegation"), ("service_principal", "delegated_viewer_or_service_principal"))
+        for operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition"):
+            self.assertEqual(_operation(spec, operation_id)["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
 
 
 if __name__ == "__main__":

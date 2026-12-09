@@ -744,12 +744,12 @@ audited under the module id with source `service`.
 | Matter-party get/list, including `?contact_id=` to find a contact's matters | `matters:read` |
 | Contact-address get/list | `contacts:read` |
 | Firm profile, including `time_zone` | `firm:read` |
-| Party-role and custom-field-definition get/list | `settings:read` |
+| Practice-area, party-role and custom-field-definition get/list | `settings:read` |
 | User directory | `users:directory` |
 
 These reads use the ordinary `/api/v1` endpoints and their MCP tools. Each operation has a
 live setting, `modules.service_call_limit.<operationId>`, that limits calls per minute per
-module; the default is 120. Directory rows include `work_email` for staff and modules. A
+module; the default is 120. User directory rows include `work_email` for staff and modules. A
 client caller gets only `id` and `name`. With `?matter_id=`, the directory first checks the
 caller's matter access, then returns only active users whose current roles and wall
 membership allow that matter. A service principal can use that filter only for matters
@@ -1247,3 +1247,45 @@ still require a staff viewer.
 
 Credential failures keep the existing authentication errors. Staff errors keep
 the existing behavior.
+
+## Consultation payments
+
+Use the [core card capture helper](CARD-CAPTURE.md) on staff and public intake
+pages. Read `getConsultFees` with `settings:read` for the firm's one fee source.
+`getPaymentHostedFields` supports delegated viewers and module service principals
+with `payments:read`; it returns public configuration only. Attach an approved
+pre-matter receipt with `attachOperatingIntakePayment` and `payments:write` after
+creating the matter and client party.
+
+`quick_create` entries appear in the shell's New menu and open their declared
+module page in the usual sandboxed frame. Optional `roles: [admin, attorney,
+staff, accountant]` restricts an entry to those roles; omitting it allows all
+staff roles. Core checks the role again on the frame route. Disabling a module
+removes its entries on the next page request.
+
+### Public practice-area choices
+
+Request approved `settings:read` and list each public read in the manifest:
+
+```yaml
+permissions:
+  - scope: public_pages:serve
+    reason: Show the intake page.
+  - scope: settings:read
+    reason: Read practice-area choices and consultation fees.
+public_pages:
+  - path: /start
+public_operations:
+  - listPracticeArea
+  - getPracticeArea
+  - getConsultFees
+```
+
+Call `listPracticeArea` with `active=true` and use the selected core id as
+`practice_area_id` for `createMatter`. Both reads accept the module's service
+token or a core-signed public step. A public step needs the called operation
+listed above as well as the approved scope. Each row returns only `id`, `name`
+and `active`, including when `include` is requested. Viewer reads keep their
+usual fields and extension access. Practice-area writes stay refused to service
+and public-step callers, even with `settings:write` and a listed write. Other
+settings reads keep their existing rules.

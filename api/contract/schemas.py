@@ -1148,7 +1148,7 @@ SCHEMAS = _register(
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
             "oneOf": [
                 _obj(
                     {
@@ -1240,8 +1240,31 @@ SCHEMAS = _register(
             "completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. "
             "Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust.",
         ),
+        "OperatingChargeWrite": _obj(
+            {
+                "amount_cents": {"type": "integer", "description": "Ignored. The current consultation fee setting sets the amount."},
+                "expected_amount_cents": {"type": "integer", "description": "The price shown to and confirmed by the client, in cents. Optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed before any write or LawPay call."},
+                "token_id": {"type": "string", "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},
+                "fee_type": _enum(["standard_consultation", "emergency_consultation", "consult_standard", "consult_emergency"], "consult_standard and consult_emergency are aliases for standard_consultation and emergency_consultation. Only consultation charges are currently supported by this route."),
+                "matter_id": {"type": "string"},
+                "contact_id": {"type": "string"},
+                "intake_reference": {"type": "string"},
+            },
+            ["fee_type"],
+        ),
+        "ConsultFeeChanged": _obj(
+            {
+                "code": {"const": "consult_fee_changed"},
+                "message": {"type": "string"},
+                "error": {"type": "string"},
+                "lawpay_transaction_id": {"type": "string", "const": ""},
+                "details": _obj({"amount_cents": {"type": "integer"}, "enabled": {"type": "boolean"}}, ["amount_cents", "enabled"]),
+            },
+            ["code", "message", "error", "lawpay_transaction_id", "details"],
+            "No charge or write occurred. Show the current price and ask the client to confirm before submitting again. Completed idempotent replays return the original result even after fee changes.",
+        ),
         "ProcessorInitializationWrite": {
-            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. The grant is delivered to the module and isn't in this request.",
+            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
             "oneOf": [
                 _obj(
                     {
@@ -1249,6 +1272,7 @@ SCHEMAS = _register(
                         "contact_id": _uuid(),
                         "matter_id": _uuid(),
                         "amount_cents": _cents(),
+                        "is_pro_bono": {"type": "boolean"},
                         "destination": {"const": "operating"},
                         "invoice_id": _null(_uuid()),
                         "fee_type": _enum(["standard_consultation", "emergency_consultation"]),
@@ -1262,6 +1286,7 @@ SCHEMAS = _register(
                         "contact_id": _uuid(),
                         "matter_id": _uuid(),
                         "amount_cents": _cents(),
+                        "is_pro_bono": {"type": "boolean"},
                         "destination": {"const": "trust"},
                         "trust_account_id": _uuid(),
                         "invoice_id": _null(_uuid()),
@@ -1279,6 +1304,7 @@ SCHEMAS = _register(
                 "contact_id": _uuid(),
                 "matter_id": _uuid(),
                 "amount_cents": _cents(),
+                "is_pro_bono": {"type": "boolean"},
                 "destination": _PAY_DEST,
                 "trust_account_id": _null(_uuid("Null when destination is operating.")),
                 "invoice_id": _null(_uuid()),
@@ -1298,6 +1324,7 @@ SCHEMAS = _register(
                 "contact_id": _uuid(),
                 "invoice_id": _null(_uuid()),
                 "amount_cents": _cents(),
+                "is_pro_bono": {"type": "boolean"},
                 "destination": _PAY_DEST,
                 "trust_account_id": _null(_uuid("Null when destination is operating. Otherwise the authorized account.")),
                 "replenishment_request_id": _null(_uuid()),
@@ -3857,6 +3884,11 @@ SCHEMAS = _register(
                 "default_folders": _arr({"type": "string"}),
             },
             ["name", "matter_types", "stages", "active", "default_folders"],
+        ),
+        "PracticeAreaDirectoryEntry": _obj(
+            {"id": _uuid(), "name": {"type": "string"}, "active": {"type": "boolean"}},
+            ["id", "name", "active"],
+            "Only these fields are returned to module service tokens and core-signed public steps. Viewer reads keep PracticeArea.",
         ),
         "PracticeAreaWrite": _obj(
             {

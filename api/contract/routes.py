@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contract.model import Contract, _batch
+from contract.model import Contract, _attach_mcp_transfer, _batch
 from contract.schemas import QUERY
 from contract.metadata import MODULE_SENDER_DESCRIPTION, FILE_DOWNLOAD, MODULE_GUIDE, TRUSTED_KEY_DESCRIPTION, finalize, version_publication
 
@@ -1824,7 +1824,25 @@ def _admin_lists(api: Contract) -> None:
         "getCustomFieldDefinition",
     ):
         method, path = api.operation_ids[operation_id].split(" ", 1)
-        api.spec["paths"][path][method]["x-togavsu-access"]["module_delegation"] = ("delegated_viewer_or_service_principal" if operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition") else "delegated_viewer")
+        api.spec["paths"][path][method]["x-togavsu-access"]["module_delegation"] = ("delegated_viewer_or_service_principal" if operation_id in ("listPracticeArea", "getPracticeArea", "getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition") else "delegated_viewer")
+    for operation_id in ("listPracticeArea", "getPracticeArea"):
+        method, path = api.operation_ids[operation_id].split(" ", 1)
+        operation = api.spec["paths"][path][method]
+        _attach_mcp_transfer(operation)
+        operation["description"] += (
+            " Modules need approved settings:read and may use a delegated viewer or their own service token."
+            " A core-signed public step must also list this operation in public_operations; listing one read does not grant the other."
+            " Service and public-step reads return only id, name and active per area, without audit metadata, creator identities,"
+            " matter types, stages, default folders or included extension data, even when include is requested."
+            " Viewer responses keep their existing fields and include behavior. Use active=true for the public picker"
+            " and pass the selected core id as practice_area_id to createMatter."
+            " Practice-area writes and other settings reads keep their existing access rules."
+        )
+        response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        row = response["properties"]["data"]["items"] if operation_id == "listPracticeArea" else response
+        viewer = dict(row)
+        row.clear()
+        row["oneOf"] = [viewer, {"$ref": "#/components/schemas/PracticeAreaDirectoryEntry"}]
     api.add(
         "post",
         "/api/v1/custom-field-definitions/{definition_id}/retire",
@@ -2339,7 +2357,7 @@ def _billing(api: Contract) -> None:
             "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, "
             "amount, and destination. A client viewer is limited to their own readable matter, their linked "
             "contact, and the selected processor: trust deposits use the configured trust account and deposit "
-            "limits, and operating consultation fees use fee_type and the current server fee. A client can't pay "
+            "limits, and operating consultation fees use fee_type and the current server fee unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. A client can't pay "
             "an invoice directly. The core sends processor_authorization in the payment.processor_authorized "
             "event to that module only; the grant never appears in this call's response, and the call writes no "
             "payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A "
@@ -6004,19 +6022,27 @@ def _payments(api: Contract) -> None:
         ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
         ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it", CLIENT, ["payments:write","trust:write"], pay, "200"),
         ("post", "/api/v1/portal/pay/client-error", "logPaymentClientError", "Log a client or staff payment error", DIRECTORY, ["payments:write"], obj({"matter_id":{**ident,"description":"Required for staff; payments:write and matter-wall access are checked on this matter."},"error_code":ident,"error_message":ident,"page_url":ident}), "204"),
-        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the consultation fee set on the server", DIRECTORY, ["payments:write"], obj({"amount_cents":{"type":"integer","description":"Ignored. The current consultation fee setting sets the amount."},"token_id":{**ident,"description":"Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},"fee_type":{"type":"string","enum":["standard_consultation","emergency_consultation"]},"matter_id":ident,"contact_id":ident,"intake_reference":ident},["fee_type"]), "200"),
+        ("post", "/api/v1/operating/pay", "chargeOperatingFee", "Charge the consultation fee set on the server", DIRECTORY, ["payments:write"], {"$ref":"#/components/schemas/OperatingChargeWrite"}, "200"),
         ("get", "/api/v1/payments/hosted-fields", "getPaymentHostedFields", "Read Hosted Fields configuration and consultation fees", ANY, ["payments:read"], None, "200"),
         ("get", "/api/v1/invoices/{invoice_id}/payability", "getInvoicePayability", "Read core invoice payability", ANY, ["invoices:read"], None, "200"),
         ("get", "/api/v1/matters/{matter_id}/payability", "getMatterPayability", "Read core matter payability", DIRECTORY, ["matters:read"], None, "200"),
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Delegated viewers and module service principals may read this public configuration; public steps must list getPaymentHostedFields. It contains no secret key or account credentials. The core-owned module card window reads it after checking module approvals and its viewer context or public step. Init and ordinary pay pages do not carry it. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
                 tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,
                 events=["payment.created","payment.completed"] if op=="chargePortalPay" else [],
-                extra_access={**WALL,"client":"own","module_delegation":"delegated_viewer_or_service_principal" if op=="chargeOperatingFee" else "delegated_viewer"})
+                extra_access={**WALL,"client":"own","module_delegation":"delegated_viewer_or_service_principal" if op in {"chargeOperatingFee", "getPaymentHostedFields"} else "delegated_viewer"})
+    operating = api.spec["paths"]["/api/v1/operating/pay"]["post"]
+    operating["description"] += " Send expected_amount_cents with the price shown to the client. It is optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A different current fee returns HTTP 409 consult_fee_changed with details.amount_cents and details.enabled before any LawPay call or write, including a charge reservation. A supplied null or non-integer expectation returns a validation error. An unchanged idempotent replay returns the original stored result even when fees have changed or been turned off; changing fee_type on a used key returns idempotency_conflict."
+    operating["x-togavsu-mcp"]["description"] = "Charge the consultation price. Optional integer expected_amount_cents checks the price shown to the client; modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed with details.amount_cents and details.enabled before any write or LawPay call. Completed idempotent replays return the original result after fee changes."
+    operating["responses"]["409"] = {"description": "The fee changed, or the idempotency key conflicts or has an unconfirmed payment outcome.", "content": {"application/json": {"schema": {"oneOf": [{"$ref":"#/components/schemas/ConsultFeeChanged"}, {"type":"object", "properties":{"code":{"enum":["idempotency_conflict","payment_outcome_unknown"]}}, "required":["code"], "additionalProperties":True}]}}}}
+    api.add("get", "/api/v1/payments/consult-fees", operation_id="getConsultFees", summary="Read consultation fees for every intake channel", description="Signed-in staff may read. Modules require settings:read and may use a delegated viewer or service principal. Public steps must list getConsultFees in public_operations. Admins must save whole-dollar fees of at least $1; blank and zero values are refused without changing saved amounts. Legacy blank fees saved before validation are null. A consultation charge needing a legacy blank fee returns consult_fee_unset: Set the consultation fee in Admin > Payments. When off, consultation charges return consult_fee_off before LawPay or a processor runs. Manual and bulk entries keep entered amounts. Consultation processor initialization uses the configured fee and completion keeps the authorized amount. Trust deposits and other payments keep their existing behavior. Currency is USD.", tag="Billing", features=["payments"], roles=BILLING, scopes=["settings:read"], response_schema=obj({"enabled":{"type":"boolean"},"standard_cents":{"type":["integer","null"]},"emergency_cents":{"type":["integer","null"]},"currency":{"type":"string","const":"usd"}},["enabled","standard_cents","emergency_cents","currency"]), extra_access={"module_delegation":"delegated_viewer_or_service_principal"})
+    api.add("post", "/api/v1/operating/payments/{payment_id}/attach", operation_id="attachOperatingIntakePayment", summary="Attach an approved intake receipt to its matter", events=["payment.created","payment.completed"], description="Only the originating module with payments:write may attach its approved operating receipt. Delegated viewer and service principal supported. Matter walls and contact access apply. Repeating the same attachment returns the same payment. A different matter or contact returns 409. No new gateway charge. Requires Idempotency-Key.", tag="Billing", features=["payments"], roles=STAFF, scopes=["payments:write"], body_schema=obj({"matter_id":ident,"contact_id":ident},["matter_id","contact_id"]), response_schema=obj({"ok":{"type":"boolean"},"payment_id":ident,"lawpay_transaction_id":ident,"amount_cents":{"type":"integer"},"status":{"type":"string"}},["ok","payment_id","lawpay_transaction_id","amount_cents","status"]), extra_access={**WALL,"module_delegation":"delegated_viewer_or_service_principal"})
+    attach = api.spec["paths"]["/api/v1/operating/payments/{payment_id}/attach"]["post"]
+    attach["parameters"] = [{"name":"Idempotency-Key", "in":"header", "required":True, "schema":{"type":"string"}} if parameter.get("$ref", "").endswith("/idempotencyKey") else parameter for parameter in attach["parameters"]]
     api.add("get", "/api/v1/matters/{matter_id}/conflict-audit-records", operation_id="listConflictAuditRecords", summary="Read sealed No-Go audit records and appended login attempts", description="Matter walls apply. Only attorneys get conflict_reason; every other role gets [redacted]. Staff can read refund outcomes and errors. Sealed records never change, except that rejected sign-ins by the deactivated No-Go Client account are appended.", tag="Practice", features=["conflicts"], roles=STAFF, scopes=["conflicts:read", "matters:read"], paginate=True, response_schema=result, extra_access={**WALL, "module_delegation":"delegated_viewer"})
     for method, path, op, scopes in [
         ("get", "/api/v1/operating/payments/{payment_id}", "getOperatingIntakePayment", ["payments:read"]),
