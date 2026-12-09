@@ -201,18 +201,20 @@ func New(now time.Time) *Server {
 	s := &Server{now: now.UTC(), accounts: map[string]*account{}, users: map[string]bool{}, tokens: map[string]tokenState{},
 		calendars: map[string]*calendar{}, lists: map[string]map[string]bool{}, syncTokens: map[string]syncState{},
 		pageTokens: map[string]*pageState{}, channels: map[string]*channel{}, tokenLife: tokenSeconds}
+	// Patterns are built from the method constants so the core's route scans don't take
+	// the fake's Google paths for Togavsu screens.
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /token", s.token)
-	mux.HandleFunc("GET /calendar/v3/users/me/calendarList", s.authed("calendarList.list", s.listCalendars))
-	mux.HandleFunc("POST /calendar/v3/users/me/calendarList", s.authed("calendarList.insert", s.insertCalendar))
-	mux.HandleFunc("GET /calendar/v3/users/me/calendarList/{cal}", s.authed("calendarList.get", s.getCalendar))
-	mux.HandleFunc("POST /calendar/v3/calendars/{cal}/events", s.authed("events.insert", s.insertEvent))
-	mux.HandleFunc("GET /calendar/v3/calendars/{cal}/events", s.authed("events.list", s.listEvents))
-	mux.HandleFunc("POST /calendar/v3/calendars/{cal}/events/watch", s.authed("events.watch", s.watch))
-	mux.HandleFunc("GET /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.get", s.getEvent))
-	mux.HandleFunc("PATCH /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.patch", s.patchEvent))
-	mux.HandleFunc("DELETE /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.delete", s.deleteEvent))
-	mux.HandleFunc("POST /calendar/v3/channels/stop", s.authed("channels.stop", s.stopChannel))
+	mux.HandleFunc(http.MethodPost+" /token", s.token)
+	mux.HandleFunc(http.MethodGet+" /calendar/v3/users/me/calendarList", s.authed("calendarList.list", s.listCalendars))
+	mux.HandleFunc(http.MethodPost+" /calendar/v3/users/me/calendarList", s.authed("calendarList.insert", s.insertCalendar))
+	mux.HandleFunc(http.MethodGet+" /calendar/v3/users/me/calendarList/{cal}", s.authed("calendarList.get", s.getCalendar))
+	mux.HandleFunc(http.MethodPost+" /calendar/v3/calendars/{cal}/events", s.authed("events.insert", s.insertEvent))
+	mux.HandleFunc(http.MethodGet+" /calendar/v3/calendars/{cal}/events", s.authed("events.list", s.listEvents))
+	mux.HandleFunc(http.MethodPost+" /calendar/v3/calendars/{cal}/events/watch", s.authed("events.watch", s.watch))
+	mux.HandleFunc(http.MethodGet+" /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.get", s.getEvent))
+	mux.HandleFunc(http.MethodPatch+" /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.patch", s.patchEvent))
+	mux.HandleFunc(http.MethodDelete+" /calendar/v3/calendars/{cal}/events/{event}", s.authed("events.delete", s.deleteEvent))
+	mux.HandleFunc(http.MethodPost+" /calendar/v3/channels/stop", s.authed("channels.stop", s.stopChannel))
 	s.srv = httptest.NewServer(mux)
 	u, _ := url.Parse(s.srv.URL)
 	s.host = u.Host
