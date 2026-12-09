@@ -454,8 +454,9 @@ func (l *syncLog) String() string {
 // account key or the client secret; only the sealed settings store has them, sealed.
 func TestCalendarSyncCredentialsStaySealed(t *testing.T) {
 	logs := &syncLog{}
+	was := log.Writer()
 	log.SetOutput(logs)
-	t.Cleanup(func() { log.SetOutput(nil) })
+	t.Cleanup(func() { log.SetOutput(was) })
 	s := newSyncSuite(t)
 	var bodies []string
 	keep := func(r resp) { bodies = append(bodies, r.body) }
