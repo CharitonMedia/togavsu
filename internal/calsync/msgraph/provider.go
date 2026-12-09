@@ -43,9 +43,10 @@ type Provider struct {
 }
 
 var (
-	_ calsync.Provider   = (*Provider)(nil)
-	_ calsync.PushReader = (*Provider)(nil)
-	_ calsync.Tester     = (*Provider)(nil)
+	_ calsync.Provider    = (*Provider)(nil)
+	_ calsync.PushReader  = (*Provider)(nil)
+	_ calsync.Tester      = (*Provider)(nil)
+	_ calsync.OwnerReader = (*Provider)(nil)
 )
 
 // String keeps the secret out of formatted output.
@@ -133,11 +134,14 @@ func (p *Provider) ListChanges(ctx context.Context, linked, state string, w cals
 }
 
 // remote reads a Graph event for the engine. All-day events come back at midnight UTC
-// on their dates, which is what the engine expects.
+// on their dates, which is what the engine expects. ChangedBy stays empty: Graph's event
+// resource has no field for who last changed it (organizer is who made it, and
+// lastModifiedDateTime is only a time), so the history line for a change made in Outlook
+// has no email (PRD 6.5, CAL-05).
 func remote(ev Event) calsync.Remote {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.SeriesMasterID, Title: ev.Subject, Description: ev.Body.Content,
 		Location: ev.Location, Start: ev.Start.UTC(), End: ev.End.UTC(), AllDay: ev.IsAllDay, Updated: ev.LastModified.UTC(),
-		ChangedBy: ev.Organizer.Address, TogavsuID: ev.TogavsuID, Deleted: ev.Removed || ev.IsCancelled}
+		TogavsuID: ev.TogavsuID, Deleted: ev.Removed || ev.IsCancelled}
 	return r
 }
 
@@ -265,6 +269,27 @@ func (p *Provider) Watch(ctx context.Context, linked, address, token string) (ca
 // StopWatch deletes the subscription.
 func (p *Provider) StopWatch(ctx context.Context, _ string, w calsync.Watch) error {
 	return p.c.DeleteSubscription(ctx, w.ID)
+}
+
+// CalendarOwner is calsync.OwnerReader: the owner address Graph gives for a linked
+// calendar ("user" for the default one, or "user/calendar id"). It reads the user's list
+// of calendars, one call, and returns calsync.ErrNotFound when the user or the calendar
+// isn't there.
+func (p *Provider) CalendarOwner(ctx context.Context, linked string) (string, error) {
+	user, cal, _ := strings.Cut(strings.TrimSpace(linked), "/")
+	cals, err := p.c.ListCalendars(ctx, user)
+	if errors.Is(err, ErrNotFound) || errors.Is(err, ErrUserNotFound) {
+		return "", calsync.ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, c := range cals {
+		if (cal == "" && c.IsDefaultCalendar) || (cal != "" && c.ID == cal) {
+			return c.Owner.Address, nil
+		}
+	}
+	return "", calsync.ErrNotFound
 }
 
 // TestConnection reads the calendar's list of calendars without changing anything.

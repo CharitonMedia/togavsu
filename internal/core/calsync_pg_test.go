@@ -150,6 +150,55 @@ func has(list []string, want string) bool {
 	return false
 }
 
+// changedLine is the history line for a change made outside by by: it always names the
+// outside calendar, and names the person only when the provider reports who made it.
+func changedLine(b syncBackend, by string) string {
+	if who := b.changedBy(by); who != "" {
+		return "Changed in " + b.label() + " by " + who
+	}
+	return "Changed in " + b.label()
+}
+
+// CAL-05 (PRD 6.5), no editor reported: Google's and Microsoft's event APIs don't say who
+// changed an event, so a change from either comes in with a history line that names the
+// outside calendar and no one else; the in-memory provider is given no editor.
+func TestCalendarSyncChangeWithNoEditor(t *testing.T) {
+	forEachBackend(t, testCalendarSyncChangeWithNoEditor)
+}
+
+func testCalendarSyncChangeWithNoEditor(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	editor := "riley@firm.example"
+	if b.name() == "memory" {
+		editor = ""
+	}
+	if b.changedBy(editor) != "" {
+		t.Fatalf("%s reports an editor", b.name())
+	}
+	matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
+	hearing := s.event(s.staff, map[string]any{"title": "Status conference", "kind": "court_date", "matter_id": matter,
+		"starts_at": s.at(8, 9), "ends_at": s.at(8, 10)})
+	s.sync(s.admin, s.firm)
+	moved := time.Now().UTC().AddDate(0, 0, 9).Truncate(time.Hour)
+	s.b.outsideEdit(s.firmCal, s.remote(s.firmCal, hearing).ID, editor, func(x *calsync.Remote) {
+		x.Start, x.End = moved, moved.Add(time.Hour)
+	})
+	s.sync(s.admin, s.firm)
+	got := s.staff.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+hearing, nil).json
+	if got["starts_at"] != moved.Format(time.RFC3339) {
+		t.Fatalf("CAL-05 event %v", got)
+	}
+	lines := s.summaries(hearing)
+	if !has(lines, "Changed in "+b.label()) {
+		t.Fatalf("CAL-05 history %v", lines)
+	}
+	for _, l := range lines {
+		if strings.Contains(l, " by ") || strings.Contains(l, "@") {
+			t.Fatalf("CAL-05 history names someone: %q", l)
+		}
+	}
+}
+
 // CAL-01 to CAL-06, CAL-07, CAL-10 and CAL-11 through the API on Postgres; CAL-06 is
 // the Microsoft run, whose pulls follow Graph delta links.
 func TestCalendarSyncAcceptance(t *testing.T) { forEachBackend(t, testCalendarSyncAcceptance) }
@@ -271,7 +320,7 @@ func testCalendarSyncAcceptance(t *testing.T, b syncBackend) {
 	if got["starts_at"] != moved.Format(time.RFC3339) || got["notes"] != "Work product: cross outline" || got["matter_id"] != matter {
 		t.Fatalf("CAL-05 event %v", got)
 	}
-	if !has(s.summaries(hearing), "Changed in "+b.label()+" by "+b.changedBy(firmCalendar, "riley@firm.example")) {
+	if !has(s.summaries(hearing), changedLine(b, "riley@firm.example")) {
 		t.Fatalf("CAL-05 history %v", s.summaries(hearing))
 	}
 
@@ -903,7 +952,12 @@ func TestCalendarSyncScreens(t *testing.T) {
 // tries, doesn't hold up other writes, shows on the Connected calendars page and in
 // failed_changes, and Sync now sends it once the calendar takes changes again.
 func TestCalendarSyncOwnLinksAndFailedChanges(t *testing.T) {
-	s := newSyncSuite(t)
+	forEachBackend(t, testCalendarSyncOwnLinksAndFailedChanges)
+}
+
+func testCalendarSyncOwnLinksAndFailedChanges(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	firmCalendar := s.firmCal
 	for _, cal := range []string{"admin@firm.example", firmCalendar} {
 		s.riley.must(http.StatusForbidden, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.rileyID, "calendar_id": cal})
 	}
@@ -926,7 +980,7 @@ func TestCalendarSyncOwnLinksAndFailedChanges(t *testing.T) {
 	s.setting(calsync.SettingPaused, true)
 	meeting := s.event(s.admin, map[string]any{"title": "Team meeting", "kind": "other", "starts_at": s.at(4, 15), "ends_at": s.at(4, 16),
 		"attendee_user_ids": []string{s.rileyID}})
-	s.fake.Refuse("riley@firm.example", calfake.Errorf("Forbidden: the calendar is no longer shared"))
+	refused := b.refuseWrites("riley@firm.example", true)
 	s.setting(calsync.SettingPaused, false)
 	other := s.event(s.admin, map[string]any{"title": "Filing day", "kind": "other", "starts_at": s.at(5, 15), "ends_at": s.at(5, 16)})
 	s.remote(firmCalendar, meeting)
@@ -938,10 +992,10 @@ func TestCalendarSyncOwnLinksAndFailedChanges(t *testing.T) {
 	}
 	page = s.riley.must(http.StatusOK, "GET", "/calendar/connected", nil).body
 	if !strings.Contains(page, "This calendar kept refusing 1 change, so Togavsu stopped trying.") ||
-		!strings.Contains(page, `<a href="/calendar/events/`+meeting+`">Team meeting</a>: Forbidden: the calendar is no longer shared`) {
+		!strings.Contains(page, `<a href="/calendar/events/`+meeting+`">Team meeting</a>: `+html.EscapeString(refused)) {
 		t.Fatalf("the page doesn't show the failed change: %s", page)
 	}
-	s.fake.Refuse("riley@firm.example", nil)
+	b.refuseWrites("riley@firm.example", false)
 	synced := submit(t, s.riley, form(t, page, "/calendar/connected/links/"+rileyLink+"/sync", "Sync now"), nil, http.StatusOK)
 	if !strings.Contains(synced.body, "The calendar is up to date") {
 		t.Fatalf("sync result %s", synced.body)

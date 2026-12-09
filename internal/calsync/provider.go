@@ -85,7 +85,8 @@ type Remote struct {
 	AllDay bool
 	// Updated is the outside calendar's last change time for the event.
 	Updated time.Time
-	// ChangedBy is the email the provider names for the last change, or the organizer.
+	// ChangedBy is the email of whoever made the last change, only when the provider
+	// reports it; otherwise empty, and the history line names no one (PRD 6.5, CAL-05).
 	ChangedBy string
 	// TogavsuID is the private property Togavsu set, or empty for an outside-only event.
 	TogavsuID string

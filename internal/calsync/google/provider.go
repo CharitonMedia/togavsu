@@ -109,12 +109,9 @@ func (p *Provider) ListChanges(ctx context.Context, calendarID, state string, w 
 func (p *Provider) remote(_ context.Context, _ string, ev Event) (calsync.Remote, error) {
 	r := calsync.Remote{ID: ev.ID, ETag: ev.ETag, SeriesID: ev.RecurringEventID, Title: ev.Summary, Description: ev.Description,
 		Location: ev.Location, TogavsuID: ev.TogavsuID(), Deleted: ev.Cancelled()}
-	if ev.Creator != nil {
-		r.ChangedBy = ev.Creator.Email
-	}
-	if r.ChangedBy == "" && ev.Organizer != nil {
-		r.ChangedBy = ev.Organizer.Email
-	}
+	// Google names no editor (Event.ChangedBy), so the history line for a change made
+	// in Google has no email (PRD 6.5, CAL-05).
+	r.ChangedBy = ev.ChangedBy()
 	if t, err := ev.UpdatedTime(); err == nil {
 		r.Updated = t.UTC()
 	}

@@ -60,9 +60,14 @@ type syncBackend interface {
 	failNext(op, message string)
 	// refuseRead makes the next read of events fail as access denied.
 	refuseRead()
+	// refuseWrites makes every write to cal fail as forbidden until it's called again
+	// with on false, like a calendar that is no longer shared, and returns the text the
+	// Connected calendars page shows for the refusal.
+	refuseWrites(cal string, on bool) string
 	calls() []syncCall
-	// changedBy is whom a history line names for an outside change made by by.
-	changedBy(cal, by string) string
+	// changedBy is whom a history line names for an outside change made by by: empty
+	// when the provider doesn't report who made a change (PRD 6.5, CAL-05).
+	changedBy(by string) string
 	// serve sends the provider's push notices to the core at base.
 	serve(base string)
 	// deliver sends the push notices waiting for cal and returns each answer's status.
@@ -129,8 +134,19 @@ func (b *fakeBackend) calls() []syncCall {
 	}
 	return out
 }
-func (b *fakeBackend) changedBy(_, by string) string { return by }
-func (b *fakeBackend) serve(string)                  {}
+func (b *fakeBackend) refuseWrites(cal string, on bool) string {
+	const msg = "Forbidden: the calendar is no longer shared"
+	if on {
+		b.f.Refuse(cal, calfake.Errorf("%s", msg))
+	} else {
+		b.f.Refuse(cal, nil)
+	}
+	return msg
+}
+
+// changedBy: the in-memory provider reports who made each change.
+func (b *fakeBackend) changedBy(by string) string { return by }
+func (b *fakeBackend) serve(string)               {}
 func (b *fakeBackend) deliver(*testing.T, string, string) []int {
 	return nil
 }
@@ -287,8 +303,24 @@ func (b *googleBackend) calls() []syncCall {
 	}
 	return out
 }
-func (b *googleBackend) changedBy(_, by string) string { return by }
-func (b *googleBackend) serve(string)                  {}
+
+// refuseWrites takes the calendar's user down to reader on their own calendar, so Google
+// answers every write with 403 requiredAccessLevel, as it does for a calendar that is
+// no longer shared for writing.
+func (b *googleBackend) refuseWrites(cal string, on bool) string {
+	role := "owner"
+	if on {
+		role = "reader"
+	}
+	b.f.Share(cal, cal, role)
+	return "The service account can't change events on this calendar. Share the calendar with " + googleSA +
+		" and choose Make changes to events. Google said: You need to have writer access to this calendar."
+}
+
+// changedBy: Google's Events API names no editor (google.Event.ChangedBy), so the
+// history line names no one.
+func (b *googleBackend) changedBy(string) string { return "" }
+func (b *googleBackend) serve(string)            {}
 
 // deliver posts each waiting watch notice to the core, at the path of its address.
 func (b *googleBackend) deliver(t *testing.T, base, _ string) []int {
@@ -457,9 +489,26 @@ func (b *graphBackend) calls() []syncCall {
 	return out
 }
 
-// changedBy: Graph names no last editor, so the history line names the organizer,
-// which for an event Togavsu wrote is the calendar's own mailbox.
-func (b *graphBackend) changedBy(cal, _ string) string { return cal }
+// refuseWrites fails every create, update and delete on the user's events with 403
+// ErrorAccessDenied until the faults are cleared.
+func (b *graphBackend) refuseWrites(cal string, on bool) string {
+	const said = "Access is denied. Check credentials and try again."
+	const shown = "Togavsu doesn't have permission to that calendar. In Entra, give the app the Calendars.ReadWrite application permission " +
+		"and grant admin consent, and check any application access policy on the mailbox. Microsoft said: " + said
+	if !on {
+		b.f.ClearFaults()
+		return shown
+	}
+	for _, m := range []string{http.MethodPost, http.MethodPatch, http.MethodDelete} {
+		b.f.Fail(msgraphfake.Fault{Method: m, Host: "graph.microsoft.com", PathContains: "/users/" + url.PathEscape(cal) + "/", Status: http.StatusForbidden,
+			Code: "ErrorAccessDenied", Message: said})
+	}
+	return shown
+}
+
+// changedBy: Graph's event has no field for who last changed it, so the history line
+// names no one.
+func (b *graphBackend) changedBy(string) string { return "" }
 
 // serve points the fake's notices, handshakes included, at the core at base.
 func (b *graphBackend) serve(base string) {
