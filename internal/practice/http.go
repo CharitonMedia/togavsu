@@ -492,9 +492,28 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	h.render(w, r, "notes.html", page{
 		Title: "Notes", CSRF: h.csrf(w, r), Notes: notes, Query: q.Get("q"), NoteNext: next,
-		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.staffChoices(r.Context()), NoteTag: q.Get("tag"),
+		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.noteAuthors(r.Context(), q.Get("author")), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
 	})
+}
+
+// noteAuthors is the Author filter's list. The staff list holds active users only, so a
+// filter on anyone else is added by name (or id), to stay selected on the next submit.
+func (h *Handler) noteAuthors(ctx context.Context, current string) []StaffChoice {
+	list := h.staffChoices(ctx)
+	if len(list) == 0 || current == "" {
+		return list
+	}
+	for _, c := range list {
+		if string(c.ID) == current {
+			return list
+		}
+	}
+	name := h.userName(ctx, domain.ID(current))
+	if name == "" {
+		name = current
+	}
+	return append(list[:len(list):len(list)], StaffChoice{ID: domain.ID(current), Name: name})
 }
 
 func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {

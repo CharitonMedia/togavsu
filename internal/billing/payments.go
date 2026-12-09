@@ -310,29 +310,37 @@ func (s *Service) complete(t *txn, row *Payment) error {
 // trust on the invoice), so trust's page cannot take it a second time. The payment may cover
 // the invoice's other lines.
 func (s *Service) outsideCap(t *txn, id domain.ID, amount domain.Cents) error {
-	inv, err := s.invoice(t.ctx, id)
-	if err != nil {
+	inv, owed, room, err := s.outsideRoom(t, id, amount)
+	if err != nil || !positive(int64(owed)) {
 		return err
 	}
+	return domain.Invalid("amount_cents", "the flat fee "+money(owed)+" on invoice "+inv.Number+
+		" is collected from trust (Apply flat fee or Apply trust); an outside payment may cover only the other "+money(room))
+}
+
+// outsideRoom is outsideCap's check. owed is zero when amount fits; otherwise owed is the
+// flat fee trust collects and room is what an outside payment may still cover.
+func (s *Service) outsideRoom(t *txn, id domain.ID, amount domain.Cents) (Invoice, domain.Cents, domain.Cents, error) {
+	inv, err := s.invoice(t.ctx, id)
+	if err != nil {
+		return Invoice{}, noCents, noCents, err
+	}
 	if inv, err = s.syncInvoiceFee(t, inv); err != nil {
-		return err
+		return Invoice{}, noCents, noCents, err
 	}
 	ok, err := s.trustSettled(t.ctx, inv)
 	if err != nil || !ok {
-		return err
+		return inv, noCents, noCents, err
 	}
 	owed, err := s.feeOwed(t.ctx, inv)
-	if err != nil {
-		return err
+	if err != nil || !positive(int64(owed)) {
+		return inv, noCents, noCents, err
 	}
-	if !positive(int64(owed)) {
-		return nil
+	room := inv.BalanceDueCents - owed
+	if amount <= room {
+		return inv, noCents, noCents, nil
 	}
-	if room := inv.BalanceDueCents - owed; amount > room {
-		return domain.Invalid("amount_cents", "the flat fee "+money(owed)+" on invoice "+inv.Number+
-			" is collected from trust (Apply flat fee or Apply trust); an outside payment may cover only the other "+money(max(room, noCents)))
-	}
-	return nil
+	return inv, owed, max(room, noCents), nil
 }
 
 // applyToInvoice adds amount (negative for a reversal) to the invoice's amount paid.

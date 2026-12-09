@@ -307,7 +307,20 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		AuthorizedBy: p.UserID,
 	}
 	credential := grantPrefix + string(row.ID) + "." + base64.RawURLEncoding.EncodeToString(secret)
+	capped := in.Destination == DestOperating && !in.InvoiceID.IsZero()
+	if capped {
+		// Sync as the system first, so the check below reads trust's record and writes nothing.
+		if err := s.SyncFlatFee(ctx, in.MatterID); err != nil {
+			return ProcessorInit{}, err
+		}
+	}
 	err = s.write(ctx, p, func(t *txn) error {
+		if capped {
+			// Refuse now what complete's outsideCap would refuse after the card is charged.
+			if err := s.initCap(t, in.InvoiceID, in.AmountCents, client); err != nil {
+				return err
+			}
+		}
 		if err := t.put(kindProcessorInit, row.ID, row); err != nil {
 			return err
 		}
@@ -496,4 +509,23 @@ func ProcessorInitView(row ProcessorInit) map[string]any {
 		"replenishment_request_id": idOrNil(row.ReplenishmentRequestID),
 		"status":                   row.Status, "expires_at": row.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}
+}
+
+// initCap runs outsideCap for a processor payment at initiation. A client gets the reason in
+// plain words.
+func (s *Service) initCap(t *txn, invoice domain.ID, amount domain.Cents, client bool) error {
+	if !client {
+		return s.outsideCap(t, invoice, amount)
+	}
+	_, owed, room, err := s.outsideRoom(t, invoice, amount)
+	if err != nil || !positive(int64(owed)) {
+		return err
+	}
+	msg := "This invoice's flat fee of $" + money(owed) + " is paid from your trust account, so "
+	if positive(int64(room)) {
+		msg += "you can pay up to $" + money(room) + " here."
+	} else {
+		msg += "there's nothing to pay here."
+	}
+	return domain.Invalid("amount_cents", msg)
 }

@@ -72,3 +72,55 @@ func TestClientInvoicePaymentFollowsProcessorSetting(t *testing.T) {
 		t.Fatal("operating invoice payment posted to trust")
 	}
 }
+
+// On a flat matter the fee is collected from trust, so a client's card payment may cover
+// only the invoice's other lines. Initiation refuses what completion would refuse.
+func TestClientInvoicePaymentFlatFeeCap(t *testing.T) {
+	f := newFx(t)
+	capture := &grantCapture{settings: map[string]string{invoicePaySetting: DestOperating}}
+	f.svc.SetProcessors(capture)
+	restore := overrideSettings(f.svc, settingOverride{"payments.processor": "alternate-pay", "lawpay.core_trust_account": string(f.account)})
+	defer restore()
+
+	m, contact := f.matter("Flat Will", billingFlat, 500_00, 0)
+	f.expense(m.ID, 40_00, 0)
+	inv := f.sent(m.ID)
+	if inv.BalanceDueCents != 540_00 {
+		t.Fatalf("invoice balance %s", money(inv.BalanceDueCents))
+	}
+	client := f.clientUser(contact)
+	in := ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: m.ID,
+		AmountCents: inv.BalanceDueCents, Destination: DestOperating, InvoiceID: inv.ID}
+
+	sent := len(capture.creds)
+	var api *domain.APIError
+	if _, err := f.svc.InitiateProcessorPayment(f.ctx, client, in); !errors.As(err, &api) || api.Code != domain.CodeValidation ||
+		api.Message != "This invoice's flat fee of $500.00 is paid from your trust account, so you can pay up to $40.00 here." {
+		t.Fatalf("full balance on a flat fee invoice: %v", err)
+	}
+	if len(capture.creds) != sent {
+		t.Fatal("a refused initiation delivered a grant")
+	}
+
+	in.AmountCents = 40_00
+	if _, err := f.svc.InitiateProcessorPayment(f.ctx, client, in); err != nil {
+		t.Fatalf("initiation for the other lines: %v", err)
+	}
+	module := domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}
+	pay, err := f.svc.CreateProcessorPayment(f.ctx, module, capture.creds[len(capture.creds)-1], PaymentInput{ContactID: contact, MatterID: m.ID,
+		AmountCents: 40_00, Destination: DestOperating, InvoiceID: inv.ID, Method: "card", Status: PayCompleted, ReferenceNumber: "flat-charge"})
+	if err != nil || pay.InvoiceID != inv.ID {
+		t.Fatalf("payment of the other lines %+v %v", pay, err)
+	}
+	after, err := f.svc.invoice(f.ctx, inv.ID)
+	if err != nil || after.BalanceDueCents != 500_00 {
+		t.Fatalf("invoice balance after payment %d %v", after.BalanceDueCents, err)
+	}
+
+	// With the other lines paid, nothing is left to pay by card.
+	in.AmountCents = 1_00
+	if _, err := f.svc.InitiateProcessorPayment(f.ctx, client, in); !errors.As(err, &api) ||
+		api.Message != "This invoice's flat fee of $500.00 is paid from your trust account, so there's nothing to pay here." {
+		t.Fatalf("payment over the flat fee: %v", err)
+	}
+}
