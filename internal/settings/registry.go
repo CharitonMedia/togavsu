@@ -847,6 +847,11 @@ func validateSpecial(def Definition, value string) error {
 		if err := json.Unmarshal([]byte(value), &ids); err != nil || len(ids) == 0 {
 			return fmt.Errorf("%w: %s", ErrInvalid, def.Key)
 		}
+	case "matter_number_format":
+		// The same parser that numbers new matters; the year here is only a sample.
+		if _, _, err := domain.MatterNumberParts(value, time.Now().Year()); err != nil {
+			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())
+		}
 	case "model_prices":
 		if _, err := domain.ParseModelPrices(value); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvalid, err.Error())

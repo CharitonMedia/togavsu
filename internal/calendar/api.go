@@ -298,7 +298,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		_ = json.NewEncoder(w).Encode(api)
 		return
 	}
-	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "internal error"})
+	writeJSON(w, http.StatusInternalServerError, domain.APIError{Code: "internal", Message: "The calendar couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // pageLimits reads api.page_size and api.max_page_size, so the admin page sets them.

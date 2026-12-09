@@ -89,6 +89,55 @@ type MeSettingsPatch struct {
 	Mode                 *string `json:"mode"`
 	TextSize             *string `json:"text_size"`
 	IdleTimeoutSeconds   *int    `json:"idle_timeout_seconds"`
+	// EventFollowFirm and DeadlineFollowFirm drop the person's own list so the
+	// firm's setting applies again. My settings sets them; the API doesn't.
+	EventFollowFirm    bool `json:"-"`
+	DeadlineFollowFirm bool `json:"-"`
+}
+
+// ReminderSource says which reminder lists a person sets themselves. A list they
+// don't set follows the firm's setting as it changes.
+type ReminderSource struct {
+	FirmEventDays    []int
+	FirmDeadlineDays []int
+	OwnEvent         bool
+	OwnDeadline      bool
+}
+
+// Reminders is p's ReminderSource.
+func (s *Service) Reminders(ctx context.Context, p domain.Principal) (ReminderSource, error) {
+	if p.UserID.IsZero() {
+		return ReminderSource{}, domain.Unauthenticated("sign in is required")
+	}
+	prefs, _, err := s.d.Store.Prefs(ctx, p.UserID)
+	if err != nil {
+		return ReminderSource{}, err
+	}
+	out := ReminderSource{
+		FirmEventDays:    parseDays(s.setting(ctx, "calendar.event_reminder_days")),
+		FirmDeadlineDays: parseDays(s.setting(ctx, "calendar.deadline_reminder_days")),
+	}
+	if m := prefs.Settings; m != nil {
+		out.OwnEvent = m.EventReminderDays != nil
+		out.OwnDeadline = m.DeadlineReminderDays != nil
+	}
+	return out, nil
+}
+
+// sameDays reports whether a and b hold the same days, in any order.
+func sameDays(a, b []int) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	x, y := append([]int{}, a...), append([]int{}, b...)
+	sort.Ints(x)
+	sort.Ints(y)
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func validDays(field string, days []int) error {
@@ -131,11 +180,17 @@ func (s *Service) patchMySettings(ctx context.Context, p domain.Principal, in Me
 		}
 		m.EventReminderDays = append([]int{}, *in.EventReminderDays...)
 	}
+	if in.EventFollowFirm {
+		m.EventReminderDays = nil
+	}
 	if in.DeadlineReminderDays != nil {
 		if err := validDays("deadline_reminder_offsets_days", *in.DeadlineReminderDays); err != nil {
 			return err
 		}
 		m.DeadlineReminderDays = append([]int{}, *in.DeadlineReminderDays...)
+	}
+	if in.DeadlineFollowFirm {
+		m.DeadlineReminderDays = nil
 	}
 	if in.TimeZone != nil {
 		z := strings.TrimSpace(*in.TimeZone)

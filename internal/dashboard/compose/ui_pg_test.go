@@ -1225,8 +1225,9 @@ func TestUIAdminSettingsPlainValues(t *testing.T) {
 	})
 	ai = e.admin.must(http.StatusOK, "GET", "/admin?tab=ai", nil).body
 	priceRow := between(ai, `<article id="s-ai.model_prices"`, "</article>")
-	if !strings.Contains(priceRow, "0.4 in") || !strings.Contains(priceRow, "15.5 out") {
-		t.Fatalf("model prices must show fractional cents exactly: %s", priceRow)
+	// Stored in cents, shown in dollars, exactly.
+	if !strings.Contains(priceRow, "$0.004 in") || !strings.Contains(priceRow, "$0.155 out") {
+		t.Fatalf("model prices must show fractional amounts exactly, in dollars: %s", priceRow)
 	}
 	// Word-list, retry, notifications and colors saves through the admin form.
 	e.admin.form("/admin/settings/practice.party_roles", url.Values{
@@ -1406,6 +1407,8 @@ func altValue(d settings.Definition) (string, bool) {
 		return "0.85", true
 	case "backup_scope":
 		return `["local-disk"]`, true
+	case "matter_number_format":
+		return "M-YYYY-NNNN", true
 	case "naming_pattern":
 		return "Copy " + d.Default, true
 	case "internal_url":

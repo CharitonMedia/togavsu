@@ -30,6 +30,7 @@
 </form>
 </details>
 {{end}}
+{{if .CanTypes}}<p><a href="/billing/types">Add, rename, or remove expense types</a></p>{{end}}
 {{template "billing-panels" .}}
 
 {{define "bp-expenses-bulk"}}<form method="post" action="/billing/expenses/bulk">

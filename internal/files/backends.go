@@ -219,6 +219,7 @@ func (s *Service) CreateBackend(ctx context.Context, p domain.Principal, in Back
 	if err != nil {
 		return BackendView{}, err
 	}
+	s.keepDefaultKind(ctx, p, b)
 	return s.backendView(b), nil
 }
 
@@ -310,6 +311,9 @@ func (s *Service) UpdateBackend(ctx context.Context, p domain.Principal, id doma
 	})
 	if err != nil {
 		return BackendView{}, err
+	}
+	if in.Default != nil && *in.Default {
+		s.keepDefaultKind(ctx, p, out)
 	}
 	return s.backendView(out), nil
 }

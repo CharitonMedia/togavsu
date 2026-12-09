@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"fmt"
+	"log"
 	"sort"
 	"time"
 
@@ -473,11 +474,29 @@ func (s practiceSearch) Search(ctx context.Context, p domain.Principal, q, scope
 	return out, nil
 }
 
+// quietExcerpts wraps an excerpt reader for one search: a copy that can't be read
+// shows no excerpt instead of failing the search, with one log line at most.
+func quietExcerpts(read func(context.Context, domain.Principal, domain.ID, string) (string, error)) func(context.Context, domain.Principal, domain.ID, string) string {
+	logged := false
+	return func(ctx context.Context, p domain.Principal, id domain.ID, q string) string {
+		ex, err := read(ctx, p, id, q)
+		if err != nil {
+			if !logged {
+				logged = true
+				log.Printf("dashboard: search excerpt for file %s: %v", id, err)
+			}
+			return ""
+		}
+		return ex
+	}
+}
+
 // fileSearch keeps files.Service's wall, role and attorney-only checks. Hits open
 // the matter's Files page or the current version inline, without taking an edit lock.
 func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q string, limit int) ([]practice.SearchHit, error) {
 	hits := make([]practice.SearchHit, 0, limit)
 	query := files.ListQuery{Text: q}
+	excerpt := quietExcerpts(c.Files.SearchExcerpt)
 	for {
 		query.Limit = limit - len(hits)
 		rows, next, err := c.Files.List(ctx, p, query)
@@ -502,7 +521,8 @@ func (c CoreServices) fileSearch(ctx context.Context, p domain.Principal, q stri
 				}
 				target = "/api/v1/files/" + string(f.ID) + "/versions/" + string(v.ID) + "/download?disposition=inline"
 			}
-			hits = append(hits, practice.SearchHit{Title: f.Name, RecordType: "file", RecordID: f.ID, TargetPath: target})
+			ex := excerpt(ctx, p, f.ID, q)
+			hits = append(hits, practice.SearchHit{Title: f.Name, Subtitle: ex, RecordType: "file", RecordID: f.ID, TargetPath: target})
 		}
 		if len(hits) == limit || next == "" {
 			return hits, nil

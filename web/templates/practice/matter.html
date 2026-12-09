@@ -92,12 +92,14 @@
       <form method="post" action="/practice/matters/{{$m.ID}}/field" class="inline">
         <input type="hidden" name="csrf" value="{{$c.Pg.CSRF}}"><input type="hidden" name="field" value="{{.Key}}">
         <label class="visually-hidden" for="f-{{.Key}}">{{.Label}}</label>
-        {{if eq .Kind "select"}}<select id="f-{{.Key}}" name="value">{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
-        {{else if eq .Kind "textarea"}}<textarea id="f-{{.Key}}" name="value" rows="3">{{.Value}}</textarea>
-        {{else if eq .Kind "date"}}<input id="f-{{.Key}}" type="date" name="value" value="{{.Value}}">
-        {{else if eq .Kind "money"}}<input id="f-{{.Key}}" name="value" value="{{.Value}}" inputmode="decimal" size="10">
-        {{else}}<input id="f-{{.Key}}" name="value" value="{{.Value}}"{{if eq .Key "name"}} required{{end}}>{{end}}
+        {{$bad := ""}}{{if .Error}}{{$bad = printf "ferr-%s" .Key}}{{end}}
+        {{if eq .Kind "select"}}<select id="f-{{.Key}}" name="value"{{with $bad}} aria-invalid="true" aria-describedby="{{.}}"{{end}}>{{range .Options}}<option value="{{.Value}}"{{if .Selected}} selected{{end}}>{{.Label}}</option>{{end}}</select>
+        {{else if eq .Kind "textarea"}}<textarea id="f-{{.Key}}" name="value" rows="3"{{with $bad}} aria-invalid="true" aria-describedby="{{.}}"{{end}}>{{.Value}}</textarea>
+        {{else if eq .Kind "date"}}<input id="f-{{.Key}}" type="date" name="value" value="{{.Value}}"{{with $bad}} aria-invalid="true" aria-describedby="{{.}}"{{end}}>
+        {{else if eq .Kind "money"}}<input id="f-{{.Key}}" name="value" value="{{.Value}}" inputmode="decimal" size="10"{{with $bad}} aria-invalid="true" aria-describedby="{{.}}"{{end}}>
+        {{else}}<input id="f-{{.Key}}" name="value" value="{{.Value}}"{{if eq .Key "name"}} required{{end}}{{with $bad}} aria-invalid="true" aria-describedby="{{.}}"{{end}}>{{end}}
         <button type="submit">Save</button>
+        {{if .Error}}<p class="setting-error" id="ferr-{{.Key}}" role="alert">{{.Error}}</p>{{end}}
       </form>
     </details>
   </div>

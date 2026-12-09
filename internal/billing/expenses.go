@@ -129,10 +129,13 @@ func (s *Service) buildExpense(ctx context.Context, p domain.Principal, before E
 		}
 		row.AmountCents = *in.AmountCents
 	}
-	if in.ExpenseTypeID != nil {
+	// An edit may keep a type the firm has since retired; a new pick must be active.
+	if in.ExpenseTypeID != nil && (create || string(*in.ExpenseTypeID) != before.ExpenseType) {
 		if err := s.activeType(ctx, true, *in.ExpenseTypeID, "expense_type_id"); err != nil {
 			return Expense{}, err
 		}
+	}
+	if in.ExpenseTypeID != nil {
 		row.ExpenseType = string(*in.ExpenseTypeID)
 	}
 	if in.Billable != nil {

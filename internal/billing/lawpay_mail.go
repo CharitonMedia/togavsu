@@ -32,9 +32,9 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 		if err != nil {
 			return err
 		}
-		clientName = client.FullName
+		clientName = client.FullName + " (" + string(contact) + ")"
 	}
-	m := domain.Matter{Name: "Pre-matter intake " + reference}
+	var m domain.Matter
 	if !matter.IsZero() {
 		var err error
 		m, err = s.d.Practice.Matter(ctx, matter)
@@ -72,5 +72,12 @@ func (s *Service) missedChargeEmailReference(ctx context.Context, contact, matte
 	if strings.Contains(account, "No-Go refund") {
 		subject, description = "LawPay No-Go refund could not be recorded", "LawPay issued this No-Go refund, but Togavsu could not record its reversal. Togavsu still shows the payment as completed. Don't refund it again in LawPay."
 	}
-	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s (%s)\nMatter: %s, %s (%s)\nAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, contact, m.Number, m.Name, matter, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
+	// A charge taken before a matter exists has no matter line.
+	matterLine := ""
+	if !matter.IsZero() {
+		matterLine = fmt.Sprintf("Matter: %s, %s (%s)\n", m.Number, m.Name, matter)
+	} else if reference != "" {
+		matterLine = "Intake reference: " + reference + "\n"
+	}
+	return s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: fmt.Sprintf("%s\n\nClient: %s\n%sAmount: $%.2f USD (%d cents)\nAccount: %s\nLawPay transaction id: %s\nTime: %s\n", description, clientName, matterLine, float64(amount)/100, amount, account, transaction, s.now().UTC().Format(time.RFC3339))})
 }

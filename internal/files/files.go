@@ -8,6 +8,7 @@ import (
 	"mime"
 	"path"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/CharitonMedia/togavsu/internal/demo"
@@ -563,6 +564,132 @@ func (s *Service) Search(ctx context.Context, p domain.Principal, text string, l
 	}
 	out, _, err := s.List(ctx, p, ListQuery{Text: text, Limit: limit})
 	return out, err
+}
+
+// SearchExcerpt is the text of the file's Markdown copy around the first match of
+// query, search.excerpt_chars characters long. It's empty when there's no copy or
+// the copy doesn't hold query. It reads only as far as the excerpt needs, at most
+// searchReadCap bytes, and a bad or missing copy is an error here but never an
+// admin alert: opening or downloading the file is what raises that.
+func (s *Service) SearchExcerpt(ctx context.Context, p domain.Principal, fileID domain.ID, query string) (string, error) {
+	n, err := s.intSetting(ctx, "search.excerpt_chars")
+	if err != nil {
+		return "", err
+	}
+	f, err := s.loadFile(ctx, fileID)
+	if err != nil {
+		return "", err
+	}
+	if err := s.visible(ctx, p, f); err != nil {
+		return "", err
+	}
+	// Only the current version's Markdown copy, and none from a quarantined version,
+	// which every other read holds back until the caller confirms.
+	if f.CurrentVersionID == "" {
+		return "", nil
+	}
+	v, err := s.st.getVersion(ctx, f.CurrentVersionID)
+	if err != nil {
+		return "", err
+	}
+	q, err := s.st.quarantined(ctx, v)
+	if err != nil || q {
+		return "", err
+	}
+	rs, err := s.st.renditionsOf(ctx, f.ID, "")
+	if err != nil {
+		return "", err
+	}
+	for i := len(rs) - 1; i >= 0; i-- {
+		if rs[i].Kind == "markdown" && rs[i].FileVersionID == v.ID {
+			return s.excerptFrom(ctx, renditionObject(rs[i], f.ID), query, int(n))
+		}
+	}
+	return "", nil
+}
+
+// searchReadCap is the most of a Markdown copy search reads for one excerpt.
+const searchReadCap = 256 << 10
+
+// excerptFrom reads o until the excerpt is settled, the copy ends, or the cap.
+// A copy that ends inside the cap is checked against its checksum; a longer one
+// is read only in part, so it isn't. Nothing here alerts the admins.
+func (s *Service) excerptFrom(ctx context.Context, o object, query string, n int) (string, error) {
+	loc, err := s.st.location(ctx, o.ID, o.Home)
+	if err != nil {
+		return "", err
+	}
+	b, err := s.at(ctx, loc)
+	if err != nil {
+		return "", err
+	}
+	v, err := storage.OpenVerified(ctx, b, loc.Key, o.Size, o.SHA)
+	if err != nil {
+		return "", err
+	}
+	defer v.Close()
+	buf := make([]byte, 0, 32<<10)
+	chunk := make([]byte, 32<<10)
+	for len(buf) < searchReadCap {
+		want := min(len(chunk), searchReadCap-len(buf))
+		k, err := v.Read(chunk[:want])
+		buf = append(buf, chunk[:k]...)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, settled := excerptOf(string(buf), query, n); settled {
+			break
+		}
+	}
+	text, _ := excerptOf(string(buf), query, n)
+	return text, nil
+}
+
+// excerpt is up to n characters of text centred on the first case-insensitive match
+// of query, with runs of white space as one space. No match gives "".
+func excerpt(text, query string, n int) string {
+	out, _ := excerptOf(text, query, n)
+	return out
+}
+
+// excerptOf is excerpt, and whether more text after this could no longer change it.
+func excerptOf(text, query string, n int) (string, bool) {
+	body := []rune(strings.Join(strings.Fields(text), " "))
+	q := []rune(strings.Join(strings.Fields(query), " "))
+	if len(q) == 0 || n <= 0 {
+		return "", true
+	}
+	at := -1
+	for i := 0; i+len(q) <= len(body) && at < 0; i++ {
+		at = i
+		for j, r := range q {
+			if unicode.ToLower(body[i+j]) != unicode.ToLower(r) {
+				at = -1
+				break
+			}
+		}
+	}
+	if at < 0 {
+		return "", false
+	}
+	start := at - (n-len(q))/2
+	// The window is settled once the text runs a few characters past it, clear of
+	// a word or character cut at the end of what's been read.
+	settled := max(start, 0)+n+4 < len(body)
+	if start+n > len(body) {
+		start = len(body) - n
+	}
+	if start < 0 {
+		start = 0
+	}
+	end := start + n
+	if end > len(body) {
+		end = len(body)
+	}
+	return strings.TrimSpace(string(body[start:end])), settled
 }
 
 // matterVisible hides a walled matter from everyone outside its wall.

@@ -46,7 +46,7 @@ Under **Case number formats**, type one real case number per line for each forma
 Conflict checks show matches that score 60 out of 100 or higher. A check takes up to 20 extra names of up to 200 characters each. All three numbers are defaults you can change here. This tab also holds the party roles and matter markers offered on a matter. Practice areas are set through the API (`/api/v1/practice-areas`).
 
 ## Time and billing {#admin-time_billing}
-<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup -->
+<!-- tab: time_billing | path: /admin?tab=time_billing | where: Administrative > Time and billing | keywords: time increment, rates, payment terms, grace period, late interest, markup, activity types, expense types -->
 The values below are the defaults.
 - Time increment: 6 minutes. You can pick 1, 6, 10, or 15.
 - Timers per person: 3 running or paused at once. You can set 1 to 20.
@@ -60,15 +60,15 @@ The values below are the defaults.
 - Late interest: off. Turn it on and set the yearly percent.
 - The default message on invoices.
 
-The Activity types and Expense types boxes on this tab don't change anything. A new install has no activity or expense types, so nobody can save a time entry until an admin adds an activity type, or an expense until an admin adds an expense type. No screen adds them. Use the API as an admin or with a token that has `settings:write`: `POST /api/v1/activity-types` or `POST /api/v1/expense-types` with a `name`. A `PATCH` on `/api/v1/activity-types/{id}` or `/api/v1/expense-types/{id}` renames a type, or sets `active` to false to take it off the forms.
+**Activity and expense types** at the top of this tab opens the lists that time entries and expenses pick from. A new install starts with Call, Meeting, Research, Drafting, Court appearance, and Travel for time, and Filing fee, Copies, Postage, Mileage, and Service of process for expenses. Keep them, rename them, or add your own.
 
 ## Trust {#admin-trust}
 <!-- tab: trust | path: /admin?tab=trust | where: Administrative > Trust | keywords: trust accounts, flag recipients, evergreen, reconciliation day -->
-Trust flag emails always go to the admins and the matter's responsible attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
+Trust flag emails always go to the admins and the matter's lead attorney. Add other addresses here. Set the default evergreen minimum for new matters; leave it blank for none. The reconciliation reminder goes out on the 5th of each month by default, and you can pick any day from 1 to 28.
 
 ## Calendar {#admin-calendar}
 <!-- tab: calendar | path: /admin?tab=calendar | where: Administrative > Calendar | keywords: reminder offsets, ical, available dates -->
-By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
+By default, reminders go out 7 days and 1 day before a deadline and 1 day before an event. A user who sets their own event reminder days in My settings gets theirs instead. A user who sets their own deadline days there gets them on new deadlines they're responsible for. Turn the read-only iCal feeds on or off here. Available dates looks 3 months ahead by default; change the range here, along with that page's default title and purpose.
 
 ## Files and storage {#admin-files_storage}
 <!-- tab: files_storage | path: /admin?tab=files_storage | where: Administrative > Files and storage | keywords: storage backend, encryption, largest upload, default folders, drop folder -->
@@ -149,15 +149,15 @@ Under **Replaced domains**, a module can take over time and billing, trust, or c
 
 ## Updates {#admin-updates}
 <!-- tab: updates | path: /admin?tab=updates | where: Administrative > Updates | keywords: update window, pause, update now, history -->
-A release install updates its core each night between 2 and 4 a.m. UTC by default; a source build never updates itself. In Central time that's 8 to 10 p.m. in winter and 9 to 11 p.m. in summer. The fields on this tab, **Pause automatic updates** included, don't change anything. There's no tested way to move the window or pause updates.
+A release install updates its core each night between 2 and 4 a.m. by default, in the firm's time zone from the Firm tab; a source build never updates itself. If the Firm tab has no time zone, the times are UTC. **Update window start** and **Update window end** move the window, and **Pause automatic updates** stops nightly updates. Togavsu reads these before each scheduled update, so a change needs no restart.
 
 Before an update runs, Togavsu checks its signature against the Togavsu release key and backs up the database. An update that isn't signed with that key is refused. If the signature check, a migration, or the health check fails, the update stops and the old version keeps running. A failed migration isn't undone for you. Restore the pre-update backup yourself; see [Backups and logs](/help/topics/admin-backups).
 
-Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window.
+Starting an update now and reading the update history have no screen. Use the API as an admin or with an `updates:admin` token: `POST /api/v1/updates` starts one, and `GET /api/v1/updates` lists past attempts. An update an admin starts runs right away, even outside the window or while updates are paused.
 
 ## Backups and logs {#admin-backups}
 <!-- tab: backups | path: /admin?tab=backups | where: Administrative > Backups and logs | keywords: nightly backup, retention, destinations, restore, log retention -->
-A backup runs every night at 1:00 a.m. UTC, and before every update. In Central time, the nightly one starts at 7 p.m. in winter and 8 p.m. in summer. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days, and application and access logs 400 days. The backup time, test-restore day, and keep-period fields on this tab don't change anything, and there's no tested way to change those values.
+A backup runs every night at 1:00 a.m. by default, in the firm's time zone from the Firm tab, and before every update. It holds the database, every module's tables included, and the files from every storage backend with backups on. Module data volumes aren't in it. On the 1st of each month by default, Togavsu test-restores the newest backup into a temporary database and compares record counts. Local backups are kept 30 days by default. **Nightly backup time**, **Test restore day**, and **Local backup retention** change those, and Togavsu reads them before each run, so a change needs no restart. **Log retention** removes old files from the supervisor's log folder. Togavsu's containers log to Docker, and Docker's own settings decide how long those logs stay.
 
 The backup passphrase you set at first run is stored here, encrypted. A restore needs it. Each backup also carries the field encryption key, sealed with the backup passphrase. Togavsu uses that key to encrypt saved secrets such as the mail server password, AI keys, storage logins, module secrets, two-factor secrets, and client identifiers, so a restore on another computer opens them. Anyone holding a backup and its passphrase can read them. A backup made before Togavsu carried the key still restores, but the restore notice lists the secrets to enter again, and users it lists under two-factor set it up again.
 
@@ -225,7 +225,7 @@ The token stays sealed; settings, the audit log, and API reads all show it redac
 ### Client trust deposits run $1 to $50,000 by default
 Clients make trust deposits in the portal through a LawPay Hosted Fields dialog. A pay session lasts 30 minutes by default. The card number and security code go in LawPay's secure fields; name, email, billing address, ZIP, and expiry go in plain fields. A successful charge records the trust deposit and the payment together, with any replenishment it covers.
 
-If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the responsible attorney, plus any extra missed-charge addresses on this tab. It names the client and matter, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
+If a card is charged but the deposit can't be recorded, the client sees the transaction number and is told to contact the firm. One email goes out through system mail. It goes to every admin and the lead attorney, plus any extra missed-charge addresses on this tab. It names the client, the matter if there is one, the amount, the trust or operating account, the transaction id, and the time. Separate extra addresses with commas or semicolons; spaces work too. Nothing retries it, and there's no recovery queue.
 
 ### Set consultation fees for intake
 Use [Take consultation payment](/billing/take-payment); the fee goes into the operating account. Charge a consultation fee at intake starts on. Standard fees start at $175 and emergency fees at $500. Change either amount or turn charging off here. Use whole dollars, at least $1. Every intake channel reads these settings. Blank and zero fees are refused and saved values stay in place. Turn charging off to stop collecting consultation fees. An approved fee that can't be recorded sends the same missed-charge email. Intake conversion and phone booking belong to their modules.

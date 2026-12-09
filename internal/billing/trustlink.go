@@ -221,3 +221,39 @@ func (l *TrustLink) Committed(ctx context.Context, posted ...TrustPosted) {
 		l.Svc.Committed(ctx, results...)
 	}
 }
+
+// TrustAccount is one trust account for the Apply flat fee picker.
+type TrustAccount struct {
+	ID       domain.ID
+	Name     string
+	LastFour string
+}
+
+// TrustAccounts lists the firm's active trust accounts. TrustLink has it; a Trust seam
+// without it leaves the worklist on the account that holds the client's funds.
+type TrustAccounts interface {
+	Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error)
+}
+
+var _ TrustAccounts = (*TrustLink)(nil)
+
+// Accounts lists the active trust accounts p may read, every page of them.
+func (l *TrustLink) Accounts(ctx context.Context, p domain.Principal) ([]TrustAccount, error) {
+	active := true
+	var out []TrustAccount
+	var limit int // no limit asks for the firm's page size setting
+	cursor := ""
+	for {
+		page, err := l.Svc.Accounts(ctx, p, &active, cursor, limit)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range page.Items {
+			out = append(out, TrustAccount{ID: a.ID, Name: a.Name, LastFour: a.LastFour})
+		}
+		if page.NextCursor == "" || page.NextCursor == cursor {
+			return out, nil
+		}
+		cursor = page.NextCursor
+	}
+}

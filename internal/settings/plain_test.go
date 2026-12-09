@@ -283,7 +283,8 @@ func TestModelPricesAndOverridesPlain(t *testing.T) {
 	}
 	fractional := `{"gpt-frac":{"input":0.4,"output":15.5}}`
 	s := settings.FormatModelPricesPlain(fractional)
-	if !strings.Contains(s, "0.4 in") || !strings.Contains(s, "15.5 out") {
+	// Stored cents per million tokens; the admin page shows dollars.
+	if !strings.Contains(s, "$0.004 in") || !strings.Contains(s, "$0.155 out") {
 		t.Fatalf("fractional prices must show exactly: %q", s)
 	}
 	if strings.Contains(s, ": 0 in") || strings.Contains(s, "16 out") {

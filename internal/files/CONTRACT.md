@@ -127,7 +127,7 @@ Confirming never deletes a copy that is an object's current location. Emptying a
 from the trash deletes every copy of its objects: the current one, any old copy a move
 kept, and any copy a stopped move left on its target. The supervisor
 encrypts the archive and restores the database; wiring it to these two calls is
-pending (PONYTAIL-DEBT platform ceiling 13).
+pending (PONYTAIL-DEBT platform ceiling 11).
 
 ## Background draft publication (core update 2f)
 

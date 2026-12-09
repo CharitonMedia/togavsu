@@ -126,7 +126,9 @@ services:
       TOGAVSU_CORE_DATA_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_core_data
       TOGAVSU_MAIL_OUTBOX_VOLUME: ${COMPOSE_PROJECT_NAME:-togavsu}_mail_outbox
       SUPERVISOR_MAIL_OUTBOX: /var/lib/togavsu-mail
-      FIRM_TIMEZONE: UTC
+      # Update and backup times come from the admin page, in the firm's time
+      # zone. The supervisor's built-in UTC defaults apply only until it can
+      # read those settings from the database.
       # The release public key ships in the supervisor image (deploy/release/cosign.pub).
       # Release signatures are made off GitHub and are not in the public transparency
       # log, so the default flags skip only that log lookup; cosign verify --key still
