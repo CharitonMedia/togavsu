@@ -31427,7 +31427,7 @@
       "post": {
         "operationId": "initiateProcessorPayment",
         "summary": "Authorize a registered payment processor",
-        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
+        "description": "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, amount, and destination. A client viewer is limited to their own readable matter, their linked contact, and the selected processor: trust deposits use the configured trust account and deposit limits, and operating consultation fees use fee_type and the current server fee unless is_pro_bono, which keeps the entered amount. A client can't pay an invoice directly. The core sends processor_authorization in the payment.processor_authorized event to that module only; the grant never appears in this call's response, and the call writes no payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A walled matter the caller can't see is not_found and issues nothing. An operating destination needs payments:write on the caller and on the module; a trust destination also needs trust:write on both, checked before delivery. The grant covers this one payment and gives no admin or firm-wide access. The processor's later callback needs no iframe or signed-in viewer.",
         "tags": [
           "Billing"
         ],
@@ -77171,7 +77171,7 @@
         "description": "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true."
       },
       "PaymentWrite": {
-        "description": "Records a payment. Standard and emergency consultation fee_type values on operating payments use the current consult-fees setting for every method, unless is_pro_bono. Off or unset consultation fees are refused. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. A processor initialization marked is_pro_bono keeps the entered amount. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
         "oneOf": [
           {
             "type": "object",
@@ -77563,7 +77563,7 @@
         "description": "pending can move to completed or failed. Sending the current status again writes nothing. completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust."
       },
       "ProcessorInitializationWrite": {
-        "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. The grant is delivered to the module and isn't in this request.",
+        "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless is_pro_bono, which keeps the entered amount. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
         "oneOf": [
           {
             "type": "object",
@@ -77588,6 +77588,9 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Integer cents, zero or greater."
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "destination": {
                 "const": "operating"
@@ -77655,6 +77658,9 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Integer cents, zero or greater."
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "destination": {
                 "const": "trust"
@@ -77733,6 +77739,9 @@
             "type": "integer",
             "minimum": 0,
             "description": "Integer cents, zero or greater."
+          },
+          "is_pro_bono": {
+            "type": "boolean"
           },
           "destination": {
             "type": "string",
@@ -77848,6 +77857,9 @@
             "type": "integer",
             "minimum": 0,
             "description": "Integer cents, zero or greater."
+          },
+          "is_pro_bono": {
+            "type": "boolean"
           },
           "destination": {
             "type": "string",
@@ -91784,7 +91796,7 @@
         "description": "One invoice in a bulk import. Every amount is integer cents. The batch is rejected unless subtotal, adjustment, interest, total, payments, write-off, and balance add up. Opening imports may set source, external_ref, document_of_record_file_id, and due_on. Patch: every field is optional."
       },
       "PaymentWritePatch": {
-        "description": "Records a payment. Standard and emergency consultation fee_type values on operating payments use the current consult-fees setting for every method, unless is_pro_bono. Off or unset consultation fees are refused. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Patch: every field is optional.",
+        "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. A processor initialization marked is_pro_bono keeps the entered amount. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust. Patch: every field is optional.",
         "oneOf": [
           {
             "type": "object",
@@ -92025,7 +92037,7 @@
         "description": "pending can move to completed or failed. Sending the current status again writes nothing. completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust. Patch: every field is optional."
       },
       "ProcessorInitializationWritePatch": {
-        "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. The grant is delivered to the module and isn't in this request. Patch: every field is optional.",
+        "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless is_pro_bono, which keeps the entered amount. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request. Patch: every field is optional.",
         "oneOf": [
           {
             "type": "object",
@@ -92050,6 +92062,9 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Integer cents, zero or greater."
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "destination": {
                 "const": "operating"
@@ -92117,6 +92132,9 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "Integer cents, zero or greater."
+              },
+              "is_pro_bono": {
+                "type": "boolean"
               },
               "destination": {
                 "const": "trust"
@@ -97119,7 +97137,7 @@
       "key": "lawpay.consult_fee_enabled",
       "type": "boolean",
       "tab": "payments",
-      "default": false,
+      "default": true,
       "secret": false,
       "locked": false,
       "help": "Charge a consultation fee at intake."
@@ -97128,19 +97146,19 @@
       "key": "lawpay.consult_fee_cents",
       "type": "integer",
       "tab": "payments",
-      "default": null,
+      "default": 17500,
       "secret": false,
       "locked": false,
-      "help": "Admin-set standard consultation fee in whole-dollar cents. Blank until set."
+      "help": "Admin-set standard consultation fee in whole-dollar cents. Clear to leave unset."
     },
     {
       "key": "lawpay.emergency_fee_cents",
       "type": "integer",
       "tab": "payments",
-      "default": null,
+      "default": 50000,
       "secret": false,
       "locked": false,
-      "help": "Admin-set emergency consultation fee in whole-dollar cents. Blank until set."
+      "help": "Admin-set emergency consultation fee in whole-dollar cents. Clear to leave unset."
     },
     {
       "key": "lawpay.min_deposit_cents",

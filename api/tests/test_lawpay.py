@@ -79,7 +79,7 @@ class LawPayContractTest(unittest.TestCase):
         self.assertTrue(token['required'])
         self.assertIn('Completed, failed and reversed payments remain untouched', hook['description'])
         settings = {s['key']: s for s in spec['x-togavsu-settings']}
-        for key, default in {'consult_fee_enabled': False, 'consult_fee_cents': None, 'emergency_fee_cents': None, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
+        for key, default in {'consult_fee_enabled': True, 'consult_fee_cents': 17500, 'emergency_fee_cents': 50000, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
             self.assertEqual(settings['lawpay.' + key]['default'], default)
 
     def test_intake_fee_read_and_attach_contract(self):

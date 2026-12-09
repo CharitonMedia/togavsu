@@ -1,7 +1,9 @@
 package billing
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -133,6 +135,65 @@ func TestConsultChargesRequireEnabledFee(t *testing.T) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Pro bono is chosen before authorization. The processor keeps that choice and
+// the entered amount, including when the firm is not charging consultation fees.
+func TestProcessorProBonoConsultKeepsEnteredAmount(t *testing.T) {
+	for _, feeType := range []string{"standard_consultation", "emergency_consultation"} {
+		for _, actor := range []string{"staff", "client"} {
+			for _, state := range []string{"configured", "off", "unset"} {
+				t.Run(feeType+"/"+actor+"/"+state, func(t *testing.T) {
+					f := newFx(t)
+					matter, contact := f.matter("Pro bono consultation", "hourly", 0, 0)
+					capture := &grantCapture{}
+					f.svc.SetProcessors(capture)
+					values := map[string]string{"payments.processor": "alternate-pay", "lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "15000", "lawpay.emergency_fee_cents": "40000"}
+					if state == "off" {
+						values["lawpay.consult_fee_enabled"] = "false"
+					}
+					if state == "unset" {
+						values["lawpay.consult_fee_cents"] = ""
+						values["lawpay.emergency_fee_cents"] = ""
+					}
+					setConsultSettings(t, f, values)
+					p := f.staff
+					if actor == "client" {
+						p = f.clientUser(contact)
+					}
+					api := newAPI(t, f)
+					api.who[p.UserID] = p
+					status, body, _ := api.do(p, http.MethodPost, "/api/v1/payments/processor-initializations", map[string]any{
+						"processor_module_id": "alternate-pay", "contact_id": contact, "matter_id": matter.ID,
+						"amount_cents": 10000, "destination": DestOperating, "fee_type": feeType, "is_pro_bono": true,
+					})
+					if status != http.StatusCreated {
+						t.Fatalf("initialization: %d %s", status, body)
+					}
+					var auth ProcessorInit
+					if err := json.Unmarshal(body, &auth); err != nil {
+						t.Fatal(err)
+					}
+					if auth.AmountCents != 10000 || !auth.IsProBono || len(capture.creds) != 1 {
+						t.Fatalf("authorization: %s", body)
+					}
+					// Completion omits the flag. The stored authorization must preserve it.
+					module := domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}
+					in := PaymentInput{ContactID: contact, MatterID: matter.ID, AmountCents: auth.AmountCents, Destination: DestOperating, Method: "card", Status: PayCompleted, FeeType: feeType}
+					for i := 0; i < 2; i++ {
+						pay, err := f.svc.CreateProcessorPayment(f.ctx, module, capture.creds[0], in)
+						if err != nil || pay.ID != auth.PaymentID || pay.AmountCents != 10000 || !pay.IsProBono {
+							t.Fatalf("completion: %+v, %v", pay, err)
+						}
+					}
+					saved, err := f.svc.Payment(f.ctx, f.staff, auth.PaymentID)
+					if err != nil || saved.AmountCents != 10000 || !saved.IsProBono || countKind(t, f, kindPayment) != 1 {
+						t.Fatalf("saved payment: %+v, %v", saved, err)
+					}
+				})
+			}
 		}
 	}
 }

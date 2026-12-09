@@ -192,15 +192,15 @@ func TestConsultFeeSettingsRenderedFormOnPostgres(t *testing.T) {
 	c := coretest.New(t)
 	page := c.Admin.Must(200, "GET", "/admin?tab=payments", nil)
 	fields := browserForm(t, page.Body, "/admin/settings", false)
-	for _, key := range []string{"lawpay.consult_fee_cents", "lawpay.emergency_fee_cents"} {
-		if fields.Get(key+":value") != "" {
-			t.Fatalf("%s has a built-in amount", key)
+	for key, want := range map[string]string{"lawpay.consult_fee_cents": "175.00", "lawpay.emergency_fee_cents": "500.00"} {
+		if fields.Get(key+":value") != want {
+			t.Fatalf("%s: got %q, want %q", key, fields.Get(key+":value"), want)
 		}
 	}
-	if fields.Get("lawpay.consult_fee_enabled:value") != "false" {
+	if fields.Get("lawpay.consult_fee_enabled:value") != "true" {
 		t.Fatal(fields)
 	}
-	fields.Set("lawpay.consult_fee_enabled:value", "true")
+	fields.Set("lawpay.consult_fee_enabled:value", "false")
 	fields.Set("lawpay.consult_fee_cents:value", "150")
 	fields.Set("lawpay.emergency_fee_cents:value", "400")
 	saved := c.Admin.Do("POST", "/admin/settings", fields, "X-CSRF-Token", "")
@@ -208,18 +208,19 @@ func TestConsultFeeSettingsRenderedFormOnPostgres(t *testing.T) {
 		t.Fatal(saved)
 	}
 	got := c.Staff.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
-	if got.JSON["enabled"] != true || got.JSON["standard_cents"] != float64(15000) || got.JSON["emergency_cents"] != float64(40000) {
+	if got.JSON["enabled"] != false || got.JSON["standard_cents"] != float64(15000) || got.JSON["emergency_cents"] != float64(40000) {
 		t.Fatal(got.Body)
 	}
 	page = c.Admin.Must(200, "GET", "/admin?tab=payments", nil)
 	fields = browserForm(t, page.Body, "/admin/settings", false)
+	fields.Set("lawpay.consult_fee_enabled:value", "true")
 	fields.Set("lawpay.consult_fee_cents:value", "")
 	saved = c.Admin.Do("POST", "/admin/settings", fields, "X-CSRF-Token", "")
 	if saved.Code != 303 {
 		t.Fatal(saved)
 	}
 	got = c.Staff.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
-	if got.JSON["standard_cents"] != nil || got.JSON["emergency_cents"] != float64(40000) {
+	if got.JSON["enabled"] != true || got.JSON["standard_cents"] != nil || got.JSON["emergency_cents"] != float64(40000) {
 		t.Fatal(got.Body)
 	}
 }

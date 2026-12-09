@@ -19,7 +19,7 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 	bot := c.ModuleClient("fee-intake")
 	other := c.ModuleClient("other-intake")
 	fees := bot.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
-	if fees.JSON["enabled"] != false || fees.JSON["standard_cents"] != nil || fees.JSON["emergency_cents"] != nil || fees.JSON["currency"] != "usd" {
+	if fees.JSON["enabled"] != true || fees.JSON["standard_cents"] != float64(17500) || fees.JSON["emergency_cents"] != float64(50000) || fees.JSON["currency"] != "usd" {
 		t.Fatal(fees.Body)
 	}
 	for _, who := range []*coretest.Client{c.Admin.Client, c.Staff.Client, c.Attorney.Client, c.Accountant.Client} {
@@ -31,10 +31,12 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 		t.Fatal(config.Body)
 	}
 	charge := map[string]any{"token_id": "synthetic-card-token", "fee_type": "standard_consultation", "intake_reference": "call-one"}
+	c.Admin.Must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_enabled", map[string]any{"value": false})
 	if r := bot.Must(422, "POST", "/api/v1/operating/pay", charge); r.JSON["code"] != "consult_fee_off" {
 		t.Fatal(r.Body)
 	}
 	c.Admin.Must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_enabled", map[string]any{"value": true})
+	c.Admin.Must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": ""})
 	if r := bot.Must(422, "POST", "/api/v1/operating/pay", charge); r.JSON["code"] != "consult_fee_unset" || r.JSON["message"] != "Set the consultation fee in Admin > Payments." {
 		t.Fatal(r.Body)
 	}

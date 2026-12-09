@@ -43,6 +43,7 @@ func (s *Service) SetProcessors(p Processors) { s.processors = p }
 
 // ProcessorInput asks the core to authorize one processor for one payment.
 type ProcessorInput struct {
+	IsProBono              bool
 	FeeType                string
 	ProcessorModuleID      string
 	ContactID              domain.ID
@@ -60,6 +61,7 @@ type ProcessorInput struct {
 // access the grant carries.
 type ProcessorInit struct {
 	domain.Meta
+	IsProBono              bool         `json:"is_pro_bono,omitempty"`
 	PaymentID              domain.ID    `json:"payment_id"`
 	ProcessorModuleID      string       `json:"processor_module_id"`
 	ContactID              domain.ID    `json:"contact_id"`
@@ -97,7 +99,7 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		return ProcessorInit{}, domain.Forbidden("a processor cannot authorize itself")
 	}
 	client := ClientOnly(p)
-	if in.Destination == DestOperating && (client || in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
+	if !in.IsProBono && in.Destination == DestOperating && (client || in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
 		amount, err := s.OperatingFee(ctx, in.FeeType)
 		if err != nil {
 			return ProcessorInit{}, err
@@ -263,7 +265,8 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 		return ProcessorInit{}, err
 	}
 	row := ProcessorInit{
-		Meta: meta, PaymentID: payID, ProcessorModuleID: in.ProcessorModuleID, ContactID: in.ContactID, MatterID: in.MatterID,
+		IsProBono: in.IsProBono,
+		Meta:      meta, PaymentID: payID, ProcessorModuleID: in.ProcessorModuleID, ContactID: in.ContactID, MatterID: in.MatterID,
 		AmountCents: in.AmountCents, Destination: in.Destination, TrustAccountID: in.TrustAccountID, InvoiceID: in.InvoiceID,
 		ReplenishmentRequestID: in.ReplenishmentRequestID,
 		Status:                 "authorized", ExpiresAt: s.now().Add(lifetime), SecretHash: hex.EncodeToString(sum[:]),
@@ -400,6 +403,7 @@ func (s *Service) CreateProcessorPayment(ctx context.Context, p domain.Principal
 	case in.ReceivedOn != "":
 		return Payment{}, domain.FieldLocked("received_on", "received_on is outside the processor authorization")
 	}
+	in.IsProBono = grant.IsProBono
 	in.Source = grant.ProcessorModuleID
 	row, err := s.buildPayment(ctx, dp, in)
 	if err != nil {
@@ -445,6 +449,7 @@ func authorizationView(row ProcessorInit) map[string]any {
 		"matter_id": row.MatterID, "contact_id": row.ContactID, "invoice_id": idOrNil(row.InvoiceID),
 		"amount_cents": int64(row.AmountCents), "destination": row.Destination, "trust_account_id": idOrNil(row.TrustAccountID),
 		"replenishment_request_id": idOrNil(row.ReplenishmentRequestID),
+		"is_pro_bono":              row.IsProBono,
 		"allowed_operations":       []string{"createPayment", "updatePaymentStatus"}, "allowed_fields": processorFields,
 		"expires_at": row.ExpiresAt.UTC().Format(time.RFC3339Nano), "revoked": row.Revoked, "issued_by": "core",
 	}
@@ -457,6 +462,7 @@ func ProcessorInitView(row ProcessorInit) map[string]any {
 		"matter_id": row.MatterID, "amount_cents": int64(row.AmountCents), "destination": row.Destination,
 		"trust_account_id": idOrNil(row.TrustAccountID), "invoice_id": idOrNil(row.InvoiceID),
 		"replenishment_request_id": idOrNil(row.ReplenishmentRequestID),
+		"is_pro_bono":              row.IsProBono,
 		"status":                   row.Status, "expires_at": row.ExpiresAt.UTC().Format(time.RFC3339Nano),
 	}
 }

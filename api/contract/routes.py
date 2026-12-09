@@ -2335,7 +2335,7 @@ def _billing(api: Contract) -> None:
             "A signed-in viewer asks the core to authorize one installed processor for this matter, contact, "
             "amount, and destination. A client viewer is limited to their own readable matter, their linked "
             "contact, and the selected processor: trust deposits use the configured trust account and deposit "
-            "limits, and operating consultation fees use fee_type and the current server fee. A client can't pay "
+            "limits, and operating consultation fees use fee_type and the current server fee unless is_pro_bono, which keeps the entered amount. A client can't pay "
             "an invoice directly. The core sends processor_authorization in the payment.processor_authorized "
             "event to that module only; the grant never appears in this call's response, and the call writes no "
             "payment or trust entry. An unregistered module, or any module other than the named processor, gets no grant. A "
