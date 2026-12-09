@@ -86,10 +86,10 @@ func (s *Service) BulkDeadlines(ctx context.Context, p domain.Principal, ins []D
 	return out, nil
 }
 
-// batchSize bounds one bulk request by api.max_page_size, the most rows one API call
-// returns, so a batch is never larger than a page.
+// batchSize bounds one bulk request by api.bulk_batch_max, the same cap billing's bulk
+// writes use.
 func batchSize[T any](s *Service, ctx context.Context, items []T) error {
-	_, most, err := s.pageLimits(ctx)
+	most, err := s.settingInt(ctx, "api.bulk_batch_max")
 	if err != nil {
 		return err
 	}

@@ -4,11 +4,9 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"html"
 	"html/template"
 	"net/http"
 	"net/url"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +14,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/pagelayout"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // csrfCookie is the practice double-submit cookie; the core checks the form field.
@@ -59,9 +58,10 @@ func dateIn(t time.Time, loc *time.Location) string {
 	return t.In(zoneOr(loc)).Format("2006-01-02")
 }
 
-// Matters lists matters for the page pickers. practice.Memory and Durable satisfy it.
-type Matters interface {
-	Matters() []domain.Matter
+// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// satisfies it.
+type MatterLister interface {
+	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 type matterOption struct {
@@ -77,11 +77,11 @@ type view struct {
 	Unread                     int
 	CanWithdraw, CanDeposit    bool
 	Accounts                   []Account
-	Matters                    []matterOption
-	// MatterOptions is Matters as <option> elements, built once (AC-017: 20,000 matters).
-	MatterOptions template.HTML
-	Matter        matterOption
-	Entries       []Entry
+	// Matters feeds the posting form's matter picker. Lists that couldn't be read stay
+	// empty, and the picker is a matter id box.
+	Matters practice.MatterLists
+	Matter  matterOption
+	Entries []Entry
 	// OlderEntries and MoreBalances link the ledger and balances screens' next pages.
 	OlderEntries, MoreBalances string
 	Balances                   []map[string]string
@@ -195,36 +195,15 @@ func back(w http.ResponseWriter, r *http.Request, to string, err error, notice s
 	http.Redirect(w, r, u.String(), http.StatusSeeOther)
 }
 
-// matterOptions lists matters the caller may see, by label, for the posting picker.
-func (h *Handler) matterOptions(ctx context.Context, p domain.Principal) []matterOption {
-	src, ok := h.Svc.practice.(Matters)
-	if !ok {
-		return nil
+// pickers loads the matter picker lists for p. When Matters is unset or can't list them,
+// the lists stay empty and the picker is a typed matter id box.
+func (h *Handler) pickers(ctx context.Context, p domain.Principal, v *view) {
+	if h.Matters == nil {
+		return
 	}
-	rd := &readable{s: h.Svc, who: p, seen: map[domain.ID]bool{}}
-	var out []matterOption
-	for _, m := range src.Matters() {
-		if ok, _ := rd.ok(ctx, m.ID); !ok {
-			continue
-		}
-		out = append(out, matterOption{ID: m.ID, Label: m.Number + " " + m.Name})
+	if lists, err := h.Matters.PickerMatters(ctx, p); err == nil {
+		v.Matters = lists
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
-	return out
-}
-
-// optionsHTML writes one <option> per matter.
-func optionsHTML(list []matterOption) template.HTML {
-	var b strings.Builder
-	b.Grow(len(list) * 96)
-	for _, m := range list {
-		b.WriteString(`<option value="`)
-		b.WriteString(html.EscapeString(string(m.ID)))
-		b.WriteString(`">`)
-		b.WriteString(html.EscapeString(m.Label))
-		b.WriteString(`</option>`)
-	}
-	return template.HTML(b.String())
 }
 
 func (h *Handler) labels(ctx context.Context, v *view, ids ...domain.ID) {
@@ -275,8 +254,7 @@ func (h *Handler) ledgerPage(w http.ResponseWriter, r *http.Request) {
 		h.labels(ctx, v, e.MatterID, e.ClientID)
 	}
 	v.Accounts = h.activeAccounts(ctx)
-	v.Matters = h.matterOptions(ctx, p)
-	v.MatterOptions = optionsHTML(v.Matters)
+	h.pickers(ctx, p, v)
 	if !h.arrange(w, r, p, v, pagelayout.TrustLedger(), dropUnless(v.CanDeposit, pagelayout.PanelTrustNewEntry)...) {
 		return
 	}

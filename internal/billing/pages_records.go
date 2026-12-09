@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // Screens for one time entry, expenses, bulk entry and draft-invoice editing (PRD 5, 8.3,
@@ -97,32 +98,35 @@ func (h *Handler) typeNames(ctx context.Context, p domain.Principal, expense boo
 	return active
 }
 
-// writableMatters lists the open matters the caller may write res on, for the pick lists.
-func (h *Handler) writableMatters(ctx context.Context, p domain.Principal, res domain.Resource) []domain.Matter {
-	// The picker shows a matter's number and name only, so it reads the light pick list
-	// (AC-017: 20,000 matters); write access is still checked for every matter shown.
-	var out []domain.Matter
-	for _, m := range h.Svc.picksByNumber() {
-		if m.Status != matterClosed && h.Svc.allow(ctx, p, res, domain.ActionWrite, m.ID) == nil {
-			out = append(out, domain.Matter{Meta: domain.Meta{ID: m.ID}, Number: m.Number, Name: m.Name, Status: m.Status})
-		}
+// pickers loads the matter picker lists for p. When Matters is unset or can't list them,
+// the lists stay empty and each picker is a typed matter id box.
+func (h *Handler) pickers(ctx context.Context, p domain.Principal, pg *page) {
+	if h.Matters == nil {
+		return
 	}
-	return out
+	if lists, err := h.Matters.PickerMatters(ctx, p); err == nil {
+		pg.Matters = lists
+	}
 }
 
-// editMatters is the edit form's matter list. It always holds the record's own matter, even a
-// closed one, so saving the form never moves the record by accident.
-func (h *Handler) editMatters(ctx context.Context, p domain.Principal, res domain.Resource, current domain.ID) []domain.Matter {
-	list := h.writableMatters(ctx, p, res)
-	for _, m := range list {
-		if m.ID == current {
-			return list
+// keepMatter is l with the record's own matter first when l leaves it out (a closed one),
+// labelled from readable, so saving an edit form never moves the record by accident.
+func keepMatter(l, readable practice.MatterList, id domain.ID) practice.MatterList {
+	if id.IsZero() {
+		return l
+	}
+	for _, c := range l.Choices {
+		if c.ID == id {
+			return l
 		}
 	}
-	if m, err := h.Svc.d.Practice.Matter(ctx, current); err == nil {
-		list = append([]domain.Matter{m}, list...)
+	for _, c := range readable.Choices {
+		if c.ID == id {
+			l.Choices = append([]practice.MatterChoice{c}, l.Choices...)
+			break
+		}
 	}
-	return list
+	return l
 }
 
 func (h *Handler) timeEntryPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
@@ -138,7 +142,8 @@ func (h *Handler) timeEntryPage(_ http.ResponseWriter, r *http.Request, p domain
 	pg.Activities = h.typeNames(ctx, p, false, pg, e.ActivityType)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, e.MatterID) == nil
 	if pg.CanWrite {
-		pg.Matters = h.editMatters(ctx, p, domain.ResTime, e.MatterID)
+		h.pickers(ctx, p, pg)
+		pg.Matters.Pickable = keepMatter(pg.Matters.Pickable, pg.Matters.Readable, e.MatterID)
 	}
 	h.names(r, pg, e.MatterID)
 	return "time_entry.html", nil
@@ -158,7 +163,7 @@ func (h *Handler) expensesPage(_ http.ResponseWriter, r *http.Request, p domain.
 	pg.ExpenseTypes = h.typeNames(ctx, p, true, pg)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResExpense, domain.ActionWrite, "") == nil
 	if pg.CanWrite {
-		pg.Matters = h.writableMatters(ctx, p, domain.ResExpense)
+		h.pickers(ctx, p, pg)
 	}
 	pg.MarkupOn = h.Svc.markupOn(ctx)
 	pg.MarkupColumn = pg.MarkupOn
@@ -189,7 +194,8 @@ func (h *Handler) expensePage(_ http.ResponseWriter, r *http.Request, p domain.P
 	pg.MarkupOn = h.Svc.markupOn(ctx)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResExpense, domain.ActionWrite, e.MatterID) == nil
 	if pg.CanWrite {
-		pg.Matters = h.editMatters(ctx, p, domain.ResExpense, e.MatterID)
+		h.pickers(ctx, p, pg)
+		pg.Matters.Pickable = keepMatter(pg.Matters.Pickable, pg.Matters.Readable, e.MatterID)
 		if pg.Receipts, err = h.Svc.ReceiptFiles(ctx, p, e.MatterID); err != nil {
 			return "", err
 		}
