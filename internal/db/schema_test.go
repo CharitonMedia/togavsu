@@ -109,7 +109,7 @@ func actor() domain.Principal {
 }
 
 // laterRangeTables are tables outside PRD section 5. Each lives in its task's migration range.
-var laterRangeTables = map[string]bool{"practice_records": true}
+var laterRangeTables = map[string]bool{"practice_records": true, "core_file_share_links": true}
 
 func TestSchemaContract(t *testing.T) {
 	sqlText, err := SchemaSQL()
