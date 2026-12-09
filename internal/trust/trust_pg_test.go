@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -803,5 +804,39 @@ VALUES ($1,$2,$2,'system','trust_flag','synthetic',$3,'Synthetic','Synthetic')`,
 		if !tried && (m.Attempts != 0 || m.Error != "" || m.SentAt != nil) {
 			t.Fatalf("an untried row changed: %+v", m)
 		}
+	}
+}
+
+// notDueSender puts off every queued mail, as the system mailer does before a module
+// retry is due (CORE-05).
+type notDueSender struct{ seen []Mail }
+
+func (s *notDueSender) Send(context.Context, string, string, string) error { return ErrNotDue }
+func (s *notDueSender) SendOutbox(_ context.Context, m Mail) error {
+	s.seen = append(s.seen, m)
+	return ErrNotDue
+}
+
+// A send put off as not yet due leaves the row as it was: no attempt, no error and the
+// same updated_at, so the wait isn't reset. The sender sees the row's last try time.
+func TestPGDeliverMailLeavesNotDueRowAlone(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
+VALUES ('mail-notdue',1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',2,'synthetic module failure')`); err != nil {
+		t.Fatal(err)
+	}
+	s := &notDueSender{}
+	if n, err := e.svc.DeliverMail(e.ctx, s); err != nil || n != 0 {
+		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	}
+	if len(s.seen) != 1 || !s.seen[0].UpdatedAt.Equal(time.UnixMicro(1700000000000000)) {
+		t.Fatalf("sender saw %+v, want the row's updated_at", s.seen)
+	}
+	mail, err := e.svc.Outbox(e.ctx, "")
+	if err != nil || len(mail) != 1 {
+		t.Fatalf("outbox %+v %v", mail, err)
+	}
+	if m := mail[0]; m.SentAt != nil || m.Attempts != 2 || m.Error != "synthetic module failure" || !m.UpdatedAt.Equal(time.UnixMicro(1700000000000000)) {
+		t.Fatalf("not-due row changed: %+v", m)
 	}
 }

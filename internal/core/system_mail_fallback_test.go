@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 // TestSystemMailModuleAny2xxAccepted: a 2xx answer means the module took the mail
@@ -120,16 +121,78 @@ func TestSystemMailTransportResendRefusedIsHeld(t *testing.T) {
 	}
 }
 
+// mailSettings is a settings registry with the catalog defaults (8 attempts, 24 hours).
+func mailSettings(t *testing.T) *settings.Registry {
+	t.Helper()
+	reg, err := settings.New(settings.NewMemory(), core30NopAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
 // TestSystemMailHeldStaysHeldWithoutAnAnswer: an error that is not the module's answer,
-// such as no request being made at all, never releases a held mail to SMTP.
+// such as no request being made at all, never releases a held mail to SMTP while it has
+// tries left.
 func TestSystemMailHeldStaysHeldWithoutAnAnswer(t *testing.T) {
-	m := &systemMailer{}
-	msg := systemMail{ID: "held-no-answer", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 9,
-		LastError: moduleUncertainPrefix + heldToldNote}
+	m := &systemMailer{Settings: mailSettings(t)}
+	msg := systemMail{ID: "held-no-answer", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 6,
+		LastError: moduleUncertainPrefix}
 	for _, err := range []error{errors.New("modules: empty webhook secret"), moduleUnreached{err: errors.New("connection refused")}} {
 		got := m.afterModuleFailure(context.Background(), msg, err)
 		if !errors.As(got, &moduleUncertain{}) {
 			t.Fatalf("%v: got %v, want the mail kept held", err, got)
 		}
+	}
+}
+
+// TestSystemMailRetriesSpreadOverWindow: queued mail's module tries wait the doubling
+// delays of api.webhook_window_hours; with the defaults (8 tries, 24 hours) the waits
+// add up to the whole window, and mail that has used up its tries is due at once.
+func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
+	start := time.Unix(1800000000, 0)
+	now := start
+	m := &systemMailer{Settings: mailSettings(t), Now: func() time.Time { return now }}
+	ctx := context.Background()
+	msg := systemMail{ID: "spread", Retried: true, LastError: moduleUncertainPrefix}
+	if !m.due(ctx, msg) {
+		t.Fatal("first try not due")
+	}
+	var total time.Duration
+	for n := 1; n < 8; n++ {
+		msg.Attempts, msg.LastTry = n, now
+		wait := modules.RetryDelay(n, 8, 24*time.Hour)
+		now = msg.LastTry.Add(wait - time.Second)
+		if m.due(ctx, msg) {
+			t.Fatalf("try %d due %v early", n+1, time.Second)
+		}
+		now = msg.LastTry.Add(wait)
+		if !m.due(ctx, msg) {
+			t.Fatalf("try %d not due after %v", n+1, wait)
+		}
+		total += wait
+	}
+	if total < 23*time.Hour || total > 24*time.Hour {
+		t.Fatalf("waits add up to %v, want the 24 hour window", total)
+	}
+	msg.Attempts, msg.LastTry = 8, now
+	if !m.due(ctx, msg) {
+		t.Fatal("mail with its tries used up isn't due")
+	}
+	// Mail sent once for a caller is never held back.
+	if !m.due(ctx, systemMail{Attempts: 3, LastTry: now}) {
+		t.Fatal("caller mail held back")
+	}
+}
+
+// TestSystemMailCallerMailNeverFallsBackWhenUncertain: mail sent once for a caller
+// gets one try. A timeout after the request went out returns the held error and sends
+// nothing by SMTP, so a second copy can't go out.
+func TestSystemMailCallerMailNeverFallsBackWhenUncertain(t *testing.T) {
+	m := &systemMailer{Settings: mailSettings(t)}
+	msg := systemMail{ID: "caller", Kind: "system", To: []string{"caller@firm.example"}}
+	got := m.afterModuleFailure(context.Background(), msg, moduleUncertain{err: errors.New("timeout")})
+	if !errors.As(got, &moduleUncertain{}) {
+		t.Fatalf("got %v, want the held error and no SMTP", got)
 	}
 }
