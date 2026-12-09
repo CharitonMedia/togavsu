@@ -41,6 +41,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "alpha-field-key", Min: 1990, Max: 1999},
 		{Task: "alpha-doc-tender", Min: 2000, Max: 2049},
 		{Task: "page-layouts", Min: 2050, Max: 2099},
+		{Task: "admin-settings", Min: 2100, Max: 2149},
 	}
 }
 

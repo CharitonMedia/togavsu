@@ -179,7 +179,7 @@ func (s *Service) fundedAccount(ctx context.Context, client, matter domain.ID) (
 			continue
 		}
 		if !funded.IsZero() {
-			return "", domain.Invalid("trust_account_id", "More than one trust account holds this client's funds on this matter. Apply the fee from the Flat-fee matters table on Money > Billing / Generate.")
+			return "", domain.Invalid("trust_account_id", "More than one trust account holds this client's funds on this matter. Pick the trust account to apply the fee from.")
 		}
 		funded = id
 	}

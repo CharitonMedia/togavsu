@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -43,6 +44,8 @@ var (
 	ErrUnauthorized = errors.New("unauthenticated")
 	ErrForbidden    = errors.New("forbidden")
 	ErrConflict     = errors.New("conflict")
+	// ErrTokenMismatch is a form whose security token doesn't match; it is still forbidden.
+	ErrTokenMismatch = fmt.Errorf("%w: token mismatch", ErrForbidden)
 )
 
 // InvalidError is a request the service refuses, with the field at fault.

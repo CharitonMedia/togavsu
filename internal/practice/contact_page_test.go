@@ -2,6 +2,7 @@ package practice
 
 import (
 	"context"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -190,8 +191,12 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 		t.Fatal("attorney page shows the SSN")
 	}
 	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Attorney only") || strings.Contains(staffPage, "On file") {
+	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Attorneys and admins only") || strings.Contains(staffPage, "On file") {
 		t.Fatal("staff page shows the SSN or its status")
+	}
+	// The label is true: an admin sees whether the SSN is on file.
+	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || strings.Contains(adminPage, "6789") {
+		t.Fatal("admin page does not show the SSN status")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
 	if status != 200 || !strings.Contains(api, `"value":"Widowed"`) || !strings.Contains(api, `"value":"Kirksville Schools"`) || !strings.Contains(api, `"prefix":"Ms."`) ||
@@ -998,5 +1003,27 @@ func TestMatterChoicesAreGatedAndBounded(t *testing.T) {
 	}
 	if parties, err := f.svc.ListParties(ctx, f.staff, past.ID, row.ID); err != nil || len(parties) != 1 {
 		t.Fatal(err, parties)
+	}
+}
+
+// The service's refusals for a name, a date or the kind reach the new contact form in
+// the form's own wording.
+func TestNewContactFormShowsCurrentWording(t *testing.T) {
+	f := newContactFixture(t)
+	for _, c := range []struct {
+		form url.Values
+		want string
+	}{
+		{url.Values{"kind": {"person"}}, "Enter the person's name."},
+		{url.Values{"kind": {"organization"}}, "Enter the organization's name."},
+		{url.Values{"kind": {"person"}, "given_name": {"Rhoda"}, "date_of_birth": {"3/14/1950"}}, "Enter the date of birth as YYYY-MM-DD, like 2026-03-14."},
+		{url.Values{"kind": {"organization"}, "organization_name": {"Quill Press"}, "formation_date": {"1999"}}, "Enter the formation date as YYYY-MM-DD"},
+		{url.Values{"kind": {"robot"}, "given_name": {"Rhoda"}}, "Choose person or organization."},
+	} {
+		code, _, body := postPage(t, f.svc, f.attorney, "/practice/contacts", c.form)
+		if code != http.StatusUnprocessableEntity || !strings.Contains(body, html.EscapeString(c.want)) ||
+			strings.Contains(body, "is required") || strings.Contains(body, "Use YYYY-MM-DD") {
+			t.Fatalf("%v: %d %s", c.form, code, body)
+		}
 	}
 }

@@ -62,8 +62,9 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 		t.Fatalf("field save went to %s", r.loc)
 	}
 	e.atty.form(path+"/field", url.Values{"field": {"flat_fee"}, "value": {"1,500.00"}})
-	if bad := e.atty.do("POST", path+"/field", url.Values{"csrf": {e.atty.csrf}, "field": {"flat_fee"}, "value": {"lots"}}); bad.code < 400 || bad.code >= 500 {
-		t.Fatalf("a bad amount saved: %d", bad.code)
+	// A refused value comes back as a plain sentence beside the field, not problem+json.
+	if bad := e.atty.do("POST", path+"/field", url.Values{"csrf": {e.atty.csrf}, "field": {"flat_fee"}, "value": {"lots"}}); bad.code != http.StatusSeeOther || !strings.Contains(bad.loc, "field=flat_fee") || !strings.Contains(bad.loc, "field_error=") {
+		t.Fatalf("a bad amount saved: %d %s", bad.code, bad.loc)
 	}
 	if bad := e.atty.do("POST", path+"/field", url.Values{"csrf": {e.atty.csrf}, "field": {"number"}, "value": {"X"}}); bad.code < 400 || bad.code >= 500 {
 		t.Fatalf("an unknown field saved: %d", bad.code)

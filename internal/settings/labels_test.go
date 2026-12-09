@@ -123,8 +123,6 @@ var expectedLabels = map[string]string{
 	"billing.late_interest_annual_percent":     "Late interest rate",
 	"billing.invoice_number_format":            "Invoice number format",
 	"billing.default_client_message":           "Default invoice message",
-	"billing.activity_types":                   "Activity types",
-	"billing.expense_types":                    "Expense types",
 	"trust.evergreen_minimum_cents":            "Default evergreen minimum",
 	"trust.reconciliation_reminder_day":        "Reconciliation reminder day",
 	"trust.flag_email_extra":                   "Extra trust flag recipients",

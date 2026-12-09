@@ -218,6 +218,27 @@ func (s PG) Prefs(ctx context.Context, user domain.ID) (Prefs, bool, error) {
 	return p, true, nil
 }
 
+// EventReminderDays is the user's own event reminder lead times from My settings, for
+// the calendar's reminder job. ok is false when the user hasn't set any.
+func (s PG) EventReminderDays(ctx context.Context, user domain.ID) ([]int, bool, error) {
+	p, found, err := s.Prefs(ctx, user)
+	if err != nil || !found || p.Settings == nil || p.Settings.EventReminderDays == nil {
+		return nil, false, err
+	}
+	return p.Settings.EventReminderDays, true, nil
+}
+
+// DeadlineReminderDays is the user's own deadline reminder lead times from My settings,
+// which new deadlines they're responsible for take. ok is false when the user hasn't
+// set any.
+func (s PG) DeadlineReminderDays(ctx context.Context, user domain.ID) ([]int, bool, error) {
+	p, found, err := s.Prefs(ctx, user)
+	if err != nil || !found || p.Settings == nil || p.Settings.DeadlineReminderDays == nil {
+		return nil, false, err
+	}
+	return p.Settings.DeadlineReminderDays, true, nil
+}
+
 func (s PG) PutPrefs(ctx context.Context, user domain.ID, p Prefs, at time.Time) error {
 	raw, err := json.Marshal(p)
 	if err != nil {

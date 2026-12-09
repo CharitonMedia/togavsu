@@ -87,11 +87,14 @@ type Updater struct {
 	Now        func() time.Time
 	Window     Window
 	Paused     bool
-	Registry   Registry
-	Verifier   SignatureVerifier
-	Runtime    Runtime
-	Migrator   Migrator
-	Backup     func(ctx context.Context, reason string) (BackupMeta, error)
+	// Live, when set, gives the current window and pause from the admin
+	// page and replaces Window and Paused.
+	Live     func(context.Context) ScheduleSettings
+	Registry Registry
+	Verifier SignatureVerifier
+	Runtime  Runtime
+	Migrator Migrator
+	Backup   func(ctx context.Context, reason string) (BackupMeta, error)
 	// Rollback runs when a migration was applied and the update is aborted.
 	// It must not replay the pre-update dump over the live database.
 	// ErrPreserveWrites means the backup was kept and later commits stayed.
@@ -133,10 +136,15 @@ func (u *Updater) Apply(ctx context.Context, force bool) (UpdateResult, error) {
 		return UpdateResult{Status: "refused", Reason: err.Error()}, err
 	}
 	now := u.now()
-	if !force && u.Paused {
+	window, paused := u.Window, u.Paused
+	if !force && u.Live != nil {
+		cur := u.Live(ctx)
+		window, paused = cur.Schedule.Window, cur.Paused
+	}
+	if !force && paused {
 		return UpdateResult{Status: "refused", Reason: "paused"}, ErrUpdatesPaused
 	}
-	if !force && !u.Window.Contains(now) {
+	if !force && !window.Contains(now) {
 		return UpdateResult{Status: "refused", Reason: "outside_window"}, ErrOutsideWindow
 	}
 	if u.Registry == nil || u.Verifier == nil || u.Runtime == nil || u.Proxy == nil {

@@ -2,6 +2,7 @@ package practice
 
 import (
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/frame"
 )
 
 // Contact page panels. Each panel is its own template block ("contact_panel_<name>")
@@ -169,6 +171,19 @@ func (h *Handler) newContactFailed(w http.ResponseWriter, r *http.Request, p dom
 }
 
 // validationMessage is the message of a refused value, for a form to show.
+// forbidden reports a refusal for the caller's role.
+func forbidden(err error) bool {
+	var api *domain.APIError
+	return errors.As(err, &api) && api.Code == domain.CodeForbidden
+}
+
+// notAllowed draws the app's not-allowed page for a form the caller's role can't send:
+// the message under the title and a link back, with the 403 status kept.
+func (h *Handler) notAllowed(w http.ResponseWriter, r *http.Request, msg, back, backLabel string) {
+	body := `<p><a href="` + template.HTMLEscapeString(back) + `">` + template.HTMLEscapeString(backLabel) + `</a></p>`
+	frame.Write(w, r, frame.Page{Title: "Not available", Area: "practice", Status: http.StatusForbidden, Error: msg, Body: template.HTML(body)})
+}
+
 func validationMessage(err error) (string, bool) {
 	var api *domain.APIError
 	if errors.As(err, &api) && api.Code == domain.CodeValidation {
@@ -365,6 +380,10 @@ func contactSubline(c domain.Contact, city string, now time.Time) string {
 func (h *Handler) contactBack(w http.ResponseWriter, r *http.Request, id domain.ID, panel, notice string, err error) {
 	q := url.Values{}
 	if err != nil {
+		if forbidden(err) {
+			h.notAllowed(w, r, "You don't have permission to make that change.", "/practice/contacts/"+string(id), "Back to the contact")
+			return
+		}
 		msg, ok := validationMessage(err)
 		if !ok {
 			writeErr(w, err)
@@ -428,6 +447,10 @@ func (h *Handler) contactIdentifierPost(w http.ResponseWriter, r *http.Request) 
 	}
 	id := domain.ID(r.PathValue("contact_id"))
 	_, err := h.Svc.SetIdentifier(r.Context(), p, id, r.PostForm.Get("ssn_ein"))
+	if forbidden(err) {
+		h.notAllowed(w, r, "Only an attorney or admin can add or replace an SSN or EIN.", "/practice/contacts/"+string(id), "Back to the contact")
+		return
+	}
 	h.contactBack(w, r, id, "identity", "Number saved. It now shows as On file.", err)
 }
 

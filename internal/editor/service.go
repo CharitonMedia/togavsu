@@ -89,6 +89,16 @@ func (s *Service) Limits(ctx context.Context) (Limits, error) {
 	return Limits{Concurrent: int(n), Timeout: t, MemoryBytes: m}, nil
 }
 
+// firmTime is t in the firm's time zone, or UTC when none is set or it can't be read.
+func (s *Service) firmTime(ctx context.Context, t time.Time) time.Time {
+	if zone, err := s.settings.Get(ctx, "firm.time_zone"); err == nil {
+		if in, err := domain.InZone(t, zone); err == nil {
+			return in
+		}
+	}
+	return t.UTC()
+}
+
 func (s *Service) intSetting(ctx context.Context, key string) (int64, error) {
 	raw, err := s.settings.Get(ctx, key)
 	if err != nil {

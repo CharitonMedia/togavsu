@@ -925,7 +925,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			}
 			firm := s.setting(t.ctx, "firm.name")
 			msg = &Message{
-				To: to, Subject: strings.TrimSpace(firm + " invoice " + inv.Number),
+				To: to, Subject: invoiceMailSubject(inv, firm),
 				Text:        invoiceMailText(inv, firm),
 				Attachments: []Attachment{{Name: "invoice-" + inv.Number + ".pdf", ContentType: "application/pdf", Data: pdf}},
 			}
@@ -1006,6 +1006,11 @@ func (s *Service) undoSend(ctx context.Context, p domain.Principal, before, sent
 		}
 		return t.event("invoice.send_undone", "invoice", cur.ID, cur.MatterID, "Invoice "+cur.Number+" send undone: system mail failed", true)
 	})
+}
+
+// invoiceMailSubject names the firm, the invoice number and its total.
+func invoiceMailSubject(inv Invoice, firm string) string {
+	return strings.TrimSpace(firm+" invoice "+inv.Number) + " for $" + money(inv.TotalCents)
 }
 
 func invoiceMailText(inv Invoice, firm string) string {

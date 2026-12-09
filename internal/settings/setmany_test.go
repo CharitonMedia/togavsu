@@ -79,8 +79,8 @@ func TestSameValueAcrossSpellings(t *testing.T) {
 		{"billing.default_hourly_rate_cents", "150", "150.01", false},
 		{"lawpay.consult_fee_cents", "17500", "17500", true},
 		{"lawpay.consult_fee_cents", "17500", "175.00", false},
-		{"billing.activity_types", `["a", "b"]`, `["a","b"]`, true},
-		{"billing.activity_types", `["a","b"]`, `["b","a"]`, false},
+		{"modules.staff_banner_order", `["a", "b"]`, `["a","b"]`, true},
+		{"modules.staff_banner_order", `["a","b"]`, `["b","a"]`, false},
 		{"firm.name", "A", "a", false},
 	}
 	for _, c := range cases {

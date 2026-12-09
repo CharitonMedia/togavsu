@@ -395,7 +395,7 @@ func (h *Handler) storagePage(w http.ResponseWriter, r *http.Request) {
 	for _, m := range moves {
 		started := m.CreatedAt
 		if t, err := domain.ParseUTC(m.CreatedAt); err == nil {
-			started = t.Format("2006-01-02 15:04 UTC")
+			started = h.Svc.firmTime(ctx, t).Format("2006-01-02 15:04 MST")
 		}
 		data.Moves = append(data.Moves, moveRowView{MoveView: m, From: names[m.FromBackendID], To: names[m.ToBackendID], Label: moveLabels[m.Status], Started: started})
 	}

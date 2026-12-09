@@ -46,7 +46,7 @@ This page lists your running and paused timers, each with its matter and minutes
 <!-- template: dashboard/me_settings.html | path: /me/settings | where: Header > User chip > My settings | keywords: dark mode, text size, reminders, time zone, idle, notification preferences -->
 Click your user chip in the header, then **My settings**.
 
-Display sets light or dark mode, the text size, and the time zone Togavsu shows you; light or dark can also follow your device. The two Reminders boxes take whole days before an event and before a deadline. Put a comma between days to get more than one reminder, as in 5, 1. The idle sign-out box takes minutes, up to the firm's limit printed next to it. Click **Save settings**.
+Display sets light or dark mode, the text size, and the time zone Togavsu shows you; light or dark can also follow your device. The two Reminders boxes take whole days before an event and before a deadline. Put a comma between days to get more than one reminder, as in 5, 1. Until you set your own, each box shows the firm's days and follows the firm's setting, so a change there reaches you. Enter other days to set your own; enter the firm's days to follow it again. A blank box means no reminders. The idle sign-out box takes minutes, up to the firm's limit printed next to it. Click **Save settings**.
 
 The Notifications grid sets which kinds reach you in the app and by email. Then click **Save notification preferences**. The email for a trust balance below zero is always on.
 

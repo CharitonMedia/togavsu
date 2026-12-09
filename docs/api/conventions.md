@@ -172,7 +172,7 @@ Lists take `cursor` and `limit` and return:
 
 A null `next_cursor` means the last page. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, Doc Tender, and module lists refuse a larger `limit` with `validation`. File and help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200). A settings change applies on the next request.
 
-Reports and lists that take `format=csv` return `text/csv` with every matching row. The OpenAPI document caps CSV at an `api.csv_export_max_rows` setting (100000) and answers a larger result with `validation_failed`; the running core has no such setting or cap.
+Reports and lists that take `format=csv` return `text/csv` with every matching row. There's no row cap.
 
 `include` takes a comma-separated list of `module-id.view` names, such as `matter-clock.targets`. The core joins those module views to the records, inside the caller's access. A module table that isn't keyed to the core record is refused.
 
@@ -271,7 +271,7 @@ Only an admin can change a setting, with `PATCH /api/v1/settings/{setting_key}` 
 
 Two-factor is off for every role by default. `security.totp_required.<role>` turns it on for admin, attorney, staff, accountant, or client.
 
-`x-togavsu-settings` on the OpenAPI document lists keys and starting values, but `GET /api/v1/settings` is the list the running core enforces. The OpenAPI list has `webhooks.retry_attempts`, `webhooks.retry_window_hours`, and `api.csv_export_max_rows`; the core has no such keys and runs webhook retries on `api.webhook_attempts` and `api.webhook_window_hours`.
+`x-togavsu-settings` on the OpenAPI document lists keys and starting values, but `GET /api/v1/settings` is the list the running core enforces. Webhook retries run on `api.webhook_attempts` and `api.webhook_window_hours`.
 
 ## Search links
 

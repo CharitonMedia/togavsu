@@ -34,7 +34,7 @@ func TestWireMailOutboxPermissions(t *testing.T) {
 		DockerSocket:      filepath.Join(root, "docker.sock"),
 		UpstreamFile:      filepath.Join(data, "upstream"),
 	}
-	ops, err := wire(cfg)
+	ops, _, err := wire(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

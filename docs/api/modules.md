@@ -31,21 +31,21 @@ On an update, the running version keeps its approved scopes until the new versio
 
 ### Data
 
-Optional `data` names migrations, extension tables keyed by the core record id, custom fields owned by the module, and published views. A module that stores nothing leaves `data` out. Install runs the migrations in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields.
+Optional `data` names extension tables keyed by the core record id (`extends`), published views (`views`), and custom fields owned by the module (`custom_fields`). A module that stores nothing leaves `data` out. Install runs the package's `migrations/NNNN_name.sql` files in the module's own schema; a failed migration rolls back and cancels the install. Install doesn't register manifest custom fields.
 
 An extension table with no published view can be joined through `include` by its owning module, or by a viewer who can already read the core record. Another module can't include it.
 
 ### Pages, tabs, and widgets
 
-Sidebar entries, matter-screen panels and actions, and quick-create items stay inside the module: `/m/{module_id}/{target}`. The core refuses a path that leaves the module, or a caller without the entry's role or scope.
+Sidebar entries, `matter_items` panels and actions, quick-create items, and search scopes each have an `id`, a `title`, and a `path` inside the module, such as `/tab`. The core refuses a path that leaves the module, or a caller without the entry's role or scope.
 
 Sidebar entries take section, subgroup, icon, order, and badge fields. `GET /api/v1/nav/context` fills the badges as the viewer.
 
-A widget target is a page inside the same module or an allowlisted core page with typed filters. Opening the core page checks that page's role, scope, and matter wall, not only whether the widget shows. External, `javascript:`, `data:`, network, traversal, and other-module targets are refused.
+A widget's `target` names one of the module's tabs (`tab`) or a core page (`page`), plus optional `params`. Opening the core page checks that page's role, scope, and matter wall, not only whether the widget shows. External, `javascript:`, `data:`, network, traversal, and other-module targets are refused.
 
 ### Help pages
 
-Each help page names a heading, Markdown, keywords, and the widget, tab, or screen it covers. Tabs are home-screen or matter-screen, with a target inside the module. The namespace is the module id. The core sanitizes the Markdown when it renders it. Clients get `not_found` for guides.
+`help` has an optional `heading` and `pages`. Each page has an `id`, a `title`, a Markdown `body`, `keywords`, and `covers`, the ids of the widgets and tabs it covers. A tab's `placement` is `home`, `matter`, or `client`, and its `path` is inside the module. The namespace is the module id. The core sanitizes the Markdown when it renders it. Clients get `not_found` for guides.
 
 Install publishes the manifest's pages and an update replaces them. They're hidden while the module is disabled and deleted when it's uninstalled. A module can also write its own pages under its heading with its own `help:write` token: `POST` and `PUT /api/v1/help/modules/{module_id}/pages`, and `DELETE /api/v1/help/modules/{module_id}/pages/{page_id}`. That token isn't an admin, and a human session is forbidden on those three writes.
 

@@ -158,7 +158,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(http.StatusInternalServerError)
-	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "internal error"})
+	_ = json.NewEncoder(w).Encode(domain.APIError{Code: "internal", Message: "Trust accounting couldn't finish that. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // decode reads a JSON body and rejects unknown fields (the contract's

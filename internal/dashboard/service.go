@@ -577,7 +577,7 @@ func (s *Service) SaveLayoutOn(ctx context.Context, p domain.Principal, page, na
 		}
 		slot, free := freeSlot(used, limit)
 		if !free || len(existing) >= limit {
-			return Layout{}, &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("you can save up to %d layouts; delete or overwrite one first", limit)}
+			return Layout{}, &domain.APIError{Code: CodeLayoutLimit, Message: fmt.Sprintf("You can save up to %d layouts on each page, and this page is full. Delete or overwrite one of its layouts first.", limit)}
 		}
 		l := Layout{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: p.UserID, UserID: p.UserID, Page: page, Name: name, Slot: slot, Widgets: cloneWidgets(ws)}
 		err = s.d.Store.InsertLayout(ctx, l)

@@ -94,7 +94,7 @@ def build_marketplace() -> dict:
             "description": (
                 "The core browses and polls this service. The operator doesn't review modules; the signature "
                 "identifies the publisher. The server below is a placeholder; the core reads the real host from its "
-                "modules.marketplace_address setting. The core API's OpenAPI settings list names that key modules.marketplace_url."
+                "modules.marketplace_address setting."
             ),
         },
         "servers": [{"url": "https://marketplace.example.invalid", "description": "A placeholder, not a live host."}],
@@ -404,7 +404,7 @@ def _webhooks() -> dict:
                     "subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. "
                     "An attorney-only conflict record is not serialized. "
                     "A module that fails any check gets no POST, no record id, and no summary. "
-                    "The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. "
+                    "The core POSTs the event only after those checks, and only to an installed module whose manifest events include the event type. "
                     "An event with no read scope, such as conflict.checked, goes to no module. "
                     "X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. "
                     "X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. "
@@ -431,8 +431,7 @@ def _webhooks() -> dict:
                     "An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. "
                     "payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. "
                     "The running core issues no file.version_created grant, though the OpenAPI document describes one "
-                    "for a malware scanner. The OpenAPI document names webhooks.retry_attempts and "
-                    "webhooks.retry_window_hours as the retry settings; the core reads api.webhook_attempts and "
+                    "for a malware scanner. Retries follow api.webhook_attempts and "
                     "api.webhook_window_hours. The core makes no separate attorney-only check on delivery; "
                     "conflict.checked has no read scope, so no module gets it."
                 ),

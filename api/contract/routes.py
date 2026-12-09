@@ -827,7 +827,7 @@ def _identity(api: Contract) -> None:
         "/api/v1/me/notification-preferences",
         operation_id="getNotificationPreferences",
         summary="Notification preferences",
-        description="The caller's grid. Trust-flag email to an admin or the responsible attorney is email_required.",
+        description="The caller's grid. Trust-flag email to an admin or the lead attorney is email_required.",
         tag="Identity",
         features=["notification-preferences"],
         roles=FIRM,
@@ -2639,7 +2639,7 @@ def _trust(api: Contract) -> None:
             "attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the "
             "client and negative to debit, with adjustment_direction set to match. An entry that leaves a client "
             "balance below zero, on the matter or overall, still posts: the core raises the trust flag "
-            "trust.flag_raised once the row commits and emails the admins and the responsible attorney. The flag "
+            "trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag "
             "is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing."
         ),
         tag="Trust",
@@ -3558,7 +3558,7 @@ def _files(api: Contract) -> None:
         "/api/v1/files/{file_id}/lock/renew",
         operation_id="renewEditLock",
         summary="Renew an edit lock",
-        description="Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default. The OpenAPI settings list names it editor.lock_timeout_seconds.",
+        description="Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default.",
         tag="Editor",
         features=["edit-locks"],
         roles=STAFF,
@@ -4013,7 +4013,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/naming",
         operation_id="getDocTenderNaming",
         summary="Get the naming pattern",
-        description="Reads the doctender.naming_pattern setting. The OpenAPI settings list spells it doc_tender.naming_pattern.",
+        description="Reads the doctender.naming_pattern setting.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=STAFF,
@@ -4026,7 +4026,7 @@ def _doc_tender(api: Contract) -> None:
         "/api/v1/doc-tender/naming",
         operation_id="putDocTenderNaming",
         summary="Set the naming pattern",
-        description="Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays. The OpenAPI document spells the key doc_tender.naming_pattern and names the error status_token_refused; the running core uses doctender.naming_pattern and validation.",
+        description="Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays.",
         tag="Doc Tender",
         features=["doc-tender"],
         roles=ADMIN,
@@ -4034,7 +4034,6 @@ def _doc_tender(api: Contract) -> None:
         body="NamingPattern",
         response="NamingPattern",
         events=["setting.updated"],
-        error_codes=["status_token_refused"],
     )
 
 
@@ -4047,7 +4046,7 @@ def _shell(api: Contract) -> None:
         description=(
             "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. "
             "The API needs q of at least search.min_chars characters (2 by default) and returns validation on q "
-            "otherwise; the OpenAPI settings list names that key search.min_characters. scope defaults to all. Matter walls and "
+            "otherwise. scope defaults to all. Matter walls and "
             "attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens "
             "/billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown "
             "through the files service and are offered to staff roles only. A matter file hit opens "
@@ -4268,8 +4267,7 @@ def _shell(api: Contract) -> None:
     api.spec["paths"]["/api/v1/me/layouts"]["get"]["description"] += " page= picks the page; home is the default."
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["x-togavsu-error-codes"] = ["layout_limit"]
     api.spec["paths"]["/api/v1/me/layouts"]["post"]["description"] += (
-        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count. "
-        "The OpenAPI settings list names that key home.saved_layouts_per_user."
+        " Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count."
     )
     api.add(
         "post",
@@ -4610,8 +4608,7 @@ def _shell(api: Contract) -> None:
             "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on "
             "api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery "
             "about a matter the admin is walled from is left out, and so is a core event the module can't read "
-            "now. The OpenAPI settings list names webhooks.retry_attempts and webhooks.retry_window_hours; the "
-            "running core has no such keys."
+            "now."
         ),
         tag="Shell",
         features=["webhooks"],
@@ -4664,7 +4661,7 @@ def _admin(api: Contract) -> None:
         body="SettingUpdate",
         response="Setting",
         events=["setting.updated"],
-        error_codes=["setting_locked", "use_provider_endpoint", "local_endpoint_refused", "status_token_refused"],
+        error_codes=["setting_locked", "use_provider_endpoint", "local_endpoint_refused"],
     )
     api.add(
         "post",
@@ -5119,9 +5116,9 @@ def _modules(api: Contract) -> None:
         description=(
             "Installs from a marketplace listing (JSON body) or a local signed package (multipart field package). "
             "The signature is checked before anything runs, and unsigned or tampered packages are refused. The "
-            "signed package manifest is ModuleManifest: sidebar, matter screen, typed help and tabs, and optional "
-            "data contributions. A widget needs a click-through target, either the module's own page or an "
-            "allowlisted core page. Install publishes the manifest's help pages. A migration that leaves the "
+            "signed package manifest is ModuleManifest: container, permissions, widgets, tabs, help, and optional "
+            "data contributions. A widget needs a click-through target, either one of the module's tabs or a "
+            "core page. Install publishes the manifest's help pages. A migration that leaves the "
             "module schema, duplicates a core record, or adds a trigger, function, extension, role, or grant is "
             "refused, and so is a changed migration that already ran. The response waits for permission approval "
             "when the admin hasn't decided."
@@ -5698,7 +5695,7 @@ def _modules(api: Contract) -> None:
         "/api/v1/marketplace/listings",
         operation_id="listMarketplaceListings",
         summary="Browse the marketplace",
-        description="Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured (the OpenAPI settings list calls the key modules.marketplace_url). A pulled listing is left out, and a flagged listing includes the operator's note.",
+        description="Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured. A pulled listing is left out, and a flagged listing includes the operator's note.",
         tag="Modules",
         features=["marketplace"],
         roles=ADMIN,
@@ -6010,7 +6007,7 @@ def _payments(api: Contract) -> None:
     ]
     for method, path, op, summary, roles, scopes, body, success in operations:
         api.add(method, path, operation_id=op, summary=summary,
-                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+                description="LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
                 tag="Billing", features=["payments"], roles=roles, scopes=scopes, public=False,
                 body_schema=body, response_schema=result, response_content={} if success=="204" else None, success=success,
                 extra_responses={"422":{"description":"Direct invoice payment is refused. Use a trust deposit; invoices stay unchanged until staff apply trust."}} if op in {"initPortalPay", "chargePortalPay"} else None,

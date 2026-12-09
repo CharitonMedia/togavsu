@@ -80,7 +80,7 @@ contact.custom_fields and contact.history. Each block takes the page data.
         <form method="post" action="{{$act}}/identifier"><input type="hidden" name="csrf" value="{{$.CSRF}}">
           <label><span class="sr-only">{{if eq $c.Kind "organization"}}EIN{{else}}SSN{{end}}</span><input type="password" name="ssn_ein" autocomplete="off" inputmode="numeric" required></label>
           <button type="submit" class="primary">Save</button></form></details>{{end}}
-      {{else}}<span class="muted">Attorney only</span>{{end}}</dd></div>
+      {{else}}<span class="muted">Attorneys and admins only</span>{{end}}</dd></div>
   </dl>
   {{if .ContactFields}}
   <h3>Details</h3>

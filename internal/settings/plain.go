@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/big"
 	"net/url"
 	"regexp"
 	"sort"
@@ -575,7 +576,8 @@ func ParseColorsForm(form url.Values) (string, error) {
 	return jsonText(out), nil
 }
 
-// FormatModelPricesPlain is a short table summary or "None set".
+// FormatModelPricesPlain is a short table summary in dollars, or "None set". The
+// setting stores cents per million tokens.
 func FormatModelPricesPlain(stored string) string {
 	prices, err := domain.ParseModelPrices(stored)
 	if err != nil || len(prices) == 0 {
@@ -592,11 +594,82 @@ func FormatModelPricesPlain(stored string) string {
 			b.WriteString("; ")
 		}
 		p := prices[name]
-		fmt.Fprintf(&b, "%s: %s in / %s out ¢ per million tokens", name,
-			strconv.FormatFloat(p.Input, 'f', -1, 64),
-			strconv.FormatFloat(p.Output, 'f', -1, 64))
+		fmt.Fprintf(&b, "%s: $%s in, $%s out per million tokens", name, centsToDollars(p.Input), centsToDollars(p.Output))
 	}
 	return b.String()
+}
+
+// ModelPricesDollars is the stored price table (cents per million tokens) written in
+// dollars for the admin form. A value it can't read is returned as stored.
+func ModelPricesDollars(stored string) string {
+	prices, err := domain.ParseModelPrices(stored)
+	if err != nil {
+		return stored
+	}
+	out := map[string]map[string]json.Number{}
+	for name, p := range prices {
+		out[name] = map[string]json.Number{"input": json.Number(centsToDollars(p.Input)), "output": json.Number(centsToDollars(p.Output))}
+	}
+	return jsonText(out)
+}
+
+// ParseModelPricesDollars reads the admin form's price table, in dollars per million
+// tokens, and returns it as stored, in cents.
+func ParseModelPricesDollars(typed string) (string, error) {
+	bad := fmt.Errorf(`%w: enter a JSON object of model name to {"input": dollars, "output": dollars} per million tokens, at or above zero`, ErrInvalid)
+	dec := json.NewDecoder(strings.NewReader(typed))
+	dec.UseNumber()
+	var in map[string]map[string]json.Number
+	if err := dec.Decode(&in); err != nil || in == nil {
+		return "", bad
+	}
+	out := map[string]map[string]json.Number{}
+	for name, p := range in {
+		row := map[string]json.Number{}
+		for k, v := range p {
+			c, ok := dollarsToCents(string(v))
+			if !ok {
+				return "", bad
+			}
+			row[k] = json.Number(c)
+		}
+		out[name] = row
+	}
+	stored := jsonText(out)
+	if _, err := domain.ParseModelPrices(stored); err != nil {
+		return "", bad
+	}
+	return stored, nil
+}
+
+// centsToDollars writes cents as an exact dollar amount: 250 is "2.5".
+func centsToDollars(cents float64) string {
+	r, ok := new(big.Rat).SetString(strconv.FormatFloat(cents, 'f', -1, 64))
+	if !ok {
+		return strconv.FormatFloat(cents/100, 'f', -1, 64)
+	}
+	return ratText(r.Quo(r, big.NewRat(100, 1)))
+}
+
+// dollarsToCents reads a decimal dollar amount exactly and writes it as cents.
+func dollarsToCents(text string) (string, bool) {
+	r, ok := new(big.Rat).SetString(strings.TrimSpace(text))
+	if !ok {
+		return "", false
+	}
+	return ratText(r.Mul(r, big.NewRat(100, 1))), true
+}
+
+// ratText writes a terminating decimal with no trailing zeros.
+func ratText(r *big.Rat) string {
+	t := r.FloatString(20)
+	if strings.Contains(t, ".") {
+		t = strings.TrimRight(strings.TrimRight(t, "0"), ".")
+	}
+	if t == "-0" {
+		t = "0"
+	}
+	return t
 }
 
 // FormatTaskOverridesPlain summarizes per-task overrides or "None set".
@@ -661,7 +734,9 @@ func ParsePlainForm(def Definition, form url.Values) (string, error) {
 		return ParseColorsForm(form)
 	case PlainMoney:
 		return ParseMoneyPlain(def, form.Get("value"))
-	case PlainNaming, PlainRaw, PlainAdvancedOnly, PlainModelPrices, PlainTaskOverrides:
+	case PlainModelPrices:
+		return ParseModelPricesDollars(form.Get("value"))
+	case PlainNaming, PlainRaw, PlainAdvancedOnly, PlainTaskOverrides:
 		return form.Get("value"), nil
 	default:
 		return form.Get("value"), nil

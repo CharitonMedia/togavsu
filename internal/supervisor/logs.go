@@ -6,10 +6,14 @@ import (
 	"time"
 )
 
-// PruneLogFiles removes supervisor log files older than retention.
-// The default retention is 400 days. Docker stdout retention is a separate
-// host setting and is not shortened here.
+// PruneLogFiles removes supervisor log files older than retention, the
+// backups.log_retention_days setting (default 400 days). A retention of zero
+// or less removes nothing. Docker stdout retention is a separate host setting
+// and is not shortened here.
 func PruneLogFiles(dir string, now time.Time, retention time.Duration) (int, error) {
+	if retention <= 0 {
+		return 0, nil
+	}
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return 0, nil

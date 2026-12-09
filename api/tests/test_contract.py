@@ -22,6 +22,7 @@ from contract.build import (
     render_coverage,
     render_mcp,
 )
+from contract.schemas import MODULE_DATA_RECORDS
 from contract.policy import (
     CORE_PAGE_TARGETS,
     CORE_EXTENSION_EXCLUSIONS,
@@ -239,60 +240,60 @@ REQUIRED_FEATURES = {
 
 PRD_SETTING_DEFAULTS = {
     "firm.matter_number_format": "YYYY-NNNN",
-    "firm.staff_portal_label": "Staff portal",
+    "appearance.staff_portal_label": "Staff portal",
     "security.totp_required.admin": False,
     "security.totp_required.attorney": False,
     "security.totp_required.staff": False,
     "security.totp_required.accountant": False,
     "security.totp_required.client": False,
-    "security.idle_timeout_seconds": 12 * 60 * 60,
-    "security.failed_sign_in_limit": 5,
-    "security.lockout_seconds": 15 * 60,
-    "security.api_rate_limit_per_minute": 600,
-    "practice.conflict_score_floor": 60,
+    "security.idle_timeout": "12h0m0s",
+    "security.lockout_attempts": 5,
+    "security.lockout_length": "15m0s",
+    "security.api_rate_per_minute": 600,
+    "practice.conflict_score_minimum": 60,
     "billing.time_increment_minutes": 6,
     "billing.expense_markup_percent": 0,
     "billing.payment_terms_days": 30,
     "billing.grace_period_days": 15,
     "billing.late_interest_enabled": False,
     "trust.reconciliation_reminder_day": 5,
-    "calendar.deadline_reminder_offsets_days": [7, 1],
-    "calendar.event_reminder_offsets_days": [1],
+    "calendar.deadline_reminder_days": "7,1",
+    "calendar.event_reminder_days": 1,
     "calendar.available_dates_range_months": 3,
     "calendar.available_dates_purpose": "one day trial",
     "calendar.available_dates_title": "AVAILABLE DATES FOR HEARING",
     "files.max_upload_bytes": 2 * 1024 * 1024 * 1024,
     "files.upload_chunk_bytes": 8 * 1024 * 1024,
-    "files.drop_settle_seconds": 30,
-    "editor.lock_timeout_seconds": 300,
-    "editor.max_concurrent_runs": 2,
-    "editor.run_timeout_seconds": 60,
+    "files.drop_steady_seconds": 30,
+    "editor.lock_timeout": "5m0s",
+    "editor.max_runs": 2,
+    "editor.run_timeout": "1m0s",
     "editor.run_memory_bytes": 1024 * 1024 * 1024,
     "editor.pdf_previews": True,
-    "doc_tender.enabled": True,
-    "doc_tender.naming_pattern": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
-    "doc_tender.confidence_floor": 0.90,
-    "doc_tender.photo_group_quiet_seconds": 600,
-    "home.saved_layouts_per_user": 10,
-    "search.min_characters": 2,
-    "search.delay_ms": 180,
-    "search.hits_per_scope_all": 5,
-    "search.hits_one_scope": 8,
+    "doctender.enabled": True,
+    "doctender.naming_pattern": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
+    "doctender.review_confidence": "0.955",
+    "doctender.photo_quiet": "10m0s",
+    "home.max_saved_layouts": 10,
+    "search.min_chars": 2,
+    "search.delay": "180ms",
+    "search.hits_all": 5,
+    "search.hits_scope": 8,
     "activity.window_days": 30,
     "activity.page_size": 100,
     "notes.page_size": 25,
     "appearance.mode": "device",
-    "ai.timeout_seconds": 30,
-    "ai.doc_tender.labeling_model": "gpt-6.1-sol",
-    "ai.doc_tender.categorizing_model": "gpt-6.1-sol",
-    "updates.window_start_local": "02:00",
-    "updates.window_end_local": "04:00",
-    "backups.nightly_local_time": "01:00",
+    "ai.timeout": "30s",
+    "ai.labeling_model": "gpt-6.1-sol",
+    "ai.categorizing_model": "gpt-6.1-sol",
+    "updates.window_start": "02:00",
+    "updates.window_end": "04:00",
+    "backups.nightly_time": "01:00",
     "backups.local_retention_days": 30,
     "backups.test_restore_day": 1,
-    "logs.retention_days": 400,
-    "webhooks.retry_attempts": 8,
-    "webhooks.retry_window_hours": 24,
+    "backups.log_retention_days": 400,
+    "api.webhook_attempts": 8,
+    "api.webhook_window_hours": 24,
 }
 
 HIGH_TIER = {
@@ -1108,8 +1109,13 @@ class ContractTest(unittest.TestCase):
         )
 
     def test_naming_refuses_a_status_token(self):
+        # The core refuses a status token with validation on pattern, so neither
+        # settings write lists status_token_refused.
         operation = self.spec["paths"]["/api/v1/doc-tender/naming"]["put"]
-        self.assertIn("status_token_refused", operation["x-togavsu-error-codes"])
+        self.assertNotIn("status_token_refused", operation.get("x-togavsu-error-codes", []))
+        self.assertIn("returns validation on pattern", operation["description"])
+        update = self.spec["paths"]["/api/v1/settings/{setting_key}"]["patch"]
+        self.assertNotIn("status_token_refused", update.get("x-togavsu-error-codes", []))
 
     def test_settings_defaults_and_locked_admin_totp(self):
         rows = {item["key"]: item for item in self.spec["x-togavsu-settings"]}
@@ -1588,7 +1594,72 @@ class ContractTest(unittest.TestCase):
                 ],
             },
         }
-        validator.validate(manifest)
+        # core_manifest is shaped like internal/modules Manifest; manifest feeds the simulator below.
+        core_manifest = {"id": "matter-clock",
+         "name": "Matter Clock",
+         "version": "0.1.0",
+         "author": "Example Co",
+         "price": {"amount_cents": 900, "currency": "USD", "interval": "month", "note": "Per firm"},
+         "container": {"image": "ghcr.io/example/matter-clock", "digest": "sha256:" + ("ab" * 32), "port": 8080, "events": "/events"},
+         "permissions": [{"scope": "matters:read", "reason": "Shows hours"},
+                         {"scope": "files:write", "required": False},
+                         {"scope": "events:read"},
+                         {"scope": "contacts:read"},
+                         {"scope": "ai:use"}],
+         "widgets": [{"id": "hours",
+                      "title": "Hours this month",
+                      "path": "/widgets/hours",
+                      "size": {"w": 3, "h": 2},
+                      "sizes": [{"w": 3, "h": 2}, {"w": 4, "h": 2}],
+                      "target": {"tab": "hours-home", "params": ["month"]},
+                      "roles": ["staff"]},
+                     {"id": "deadlines",
+                      "title": "Deadlines",
+                      "path": "/widgets/deadlines",
+                      "size": {"w": 4, "h": 2},
+                      "target": {"page": "/deadlines"}}],
+         "tabs": [{"id": "hours-home", "title": "Hours", "placement": "home", "path": "/hours"},
+                  {"id": "hours-matter",
+                   "title": "Matter hours",
+                   "placement": "matter",
+                   "path": "/history",
+                   "params": ["matter_id"]},
+                  {"id": "portal", "title": "Hours", "placement": "client", "path": "/portal", "nav": False}],
+         "client_home": "portal",
+         "help": {"heading": "Matter Clock",
+                  "pages": [{"id": "hours-guide",
+                             "title": "Hours",
+                             "body": "Read the hours widget.",
+                             "keywords": ["hours"],
+                             "covers": ["hours", "hours-home"]}]},
+         "contact_phone_items": [{"id": "call", "title": "Call", "path": "/call"}],
+         "matter_items": [{"id": "target", "kind": "panel", "title": "Monthly target", "path": "/targets"},
+                          {"id": "edit-target", "kind": "action", "title": "Edit target", "path": "/edit-target"}],
+         "sidebar": [{"id": "targets",
+                      "title": "Targets",
+                      "path": "/hours",
+                      "section": "activity",
+                      "order": 10,
+                      "badge": {"path": "/badge", "tone": "warning"}}],
+         "quick_create": [{"id": "set-target", "title": "Set target", "path": "/target"}],
+         "search_scopes": [{"id": "matter-clock", "title": "Targets", "path": "/search"}],
+         "notifications": [{"kind": "target_missed", "label": "Target missed", "default_channels": ["in_app"]}],
+         "inbound_webhooks": [{"id": "provider", "path": "/hooks/provider"}],
+         "events": ["matter.created", "time_entry.*"],
+         "data": {"extends": [{"name": "targets",
+                               "record": "matter",
+                               "table": "matter_targets",
+                               "key": "matter_id",
+                               "columns": [{"name": "goal_hours"}, {"name": "rate_note", "attorney_only": True}]}],
+                  "views": [{"name": "target_view",
+                             "record": "matter",
+                             "key": "matter_id",
+                             "columns": [{"name": "goal_hours"}]}],
+                  "custom_fields": [{"record": "matter", "key": "goal_hours", "label": "Goal hours", "type": "number"}]},
+         "settings": [{"key": "region", "label": "Region", "type": "enum", "default": "us", "options": ["us", "eu"]},
+                      {"key": "api_key", "label": "API key", "type": "string", "secret": True, "required": True}],
+         "ai_tasks": [{"id": "summarize", "description": "Summarize hours"}]}
+        validator.validate(core_manifest)
         from contract.policy import MODULE_ID_PATTERN
 
         self.assertEqual(self.spec["components"]["schemas"]["ModuleManifest"]["properties"]["id"]["pattern"], MODULE_ID_PATTERN)
@@ -1621,7 +1692,7 @@ class ContractTest(unittest.TestCase):
             hostile_manifest = copy.deepcopy(manifest)
             hostile_manifest["id"] = hostile_id
             with self.assertRaises(Exception, msg=hostile_id):
-                validator.validate(hostile_manifest)
+                validator.validate({**core_manifest, "id": hostile_id})
             contributed = manifest_contributions(hostile_manifest, {"role": "staff"})
             self.assertEqual(contributed["result"], "validation_failed", hostile_id)
             self.assertEqual(contributed["pages"], [], hostile_id)
@@ -1655,8 +1726,8 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(bound["result"], "validation_failed", hostile_id)
             self.assertIsNone(bound["token"], hostile_id)
         widget = self.spec["components"]["schemas"]["ManifestWidget"]
-        self.assertIn("allowed_sizes", widget["required"])
-        for field in ("sidebar", "quick_create", "search_scopes", "matter_screen"):
+        self.assertIn("path", widget["required"])
+        for field in ("sidebar", "quick_create", "search_scopes", "matter_items"):
             self.assertIn(field, self.spec["components"]["schemas"]["ModuleManifest"]["properties"])
         opened = sidebar_entries(
             "matter-clock",
@@ -1706,31 +1777,39 @@ class ContractTest(unittest.TestCase):
             include_views_decision(matter, {"role": "staff", "approved_scopes": ["matters:read", "views:matter-clock.targets:read"], "include": ["matter-clock.targets"]}),
             "allowed",
         )
-        broken = copy.deepcopy(manifest)
-        broken["data"] = {"views": [{"name": "targets", "core_record": "not_a_record", "key_column": "id", "columns": ["goal_hours"], "scope": "views:matter-clock.targets:read"}]}
-        with self.assertRaises(Exception):
-            validator.validate(broken)
-        missing_columns = copy.deepcopy(manifest)
-        missing_columns["data"] = {"views": [{"name": "targets", "core_record": "matter", "key_column": "id", "columns": [], "scope": "views:matter-clock.targets:read"}]}
-        with self.assertRaises(Exception):
-            validator.validate(missing_columns)
-        bad_name = copy.deepcopy(manifest)
-        bad_name["data"] = {"extensions": [{"core_record": "matter", "table": "MatterTargets", "primary_key": "id", "foreign_key": "id"}]}
-        with self.assertRaises(Exception):
-            validator.validate(bad_name)
-        omitted = {key: value for key, value in manifest.items() if key != "data"}
+        view = core_manifest["data"]["views"][0]
+        for label, data in (
+            ("unknown-record", {"views": [{**view, "record": "not_a_record"}]}),
+            ("no-columns", {"views": [{**view, "columns": []}]}),
+            ("bad-name", {"extends": [{**core_manifest["data"]["extends"][0], "name": "MatterTargets"}]}),
+            ("old-extensions-key", {"extensions": []}),
+            ("old-migrations-key", {"migrations": []}),
+        ):
+            with self.assertRaises(Exception, msg=label):
+                validator.validate({**core_manifest, "data": data})
+        omitted = {key: value for key, value in core_manifest.items() if key != "data"}
         validator.validate(omitted)
         empty_data = {**omitted, "data": {}}
         validator.validate(empty_data)
         no_ui = {key: value for key, value in manifest.items() if key not in ("help", "tabs")}
-        validator.validate(no_ui)
+        validator.validate({key: value for key, value in core_manifest.items() if key not in ("help", "tabs", "widgets", "client_home", "sidebar")})
+        tab = core_manifest["tabs"][0]
+        widget = core_manifest["widgets"][0]
         for label, broken_manifest in (
-            ("blank-help", {**manifest, "help": {}}),
-            ("blank-tab", {**manifest, "tabs": [{}]}),
-            ("admin-placement", {**manifest, "tabs": [{**manifest["tabs"][0], "placement": "admin"}]}),
-            ("profile-placement", {**manifest, "tabs": [{**manifest["tabs"][0], "placement": "profile"}]}),
-            ("raw-core-url", {**manifest, "widgets": [{**manifest["widgets"][1], "target": {**manifest["widgets"][1]["target"], "route": "https://evil.example/deadlines"}}]}),
-            ("other-module-widget", {**manifest, "widgets": [{**manifest["widgets"][0], "target": {**manifest["widgets"][0]["target"], "path": "/m/other-module/page"}}]}),
+            ("blank-tab", {**core_manifest, "tabs": [{}]}),
+            ("admin-placement", {**core_manifest, "tabs": [{**tab, "placement": "admin"}]}),
+            ("old-placement", {**core_manifest, "tabs": [{**tab, "placement": "home-screen"}]}),
+            ("old-tab-target", {**core_manifest, "tabs": [{**tab, "target": "hours"}]}),
+            ("no-widget-target", {**core_manifest, "widgets": [{key: value for key, value in widget.items() if key != "target"}]}),
+            ("old-widget-size", {**core_manifest, "widgets": [{**widget, "default_size": {"w": 3, "h": 2}}]}),
+            ("old-help-markdown", {**core_manifest, "help": {"pages": [{"id": "hours-guide", "title": "Hours", "markdown": "x"}]}}),
+            ("bare-permission", {**core_manifest, "permissions": ["matters:read"]}),
+            ("old-image", {**core_manifest, "image": {"reference": "x", "digest": "sha256:" + ("ab" * 32)}}),
+            ("no-container", {key: value for key, value in core_manifest.items() if key != "container"}),
+            ("no-author", {key: value for key, value in core_manifest.items() if key != "author"}),
+            ("old-event-key", {**core_manifest, "event_subscriptions": ["matter.created"]}),
+            ("old-settings-key", {**core_manifest, "settings_schema": {}}),
+            ("old-matter-screen", {**core_manifest, "matter_screen": {"panels": [], "actions": []}}),
         ):
             with self.assertRaises(Exception, msg=label):
                 validator.validate(broken_manifest)
@@ -1821,10 +1900,8 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(sidebar_panel("matter-clock", manifest["sidebar_panel"], {"role": "client", "scopes": ["matters:read"]})["result"], "forbidden")
         self.assertEqual(sidebar_panel("matter-clock", {**manifest["sidebar_panel"], "target": "https://evil.example"}, {"role": "staff", "scopes": ["matters:read"]})["result"], "validation_failed")
         self.assertEqual(sidebar_panel("matter-clock", [manifest["sidebar_panel"], {**manifest["sidebar_panel"], "id": "second"}])["result"], "validation_failed")
-        two_panels = copy.deepcopy(manifest)
-        two_panels["sidebar_panel"] = [manifest["sidebar_panel"], manifest["sidebar_panel"]]
         with self.assertRaises(Exception):
-            validator.validate(two_panels)
+            validator.validate({**core_manifest, "sidebar_panel": manifest["sidebar_panel"]})
         fields = manifest_custom_fields(manifest, "matter-clock")
         self.assertEqual(fields["result"], "allowed")
         self.assertEqual(fields["module_id"], "matter-clock")
@@ -1845,16 +1922,15 @@ class ContractTest(unittest.TestCase):
         bad_pick = copy.deepcopy(manifest)
         bad_pick["data"]["custom_fields"][1]["options"] = ["intake", "intake"]
         self.assertEqual(manifest_custom_fields(bad_pick)["result"], "validation_failed")
+        field = core_manifest["data"]["custom_fields"][0]
         for label, broken_field in (
-            ("bad-type", {**manifest["data"]["custom_fields"][0], "field_type": "blob"}),
-            ("bad-record", {**manifest["data"]["custom_fields"][0], "record_type": "invoice"}),
-            ("pick-without-options", {"record_type": "matter", "key": "matter-clock.stage", "label": "Stage", "field_type": "pick_list", "sort_order": 1}),
-            ("options-on-text", {**manifest["data"]["custom_fields"][0], "options": ["a"]}),
+            ("bad-record", {**field, "record": "not_a_record"}),
+            ("no-label", {key: value for key, value in field.items() if key != "label"}),
+            ("dotted-key", {**field, "key": "matter-clock.goal_hours"}),
+            ("old-field-type", {**field, "field_type": "number"}),
         ):
-            bad_fields = copy.deepcopy(manifest)
-            bad_fields["data"]["custom_fields"] = [broken_field]
             with self.assertRaises(Exception, msg=label):
-                validator.validate(bad_fields)
+                validator.validate({**core_manifest, "data": {"custom_fields": [broken_field]}})
         optional = decide_module_permissions(
             manifest,
             [{"scope": "matters:read", "decision": "approve"}, {"scope": "files:write", "decision": "decline", "required": True}],
@@ -4545,10 +4621,11 @@ class ContractTest(unittest.TestCase):
         )
         self.assertEqual(CORE_EXTENSION_TARGETS, expected)
         self.assertEqual(EXTENSIBLE_RECORDS, {schema: scope for _key, schema, scope, _reads in expected})
-        extension_enum = self.spec["components"]["schemas"]["ManifestExtension"]["properties"]["core_record"]["enum"]
-        view_enum = self.spec["components"]["schemas"]["ManifestView"]["properties"]["core_record"]["enum"]
-        self.assertEqual(extension_enum, [row[0] for row in expected])
-        self.assertEqual(view_enum, [row[0] for row in expected])
+        extension_enum = self.spec["components"]["schemas"]["ManifestExtension"]["properties"]["record"]["enum"]
+        view_enum = self.spec["components"]["schemas"]["ManifestView"]["properties"]["record"]["enum"]
+        self.assertEqual(extension_enum, MODULE_DATA_RECORDS)
+        self.assertEqual(view_enum, MODULE_DATA_RECORDS)
+        self.assertLessEqual(set(MODULE_DATA_RECORDS), {row[0] for row in expected})
         covered = set()
         for key, schema_name, scope, reads in expected:
             self.assertTrue(_schema_accepts_included(self.spec["components"]["schemas"][schema_name]), schema_name)
@@ -4606,23 +4683,17 @@ class ContractTest(unittest.TestCase):
                     "forbidden",
                     operation_id,
                 )
-            record_key = key
-            _component_validator(self.spec, "ManifestExtension").validate(
-                {"core_record": record_key, "table": "module_row", "primary_key": "id", "foreign_key": "id"}
-            )
-            _component_validator(self.spec, "ManifestView").validate(
-                {
-                    "name": "module_row",
-                    "core_record": record_key,
-                    "key_column": "id",
-                    "columns": ["note"],
-                    "scope": "views:clock.module_row:read",
-                }
-            )
+            if key in MODULE_DATA_RECORDS:
+                _component_validator(self.spec, "ManifestExtension").validate(
+                    {"name": "module_row", "record": key, "table": "module_row", "key": "id", "columns": [{"name": "note"}]}
+                )
+                _component_validator(self.spec, "ManifestView").validate(
+                    {"name": "module_row", "record": key, "key": "id", "columns": [{"name": "note"}]}
+                )
         self.assertEqual(covered, {row[1] for row in expected})
         with self.assertRaises(Exception):
             _component_validator(self.spec, "ManifestExtension").validate(
-                {"core_record": "not_a_record", "table": "module_row", "primary_key": "id", "foreign_key": "id"}
+                {"name": "module_row", "record": "not_a_record", "table": "module_row", "key": "id", "columns": [{"name": "note"}]}
             )
         users = _operation(self.spec, "listUser")
         approved = ["users:read", "views:clock.targets:read"]

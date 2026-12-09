@@ -168,10 +168,13 @@ func (s *Service) buildTime(ctx context.Context, p domain.Principal, before Time
 	if in.Description != nil {
 		row.Description = strings.TrimSpace(*in.Description)
 	}
-	if in.ActivityTypeID != nil {
+	// An edit may keep a type the firm has since retired; a new pick must be active.
+	if in.ActivityTypeID != nil && (create || string(*in.ActivityTypeID) != before.ActivityType) {
 		if err := s.activeType(ctx, false, *in.ActivityTypeID, "activity_type_id"); err != nil {
 			return TimeEntry{}, err
 		}
+	}
+	if in.ActivityTypeID != nil {
 		row.ActivityType = string(*in.ActivityTypeID)
 	}
 	if in.Billable != nil {

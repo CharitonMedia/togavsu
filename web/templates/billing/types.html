@@ -1,0 +1,27 @@
+{{template "subnav" .}}
+<p class="muted">Time entries pick from the activity types and expenses from the expense types. Untick Active to take a type off those forms. Entries that already use it keep it.</p>
+{{range .TypeLists}}{{$l := .}}
+<section class="card" id="{{.Slug}}-types" aria-labelledby="{{.Slug}}-h">
+<h2 id="{{.Slug}}-h">{{.Title}}</h2>
+{{if .Rows}}
+<form method="post" action="/billing/types/{{.Slug}}" aria-label="Edit {{.Title}}">
+  {{template "csrf" $.CSRF}}
+  <div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Active</th>{{if and .Expense $.MarkupOn}}<th>Markup %</th>{{end}}</tr></thead>
+  <tbody>{{range .Rows}}<tr>
+    <td data-label="Name"><input name="name.{{.ID}}" value="{{.Name}}" required aria-label="Name of {{.Name}}"></td>
+    <td data-label="Active"><input type="checkbox" name="active.{{.ID}}" value="1"{{if .Active}} checked{{end}} aria-label="{{.Name}} is active"></td>
+    {{if and $l.Expense $.MarkupOn}}<td data-label="Markup %"><input type="number" name="markup.{{.ID}}" min="0" size="4" value="{{with .MarkupPercent}}{{.}}{{end}}" placeholder="Default" aria-label="Markup % for {{.Name}}"></td>{{end}}
+  </tr>{{end}}</tbody>
+  </table></div>
+  {{if and .Expense $.MarkupOn}}<p class="muted">A new expense of a type with a Markup % gets that markup. Leave it blank to use the firm's Expense markup setting.</p>{{end}}
+  <button type="submit">Save {{.Singular}}s</button>
+</form>
+{{else}}<p class="muted">No {{.Singular}}s yet. Add one below.</p>{{end}}
+<form method="post" action="/billing/types/{{.Slug}}/add" class="inline" aria-label="Add an {{.Singular}}">
+  {{template "csrf" $.CSRF}}
+  <label>New {{.Singular}} <input name="name" required></label>
+  <button type="submit">Add</button>
+</form>
+</section>
+{{end}}

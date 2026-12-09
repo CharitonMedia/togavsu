@@ -3298,7 +3298,7 @@
       "get": {
         "operationId": "getNotificationPreferences",
         "summary": "Notification preferences",
-        "description": "The caller's grid. Trust-flag email to an admin or the responsible attorney is email_required.",
+        "description": "The caller's grid. Trust-flag email to an admin or the lead attorney is email_required.",
         "tags": [
           "Identity"
         ],
@@ -11243,7 +11243,7 @@
             "schema": {
               "$ref": "#/components/schemas/Uuid"
             },
-            "description": "Responsible attorney filter."
+            "description": "Lead attorney filter."
           },
           {
             "name": "billing_type",
@@ -35643,7 +35643,7 @@
       "post": {
         "operationId": "postTrustEntry",
         "summary": "Post a trust ledger entry",
-        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the responsible attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
+        "description": "Appends a deposit, withdrawal, transfer to operating, refund, or adjustment. The bearer scope depends on the entry type (entry_type_scopes): a deposit needs trust:write, and the other four need trust:withdraw, so a token with only trust:write is scope_denied on them. Those four also need an attorney or admin; staff may post a deposit. An adjustment amount is signed, positive to credit the client and negative to debit, with adjustment_direction set to match. An entry that leaves a client balance below zero, on the matter or overall, still posts: the core raises the trust flag trust.flag_raised once the row commits and emails the admins and the lead attorney. The flag is a warning and never a reason to reject the post. Rollback, denial, and replay emit nothing.",
         "tags": [
           "Trust"
         ],
@@ -39705,7 +39705,7 @@
             "schema": {
               "$ref": "#/components/schemas/Uuid"
             },
-            "description": "Responsible attorney filter."
+            "description": "Lead attorney filter."
           },
           {
             "name": "status",
@@ -47438,7 +47438,7 @@
       "post": {
         "operationId": "renewEditLock",
         "summary": "Renew an edit lock",
-        "description": "Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default. The OpenAPI settings list names it editor.lock_timeout_seconds.",
+        "description": "Keeps the lock while the editor is open. A lock lapses after the editor.lock_timeout setting, 5 minutes by default.",
         "tags": [
           "Editor"
         ],
@@ -52363,7 +52363,7 @@
       "get": {
         "operationId": "getDocTenderNaming",
         "summary": "Get the naming pattern",
-        "description": "Reads the doctender.naming_pattern setting. The OpenAPI settings list spells it doc_tender.naming_pattern.",
+        "description": "Reads the doctender.naming_pattern setting.",
         "tags": [
           "Doc Tender"
         ],
@@ -52460,7 +52460,7 @@
       "put": {
         "operationId": "putDocTenderNaming",
         "summary": "Set the naming pattern",
-        "description": "Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays. The OpenAPI document spells the key doc_tender.naming_pattern and names the error status_token_refused; the running core uses doctender.naming_pattern and validation.",
+        "description": "Admin only. Saves the doctender.naming_pattern setting, and the next file uses it. A pattern with a status token or an unknown token returns validation on pattern, and the saved pattern stays.",
         "tags": [
           "Doc Tender"
         ],
@@ -52574,9 +52574,6 @@
             "bearerAuth": []
           }
         ],
-        "x-togavsu-error-codes": [
-          "status_token_refused"
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -52593,7 +52590,7 @@
       "get": {
         "operationId": "search",
         "summary": "Search",
-        "description": "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. The API needs q of at least search.min_chars characters (2 by default) and returns validation on q otherwise; the OpenAPI settings list names that key search.min_characters. scope defaults to all. Matter walls and attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens /billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown through the files service and are offered to staff roles only. A matter file hit opens /practice/matters/{matter_id}/files?q= plus the URL query-escaped file name. A file with no matter opens its current version at /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline, and the hit is omitted if that version is missing or quarantined. Search keeps reading matches the caller can see until the scope's hit limit is full or the matches run out. Opening a file hit takes no edit lock.",
+        "description": "Staff search across matters, people, invoices, and files, plus module scopes the core merges in. The API needs q of at least search.min_chars characters (2 by default) and returns validation on q otherwise. scope defaults to all. Matter walls and attorney-only fields apply in every scope, and clients get forbidden. An invoice hit opens /billing/invoices/{invoice_id}. The Files and All scopes search file names and saved Markdown through the files service and are offered to staff roles only. A matter file hit opens /practice/matters/{matter_id}/files?q= plus the URL query-escaped file name. A file with no matter opens its current version at /api/v1/files/{file_id}/versions/{version_id}/download?disposition=inline, and the hit is omitted if that version is missing or quarantined. Search keeps reading matches the caller can see until the scope's hit limit is full or the matches run out. Opening a file hit takes no edit lock.",
         "tags": [
           "Shell"
         ],
@@ -56398,7 +56395,7 @@
       "post": {
         "operationId": "createHomeLayout",
         "summary": "Create a saved layout",
-        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count. The OpenAPI settings list names that key home.saved_layouts_per_user.",
+        "description": "Creates one saved layout. A repeated Idempotency-Key with the same body returns the original result. Saving a named layout past home.max_saved_layouts (10 by default) returns layout_limit. Each page has its own count.",
         "tags": [
           "Shell"
         ],
@@ -60725,7 +60722,7 @@
       "get": {
         "operationId": "listWebhookDeliveries",
         "summary": "Webhook deliveries",
-        "description": "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery about a matter the admin is walled from is left out, and so is a core event the module can't read now. The OpenAPI settings list names webhooks.retry_attempts and webhooks.retry_window_hours; the running core has no such keys.",
+        "description": "Recent signed deliveries and their retry state, newest first. Admin only. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A delivery about a matter the admin is walled from is left out, and so is a core event the module can't read now.",
         "tags": [
           "Shell"
         ],
@@ -61262,8 +61259,7 @@
         "x-togavsu-error-codes": [
           "setting_locked",
           "use_provider_endpoint",
-          "local_endpoint_refused",
-          "status_token_refused"
+          "local_endpoint_refused"
         ],
         "requestBody": {
           "required": true,
@@ -65446,7 +65442,7 @@
       "post": {
         "operationId": "installModule",
         "summary": "Install a module",
-        "description": "Installs from a marketplace listing (JSON body) or a local signed package (multipart field package). The signature is checked before anything runs, and unsigned or tampered packages are refused. The signed package manifest is ModuleManifest: sidebar, matter screen, typed help and tabs, and optional data contributions. A widget needs a click-through target, either the module's own page or an allowlisted core page. Install publishes the manifest's help pages. A migration that leaves the module schema, duplicates a core record, or adds a trigger, function, extension, role, or grant is refused, and so is a changed migration that already ran. The response waits for permission approval when the admin hasn't decided.",
+        "description": "Installs from a marketplace listing (JSON body) or a local signed package (multipart field package). The signature is checked before anything runs, and unsigned or tampered packages are refused. The signed package manifest is ModuleManifest: container, permissions, widgets, tabs, help, and optional data contributions. A widget needs a click-through target, either one of the module's tabs or a core page. Install publishes the manifest's help pages. A migration that leaves the module schema, duplicates a core record, or adds a trigger, function, extension, role, or grant is refused, and so is a changed migration that already ran. The response waits for permission approval when the admin hasn't decided.",
         "tags": [
           "Modules"
         ],
@@ -69263,7 +69259,7 @@
       "get": {
         "operationId": "listMarketplaceListings",
         "summary": "Browse the marketplace",
-        "description": "Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured (the OpenAPI settings list calls the key modules.marketplace_url). A pulled listing is left out, and a flagged listing includes the operator's note.",
+        "description": "Reads the marketplace through the core. An empty modules.marketplace_address returns marketplace_unconfigured. A pulled listing is left out, and a flagged listing includes the operator's note.",
         "tags": [
           "Modules"
         ],
@@ -70783,7 +70779,7 @@
       "post": {
         "operationId": "initPortalPay",
         "summary": "Sign a portal trust-deposit session",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -70940,7 +70936,7 @@
       "post": {
         "operationId": "chargePortalPay",
         "summary": "Charge a portal trust deposit and record it",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71092,7 +71088,7 @@
       "post": {
         "operationId": "logPaymentClientError",
         "summary": "Log a client or staff payment error",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71235,7 +71231,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the consultation fee set on the server",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71407,7 +71403,7 @@
       "get": {
         "operationId": "getPaymentHostedFields",
         "summary": "Read Hosted Fields configuration and consultation fees",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71510,7 +71506,7 @@
       "get": {
         "operationId": "getInvoicePayability",
         "summary": "Read core invoice payability",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -71623,7 +71619,7 @@
       "get": {
         "operationId": "getMatterPayability",
         "summary": "Read core matter payability",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the responsible attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
         "tags": [
           "Billing"
         ],
@@ -72258,7 +72254,7 @@
       "post": {
         "operationId": "deliverModuleEvent",
         "summary": "Deliver a signed event to a subscribed module.",
-        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. An attorney-only conflict record is not serialized. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest event_subscriptions include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The running core issues no file.version_created grant, though the OpenAPI document describes one for a malware scanner. The OpenAPI document names webhooks.retry_attempts and webhooks.retry_window_hours as the retry settings; the core reads api.webhook_attempts and api.webhook_window_hours. The core makes no separate attorney-only check on delivery; conflict.checked has no read scope, so no module gets it.",
+        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. An attorney-only conflict record is not serialized. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest events include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The running core issues no file.version_created grant, though the OpenAPI document describes one for a malware scanner. Retries follow api.webhook_attempts and api.webhook_window_hours. The core makes no separate attorney-only check on delivery; conflict.checked has no read scope, so no module gets it.",
         "x-togavsu-task-delivery": {
           "event_type": "file.version_created",
           "delivered_on": "moduleEvent",
@@ -72836,7 +72832,7 @@
         }
       },
       "TooManyRequests": {
-        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default; this document names that setting security.api_rate_limit_per_minute. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
+        "description": "Too many requests. The running core allows each bearer token security.api_rate_per_minute requests a minute, 600 by default. Some module service calls also have their own limit for each module, modules.service_call_limit.<operationId>, 120 a minute by default.",
         "headers": {
           "Retry-After": {
             "$ref": "#/components/headers/RetryAfter"
@@ -78240,7 +78236,7 @@
         ]
       },
       "TrustFlag": {
-        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active responsible attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
+        "description": "A below-zero flag for a matter, a client, or a trust account. Every active admin, the matter's active lead attorney, and each address in trust.flag_email_extra get an email. Anyone the matter's wall keeps out gets that email without the matter's identifiers or balances, and a trust.flag_email_extra address gets the identifiers and balances only when the matter has no wall. Admins and the attorney also get an in-app notice unless the wall keeps them out.",
         "oneOf": [
           {
             "type": "object",
@@ -81154,7 +81150,7 @@
           "since",
           "renewed_at"
         ],
-        "description": "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default; this document names the setting editor.lock_timeout_seconds."
+        "description": "The lock lapses after editor.lock_timeout without a renewal, 5 minutes by default."
       },
       "Folder": {
         "type": "object",
@@ -83029,25 +83025,26 @@
           "firm.logo_file_id",
           "firm.time_zone",
           "firm.matter_number_format",
-          "firm.matter_number_prefix",
-          "firm.staff_portal_label",
-          "firm.client_portal_label",
+          "appearance.staff_portal_label",
+          "appearance.client_portal_label",
           "security.totp_required.admin",
           "security.totp_required.attorney",
           "security.totp_required.staff",
           "security.totp_required.accountant",
           "security.totp_required.client",
           "security.password_optional",
-          "security.idle_timeout_seconds",
-          "security.failed_sign_in_limit",
-          "security.lockout_seconds",
-          "security.api_rate_limit_per_minute",
+          "security.idle_timeout",
+          "security.lockout_attempts",
+          "security.lockout_length",
+          "security.api_rate_per_minute",
           "client_access.days_after_close",
           "practice.case_number_examples",
           "practice.case_number_patterns",
-          "practice.conflict_score_floor",
+          "practice.conflict_score_minimum",
           "practice.conflict_additional_names_max",
           "practice.conflict_name_max_chars",
+          "practice.party_roles",
+          "practice.markers",
           "billing.time_increment_minutes",
           "billing.default_hourly_rate_cents",
           "billing.expense_markup_enabled",
@@ -83055,73 +83052,85 @@
           "billing.expense_markup_show_on_invoice",
           "billing.timers_active_max",
           "billing.invoice_number_format",
-          "billing.invoice_number_next",
+          "billing.invoice_number_start",
           "billing.payment_terms_days",
           "billing.grace_period_days",
           "billing.late_interest_enabled",
-          "billing.late_interest_annual_bps",
-          "billing.default_invoice_client_message",
+          "billing.late_interest_annual_percent",
+          "billing.default_client_message",
           "payments.processor_pending_grant_days",
-          "trust.flag_extra_recipient_user_ids",
-          "trust.default_evergreen_minimum_cents",
+          "billing.processor_authorization_lifetime",
+          "trust.flag_email_extra",
+          "trust.evergreen_minimum_cents",
           "trust.reconciliation_reminder_day",
-          "calendar.deadline_reminder_offsets_days",
-          "calendar.event_reminder_offsets_days",
+          "calendar.deadline_reminder_days",
+          "calendar.event_reminder_days",
           "calendar.ical_enabled",
           "calendar.available_dates_range_months",
           "calendar.available_dates_purpose",
           "calendar.available_dates_title",
           "files.max_upload_bytes",
           "files.upload_chunk_bytes",
-          "files.drop_settle_seconds",
-          "files.default_folder_names",
-          "files.backup_excluded_backend_ids",
-          "editor.lock_timeout_seconds",
-          "editor.max_concurrent_runs",
-          "editor.run_timeout_seconds",
+          "files.drop_steady_seconds",
+          "files.default_folders",
+          "files.backup_scope",
+          "files.default_backend",
+          "files.encrypt_local_disk",
+          "files.encrypt_network",
+          "files.encrypt_s3",
+          "files.encrypt_dropbox",
+          "files.publication_grant_minutes",
+          "editor.lock_timeout",
+          "editor.max_runs",
+          "editor.run_timeout",
           "editor.run_memory_bytes",
           "editor.pdf_previews",
-          "doc_tender.enabled",
-          "doc_tender.naming_pattern",
-          "doc_tender.confidence_floor",
-          "doc_tender.photo_group_quiet_seconds",
-          "doc_tender.retry_schedule_seconds",
-          "doc_tender.review_recipient_user_ids",
-          "doc_tender.daily_summary_enabled",
-          "doc_tender.daily_summary_local_time",
-          "doc_tender.exception_email_min_interval_seconds",
-          "doc_tender.provider_down_hold_seconds",
-          "doc_tender.worker_lease_seconds",
-          "doc_tender.audio_gap_seconds",
-          "doc_tender.transcript_window_seconds",
-          "doc_tender.video_frame_interval_seconds",
-          "home.saved_layouts_per_user",
-          "search.min_characters",
-          "search.delay_ms",
-          "search.hits_per_scope_all",
-          "search.hits_one_scope",
+          "editor.lawcraft_commit",
+          "doctender.enabled",
+          "doctender.naming_pattern",
+          "doctender.review_confidence",
+          "doctender.photo_quiet",
+          "doctender.retry_schedule",
+          "doctender.review_recipients",
+          "doctender.daily_notice_time",
+          "doctender.provider_down_threshold",
+          "doctender.lease_timeout",
+          "doctender.audio_max_gap",
+          "doctender.audio_check_window",
+          "doctender.video_frame_interval",
+          "doctender.laya_url",
+          "doctender.court_email_domains",
+          "doctender.daily_notice_retry",
+          "doctender.daily_notice_overdue",
+          "doctender.max_attempts",
+          "doctender.edit_settle",
+          "doctender.video_segment",
+          "home.max_saved_layouts",
+          "search.min_chars",
+          "search.delay",
+          "search.hits_all",
+          "search.hits_scope",
           "activity.window_days",
           "activity.page_size",
           "notes.page_size",
+          "search.excerpt_chars",
           "mail.smtp_host",
           "mail.smtp_port",
           "mail.smtp_timeout_seconds",
           "mail.smtp_username",
           "mail.smtp_starttls",
           "mail.route_through_email_module",
-          "notifications.problem_report_recipient_user_ids",
-          "notifications.firm_default_channels",
+          "mail.problem_recipients",
+          "notifications.defaults",
+          "mail.smtp_password",
+          "mail.smtp_from",
           "appearance.preset",
-          "appearance.staff_sidebar",
-          "appearance.staff_header",
-          "appearance.staff_page",
-          "appearance.staff_accent",
-          "appearance.client_header",
+          "appearance.colors",
           "appearance.heading_font",
           "appearance.body_font",
           "appearance.text_size",
           "appearance.mode",
-          "ai.timeout_seconds",
+          "ai.timeout",
           "ai.primary_provider",
           "ai.secondary_provider",
           "ai.primary_fast_model",
@@ -83130,39 +83139,32 @@
           "ai.secondary_strong_model",
           "ai.task_overrides",
           "ai.model_prices",
-          "ai.openai_compatible_base_url",
+          "ai.compatible_base_url",
           "ai.local_base_url",
-          "ai.speech_to_text_models",
-          "ai.doc_tender.ocr_model",
-          "ai.doc_tender.ocr_check_model",
-          "ai.doc_tender.photo_model",
-          "ai.doc_tender.photo_check_model",
-          "ai.doc_tender.grouping_model",
-          "ai.doc_tender.grouping_check_model",
-          "ai.doc_tender.transcription_model",
-          "ai.doc_tender.transcription_check_model",
-          "ai.doc_tender.labeling_model",
-          "ai.doc_tender.labeling_check_model",
-          "ai.doc_tender.categorizing_model",
-          "ai.doc_tender.categorizing_check_model",
-          "updates.window_start_local",
-          "updates.window_end_local",
+          "ai.speech_to_text_model",
+          "ai.labeling_model",
+          "ai.categorizing_model",
+          "ai.openai_api_key",
+          "ai.anthropic_api_key",
+          "ai.compatible_api_key",
+          "ai.local_api_key",
+          "updates.window_start",
+          "updates.window_end",
           "updates.paused",
-          "backups.nightly_local_time",
+          "backups.nightly_time",
           "backups.local_retention_days",
           "backups.test_restore_day",
-          "logs.retention_days",
-          "webhooks.retry_attempts",
-          "webhooks.retry_window_hours",
+          "backups.log_retention_days",
+          "api.webhook_attempts",
+          "api.webhook_window_hours",
           "llms.show_firm_name",
           "llms.firm_paragraph",
           "api.page_size",
           "api.max_page_size",
           "api.idempotency_retention_hours",
           "api.bulk_batch_max",
-          "api.csv_export_max_rows",
-          "modules.marketplace_url",
-          "modules.alert_check_hours",
+          "modules.marketplace_address",
+          "modules.alert_check",
           "modules.inbound_webhook_max_bytes",
           "modules.inbound_webhook_rate_per_minute",
           "modules.replace_time",
@@ -83214,6 +83216,9 @@
           "modules.service_call_limit.listMatterTimeline",
           "modules.service_call_limit.listFileRenditions",
           "modules.service_call_limit.downloadFileRendition",
+          "modules.service_call_limit.getNote",
+          "modules.service_call_limit.listNote",
+          "modules.service_call_limit.listFile",
           "modules.public_page_rate_per_minute",
           "modules.public_page_max_bytes",
           "modules.contract_call_max_bytes",
@@ -83821,7 +83826,7 @@
           "idle_timeout_seconds": {
             "type": "integer",
             "minimum": 60,
-            "description": "At most the firm security.idle_timeout_seconds."
+            "description": "At most the firm security.idle_timeout."
           }
         },
         "required": [
@@ -84052,7 +84057,7 @@
           "default",
           "widgets"
         ],
-        "description": "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit; this document names the setting home.saved_layouts_per_user. The working layout is a separate resource and doesn't count."
+        "description": "A named layout of one page (called a named setup away from home). The running core caps how many a user saves on each page with home.max_saved_layouts, 10 by default, and refuses the next one with layout_limit. The working layout is a separate resource and doesn't count."
       },
       "HomeLayoutWrite": {
         "type": "object",
@@ -86945,97 +86950,539 @@
         ],
         "description": "Body for exchangeModuleDeviceGrant."
       },
-      "ManifestMigration": {
+      "ManifestPrice": {
+        "description": "Shown on the install screen. The core never charges it. A plain string is a price note.",
+        "oneOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amount_cents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "description": "Three-letter code. Required when amount_cents is above 0."
+              },
+              "interval": {
+                "type": "string",
+                "enum": [
+                  "month",
+                  "year"
+                ],
+                "description": "Required when amount_cents is above 0."
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "ManifestContainer": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "version": {
+          "image": {
+            "type": "string",
+            "minLength": 1
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "port": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 65535
           },
-          "name": {
+          "events": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            "description": "Module path that gets signed event webhooks."
           },
-          "checksum": {
+          "system_mail": {
             "type": "string",
-            "pattern": "^sha256:[a-f0-9]{64}$"
+            "description": "Module path that gets core system mail. Needs mail:system."
           }
         },
         "required": [
-          "version",
-          "name",
-          "checksum"
+          "image",
+          "digest",
+          "port"
         ],
-        "description": "One numbered migration and its checksum. The core applies new migrations in order at install and update, and refuses a package that changes or drops a migration that already ran."
+        "description": "The image the supervisor runs, pinned by digest."
+      },
+      "ManifestPermission": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required": {
+            "type": "boolean",
+            "default": true
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "description": "One requested scope. Declining a required scope cancels the install."
+      },
+      "ManifestWidgetTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tab": {
+            "type": "string",
+            "description": "A tab id in this manifest."
+          },
+          "page": {
+            "type": "string",
+            "description": "A core page path on this site."
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "description": "Filter parameters passed through."
+          }
+        },
+        "description": "Set exactly one of tab or page."
+      },
+      "ManifestSize": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "w": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "h": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "w",
+          "h"
+        ]
+      },
+      "ManifestWidget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "Module path that serves the widget."
+          },
+          "size": {
+            "$ref": "#/components/schemas/ManifestSize"
+          },
+          "sizes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestSize"
+            },
+            "description": "Other grid sizes the widget may take."
+          },
+          "target": {
+            "$ref": "#/components/schemas/ManifestWidgetTarget"
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "admin",
+                "attorney",
+                "staff",
+                "accountant",
+                "client"
+              ],
+              "description": "One role. A user may hold several."
+            }
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "path",
+          "target"
+        ],
+        "description": "A home-screen widget. Install refuses one without a click-through target."
+      },
+      "ManifestHelpPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown body. The core sanitizes it when it renders the page."
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Search keywords."
+          },
+          "covers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of the widgets and tabs this page covers."
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "description": "One guide page."
+      },
+      "ManifestHelp": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "heading": {
+            "type": "string",
+            "description": "Guide heading. Defaults to the module name."
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestHelpPage"
+            }
+          }
+        },
+        "description": "Module guide. Install adds these pages to the help center, and an update replaces them."
+      },
+      "ManifestTab": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "placement": {
+            "type": "string",
+            "enum": [
+              "home",
+              "matter",
+              "client"
+            ]
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/",
+            "description": "Module path such as /tab."
+          },
+          "params": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+            },
+            "description": "Query parameters the core passes through."
+          },
+          "nav": {
+            "type": "boolean",
+            "default": true,
+            "description": "False keeps a client tab out of portal navigation."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "placement",
+          "path"
+        ],
+        "description": "A home, matter, or client tab."
+      },
+      "ManifestPhoneItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "path"
+        ],
+        "description": "An action beside contact phone rows. Needs contacts:read."
+      },
+      "ManifestMatterItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "panel",
+              "action"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "path"
+        ],
+        "description": "A matter-screen panel or action."
+      },
+      "ManifestLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "top",
+              "communications",
+              "documents",
+              "litigation",
+              "money",
+              "intake",
+              "activity",
+              "system"
+            ],
+            "description": "Sidebar only."
+          },
+          "subgroup": {
+            "type": "string",
+            "description": "Sidebar only."
+          },
+          "icon": {
+            "type": "string",
+            "description": "Sidebar only. A name in the core icon set."
+          },
+          "order": {
+            "type": "integer",
+            "description": "Sidebar only."
+          },
+          "badge": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "warning"
+                ]
+              }
+            },
+            "required": [
+              "path",
+              "tone"
+            ],
+            "description": "Sidebar only."
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "path"
+        ],
+        "description": "A sidebar entry, quick-create item, or search scope. A sidebar path must match a home tab."
+      },
+      "ManifestNotification": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,47}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default_channels": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "in_app",
+                "email"
+              ]
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "default_channels"
+        ],
+        "description": "A notification kind. The core names it {module_id}.{kind}."
+      },
+      "ManifestInboundWebhook": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "forward_authorization": {
+            "type": "boolean",
+            "default": false,
+            "description": "Needs webhooks:authorization."
+          }
+        },
+        "required": [
+          "id",
+          "path"
+        ],
+        "description": "A provider webhook at POST /hooks/{module_id}/{id}."
+      },
+      "ManifestColumn": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+          },
+          "attorney_only": {
+            "type": "boolean",
+            "description": "Redacted for roles other than attorney."
+          }
+        },
+        "required": [
+          "name"
+        ]
       },
       "ManifestExtension": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "core_record": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+          },
+          "record": {
             "type": "string",
             "enum": [
-              "user",
+              "calendar_event",
               "contact",
-              "contact_address",
-              "contact_email",
-              "contact_phone",
-              "contact_tag",
-              "matter",
-              "matter_party",
-              "matter_marker",
-              "practice_area",
-              "county",
-              "referral_source",
-              "note",
-              "fee_agreement",
-              "time_entry",
-              "timer",
+              "deadline",
               "expense",
+              "fee_agreement",
+              "file",
               "invoice",
+              "matter",
+              "note",
               "payment",
               "payment_refund",
-              "calendar_event",
-              "deadline",
-              "file",
-              "folder",
-              "file_version",
-              "file_rendition",
-              "file_link",
-              "court_profile",
-              "doc_category",
-              "doc_tender_job",
-              "doc_tender_result",
-              "doc_tender_exception",
-              "conflict_record",
-              "conflict_check",
-              "conflict_review",
+              "practice_area",
+              "time_entry",
               "trust_account",
               "trust_entry",
-              "trust_flag",
-              "trust_replenishment_request",
-              "trust_reconciliation"
+              "user"
             ]
           },
           "table": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            "minLength": 1
           },
-          "primary_key": {
-            "const": "id"
+          "key": {
+            "type": "string",
+            "minLength": 1
           },
-          "foreign_key": {
-            "const": "id"
+          "columns": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/ManifestColumn"
+            }
           }
         },
         "required": [
-          "core_record",
+          "name",
+          "record",
           "table",
-          "primary_key",
-          "foreign_key"
+          "key",
+          "columns"
         ],
-        "description": "Extension table whose primary key is the core record id. The foreign key points at that same id."
+        "description": "Extension table keyed by a core record's id, readable through include=."
       },
       "ManifestView": {
         "type": "object",
@@ -87043,209 +87490,98 @@
         "properties": {
           "name": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$"
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
           },
-          "core_record": {
+          "record": {
             "type": "string",
             "enum": [
-              "user",
+              "calendar_event",
               "contact",
-              "contact_address",
-              "contact_email",
-              "contact_phone",
-              "contact_tag",
-              "matter",
-              "matter_party",
-              "matter_marker",
-              "practice_area",
-              "county",
-              "referral_source",
-              "note",
-              "fee_agreement",
-              "time_entry",
-              "timer",
+              "deadline",
               "expense",
+              "fee_agreement",
+              "file",
               "invoice",
+              "matter",
+              "note",
               "payment",
               "payment_refund",
-              "calendar_event",
-              "deadline",
-              "file",
-              "folder",
-              "file_version",
-              "file_rendition",
-              "file_link",
-              "court_profile",
-              "doc_category",
-              "doc_tender_job",
-              "doc_tender_result",
-              "doc_tender_exception",
-              "conflict_record",
-              "conflict_check",
-              "conflict_review",
+              "practice_area",
+              "time_entry",
               "trust_account",
               "trust_entry",
-              "trust_flag",
-              "trust_replenishment_request",
-              "trust_reconciliation"
+              "user"
             ]
           },
-          "key_column": {
-            "const": "id"
+          "key": {
+            "type": "string",
+            "minLength": 1
           },
           "columns": {
             "type": "array",
             "minItems": 1,
             "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "$ref": "#/components/schemas/ManifestColumn"
             }
-          },
-          "scope": {
-            "type": "string",
-            "pattern": "^views:[a-z0-9][a-z0-9-]{0,63}\\.[a-z0-9_]+:read$"
           }
         },
         "required": [
           "name",
-          "core_record",
-          "key_column",
-          "columns",
-          "scope"
+          "record",
+          "key",
+          "columns"
         ],
         "description": "Read view keyed to one core record. include= needs scope views:{module_id}.{view}:read."
       },
       "ManifestCustomField": {
-        "description": "A module-owned custom field. The running core reads record, key, label, and type and refuses any other field. It needs a core record name in record, a label that isn't blank, and a key of up to 63 lowercase letters, digits, or underscores that doesn't start with a digit. An entry shaped by this schema is refused: the core doesn't read record_type, field_type, sort_order, required, options, or practice_area_ids, and this schema's dotted, module-namespaced key fails the core's key rule. Adding a field doesn't change the database schema.",
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "record_type": {
-                "type": "string",
-                "enum": [
-                  "matter",
-                  "contact",
-                  "time_entry",
-                  "expense"
-                ]
-              },
-              "key": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z][a-z0-9_]{0,62}$"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1
-              },
-              "field_type": {
-                "type": "string",
-                "enum": [
-                  "text",
-                  "long_text",
-                  "number",
-                  "money",
-                  "date",
-                  "boolean",
-                  "contact"
-                ]
-              },
-              "required": {
-                "type": "boolean",
-                "description": "Defaults to false when omitted."
-              },
-              "sort_order": {
-                "type": "integer"
-              },
-              "practice_area_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid",
-                  "description": "UUIDv7."
-                },
-                "description": "When present, the field shows only on those practice areas."
-              }
-            },
-            "required": [
-              "record_type",
-              "key",
-              "label",
-              "field_type",
-              "sort_order"
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "record": {
+            "type": "string",
+            "enum": [
+              "calendar_event",
+              "contact",
+              "deadline",
+              "expense",
+              "fee_agreement",
+              "file",
+              "invoice",
+              "matter",
+              "note",
+              "payment",
+              "payment_refund",
+              "practice_area",
+              "time_entry",
+              "trust_account",
+              "trust_entry",
+              "user"
             ]
           },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "record_type": {
-                "type": "string",
-                "enum": [
-                  "matter",
-                  "contact",
-                  "time_entry",
-                  "expense"
-                ]
-              },
-              "key": {
-                "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9-]*\\.[a-z][a-z0-9_]{0,62}$"
-              },
-              "label": {
-                "type": "string",
-                "minLength": 1
-              },
-              "field_type": {
-                "const": "pick_list"
-              },
-              "required": {
-                "type": "boolean"
-              },
-              "sort_order": {
-                "type": "integer"
-              },
-              "options": {
-                "type": "array",
-                "minItems": 1,
-                "items": {
-                  "type": "string",
-                  "minLength": 1
-                }
-              },
-              "practice_area_ids": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "format": "uuid",
-                  "description": "UUIDv7."
-                },
-                "description": "When present, the field shows only on those practice areas."
-              }
-            },
-            "required": [
-              "record_type",
-              "key",
-              "label",
-              "field_type",
-              "sort_order",
-              "options"
-            ]
+          "key": {
+            "type": "string",
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "type": {
+            "type": "string"
           }
-        ]
+        },
+        "required": [
+          "record",
+          "key",
+          "label"
+        ],
+        "description": "A field the module adds to a core record's Custom Fields card."
       },
       "ManifestData": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "migrations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestMigration"
-            }
-          },
-          "extensions": {
+          "extends": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ManifestExtension"
@@ -87264,33 +87600,107 @@
             }
           }
         },
-        "description": "Optional data contribution. Omit data, or send an empty object, when the module stores nothing. A module adds fields to a core record with custom fields or extension tables. The running core reads data.extends, data.views, and data.custom_fields and refuses unknown keys at every level. It has no extensions or migrations key, and this schema's view and custom-field entries use field names it doesn't read, so any entry shaped by this schema gets the manifest refused. The core runs the package's migrations/NNNN_name.sql files in order and checks custom_fields at install, but doesn't create those fields."
+        "description": "Optional data contribution. The core runs the package's migrations/NNNN_name.sql files in order."
       },
-      "ManifestPermission": {
-        "description": "The full form is scope plus required, and required defaults to true. The running core installs only this form and refuses a package whose manifest lists a bare string; this document accepts a bare string as shorthand for a required scope.",
-        "oneOf": [
-          {
+      "ManifestSetting": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
             "type": "string",
-            "minLength": 1
+            "pattern": "^[a-z_][a-z0-9_]{0,62}$"
           },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "scope": {
-                "type": "string",
-                "minLength": 1
-              },
-              "required": {
-                "type": "boolean"
-              }
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "int",
+              "bool",
+              "enum"
+            ]
+          },
+          "default": {
+            "type": "string"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "secret": {
+            "type": "boolean"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
             },
-            "required": [
-              "scope"
-            ],
-            "description": "required defaults to true when omitted."
+            "description": "Required for an enum."
           }
-        ]
+        },
+        "required": [
+          "key",
+          "type"
+        ],
+        "description": "One field of the module's settings form."
+      },
+      "ManifestAiTask": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "description": "A task the module runs through the core's AI settings. Needs ai:use."
+      },
+      "ManifestContractProvide": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contract": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"
+          },
+          "many": {
+            "type": "boolean"
+          },
+          "operations": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+                },
+                "path": {
+                  "type": "string",
+                  "pattern": "^/"
+                }
+              },
+              "required": [
+                "name",
+                "path"
+              ]
+            }
+          }
+        },
+        "required": [
+          "contract",
+          "operations"
+        ],
+        "description": "A contract this module provides. Needs contracts:provide."
       },
       "ModuleManifest": {
         "type": "object",
@@ -87303,13 +87713,16 @@
             "description": "Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
           },
           "name": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "version": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"
           },
           "author": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1
           },
           "homepage": {
             "type": "string"
@@ -87317,24 +87730,11 @@
           "license": {
             "type": "string"
           },
-          "price_note": {
-            "type": "string"
+          "price": {
+            "$ref": "#/components/schemas/ManifestPrice"
           },
-          "image": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "reference": {
-                "type": "string"
-              },
-              "digest": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "reference",
-              "digest"
-            ]
+          "container": {
+            "$ref": "#/components/schemas/ManifestContainer"
           },
           "network": {
             "type": "array",
@@ -87348,55 +87748,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ManifestPermission"
-            },
-            "description": "Requested scopes, each an object with scope and an optional required flag that defaults to true. The running core refuses a bare string here; this document accepts one as a required scope."
-          },
-          "contact_phone_items": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "path": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "id",
-                "title",
-                "path"
-              ],
-              "description": "Actions beside contact phone rows. Needs contacts:read. The core frames the module path with a viewer context."
-            }
-          },
-          "inbound_webhooks": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "id": {
-                  "type": "string"
-                },
-                "path": {
-                  "type": "string"
-                },
-                "forward_authorization": {
-                  "type": "boolean",
-                  "default": false
-                }
-              },
-              "required": [
-                "id",
-                "path"
-              ],
-              "description": "Forwarding the Authorization header for a hook needs approved webhooks:authorization. A provider's credentials never authenticate to the core."
             }
           },
           "widgets": {
@@ -87404,30 +87755,6 @@
             "items": {
               "$ref": "#/components/schemas/ManifestWidget"
             }
-          },
-          "sidebar": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestSidebarEntry"
-            }
-          },
-          "sidebar_panel": {
-            "$ref": "#/components/schemas/ManifestSidebarPanel"
-          },
-          "quick_create": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestQuickCreate"
-            }
-          },
-          "search_scopes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestSearchScope"
-            }
-          },
-          "matter_screen": {
-            "$ref": "#/components/schemas/ManifestMatterScreen"
           },
           "help": {
             "$ref": "#/components/schemas/ManifestHelp"
@@ -87438,761 +87765,191 @@
               "$ref": "#/components/schemas/ManifestTab"
             }
           },
-          "event_subscriptions": {
+          "contact_phone_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestPhoneItem"
+            }
+          },
+          "matter_items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestMatterItem"
+            }
+          },
+          "sidebar": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestLink"
+            }
+          },
+          "quick_create": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestLink"
+            }
+          },
+          "search_scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestLink"
+            }
+          },
+          "notifications": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestNotification"
+            }
+          },
+          "inbound_webhooks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestInboundWebhook"
+            }
+          },
+          "client_home": {
+            "type": "string",
+            "description": "A client tab id. It's the portal landing tab."
+          },
+          "device_connect": {
+            "type": "string",
+            "description": "Module path the device-connect page sends to with #grant=."
+          },
+          "payment_processor": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "destinations": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "operating",
+                    "trust"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "destinations"
+            ],
+            "description": "Registers the module as a payment processor. Needs payments:write, and trust:write for a trust destination."
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_]+\\.([a-z_]+|\\*)$"
+            },
+            "description": "Event subscriptions such as matter.created or matter.*. Needs events:read."
+          },
+          "emits": {
             "type": "array",
             "items": {
               "type": "string"
             }
           },
-          "replaces": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "time",
-                  "trust",
-                  "calendar"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "settings_schema": {
-            "type": "object",
-            "additionalProperties": true
-          },
           "data": {
             "$ref": "#/components/schemas/ManifestData"
+          },
+          "replaces": {
+            "type": "string",
+            "enum": [
+              "",
+              "time",
+              "trust",
+              "calendar"
+            ]
+          },
+          "settings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestSetting"
+            }
+          },
+          "ai_tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestAiTask"
+            }
+          },
+          "provides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ManifestContractProvide"
+            }
+          },
+          "consumes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "contract": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]*(\\.[a-z][a-z0-9_-]*)+$"
+                }
+              },
+              "required": [
+                "contract"
+              ]
+            },
+            "description": "Needs contracts:call."
+          },
+          "public_pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "pattern": "^/"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "description": "Paths served at /p/{module_id}/ with no sign-in. Needs public_pages:serve."
+          },
+          "public_operations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "operationIds a public-page step token may call."
+          },
+          "staff_banner": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^/"
+              },
+              "height": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 400
+              }
+            },
+            "required": [
+              "path",
+              "height"
+            ],
+            "description": "A slot above every staff page. Needs banner:show."
           }
         },
         "required": [
           "id",
           "name",
           "version",
-          "image",
-          "permissions"
+          "author",
+          "container"
         ],
-        "description": "Signed togavsu-module.yaml as JSON. A widget without a click-through target fails install. help and tabs are optional, but a help object or tab that's present must be complete. The core adds the help pages to the help center when the module comes up."
-      },
-      "ManifestWidgetTarget": {
-        "description": "A module-local page, or an allowlisted core page with typed filters. A raw URL is refused.",
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "module"
-              },
-              "path": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 128,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-                "description": "Module-local path. The core opens /m/{module_id}/{path}."
-              },
-              "filters": {
-                "type": "object",
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "description": "Filter parameters passed to the module page."
-              },
-              "scopes": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "roles": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "admin",
-                    "attorney",
-                    "staff",
-                    "accountant",
-                    "client"
-                  ],
-                  "description": "One role. A user may hold several."
-                }
-              }
-            },
-            "required": [
-              "kind",
-              "path",
-              "scopes",
-              "roles"
-            ],
-            "description": "The module's own page."
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "core"
-              },
-              "route": {
-                "type": "string",
-                "enum": [
-                  "activity",
-                  "ar_aging",
-                  "calendar",
-                  "conflict_checks",
-                  "deadlines",
-                  "matters",
-                  "module_alerts",
-                  "replenishment_requests",
-                  "time_entries",
-                  "trust_alerts"
-                ],
-                "description": "Allowlisted core page. The core checks that page's role, scope, and matter wall on open."
-              },
-              "filters": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "matter_id": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "format": "uuid",
-                        "description": "Matter filter. A walled matter the caller can't see is not_found."
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "from_date": {
-                    "type": "string",
-                    "format": "date",
-                    "description": "Calendar date, YYYY-MM-DD."
-                  },
-                  "to_date": {
-                    "type": "string",
-                    "format": "date",
-                    "description": "Calendar date, YYYY-MM-DD."
-                  },
-                  "view": {
-                    "type": "string",
-                    "enum": [
-                      "day",
-                      "week",
-                      "month"
-                    ]
-                  }
-                },
-                "description": "Typed filters for the core page. Unknown keys are rejected."
-              },
-              "scopes": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "roles": {
-                "type": "array",
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "admin",
-                    "attorney",
-                    "staff",
-                    "accountant",
-                    "client"
-                  ],
-                  "description": "One role. A user may hold several."
-                }
-              }
-            },
-            "required": [
-              "kind",
-              "route",
-              "scopes",
-              "roles"
-            ],
-            "description": "A core page. route is an identifier, not a URL."
-          }
-        ]
-      },
-      "ManifestWidget": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
-          "default_size": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "w": {
-                "type": "integer"
-              },
-              "h": {
-                "type": "integer"
-              }
-            },
-            "required": [
-              "w",
-              "h"
-            ]
-          },
-          "allowed_sizes": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "properties": {
-                "w": {
-                  "type": "integer"
-                },
-                "h": {
-                  "type": "integer"
-                }
-              },
-              "required": [
-                "w",
-                "h"
-              ]
-            }
-          },
-          "target": {
-            "$ref": "#/components/schemas/ManifestWidgetTarget"
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "default_size",
-          "allowed_sizes",
-          "target"
-        ],
-        "description": "target is required. Install refuses a widget that omits it. allowed_sizes lists the grid sizes the widget may take."
-      },
-      "ManifestHelpCover": {
-        "description": "The widget, tab, or matter-screen item this guide page covers.",
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "widget"
-              },
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-              }
-            },
-            "required": [
-              "kind",
-              "id"
-            ]
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "tab"
-              },
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-              }
-            },
-            "required": [
-              "kind",
-              "id"
-            ]
-          },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "kind": {
-                "const": "screen"
-              },
-              "id": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-              }
-            },
-            "required": [
-              "kind",
-              "id"
-            ]
-          }
-        ]
-      },
-      "ManifestHelpPage": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
-          "markdown": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Markdown body. The core sanitizes it when it renders the page."
-          },
-          "keywords": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1
-            },
-            "description": "Search keywords."
-          },
-          "covers": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/ManifestHelpCover"
-            }
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "markdown",
-          "keywords",
-          "covers"
-        ],
-        "description": "One guide page. covers names widgets, tabs, or matter-screen items in this manifest."
-      },
-      "ManifestHelp": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "heading": {
-            "type": "string",
-            "minLength": 1,
-            "description": "Guide heading. Defaults to the module name. The owner namespace is always the module id."
-          },
-          "pages": {
-            "type": "array",
-            "minItems": 1,
-            "items": {
-              "$ref": "#/components/schemas/ManifestHelpPage"
-            }
-          }
-        },
-        "required": [
-          "pages"
-        ],
-        "description": "Module guide. Omit help when the module has no pages; an empty object is refused. The core adds these pages to the help center when the module comes up."
-      },
-      "ManifestTab": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
-          "placement": {
-            "type": "string",
-            "enum": [
-              "home-screen",
-              "matter-screen"
-            ],
-            "description": "Home screen or matter screen."
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path. The core opens /m/{module_id}/{target}."
-          },
-          "guide": {
-            "type": "string",
-            "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-            "description": "Help page id in this manifest. The ? icon opens that page."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            }
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "placement",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "A home-screen or matter-screen tab. It can't be placed on an admin or profile page. target is module-local."
-      },
-      "ManifestSidebarEntry": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
-            "description": "Stable id unique within the module manifest."
-          },
-          "section": {
-            "type": "string"
-          },
-          "subgroup": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "icon": {
-            "type": "string"
-          },
-          "order": {
-            "type": "integer"
-          },
-          "badge": {
-            "type": "string",
-            "enum": [
-              "normal",
-              "warning"
-            ]
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path. The core opens /m/{module_id}/{target}. Schemes, absolute URLs, and .. are refused."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Approved scopes required to render the entry and to open the target."
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            },
-            "description": "Roles that may render the entry and open the target."
-          }
-        },
-        "required": [
-          "id",
-          "section",
-          "label",
-          "icon",
-          "order",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "A sidebar entry. id is unique in the manifest. target is a module-local path; a core route or another module's path is refused. Two ids with different targets open two pages."
-      },
-      "ManifestSidebarPanel": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "title": {
-            "type": "string",
-            "minLength": 1
-          },
-          "slot": {
-            "const": "top-band",
-            "description": "The one slot under the sidebar top band."
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path. The core opens /m/{module_id}/{target}."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            }
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "slot",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "At most one panel under the top band. target is module-local, and the caller's role and scopes are checked before it is shown."
-      },
-      "ManifestQuickCreate": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "label": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path opened by quick create."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            }
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "A quick-create item. target is a module-local path. It gets the same normalization and role and scope checks as a sidebar entry."
-      },
-      "ManifestSearchScope": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "label"
-        ],
-        "description": "A search scope the core merges into header search."
-      },
-      "ManifestMatterPanel": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "title": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path this panel opens."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            }
-          }
-        },
-        "required": [
-          "id",
-          "title",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "A matter-screen panel. target is required; the core never builds it from the id."
-      },
-      "ManifestMatterAction": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
-          },
-          "label": {
-            "type": "string"
-          },
-          "target": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}(/[a-z0-9][a-z0-9-]{0,63})*$",
-            "description": "Module-local path this action opens."
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "roles": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "attorney",
-                "staff",
-                "accountant",
-                "client"
-              ],
-              "description": "One role. A user may hold several."
-            }
-          }
-        },
-        "required": [
-          "id",
-          "label",
-          "target",
-          "scopes",
-          "roles"
-        ],
-        "description": "A matter-screen action. target is required; the core never builds it from the id."
-      },
-      "ManifestMatterScreen": {
-        "type": "object",
-        "additionalProperties": false,
-        "properties": {
-          "panels": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestMatterPanel"
-            }
-          },
-          "actions": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ManifestMatterAction"
-            }
-          }
-        },
-        "required": [
-          "panels",
-          "actions"
-        ],
-        "description": "Matter-screen panels and actions. Each has its own module-local target."
+        "description": "Signed togavsu-module.yaml as JSON. The core refuses unknown fields at every level. A widget without a click-through target fails install. Install adds the help pages to the help center."
       },
       "ModulePackageUpload": {
         "type": "object",
@@ -88919,7 +88676,7 @@
           "matter_id",
           "hits"
         ],
-        "description": "Hits that score at or above practice.conflict_score_minimum, 60 by default; this document names the setting practice.conflict_score_floor. The core scores hits in its own code, outside the database."
+        "description": "Hits that score at or above practice.conflict_score_minimum, 60 by default. The core scores hits in its own code, outside the database."
       },
       "ConflictDecision": {
         "type": "object",
@@ -94834,7 +94591,7 @@
       "default": "UTC",
       "secret": false,
       "locked": false,
-      "help": "The firm's time zone, such as America/Chicago. Togavsu stores times in UTC and shows them in this zone."
+      "help": "The firm's time zone, such as America/Chicago. Togavsu stores times in UTC and shows them in this zone. The first time the supervisor reads this setting, it saves the zone the server was installed with."
     },
     {
       "key": "firm.matter_number_format",
@@ -94843,31 +94600,22 @@
       "default": "YYYY-NNNN",
       "secret": false,
       "locked": false,
-      "help": "How new matter numbers look. Include both YYYY and NNNN, or new matters can't be opened. YYYY becomes the year, and NNNN becomes the next number that year, starting at 0001."
+      "help": "How new matter numbers look. It must include YYYY and NNNN; a format without both is refused. YYYY becomes the year, and NNNN becomes the next number that year, starting at 0001."
     },
     {
-      "key": "firm.matter_number_prefix",
+      "key": "appearance.staff_portal_label",
       "type": "string",
-      "tab": "firm_profile",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Text added in front of the matter number format."
-    },
-    {
-      "key": "firm.staff_portal_label",
-      "type": "string",
-      "tab": "firm_profile",
+      "tab": "appearance",
       "default": "Staff portal",
       "secret": false,
       "locked": false,
-      "help": "Words shown under the firm's short name in the sidebar."
+      "help": "Words under the firm's short name in the sidebar. Default Staff portal."
     },
     {
-      "key": "firm.client_portal_label",
+      "key": "appearance.client_portal_label",
       "type": "string",
-      "tab": "firm_profile",
-      "default": "Client portal",
+      "tab": "appearance",
+      "default": "",
       "secret": false,
       "locked": false,
       "help": "Name shown for the client portal."
@@ -94927,44 +94675,44 @@
       "help": "Lets people sign in with only their email address. Use it on test and demo installs only, because anyone who knows an account's email can get in. It works only for active users who don't have to set up two-factor. Turning it off doesn't sign out anyone already signed in. Each sign-in without a password goes in the audit log."
     },
     {
-      "key": "security.idle_timeout_seconds",
-      "type": "integer",
+      "key": "security.idle_timeout",
+      "type": "string",
       "tab": "security",
-      "default": 43200,
+      "default": "12h0m0s",
       "secret": false,
       "locked": false,
-      "minimum": 60,
-      "help": "Longest time, in seconds, someone can go without using Togavsu before they're signed out. Users can pick a shorter time for themselves. Every request starts the clock over."
+      "help": "Longest someone can go without using Togavsu before they're signed out. Default 12 hours. Users can pick a shorter time for themselves. Every request starts the clock over. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "security.failed_sign_in_limit",
+      "key": "security.lockout_attempts",
       "type": "integer",
       "tab": "security",
       "default": 5,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many failed sign-ins, within one lockout length, lock an account."
+      "maximum": 100,
+      "help": "Failed sign-ins, within one lockout length, that lock an account. Default 5."
     },
     {
-      "key": "security.lockout_seconds",
-      "type": "integer",
+      "key": "security.lockout_length",
+      "type": "string",
       "tab": "security",
-      "default": 900,
+      "default": "15m0s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How long, in seconds, a locked account stays locked, and the stretch of time in which failed sign-ins are counted. It also limits how long a sign-in waits for the two-factor code."
+      "help": "How long a locked account stays locked. Default 15 minutes. It's also the stretch of time in which failed sign-ins are counted, and the longest a sign-in waits for the two-factor code. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "security.api_rate_limit_per_minute",
+      "key": "security.api_rate_per_minute",
       "type": "integer",
       "tab": "security",
       "default": 600,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many API requests one token can make in a minute. Requests past that are refused."
+      "maximum": 1000000,
+      "help": "API requests one token can make in a minute. Default 600. Requests past that are refused."
     },
     {
       "key": "client_access.days_after_close",
@@ -95000,7 +94748,7 @@
       "help": "Patterns used to spot case numbers when matching matters that still need one. Use Case number formats instead unless you need a custom pattern."
     },
     {
-      "key": "practice.conflict_score_floor",
+      "key": "practice.conflict_score_minimum",
       "type": "integer",
       "tab": "practice",
       "default": 60,
@@ -95008,7 +94756,7 @@
       "locked": false,
       "minimum": 0,
       "maximum": 100,
-      "help": "Conflict matches that score below this, out of 100, are left off the results."
+      "help": "Lowest conflict score shown, out of 100. Default 60."
     },
     {
       "key": "practice.conflict_additional_names_max",
@@ -95029,6 +94777,41 @@
       "locked": false,
       "minimum": 1,
       "help": "The longest extra name, in characters, that a conflict check accepts. A check with a longer name is refused."
+    },
+    {
+      "key": "practice.party_roles",
+      "type": "json",
+      "tab": "practice",
+      "default": [
+        "client",
+        "opposing party",
+        "opposing counsel",
+        "prosecutor",
+        "judge",
+        "expert",
+        "witness",
+        "co-counsel",
+        "guardian ad litem",
+        "referrer",
+        "officer",
+        "authorized user"
+      ],
+      "secret": false,
+      "locked": false,
+      "help": "Party roles offered on a matter."
+    },
+    {
+      "key": "practice.markers",
+      "type": "json",
+      "tab": "practice",
+      "default": [
+        "Pro bono",
+        "Zero fee",
+        "Also asked about"
+      ],
+      "secret": false,
+      "locked": false,
+      "help": "The built-in matter markers. The firm can add its own."
     },
     {
       "key": "billing.time_increment_minutes",
@@ -95105,14 +94888,14 @@
       "help": "How invoice numbers look. YYYY becomes the issue year, and the last run of two or more N's becomes the invoice's number in order, padded with zeros. If there's no such run, -NNNN is added to the end. Leave it empty to use INV-YYYY-NNNN. The running core starts this empty; this document's starting value, {NNNN}, would give numbers like {0001}."
     },
     {
-      "key": "billing.invoice_number_next",
+      "key": "billing.invoice_number_start",
       "type": "integer",
       "tab": "time_and_billing",
-      "default": 1,
+      "default": 0,
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "Where new invoice numbers start counting."
+      "minimum": 0,
+      "help": "The number new invoices count up from. This number is the dividing line for imports: invoices you bring in from an older system must have lower numbers, and they don't change the next new number. At 0, the lowest regular invoice already in Togavsu is the dividing line. If there isn't one yet, set a number here before you import."
     },
     {
       "key": "billing.payment_terms_days",
@@ -95144,17 +94927,18 @@
       "help": "Turn on to let late interest be charged on overdue invoices. Only people who can approve invoices see the button for it."
     },
     {
-      "key": "billing.late_interest_annual_bps",
+      "key": "billing.late_interest_annual_percent",
       "type": "integer",
       "tab": "time_and_billing",
       "default": 0,
       "secret": false,
       "locked": false,
       "minimum": 0,
-      "help": "Yearly late-interest rate, in basis points: 100 is 1 percent. It's simple interest, counted from the end of the grace period."
+      "maximum": 100,
+      "help": "Yearly late-interest rate, as a whole percent. It's simple interest, counted from the end of the grace period."
     },
     {
-      "key": "billing.default_invoice_client_message",
+      "key": "billing.default_client_message",
       "type": "string",
       "tab": "time_and_billing",
       "default": "",
@@ -95174,22 +94958,32 @@
       "help": "How many days after a pending payment is created its payment module can still report a change in its status, even after the module's go-ahead has run out. Later updates are refused."
     },
     {
-      "key": "trust.flag_extra_recipient_user_ids",
-      "type": "json",
-      "tab": "trust",
-      "default": [],
+      "key": "billing.processor_authorization_lifetime",
+      "type": "string",
+      "tab": "time_and_billing",
+      "default": "30m0s",
       "secret": false,
       "locked": false,
-      "help": "More people who get trust-flag mail. Admins and the responsible attorney always get it. The running core uses trust.flag_email_extra instead, which takes email addresses; those addresses see amounts only for matters with no ethical wall."
+      "help": "How long a payment module can use one staff go-ahead. Default 30 minutes. Each go-ahead covers one payment. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "trust.default_evergreen_minimum_cents",
+      "key": "trust.flag_email_extra",
+      "type": "string",
+      "tab": "trust",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "More email addresses for trust-flag mail, separated by commas, semicolons, or spaces. They see amounts only for matters with no ethical wall. Admins and the lead attorney always get it."
+    },
+    {
+      "key": "trust.evergreen_minimum_cents",
       "type": "integer",
       "tab": "trust",
       "default": null,
       "secret": false,
       "locked": false,
-      "help": "The lowest trust balance for any matter that doesn't set its own. A payment out of trust that drops a matter below it opens a replenishment request and tells the responsible attorney. Leave it empty for no minimum. This document gives it in whole cents; the running core uses trust.evergreen_minimum_cents, which stores dollars, such as 500.00."
+      "minimum": 0,
+      "help": "Lowest trust balance for any matter that doesn't set its own. Empty means none. A payment out of trust that drops a matter below it opens a replenishment request and tells the lead attorney."
     },
     {
       "key": "trust.reconciliation_reminder_day",
@@ -95203,27 +94997,24 @@
       "help": "Day of the month to remind admins about trust reconciliation. On or after this day, each account that has no reconciliation for last month gets one reminder."
     },
     {
-      "key": "calendar.deadline_reminder_offsets_days",
-      "type": "json",
+      "key": "calendar.deadline_reminder_days",
+      "type": "string",
       "tab": "calendar",
-      "default": [
-        7,
-        1
-      ],
+      "default": "7,1",
       "secret": false,
       "locked": false,
-      "help": "Days before a deadline to send reminders. New deadlines start with these, and each deadline can have its own."
+      "help": "Days before a deadline to send reminders, such as 7,1. Default 7 and 1. Type them with commas and no spaces. New deadlines start with these, and each deadline can have its own."
     },
     {
-      "key": "calendar.event_reminder_offsets_days",
-      "type": "json",
+      "key": "calendar.event_reminder_days",
+      "type": "integer",
       "tab": "calendar",
-      "default": [
-        1
-      ],
+      "default": 1,
       "secret": false,
       "locked": false,
-      "help": "Days before an event to send reminders. They go out at midnight firm time, in the app and by email. Users' own reminder choices don't change them."
+      "minimum": 0,
+      "maximum": 365,
+      "help": "Days before an event to send its reminder. Default 1. It goes out at midnight firm time, in the app and by email. A user's own lead times in My settings replace it for that user."
     },
     {
       "key": "calendar.ical_enabled",
@@ -95283,17 +95074,18 @@
       "help": "Size of each piece a large upload is sent in, in bytes."
     },
     {
-      "key": "files.drop_settle_seconds",
+      "key": "files.drop_steady_seconds",
       "type": "integer",
       "tab": "files_and_storage",
       "default": 30,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Seconds a file in a drop folder has to stay exactly the same before Togavsu takes it in."
+      "maximum": 3600,
+      "help": "How long a drop-folder file has to stay unchanged before Togavsu takes it in."
     },
     {
-      "key": "files.default_folder_names",
+      "key": "files.default_folders",
       "type": "json",
       "tab": "files_and_storage",
       "default": [
@@ -95310,43 +95102,104 @@
       "help": "Folders a new matter starts with when its practice area doesn't list its own."
     },
     {
-      "key": "files.backup_excluded_backend_ids",
-      "type": "json",
+      "key": "files.backup_scope",
+      "type": "string",
       "tab": "files_and_storage",
-      "default": [],
+      "default": "all",
       "secret": false,
       "locked": false,
-      "help": "Storage to leave out of backups. Leave it empty to back up every storage."
+      "help": "Which storages backups copy: all, or a list of ids, kinds, or names. Type all, or a JSON list such as [\"s3\", \"Office NAS\"]. A storage with backups turned off in its own settings is skipped either way."
     },
     {
-      "key": "editor.lock_timeout_seconds",
+      "key": "files.default_backend",
+      "type": "string",
+      "tab": "files_and_storage",
+      "default": "local_disk",
+      "secret": false,
+      "locked": false,
+      "allowed": [
+        "local_disk",
+        "network_path",
+        "s3",
+        "dropbox"
+      ],
+      "help": "The kind of storage new files go to. Default local disk. With several storages of that kind, new files go to the one marked default, or else the oldest. With none of that kind, they go to the storage marked default. Marking a storage default sets this to its kind."
+    },
+    {
+      "key": "files.encrypt_local_disk",
+      "type": "boolean",
+      "tab": "files_and_storage",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Whether a new local disk storage starts with encryption on. Default on. Each storage can change it later."
+    },
+    {
+      "key": "files.encrypt_network",
+      "type": "boolean",
+      "tab": "files_and_storage",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Whether a new network path storage starts with encryption on. Default on. Each storage can change it later."
+    },
+    {
+      "key": "files.encrypt_s3",
+      "type": "boolean",
+      "tab": "files_and_storage",
+      "default": true,
+      "secret": false,
+      "locked": true,
+      "help": "Files on S3-compatible storage are always encrypted."
+    },
+    {
+      "key": "files.encrypt_dropbox",
+      "type": "boolean",
+      "tab": "files_and_storage",
+      "default": true,
+      "secret": false,
+      "locked": true,
+      "help": "Files on Dropbox storage are always encrypted."
+    },
+    {
+      "key": "files.publication_grant_minutes",
       "type": "integer",
-      "tab": "document_editor",
-      "default": 300,
+      "tab": "files_and_storage",
+      "default": 60,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How long a file stays locked for editing after the editor stops renewing the lock."
+      "maximum": 1440,
+      "help": "How long a module's permission to add files on its own lasts. Each permission covers one matter, or files with no matter yet. It's counted from when Togavsu gives it."
     },
     {
-      "key": "editor.max_concurrent_runs",
+      "key": "editor.lock_timeout",
+      "type": "string",
+      "tab": "document_editor",
+      "default": "5m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long a file stays locked for editing after the editor stops renewing the lock. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "editor.max_runs",
       "type": "integer",
       "tab": "document_editor",
       "default": 2,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many editor runs can go at the same time."
+      "maximum": 32,
+      "help": "How many editor runs can go at the same time. Default 2."
     },
     {
-      "key": "editor.run_timeout_seconds",
-      "type": "integer",
+      "key": "editor.run_timeout",
+      "type": "string",
       "tab": "document_editor",
-      "default": 60,
+      "default": "1m0s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "Longest time one editor run can take."
+      "help": "Longest time one editor run can take. Default 60 seconds. It takes a duration such as 90s, 15m, or 12h."
     },
     {
       "key": "editor.run_memory_bytes",
@@ -95368,16 +95221,25 @@
       "help": "Turn on to make a PDF preview of each new version of a file the editor can open, such as a .docx file."
     },
     {
-      "key": "doc_tender.enabled",
+      "key": "editor.lawcraft_commit",
+      "type": "string",
+      "tab": "document_editor",
+      "default": "3b0d76e06eb780ea6c1b70fe42f8a818380a6f94",
+      "secret": false,
+      "locked": true,
+      "help": "The LawCraft version built into this copy of Togavsu. You can't change it here."
+    },
+    {
+      "key": "doctender.enabled",
       "type": "boolean",
       "tab": "doc_tender",
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Doc Tender jobs run only while this is on."
+      "help": "Doc Tender jobs run only while this is on. Default on."
     },
     {
-      "key": "doc_tender.naming_pattern",
+      "key": "doctender.naming_pattern",
       "type": "string",
       "tab": "doc_tender",
       "default": "<clientlast>-<matter#>-<what-it-is>-<doc-date>.<ext>",
@@ -95386,178 +95248,217 @@
       "help": "How Doc Tender names the files it handles. A pattern with a status token or an unknown token is refused."
     },
     {
-      "key": "doc_tender.confidence_floor",
-      "type": "number",
+      "key": "doctender.review_confidence",
+      "type": "string",
       "tab": "doc_tender",
-      "default": 0.9,
+      "default": "0.955",
       "secret": false,
       "locked": false,
-      "minimum": 0,
-      "maximum": 1,
-      "help": "Items Doc Tender is less sure of than this, on a scale of 0 to 1, go to the review queue. A check that agrees less than this fails."
+      "help": "Below this, the language model picks the category. Default 0.955. The category model that ships with Togavsu picks first; when it's less sure than this, the language model decides."
     },
     {
-      "key": "doc_tender.photo_group_quiet_seconds",
-      "type": "integer",
+      "key": "doctender.photo_quiet",
+      "type": "string",
       "tab": "doc_tender",
-      "default": 600,
+      "default": "10m0s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How long Doc Tender waits after the last new photo on a matter before it groups the photos into documents."
+      "help": "How long Doc Tender waits after a matter's last new photo before grouping photos. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "doc_tender.retry_schedule_seconds",
+      "key": "doctender.retry_schedule",
       "type": "json",
       "tab": "doc_tender",
       "default": [
-        0,
-        0,
-        900,
-        7200,
-        43200,
-        86400
+        "0s",
+        "1m0s",
+        "10m0s",
+        "1h0m0s"
       ],
       "secret": false,
       "locked": false,
-      "help": "How long to wait before each try of one part of a job. By default that's six tries over about 38 hours."
+      "help": "Waits before each try of one step. Default: at once, then 1 minute, 10 minutes, and 1 hour for the last try on the fallback model."
     },
     {
-      "key": "doc_tender.review_recipient_user_ids",
-      "type": "json",
+      "key": "doctender.review_recipients",
+      "type": "string",
       "tab": "doc_tender",
-      "default": [],
+      "default": "admins",
       "secret": false,
       "locked": false,
-      "help": "Users who get review queue mail. Leave it empty to send it to the admins."
+      "help": "Who gets review queue mail. Default the admins. Enter admins, email addresses, or both, separated by commas, semicolons, or spaces."
     },
     {
-      "key": "doc_tender.daily_summary_enabled",
-      "type": "boolean",
-      "tab": "doc_tender",
-      "default": true,
-      "secret": false,
-      "locked": false,
-      "help": "Turn on to mail a daily Doc Tender summary to the review queue's recipients."
-    },
-    {
-      "key": "doc_tender.daily_summary_local_time",
+      "key": "doctender.daily_notice_time",
       "type": "string",
       "tab": "doc_tender",
       "default": "07:00",
       "secret": false,
       "locked": false,
-      "help": "Time of day, in firm time, the daily summary goes out. Use 24-hour time, such as 07:00."
+      "help": "Firm time of the daily email of files needing attention. Default 7:00 a.m. No email goes out on a day when nothing needs attention."
     },
     {
-      "key": "doc_tender.exception_email_min_interval_seconds",
+      "key": "doctender.provider_down_threshold",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "1h0m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long an AI provider can be down before Doc Tender opens an exception. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.lease_timeout",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "15m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long one worker can hold a job before another may take it over. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.audio_max_gap",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "30s",
+      "secret": false,
+      "locked": false,
+      "help": "Longest stretch a transcript can leave out of a recording with no explanation. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.audio_check_window",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "5m0s",
+      "secret": false,
+      "locked": false,
+      "help": "Length of recording sent in one transcription request. Default 5 minutes. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.video_frame_interval",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "1s",
+      "secret": false,
+      "locked": false,
+      "help": "How often Doc Tender describes a frame of a video. Default 1 second. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.laya_url",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "http://laya:8000",
+      "secret": false,
+      "locked": false,
+      "help": "Where Doc Tender reaches the category model. Default http://laya:8000. The category model comes with Togavsu. Leave this empty to have the language model pick every category."
+    },
+    {
+      "key": "doctender.court_email_domains",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "Email from these domains is filed as a court notice. Empty by default. Separate domains with commas, for example courts.mo.gov. No model is asked about these emails."
+    },
+    {
+      "key": "doctender.daily_notice_retry",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "1h0m0s",
+      "secret": false,
+      "locked": false,
+      "help": "How long to wait before resending a daily notice that failed. Default 1 hour. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.daily_notice_overdue",
+      "type": "string",
+      "tab": "doc_tender",
+      "default": "26h0m0s",
+      "secret": false,
+      "locked": false,
+      "help": "Warn admins when the daily notice is this late. Default 26 hours. The warning shows on the home page. It takes a duration such as 90s, 15m, or 12h."
+    },
+    {
+      "key": "doctender.max_attempts",
       "type": "integer",
       "tab": "doc_tender",
-      "default": 900,
+      "default": 3,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Shortest time between two Doc Tender exception emails."
+      "maximum": 20,
+      "help": "Tries on the main model before the fallback model. Default 3. After one last try on the fallback model, a step that still fails goes to Needs attention."
     },
     {
-      "key": "doc_tender.provider_down_hold_seconds",
-      "type": "integer",
+      "key": "doctender.edit_settle",
+      "type": "string",
       "tab": "doc_tender",
-      "default": 3600,
+      "default": "2m0s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How long an AI provider can be down before Doc Tender opens an exception for the job."
+      "help": "How long an edited file must sit unchanged before Doc Tender reads it again. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "doc_tender.worker_lease_seconds",
-      "type": "integer",
+      "key": "doctender.video_segment",
+      "type": "string",
       "tab": "doc_tender",
-      "default": 900,
+      "default": "2m0s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How long one worker can hold a job before another worker may take it over."
+      "help": "Length of video sent to the AI in one request. Default 2 minutes. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "doc_tender.audio_gap_seconds",
-      "type": "integer",
-      "tab": "doc_tender",
-      "default": 30,
-      "secret": false,
-      "locked": false,
-      "minimum": 1,
-      "help": "Longest stretch of a recording that a transcript can leave out with nothing to explain it."
-    },
-    {
-      "key": "doc_tender.transcript_window_seconds",
-      "type": "integer",
-      "tab": "doc_tender",
-      "default": 300,
-      "secret": false,
-      "locked": false,
-      "minimum": 1,
-      "help": "Length of each piece a recording is cut into when a second transcription checks the first."
-    },
-    {
-      "key": "doc_tender.video_frame_interval_seconds",
-      "type": "integer",
-      "tab": "doc_tender",
-      "default": 1,
-      "secret": false,
-      "locked": false,
-      "minimum": 1,
-      "help": "How often Doc Tender describes a frame of a video."
-    },
-    {
-      "key": "home.saved_layouts_per_user",
+      "key": "home.max_saved_layouts",
       "type": "integer",
       "tab": "home_screen",
       "default": 10,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many named layouts each user can save on each page."
+      "maximum": 100,
+      "help": "How many named layouts each user can save on each page. Default 10."
     },
     {
-      "key": "search.min_characters",
+      "key": "search.min_chars",
       "type": "integer",
       "tab": "lists_and_search",
       "default": 2,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many characters someone has to type before search starts."
+      "maximum": 10,
+      "help": "Characters someone has to type before search starts. Default 2."
     },
     {
-      "key": "search.delay_ms",
-      "type": "integer",
+      "key": "search.delay",
+      "type": "string",
       "tab": "lists_and_search",
-      "default": 180,
+      "default": "180ms",
       "secret": false,
       "locked": false,
-      "minimum": 0,
-      "help": "How long search waits after typing stops."
+      "help": "How long search waits after typing stops. Default 180 ms. It takes a duration such as 90s, 15m, or 12h."
     },
     {
-      "key": "search.hits_per_scope_all",
+      "key": "search.hits_all",
       "type": "integer",
       "tab": "lists_and_search",
       "default": 5,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Results shown for each kind of record when searching All."
+      "maximum": 50,
+      "help": "Results shown for each kind of record when searching All. Default 5."
     },
     {
-      "key": "search.hits_one_scope",
+      "key": "search.hits_scope",
       "type": "integer",
       "tab": "lists_and_search",
       "default": 8,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Results shown when searching one kind of record."
+      "maximum": 50,
+      "help": "Results shown when searching one kind of record. Default 8."
     },
     {
       "key": "activity.window_days",
@@ -95590,6 +95491,17 @@
       "minimum": 1,
       "maximum": 200,
       "help": "Notes shown on one page."
+    },
+    {
+      "key": "search.excerpt_chars",
+      "type": "integer",
+      "tab": "lists_and_search",
+      "default": 120,
+      "secret": false,
+      "locked": false,
+      "minimum": 40,
+      "maximum": 1000,
+      "help": "Characters of a file's text shown around a search match. Default 120."
     },
     {
       "key": "mail.smtp_host",
@@ -95650,58 +95562,60 @@
       "help": "Turn on to send system mail through the email module. It's used only when that module is installed, turned on, and approved to send system mail. Otherwise mail goes by SMTP."
     },
     {
-      "key": "notifications.problem_report_recipient_user_ids",
-      "type": "json",
+      "key": "mail.problem_recipients",
+      "type": "string",
       "tab": "notifications_and_mail",
-      "default": [],
+      "default": "admins",
       "secret": false,
       "locked": false,
-      "help": "Users who get problem reports. Leave it empty to send them to every active admin."
+      "help": "Who gets problem reports: admins, email addresses, or both, separated by commas. Admins means every active admin."
     },
     {
-      "key": "notifications.firm_default_channels",
+      "key": "notifications.defaults",
       "type": "json",
       "tab": "notifications_and_mail",
       "default": {
-        "trust.flag_raised": {
-          "in_app": true,
-          "email": true,
-          "email_required": true
-        },
-        "deadline.reminder": {
-          "in_app": true,
-          "email": true,
-          "email_required": false
-        },
-        "trust.replenishment": {
-          "in_app": true,
-          "email": false,
-          "email_required": false
-        },
-        "matter.assigned": {
-          "in_app": true,
-          "email": false,
-          "email_required": false
-        },
-        "update.failed": {
-          "in_app": true,
-          "email": true,
-          "email_required": false
-        },
-        "module.alert": {
-          "in_app": true,
-          "email": true,
-          "email_required": false
-        },
-        "module_egress_denied": {
-          "in_app": true,
-          "email": true,
-          "email_required": false
-        }
+        "email": [
+          "trust_flag",
+          "deadline_reminder",
+          "update_failure",
+          "module_alert",
+          "module_egress_denied"
+        ],
+        "email_locked": [
+          "trust_flag"
+        ],
+        "in_app": [
+          "trust_flag",
+          "deadline_reminder",
+          "replenishment",
+          "matter_assignment",
+          "update_failure",
+          "module_alert",
+          "module_egress_denied"
+        ]
       },
       "secret": false,
       "locked": false,
-      "help": "Which notices go in the app and by email for users who haven't picked their own. The email for a trust balance below zero always stays on."
+      "help": "In-app and email notices for users who haven't picked their own. The email for a trust balance below zero always stays on."
+    },
+    {
+      "key": "mail.smtp_password",
+      "type": "string",
+      "tab": "notifications_and_mail",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Password for the mail server. It's stored encrypted and never shown."
+    },
+    {
+      "key": "mail.smtp_from",
+      "type": "string",
+      "tab": "notifications_and_mail",
+      "default": "",
+      "secret": false,
+      "locked": false,
+      "help": "The From address on system mail."
     },
     {
       "key": "appearance.preset",
@@ -95719,49 +95633,13 @@
       "help": "A ready-made set of colors. In the running core an empty value uses your custom colors; this document allows only the four presets."
     },
     {
-      "key": "appearance.staff_sidebar",
-      "type": "string",
+      "key": "appearance.colors",
+      "type": "json",
       "tab": "appearance",
-      "default": "navy",
+      "default": {},
       "secret": false,
       "locked": false,
-      "help": "Color of the staff sidebar."
-    },
-    {
-      "key": "appearance.staff_header",
-      "type": "string",
-      "tab": "appearance",
-      "default": "navy",
-      "secret": false,
-      "locked": false,
-      "help": "Color of the staff header."
-    },
-    {
-      "key": "appearance.staff_page",
-      "type": "string",
-      "tab": "appearance",
-      "default": "white",
-      "secret": false,
-      "locked": false,
-      "help": "Background color of staff pages."
-    },
-    {
-      "key": "appearance.staff_accent",
-      "type": "string",
-      "tab": "appearance",
-      "default": "gold",
-      "secret": false,
-      "locked": false,
-      "help": "Accent color on staff pages."
-    },
-    {
-      "key": "appearance.client_header",
-      "type": "string",
-      "tab": "appearance",
-      "default": "navy",
-      "secret": false,
-      "locked": false,
-      "help": "Header color of the client portal."
+      "help": "Your own colors for the sidebar, header, page, and accents. They're used when no preset is picked."
     },
     {
       "key": "appearance.heading_font",
@@ -95830,14 +95708,13 @@
       "help": "Light, dark, or matching the device, for users who haven't picked their own."
     },
     {
-      "key": "ai.timeout_seconds",
-      "type": "integer",
+      "key": "ai.timeout",
+      "type": "string",
       "tab": "ai_and_inference",
-      "default": 30,
+      "default": "30s",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How long to wait on a model before giving up. If a secondary provider is set, Togavsu tries it next."
+      "help": "How long to wait on a model before giving up. Default 30 seconds. If a secondary provider is set, Togavsu tries it next. It takes a duration such as 90s, 15m, or 12h."
     },
     {
       "key": "ai.primary_provider",
@@ -95864,7 +95741,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "Fast model on the primary provider. Checks use it when no secondary strong model is set."
+      "help": "Fast model on the primary provider. Checks use it when the secondary provider has no model set."
     },
     {
       "key": "ai.primary_strong_model",
@@ -95882,7 +95759,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "Togavsu doesn't use this model today."
+      "help": "Fast model on the secondary provider. It takes over when the primary fast model fails. Checks use it when no secondary strong model is set."
     },
     {
       "key": "ai.secondary_strong_model",
@@ -95909,10 +95786,10 @@
       "default": {},
       "secret": false,
       "locked": false,
-      "help": "What each model costs, in cents per million tokens. A model with no price shows as 0 cents in the AI call log."
+      "help": "What each model costs, in cents per million tokens, such as {\"gpt-6.1-sol\": {\"input\": 300, \"output\": 1500}}. The admin page shows and takes dollars. A model with no price costs nothing in the AI call log."
     },
     {
-      "key": "ai.openai_compatible_base_url",
+      "key": "ai.compatible_base_url",
       "type": "string",
       "tab": "ai_and_inference",
       "default": "",
@@ -95930,88 +95807,16 @@
       "help": "Base address of a model server on your own network."
     },
     {
-      "key": "ai.speech_to_text_models",
-      "type": "json",
-      "tab": "ai_and_inference",
-      "default": {},
-      "secret": false,
-      "locked": false,
-      "help": "Model that transcribes recordings, listed by provider id."
-    },
-    {
-      "key": "ai.doc_tender.ocr_model",
+      "key": "ai.speech_to_text_model",
       "type": "string",
       "tab": "ai_and_inference",
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "Model that reads the text of scanned pages for Doc Tender."
+      "help": "Model that transcribes recordings, on the primary provider. A backup transcription uses it on the secondary provider."
     },
     {
-      "key": "ai.doc_tender.ocr_check_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that checks Doc Tender's reading of scanned pages."
-    },
-    {
-      "key": "ai.doc_tender.photo_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that describes photos for Doc Tender."
-    },
-    {
-      "key": "ai.doc_tender.photo_check_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that checks Doc Tender's photo descriptions."
-    },
-    {
-      "key": "ai.doc_tender.grouping_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that groups photos into documents for Doc Tender."
-    },
-    {
-      "key": "ai.doc_tender.grouping_check_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that checks how Doc Tender grouped photos."
-    },
-    {
-      "key": "ai.doc_tender.transcription_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that transcribes recordings for Doc Tender."
-    },
-    {
-      "key": "ai.doc_tender.transcription_check_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that checks Doc Tender's transcripts."
-    },
-    {
-      "key": "ai.doc_tender.labeling_model",
+      "key": "ai.labeling_model",
       "type": "string",
       "tab": "ai_and_inference",
       "default": "gpt-6.1-sol",
@@ -96020,16 +95825,7 @@
       "help": "Model that labels documents. With gpt-6.1-sol, labeling goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included."
     },
     {
-      "key": "ai.doc_tender.labeling_check_model",
-      "type": "string",
-      "tab": "ai_and_inference",
-      "default": "",
-      "secret": false,
-      "locked": false,
-      "help": "Model that checks Doc Tender's labels."
-    },
-    {
-      "key": "ai.doc_tender.categorizing_model",
+      "key": "ai.categorizing_model",
       "type": "string",
       "tab": "ai_and_inference",
       "default": "gpt-6.1-sol",
@@ -96038,31 +95834,58 @@
       "help": "Model that sorts documents into categories. With gpt-6.1-sol, categorizing goes to OpenAI if an OpenAI key is set, or to the primary strong model if not. Any other model runs on the primary provider, a local endpoint included."
     },
     {
-      "key": "ai.doc_tender.categorizing_check_model",
+      "key": "ai.openai_api_key",
       "type": "string",
       "tab": "ai_and_inference",
       "default": "",
-      "secret": false,
+      "secret": true,
       "locked": false,
-      "help": "Model that checks Doc Tender's categories."
+      "help": "Your OpenAI API key. It's stored encrypted and never shown."
     },
     {
-      "key": "updates.window_start_local",
+      "key": "ai.anthropic_api_key",
+      "type": "string",
+      "tab": "ai_and_inference",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Your Anthropic API key. It's stored encrypted and never shown."
+    },
+    {
+      "key": "ai.compatible_api_key",
+      "type": "string",
+      "tab": "ai_and_inference",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "API key for an OpenAI-compatible endpoint. It's stored encrypted and never shown."
+    },
+    {
+      "key": "ai.local_api_key",
+      "type": "string",
+      "tab": "ai_and_inference",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "API key for the local endpoint, if it asks for one. It's stored encrypted and never shown."
+    },
+    {
+      "key": "updates.window_start",
       "type": "string",
       "tab": "updates",
       "default": "02:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window starts at 2:00 a.m. UTC, and there's no tested way to change it. In Central time that's 8 p.m. in winter and 9 p.m. in summer."
+      "help": "When automatic updates may start, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. Togavsu checks this before each scheduled update. An update an admin starts through POST /api/v1/updates doesn't wait for the window. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
-      "key": "updates.window_end_local",
+      "key": "updates.window_end",
       "type": "string",
       "tab": "updates",
       "default": "04:00",
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. The update window ends at 4:00 a.m. UTC, and there's no tested way to change it. In Central time that's 10 p.m. in winter and 11 p.m. in summer."
+      "help": "When automatic updates may no longer start, in the firm's time zone. An update that started inside the window finishes even if it runs past this time. An end earlier than the start makes the window run past midnight. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
       "key": "updates.paused",
@@ -96071,16 +95894,16 @@
       "default": false,
       "secret": false,
       "locked": false,
-      "help": "The updater doesn't read this setting. There's no tested way to pause updates."
+      "help": "Turn on to stop automatic updates. Togavsu checks this before each scheduled update. Nothing installs on its own until you turn it off. An admin can still start an update through POST /api/v1/updates. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
-      "key": "backups.nightly_local_time",
+      "key": "backups.nightly_time",
       "type": "string",
       "tab": "backups_and_logs",
       "default": "01:00",
       "secret": false,
       "locked": false,
-      "help": "Backups don't read this setting. The nightly backup runs at 1:00 a.m. UTC, and there's no tested way to change it. In Central time that's 7 p.m. in winter and 8 p.m. in summer."
+      "help": "When the nightly backup runs, in the firm's time zone. The zone is the one on the Firm tab, or UTC if that's blank. On the night clocks spring forward, a time that's skipped runs at the first minute after it. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
       "key": "backups.local_retention_days",
@@ -96090,7 +95913,8 @@
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Backups don't read this setting. Local backups are kept 30 days, and there's no tested way to change that."
+      "maximum": 36500,
+      "help": "Days Togavsu keeps backups on this server before deleting them. Older local backups are deleted at the supervisor's next check. Copies at a backup destination follow that destination's own retention. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
       "key": "backups.test_restore_day",
@@ -96101,37 +95925,40 @@
       "locked": false,
       "minimum": 1,
       "maximum": 28,
-      "help": "Backups don't read this setting. The test restore runs on the 1st of the month, and there's no tested way to change it."
+      "help": "Day of the month the test restore runs, after the nightly backup time. The test restore opens the newest backup and checks its row counts against the ones recorded when it was made. It doesn't touch the live database. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
-      "key": "logs.retention_days",
+      "key": "backups.log_retention_days",
       "type": "integer",
       "tab": "backups_and_logs",
       "default": 400,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Togavsu doesn't read this setting. Logs are kept 400 days, and there's no tested way to change that."
+      "maximum": 36500,
+      "help": "Days the supervisor keeps files in its log folder. Togavsu's services log to Docker, and Docker's own settings decide how long those logs last. Togavsu writes no files to the supervisor's log folder today. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
-      "key": "webhooks.retry_attempts",
+      "key": "api.webhook_attempts",
       "type": "integer",
       "tab": "agents_and_api",
       "default": 8,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "How many times Togavsu tries to deliver each module event. Queued system mail sent through the email module gets the same number of tries before it goes by SMTP."
+      "maximum": 100,
+      "help": "How many times Togavsu tries to deliver each module event. Default 8. Queued system mail sent through the email module gets the same number of tries before it goes by SMTP."
     },
     {
-      "key": "webhooks.retry_window_hours",
+      "key": "api.webhook_window_hours",
       "type": "integer",
       "tab": "agents_and_api",
       "default": 24,
       "secret": false,
       "locked": false,
       "minimum": 1,
-      "help": "Hours over which those delivery tries are spread."
+      "maximum": 168,
+      "help": "Hours over which those delivery tries are spread. Default 24."
     },
     {
       "key": "llms.show_firm_name",
@@ -96194,33 +96021,27 @@
       "help": "Most items in one bulk request. If any item fails, nothing in the batch is saved."
     },
     {
-      "key": "api.csv_export_max_rows",
-      "type": "integer",
-      "tab": "agents_and_api",
-      "default": 100000,
-      "secret": false,
-      "locked": false,
-      "minimum": 1,
-      "help": "Most rows in one CSV export. A request for more is refused."
-    },
-    {
-      "key": "modules.marketplace_url",
+      "key": "modules.marketplace_address",
       "type": "string",
       "tab": "modules_and_marketplace",
-      "default": "",
+      "default": "togavsu-marketplace",
       "secret": false,
       "locked": false,
-      "help": "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090, which installs only modules signed by your trusted local keys. No marketplace is used until you enter an address."
+      "help": "Where Togavsu looks for modules. Enter an https address. For the marketplace that runs beside Togavsu, enter http://togavsu-marketplace:8090; it installs only modules signed by your trusted local keys. The starting value, togavsu-marketplace, isn't an address, so no marketplace is used until you enter one."
     },
     {
-      "key": "modules.alert_check_hours",
-      "type": "integer",
+      "key": "modules.alert_check",
+      "type": "string",
       "tab": "modules_and_marketplace",
-      "default": 24,
+      "default": "daily",
       "secret": false,
       "locked": false,
-      "minimum": 1,
-      "help": "How often, in hours, Togavsu checks installed modules for flags and pulls."
+      "allowed": [
+        "hourly",
+        "daily",
+        "weekly"
+      ],
+      "help": "How often Togavsu checks installed modules for flags and pulls. Default daily. After a failed check, it tries again sooner."
     },
     {
       "key": "modules.inbound_webhook_max_bytes",
@@ -96730,6 +96551,36 @@
       "help": "Most downloadFileRendition calls a minute each module can make without a signed-in user. Extra calls are refused."
     },
     {
+      "key": "modules.service_call_limit.getNote",
+      "type": "integer",
+      "tab": "modules_and_marketplace",
+      "default": 120,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "Most getNote calls a minute each module can make without a signed-in user. Extra calls are refused."
+    },
+    {
+      "key": "modules.service_call_limit.listNote",
+      "type": "integer",
+      "tab": "modules_and_marketplace",
+      "default": 120,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "Most listNote calls a minute each module can make without a signed-in user. Extra calls are refused."
+    },
+    {
+      "key": "modules.service_call_limit.listFile",
+      "type": "integer",
+      "tab": "modules_and_marketplace",
+      "default": 120,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "Most listFile calls a minute each module can make without a signed-in user. Extra calls are refused."
+    },
+    {
       "key": "modules.public_page_rate_per_minute",
       "type": "integer",
       "tab": "modules_and_marketplace",
@@ -96838,7 +96689,7 @@
       "default": "",
       "secret": false,
       "locked": false,
-      "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the responsible attorney always get it."
+      "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
     },
     {
       "key": "payments.processor",

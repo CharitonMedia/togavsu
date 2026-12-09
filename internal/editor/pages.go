@@ -201,7 +201,7 @@ func (h *Handler) editPage(w http.ResponseWriter, r *http.Request) {
 	if _, err := h.Svc.AcquireLock(ctx, p, id); err != nil {
 		var held *LockHeld
 		if errors.As(err, &held) {
-			data.Mode, data.HolderName, data.HolderSince = "locked", held.HolderName, held.Since.UTC().Format("Jan 2, 2006 at 15:04 UTC")
+			data.Mode, data.HolderName, data.HolderSince = "locked", held.HolderName, h.Svc.firmTime(ctx, held.Since).Format("Jan 2, 2006 at 15:04 MST")
 			if data.HolderName == "" {
 				data.HolderName = "Another user"
 			}

@@ -764,7 +764,7 @@ func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
 			return nil
 		}
 	}
-	return domain.Invalid("responsible_attorney_id", "responsible attorney must be an attorney or admin")
+	return domain.Invalid("responsible_attorney_id", "The lead attorney must be an attorney or admin.")
 }
 
 func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {
@@ -900,11 +900,10 @@ func (s *Service) ensureMarkers(ctx context.Context) error {
 }
 
 func nextNumber(format string, year int, existing []string) (string, error) {
-	if !strings.Contains(format, "YYYY") || !strings.Contains(format, "NNNN") {
-		return "", domain.Invalid("matter_number_format", "format needs YYYY and NNNN")
+	head, tail, err := domain.MatterNumberParts(format, year)
+	if err != nil {
+		return "", domain.Invalid("matter_number_format", err.Error())
 	}
-	prefix := strings.Replace(format, "YYYY", fmt.Sprintf("%04d", year), 1)
-	head, tail, _ := strings.Cut(prefix, "NNNN")
 	max := 0
 	for _, number := range existing {
 		if !strings.HasPrefix(number, head) || !strings.HasSuffix(number, tail) {

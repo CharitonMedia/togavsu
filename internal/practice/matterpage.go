@@ -2,6 +2,11 @@ package practice
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -221,6 +226,8 @@ type DetailField struct {
 	Display string
 	Options []FieldOption
 	Open    bool
+	// Error is why the last save of this field was refused, shown beside it.
+	Error string
 }
 
 // MatterScreen is the matter page's arranged view.
@@ -242,6 +249,8 @@ type MatterScreen struct {
 	Modules   map[string]ModulePanel
 	Self      string
 	Edit      string
+	// EditError is why the last save of the Edit field was refused.
+	EditError string
 }
 
 // AreaLabel is a practice area's name, for a marker that names one.
@@ -453,6 +462,7 @@ func (h *Handler) matterPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.Edit = r.URL.Query().Get("field")
+	m.EditError = fieldErrorFrom(r.URL.Query(), view.Matter.ID, m.Edit)
 	m.Areas, _ = h.Svc.ListAreas(ctx, p)
 	for _, a := range m.Areas {
 		if a.ID == view.Matter.PracticeAreaID {
@@ -667,6 +677,9 @@ func (h *Handler) detailFields(ctx context.Context, p domain.Principal, mt domai
 	}
 	f := func(section, key, lbl, kind, value string, opts []FieldOption) DetailField {
 		d := DetailField{Section: section, Key: key, Label: lbl, Kind: kind, Value: value, Display: value, Open: m.Edit == key}
+		if d.Open {
+			d.Error = m.EditError
+		}
 		switch kind {
 		case "select":
 			d.Options = pick(value, opts)
@@ -781,14 +794,68 @@ func (h *Handler) matterFieldPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := domain.ID(r.PathValue("matter_id"))
-	patch, label, err := fieldPatch(r.FormValue("field"), r.FormValue("value"))
-	if err != nil {
-		writeErr(w, err)
-		return
+	key := r.FormValue("field")
+	patch, label, err := fieldPatch(key, r.FormValue("value"))
+	if err == nil {
+		_, err = h.Svc.PatchMatter(r.Context(), p, id, patch)
 	}
-	if _, err := h.Svc.PatchMatter(r.Context(), p, id, patch); err != nil {
-		writeErr(w, err)
+	if err != nil {
+		h.fieldRefused(w, r, id, key, err)
 		return
 	}
 	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+url.Values{"tab": {TabOverview}, "notice": {"Saved " + strings.ToLower(label) + "."}}.Encode()+"#details", http.StatusSeeOther)
+}
+
+// fieldErrorKey signs the refusal messages this process puts in a matter page link.
+// A new key each start only costs an open link its exact wording.
+var fieldErrorKey = func() []byte {
+	k := make([]byte, sha256.Size)
+	if _, err := rand.Read(k); err != nil {
+		panic("practice: no randomness for the field error key: " + err.Error())
+	}
+	return k
+}()
+
+// fieldErrorCheck ties a refusal message to the matter and field it was made for.
+func fieldErrorCheck(matter domain.ID, field, msg string) string {
+	mac := hmac.New(sha256.New, fieldErrorKey)
+	mac.Write([]byte(string(matter) + "\x00" + field + "\x00" + msg))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// fieldErrorFrom is the refusal message a matter page link carries for field. Only a
+// message this app signed shows as written; anything else shows a fixed line, so a
+// crafted link can't put its own words beside a field.
+func fieldErrorFrom(q url.Values, matter domain.ID, field string) string {
+	msg := q.Get("field_error")
+	if msg == "" {
+		return ""
+	}
+	want := fieldErrorCheck(matter, field, msg)
+	if hmac.Equal([]byte(want), []byte(q.Get("field_check"))) {
+		return msg
+	}
+	return fieldErrorFallback
+}
+
+// fieldErrorFallback shows for a refusal link the app didn't make or no longer knows.
+const fieldErrorFallback = "That change wasn't saved. Check the value and try again."
+
+// fieldRefused answers a Details field save that failed. A refusal the person can fix goes
+// back to the matter page with the field open and its plain message beside it. A role
+// refusal gets the not-allowed page; a missing or walled matter, a post that names no
+// Details field and a server error keep their plain answers.
+func (h *Handler) fieldRefused(w http.ResponseWriter, r *http.Request, id domain.ID, key string, err error) {
+	var api *domain.APIError
+	if !errors.As(err, &api) || api.Code == domain.CodeNotFound || api.Field == "field" {
+		writeErr(w, err)
+		return
+	}
+	if api.Code == domain.CodeForbidden {
+		h.notAllowed(w, r, "You don't have permission to change this matter.", "/practice/matters/"+string(id), "Back to the matter")
+		return
+	}
+	msg := sentence(api.Message)
+	q := url.Values{"tab": {TabOverview}, "field": {key}, "field_error": {msg}, "field_check": {fieldErrorCheck(id, key, msg)}}
+	http.Redirect(w, r, "/practice/matters/"+string(id)+"?"+q.Encode()+"#details", http.StatusSeeOther)
 }

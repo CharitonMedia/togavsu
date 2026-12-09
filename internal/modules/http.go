@@ -191,7 +191,7 @@ func writeErr(w http.ResponseWriter, err error) {
 		// contract code and status.
 		api = &domain.APIError{Code: me.Code, Message: me.Message}
 	case !errors.As(err, &api):
-		api = &domain.APIError{Code: "internal", Message: "internal error"}
+		api = &domain.APIError{Code: "internal", Message: "Togavsu couldn't finish this module request. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."}
 	}
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(statusOf(err))

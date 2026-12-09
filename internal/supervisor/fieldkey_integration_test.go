@@ -67,11 +67,14 @@ CREATE SCHEMA core;
 CREATE TABLE core.settings (key text PRIMARY KEY, value text NOT NULL);
 CREATE TABLE core.storage_backends (name text NOT NULL, settings_ciphertext text NOT NULL);
 CREATE TABLE core.module_secrets (module_id text NOT NULL, name text NOT NULL, value text NOT NULL);
+CREATE TABLE core.module_settings (module_id text NOT NULL, key text NOT NULL, value text NOT NULL);
 CREATE TABLE core.totp_secrets (id text PRIMARY KEY, user_id text NOT NULL, ciphertext text NOT NULL);
 CREATE TABLE core.practice_records (kind text, id text, body text);
 INSERT INTO core.settings VALUES ('mail.smtp_password', '` + sealedA("synthetic-smtp-password") + `'), ('firm.name', 'Synthetic Firm');
 INSERT INTO core.storage_backends VALUES ('Office | NAS', '` + sealValue(t, derived(keyA, "togavsu/storage/settings"), "v1:", []byte("storage_backends.settings"), `{"secret_key":"synthetic"}`) + `'), ('Local disk', '');
 INSERT INTO core.module_secrets VALUES ('synthetic-module', 'token', '` + sealValue(t, derived(keyA, "togavsu-modules:seal"), "v1:", nil, "synthetic-token") + `');
+INSERT INTO core.module_settings VALUES ('settings-module', 'api_key', '` + sealValue(t, derived(keyA, "togavsu-modules:seal"), "v1:", nil, "synthetic-key") + `'), ('settings-module', 'region', 'us-east'),
+  ('synthetic-module', 'password', '` + sealValue(t, derived(keyA, "togavsu-modules:seal"), "v1:", nil, "synthetic-password") + `');
 INSERT INTO core.totp_secrets VALUES ('t1', 'u1', '` + sealedA(`{"secret":"c3ludGhldGlj","step":1}`) + `'), ('t2', 'u2', 'enc:seed-totp');
 INSERT INTO core.practice_records VALUES ('contact', 'c1', '{"ssn_ein_ciphertext":"` + sealedA("000-00-0000") + `"}'), ('contact', 'c2', '{"given_name":"Synthetic"}');
 `
@@ -79,7 +82,7 @@ INSERT INTO core.practice_records VALUES ('contact', 'c1', '{"ssn_ein_ciphertext
 		t.Fatal(err)
 	}
 	every := []string{"Setting: mail.smtp_password", "Storage backend connection settings: Office | NAS",
-		"Module secrets: synthetic-module", "Two-factor sign-in: 1 enrollment(s); those users set it up again", "Sealed client identifiers: 1 record(s)"}
+		"Module secrets: settings-module", "Module secrets: synthetic-module", "Two-factor sign-in: 1 enrollment(s); those users set it up again", "Sealed client identifiers: 1 record(s)"}
 
 	// Key-less archive from computer A restored on B: everything sealed is named.
 	reenter, err := adoptFieldKey(ctx, psql, target, role, keyB, nil)

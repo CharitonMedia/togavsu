@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -336,4 +337,60 @@ func (s *Service) activeType(ctx context.Context, expense bool, id domain.ID, fi
 		return domain.Invalid(field, "That type isn't active. Pick another one.")
 	}
 	return nil
+}
+
+// Starter lists a new install gets, so time and expenses can be entered on day one. The
+// firm can rename, add or remove any of them on the Activity and expense types screen.
+var (
+	starterActivities = []string{"Call", "Meeting", "Research", "Drafting", "Court appearance", "Travel"}
+	starterExpenses   = []string{"Filing fee", "Copies", "Postage", "Mileage", "Service of process"}
+)
+
+// kindStarter holds the one marker row that says the starter lists were offered.
+const kindStarter = "starter_types"
+
+// SeedStarterTypes adds the starter activity and expense types once per install. A list
+// that already has any type, active or not, is left alone, and the marker keeps a later
+// start from adding them back after the firm changes them.
+func (s *Service) SeedStarterTypes(ctx context.Context) error {
+	var marker struct {
+		SeededAt string `json:"seeded_at"`
+	}
+	if err := s.d.Store.Get(ctx, kindStarter, "types", &marker); err == nil {
+		return nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	p := domain.SystemPrincipal()
+	return s.write(ctx, p, func(t *txn) error {
+		for _, expense := range []bool{false, true} {
+			kind, entity := typeKind(expense)
+			have, err := t.s.d.Store.List(t.ctx, kind)
+			if err != nil {
+				return err
+			}
+			if len(have) > 0 {
+				continue
+			}
+			names := starterActivities
+			if expense {
+				names = starterExpenses
+			}
+			for _, name := range names {
+				meta, err := s.meta(p)
+				if err != nil {
+					return err
+				}
+				row := NamedType{Meta: meta, Name: name, Active: true}
+				if err := t.put(kind, row.ID, row); err != nil {
+					return err
+				}
+				if err := t.created(entity, row.ID, row, "Starter list"); err != nil {
+					return err
+				}
+			}
+		}
+		marker.SeededAt = s.now().Format(time.RFC3339)
+		return t.s.d.Store.Put(t.ctx, kindStarter, "types", marker)
+	})
 }

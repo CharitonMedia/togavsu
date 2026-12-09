@@ -6,6 +6,7 @@
 {{if .DemoUnavailable}}<p role="status">{{.DemoUnavailable}}</p>{{end}}
 
 {{if eq .Tab "files_storage"}}<p><a class="button" href="/files/admin/storage">Storage backends</a></p>{{end}}
+{{if eq .Tab "time_billing"}}<p><a class="button" href="/billing/types">Activity and expense types</a></p>{{end}}
 {{if eq .Tab "doc_tender"}}<p><a class="button" href="/admin/doc-tender">Doc Tender rules and folders</a></p>{{end}}
 
 {{template "admin-arranged" .}}
@@ -44,7 +45,7 @@
   {{if .Locked}}<span class="setting-value">{{.ValuePlain}}</span> <span class="tag">{{if demoLocked .Key}}Locked in the public demo{{else}}read only{{end}}</span>
   {{else if and (not $adv) .ReadOnlyPlain}}<span class="setting-value">{{.ValuePlain}}</span>
   {{else}}
-    <input type="hidden" name="keys" value="{{.Key}}"><input type="hidden" name="{{.Key}}:kind" value="{{.Kind}}"><input type="hidden" name="{{.Key}}:plain" value="{{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides"))}}raw{{else}}{{.Plain}}{{end}}">{{if or .Secret (and (eq .Plain "case_examples") .CustomPatterns (not $adv))}}<input type="hidden" name="{{.Key}}:keep_blank" value="1">{{else}}<input type="hidden" name="{{.Key}}:shown" value="{{.Shown}}">{{end}}
+    <input type="hidden" name="keys" value="{{.Key}}"><input type="hidden" name="{{.Key}}:kind" value="{{.Kind}}"><input type="hidden" name="{{.Key}}:plain" value="{{if and $adv (eq .Plain "task_overrides")}}raw{{else}}{{.Plain}}{{end}}">{{if or .Secret (and (eq .Plain "case_examples") .CustomPatterns (not $adv))}}<input type="hidden" name="{{.Key}}:keep_blank" value="1">{{else}}<input type="hidden" name="{{.Key}}:shown" value="{{.Shown}}">{{end}}
     <div class="setting-control"{{if .Error}} data-error="err-{{$id}}"{{end}}>
     {{if and $adv (or (eq .Plain "model_prices") (eq .Plain "task_overrides") (eq .Plain "advanced_only"))}}
       <textarea id="v-{{$id}}" name="{{.Key}}:value" rows="3"{{if .Error}} aria-invalid="true" aria-describedby="err-{{$id}}"{{end}}>{{.Value}}</textarea>

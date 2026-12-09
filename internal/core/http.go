@@ -694,7 +694,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	writeProblem(w, http.StatusInternalServerError, &domain.APIError{Code: "internal", Message: "internal error"})
+	writeProblem(w, http.StatusInternalServerError, &domain.APIError{Code: "internal", Message: "Togavsu couldn't finish that request. Try again. If it keeps failing, use Report a problem at the bottom of the sidebar."})
 }
 
 // writeProblem keeps the HTTP status in the problem body too: MCP forwards this
