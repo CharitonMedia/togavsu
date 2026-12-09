@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -188,15 +189,15 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	if strings.Contains(page, `name="county_id"`) || strings.Contains(page, " County") {
 		t.Fatal("contact page still offers an address county")
 	}
-	if strings.Contains(page, secret) || strings.Contains(page, "6789") {
+	if strings.Contains(page, secret) || lastFour.MatchString(page) {
 		t.Fatal("attorney page shows the SSN")
 	}
 	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
+	if strings.Contains(staffPage, secret) || lastFour.MatchString(staffPage) || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
 		t.Fatal("staff page shows the SSN or its status")
 	}
 	// The label is true: an admin sees whether the SSN is on file.
-	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || strings.Contains(adminPage, "6789") {
+	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || lastFour.MatchString(adminPage) {
 		t.Fatal("admin page does not show the SSN status")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
@@ -1055,3 +1056,7 @@ func TestContactRefusalsUsePlainWording(t *testing.T) {
 		}
 	}
 }
+
+// lastFour finds the test SSN's last four digits standing on their own, not inside a
+// generated id that happens to contain them.
+var lastFour = regexp.MustCompile(`(^|[^0-9A-Za-z])6789([^0-9A-Za-z]|$)`)

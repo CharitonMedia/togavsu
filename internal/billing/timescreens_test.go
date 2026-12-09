@@ -54,7 +54,7 @@ func TestTimerPopoutStartStopSave(t *testing.T) {
 	// The popout lists no timer and offers Add timer with the matter by number and name.
 	code, body := a.page(f.staff, "/billing/ui/timers")
 	if code != 200 || !strings.Contains(body, "No timers running.") || !strings.Contains(body, "Add timer (0 of 3 used)") ||
-		!strings.Contains(body, m.Number+" Estate of Timer") || strings.Contains(body, "<html") {
+		!strings.Contains(body, m.Number+" · Estate of Timer") || strings.Contains(body, "<html") {
 		t.Fatalf("empty popout %d:\n%s", code, body)
 	}
 	code, body, _ = a.hx(f.staff, "/billing/timers", url.Values{"matter_id": {string(m.ID)}, "description": {"Review will"}})
@@ -214,7 +214,7 @@ func TestLogTimePopoutPreselectedMatter(t *testing.T) {
 	}
 
 	code, body := a.page(f.staff, "/billing/ui/log-time?matter_id="+string(m.ID))
-	if code != 200 || !strings.Contains(body, `value="`+string(m.ID)+`" selected`) || !strings.Contains(body, "on "+m.Number+" Preselected estate") ||
+	if code != 200 || !strings.Contains(body, `value="`+string(m.ID)+`" selected`) || !strings.Contains(body, "on "+m.Number+" · Preselected estate") ||
 		!strings.Contains(body, `hx-post="/billing/time"`) || !strings.Contains(body, "Rounds up to the next 0.1 (6 minutes).") ||
 		!strings.Contains(body, `name="billable" value="1" checked`) || !strings.Contains(body, "Sue Staff") {
 		t.Fatalf("log popout %d:\n%s", code, body)
@@ -302,7 +302,7 @@ func TestTimeTableFiltersAndTotals(t *testing.T) {
 		rows  int
 		text  string
 	}{
-		{"matter_id=" + string(m1.ID), 2, m1.Number + " Alpha estate. 2 entries in view."},
+		{"matter_id=" + string(m1.ID), 2, m1.Number + " · Alpha estate. 2 entries in view."},
 		{"user_id=" + string(f.attorney.UserID), 1, "1 entry in view."},
 		{"billable=no", 1, "1 entry in view."},
 		{"billable=yes", 3, "3 entries in view."},
@@ -492,7 +492,7 @@ func TestTimerAPIUpdateResetSaveDiscard(t *testing.T) {
 	}
 }
 
-// As in the staff portal, a timer starts with no matter; the matter is picked at Stop and
+// As in the PMS, a timer starts with no matter; the matter is picked at Stop and
 // save, and nothing saves as a time entry without one.
 func TestTimerStartsWithoutMatter(t *testing.T) {
 	f := newFx(t)
