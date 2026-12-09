@@ -28,6 +28,12 @@ type LawPaySchedule struct {
 	TransactionID string
 }
 
+// scheduleOne is the single occurrence, interval and attempt of an autopay charge.
+const (
+	_ = iota
+	scheduleOne
+)
+
 type lawPaySchedules struct {
 	byID  map[string]*LawPaySchedule
 	order []string
@@ -90,8 +96,8 @@ func (s *LawPaySchedule) wire() map[string]any {
 	if s.Status == adapters.RecurringActive {
 		next = s.Start
 	}
-	return map[string]any{"id": s.ID, "status": s.Status, "account_id": "synthetic-trust", "amount": s.AmountCents, "max_occurrences": 1,
-		"next_payment": next, "schedule": map[string]any{"start": s.Start, "interval_unit": adapters.IntervalMonth, "interval_delay": 1}, "method": map[string]string{"type": "card"}}
+	return map[string]any{"id": s.ID, "status": s.Status, "account_id": "synthetic-trust", "amount": s.AmountCents, "max_occurrences": scheduleOne,
+		"next_payment": next, "schedule": map[string]any{"start": s.Start, "interval_unit": adapters.IntervalMonth, "interval_delay": scheduleOne}, "method": map[string]string{"type": "card"}}
 }
 
 // serveScheduled answers the scheduled charge calls. It reports whether r was one.
@@ -113,7 +119,7 @@ func (l *LawPay) serveScheduled(w http.ResponseWriter, r *http.Request) bool {
 		case r.Method == http.MethodGet && occurrences:
 			list := []map[string]any{}
 			if s.Outcome != "" {
-				o := map[string]any{"id": "oc-" + s.ID, "status": "FAILED", "due_date": s.Start, "attempts": 1, "amount": s.AmountCents, "transactions": []any{}}
+				o := map[string]any{"id": "oc-" + s.ID, "status": "FAILED", "due_date": s.Start, "attempts": scheduleOne, "amount": s.AmountCents, "transactions": []any{}}
 				if s.Outcome == "paid" {
 					o["status"], o["transactions"] = "PAID", []map[string]string{{"id": s.TransactionID, "status": "COMPLETED"}}
 				}
@@ -167,7 +173,7 @@ func (l *LawPay) schedule(w http.ResponseWriter, r *http.Request, chargeID strin
 			known = true
 		}
 	}
-	if !known || err != nil || amount <= 0 || body.Schedule.Start == "" {
+	if !known || err != nil || amount < scheduleOne || body.Schedule.Start == "" {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		_ = json.NewEncoder(w).Encode(map[string]any{"messages": []map[string]string{{"code": "invalid_request", "message": "The request was invalid."}}})
 		return

@@ -35,10 +35,12 @@ const (
 	AutopayChargeRecord = "invoice_autopay_charge"
 )
 
-// autopayPollFallbackMinutes is PRD 5.6's default for payments.plan_poll_minutes, the
-// setting that paces reading scheduled charges from LawPay. The payment plan work
-// registers that setting; until it is in the registry, autopay reads at the PRD default.
-const autopayPollFallbackMinutes = 60
+// autopayOne counts what PRD 5.7 fixes at one: one occurrence per scheduled charge, one
+// interval apart, the soonest start one day out, and a charge's first attempt.
+const (
+	_ = iota
+	autopayOne
+)
 
 // AutopayOffer is what the pay page shows beside the autopay box: the cap it fills in and
 // the words the client agrees to, with {firm_name} filled in.
@@ -237,7 +239,7 @@ func (s *Service) syncInvoice(ctx context.Context, id domain.ID, sent bool) erro
 	}
 	start := inv.DueOn
 	if start == "" || start <= today {
-		start = addDays(today, 1)
+		start = addDays(today, autopayOne)
 	}
 	over := ap != nil && inv.BalanceDueCents > ap.CapCents
 	if cur != nil {
@@ -279,9 +281,9 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 	if err != nil {
 		return err
 	}
-	key := autopayKeyFor("schedule", string(inv.ID), strconv.Itoa(len(prior)), string(ap.ID), strconv.FormatInt(int64(inv.BalanceDueCents), 10), start)
+	key := autopayKeyFor("schedule", string(inv.ID), strconv.Itoa(len(prior)), string(ap.ID), inv.BalanceDueCents.String(), start)
 	rec, err := g.ScheduleFromCharge(ctx, adapters.ScheduleRequest{ChargeID: ap.SourceChargeID, AmountCents: int64(inv.BalanceDueCents),
-		Schedule: adapters.Schedule{Start: start, IntervalUnit: adapters.IntervalMonth, IntervalDelay: 1}, MaxOccurrences: 1, IdempotencyKey: key})
+		Schedule: adapters.Schedule{Start: start, IntervalUnit: adapters.IntervalMonth, IntervalDelay: autopayOne}, MaxOccurrences: autopayOne, IdempotencyKey: key})
 	if err == nil && rec.ID == "" {
 		err = fmt.Errorf("LawPay returned no scheduled charge id")
 	}
@@ -346,21 +348,20 @@ func (s *Service) cancelCharge(ctx context.Context, c AutopayCharge, reason stri
 
 func autopayKeyFor(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
-	return "autopay-" + hex.EncodeToString(sum[:16])
+	return "autopay-" + hex.EncodeToString(sum[:])
 }
 
-// PollAutopayIfDue reads scheduled charges from LawPay when payments.plan_poll_minutes
-// has passed since the last read. The core's minute tick calls it.
+// PollAutopayIfDue reads the scheduled charges whose date has come (or comes tomorrow,
+// in case LawPay's day starts before the firm's) from LawPay, paced by
+// payments.plan_poll_minutes (PRD 5.6). The core's minute tick calls it. The payment plan
+// work registers that setting; until it is in the registry, each tick reads.
 func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if !s.autopayOn() {
 		return nil
 	}
-	minutes, ok := s.settingIntOK(ctx, "payments.plan_poll_minutes")
-	if !ok || minutes < 1 {
-		minutes = autopayPollFallbackMinutes
-	}
+	minutes, paced := s.settingIntOK(ctx, "payments.plan_poll_minutes")
 	s.autopayPollMu.Lock()
-	due := s.autopayPolled.IsZero() || s.now().Sub(s.autopayPolled) >= time.Duration(minutes)*time.Minute
+	due := !paced || s.autopayPolled.IsZero() || s.now().Sub(s.autopayPolled) >= time.Duration(minutes)*lawPayMinute
 	if due {
 		s.autopayPolled = s.now()
 	}
@@ -368,7 +369,8 @@ func (s *Service) PollAutopayIfDue(ctx context.Context) error {
 	if !due {
 		return nil
 	}
-	return s.PollAutopay(ctx)
+	by := addDays(s.today(ctx), autopayOne)
+	return s.pollCharges(ctx, func(c AutopayCharge) bool { return c.ScheduledFor <= by })
 }
 
 // PollAutopay reads every scheduled charge's occurrences from LawPay and records what it
@@ -523,7 +525,7 @@ func (s *Service) recordAutopayFailed(ctx context.Context, c AutopayCharge, o ad
 		before := *row
 		row.Status, row.UpdatedAt = AutopayChargeFailed, s.now()
 		row.FailureReason = fmt.Sprintf("LawPay reported the charge failed after %d attempts.", o.Attempts)
-		if o.Attempts == 1 {
+		if o.Attempts == autopayOne {
 			row.FailureReason = "LawPay reported the charge failed."
 		}
 		if err := s.updateCharge(t.ctx, *row); err != nil {
