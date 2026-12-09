@@ -222,6 +222,8 @@ type Service struct {
 	mu   sync.Mutex
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
+	// plans is payment plans' wiring from the core (plans_service.go).
+	plans PlanDeps
 	lawpay     LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex

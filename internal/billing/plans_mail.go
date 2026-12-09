@@ -1,0 +1,163 @@
+package billing
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/settings"
+)
+
+// Plan mail goes out once through system mail after the write commits. A failed send is
+// logged; nothing retries it, as with the missed-charge email.
+
+// planLink is the plan's (or its payment method page's) portal address, "" without a host.
+func (s *Service) planLink(ctx context.Context, plan domain.ID, method bool) string {
+	if s.plans.PortalLink == nil {
+		return ""
+	}
+	return s.plans.PortalLink(ctx, plan, method)
+}
+
+func (s *Service) firmName(ctx context.Context) string {
+	if v := s.setting(ctx, "firm.name"); v != "" {
+		return v
+	}
+	return "Your law firm"
+}
+
+func (s *Service) mailPlan(ctx context.Context, to []string, subject, text string) {
+	if s.d.Mail == nil || len(to) == 0 {
+		logPlan("no mail route or recipient for %q", subject)
+		return
+	}
+	if err := s.d.Mail.Send(ctx, Message{To: to, Subject: subject, Text: text}); err != nil {
+		logPlan("mail %q failed: %v", subject, err)
+	}
+}
+
+// planSchedule lists the down payment and each installment date for an email.
+func (s *Service) planScheduleText(plan PaymentPlan) string {
+	var b strings.Builder
+	if positive(int64(plan.DownPaymentCents)) {
+		fmt.Fprintf(&b, "Down payment when you authorize: %s\n", money(plan.DownPaymentCents))
+	}
+	for i, d := range planDates(plan.FirstOn, plan.Interval, plan.InstallmentCount) {
+		fmt.Fprintf(&b, "Installment %d on %s: %s\n", i+1, d, money(plan.InstallmentCents))
+	}
+	return b.String()
+}
+
+// sendPlanOffer emails the payer the plan and the portal link to review and authorize it.
+func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
+	ctx = context.WithoutCancel(ctx)
+	to := s.contactEmail(ctx, plan.PayerContactID)
+	if to == "" {
+		return
+	}
+	plan = s.viewPlan(ctx, plan, nil)
+	link := s.planLink(ctx, plan.ID, false)
+	text := fmt.Sprintf("%s has set up a payment plan for matter %s, %s.\n\nTotal: %s\n%s\nWhere the money goes: %s\n",
+		s.firmName(ctx), plan.MatterNumber, plan.MatterName, money(plan.TotalCents), s.planScheduleText(plan), PlanDestinationWords(plan))
+	if plan.Note != "" {
+		text += "\nNote from the firm: " + plan.Note + "\n"
+	}
+	if link != "" {
+		text += "\nTo review and authorize the plan, sign in to your client portal here:\n" + link + "\n"
+	} else {
+		text += "\nTo review and authorize the plan, sign in to your client portal and open Payment plans.\n"
+	}
+	text += "\nNothing is charged until you authorize the plan.\n"
+	s.mailPlan(ctx, []string{to}, "Payment plan from "+s.firmName(ctx), text)
+}
+
+// planStaff lists the email addresses and user ids of the plan's responsible attorney and
+// admins, as who says.
+func (s *Service) planStaff(ctx context.Context, matter domain.ID, who string) ([]string, []domain.ID) {
+	if s.lawpay.Users == nil {
+		return nil, nil
+	}
+	m, _ := s.d.Practice.Matter(ctx, matter)
+	users, err := s.lawpay.Users(ctx)
+	if err != nil {
+		logPlan("users: %v", err)
+		return nil, nil
+	}
+	var to []string
+	var ids []domain.ID
+	seen := map[string]bool{}
+	for _, u := range users {
+		if !u.Active && u.ID != m.ResponsibleAttorneyID {
+			continue
+		}
+		roles, _ := domain.ParseRoles(u.Roles)
+		admin := (domain.Principal{Roles: roles}).HasRole(domain.RoleAdmin)
+		attorney := u.ID == m.ResponsibleAttorneyID
+		pick := attorney && who != settings.PlanNotifyAdmins || admin && who != settings.PlanNotifyAttorney
+		if !pick {
+			continue
+		}
+		ids = append(ids, u.ID)
+		key := strings.ToLower(strings.TrimSpace(u.Email))
+		if key != "" && !seen[key] {
+			seen[key] = true
+			to = append(to, strings.TrimSpace(u.Email))
+		}
+	}
+	return to, ids
+}
+
+// sendPlanSetupEmail tells the responsible attorney and admins that LawPay charged the down
+// payment but set up no installments (PLN-04), or that Togavsu couldn't record a set up plan.
+// It carries both outcomes, and nothing is charged again.
+func (s *Service) sendPlanSetupEmail(ctx context.Context, plan PaymentPlan, transaction, recurring string, unrecorded bool) {
+	to, _ := s.planStaff(ctx, plan.MatterID, settings.PlanNotifyAttorneyAndAdmins)
+	for _, addr := range strings.FieldsFunc(s.setting(ctx, "lawpay.missed_charge_email_extra"), func(r rune) bool { return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' }) {
+		to = append(to, addr)
+	}
+	plan = s.viewPlan(ctx, plan, nil)
+	subject := "Payment plan set up failed in LawPay"
+	text := "LawPay charged the down payment but didn't set up the installments, so the plan is marked setup failed. Togavsu recorded the down payment and won't charge again. Contact the client to agree what happens next."
+	if unrecorded {
+		subject = "LawPay payment plan could not be recorded"
+		text = "LawPay set up this payment plan, but Togavsu couldn't record it, and nothing retries it. Before you record anything by hand, compare the transaction and the recurring charge in the LawPay console with this client's payments in Togavsu."
+	}
+	if transaction == "" {
+		transaction = "none (no down payment)"
+	}
+	if recurring == "" {
+		recurring = "none"
+	}
+	text = fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nPlan total: %s\nDown payment: %s, LawPay transaction id %s\nInstallments: %s, LawPay recurring charge id %s\nTime: %s\n",
+		text, plan.PayerName, plan.MatterNumber, plan.MatterName, money(plan.TotalCents), money(plan.DownPaymentCents), transaction,
+		money(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.now().UTC().Format(time.RFC3339))
+	s.mailPlan(ctx, to, subject, text)
+}
+
+// sendPlanFailure emails the client the link to update the card or bank account, and
+// tells the firm by notice and email, as payments.plan_failure_notify says (PLN-06).
+func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ PlanOccurrence) {
+	ctx = context.WithoutCancel(ctx)
+	plan = s.viewPlan(ctx, plan, nil)
+	if to := s.contactEmail(ctx, plan.PayerContactID); to != "" {
+		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", money(occ.AmountCents), occ.DueOn, s.firmName(ctx))
+		if link := s.planLink(ctx, plan.ID, true); link != "" {
+			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal here:\n" + link + "\n"
+		} else {
+			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal and open Payment plans.\n"
+		}
+		text += "\nThe missed installment isn't charged again on its own. Contact the firm to pay it.\n"
+		s.mailPlan(ctx, []string{to}, "A payment plan installment didn't go through", text)
+	}
+	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))
+	title := fmt.Sprintf("Plan installment of %s failed on %s", money(occ.AmountCents), plan.MatterNumber)
+	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. The client was emailed a link to change the card or bank account. Staff can take the installment as a one-time payment from the plan page.\n",
+		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn))
+	if s.plans.Notify != nil && len(ids) > 0 {
+		if err := s.plans.Notify(ctx, ids, "payment_plan_failed", title, "/billing/plans/"+string(plan.ID), plan.MatterID); err != nil {
+			logPlan("notice: %v", err)
+		}
+	}
+}

@@ -1,0 +1,234 @@
+package billing
+
+import (
+	"context"
+	"encoding/json"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+)
+
+// Recording installments (PRD 5.6). Money is written only from what the 8am API returns:
+// a poll on payments.plan_poll_minutes, and a read when /hooks/lawpay names a plan's
+// recurring charge. Each payment is keyed by its LawPay transaction id, so a second read
+// writes nothing. Togavsu never retries a charge.
+
+// PollPlans reads every running LawPay plan's occurrences once. It returns how many plans
+// it read; one plan's failure doesn't stop the others.
+func (s *Service) PollPlans(ctx context.Context) (int, error) {
+	if _, err := s.planDB(); err != nil {
+		return 0, nil
+	}
+	plans, err := s.planRows(ctx, PlanFilter{Status: []string{PlanActive, PlanPastDue}})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, plan := range plans {
+		if plan.RecurringID == "" || plan.Processor != BuiltinLawPay {
+			continue
+		}
+		if err := s.RecordPlan(ctx, plan.ID); err != nil {
+			logPlan("read plan %s: %v", plan.ID, err)
+			continue
+		}
+		n++
+	}
+	return n, nil
+}
+
+// NudgePlans reads the plans a LawPay webhook names by recurring charge id. The webhook
+// writes nothing itself; the read does.
+func (s *Service) NudgePlans(ctx context.Context, raw []byte) int {
+	if _, err := s.planDB(); err != nil {
+		return 0
+	}
+	var body map[string]any
+	if json.Unmarshal(raw, &body) != nil {
+		return 0
+	}
+	n := 0
+	for _, id := range recurringIDs(body) {
+		conn, err := s.planConn(ctx)
+		if err != nil {
+			return n
+		}
+		var plan domain.ID
+		err = conn.QueryRowContext(ctx, `SELECT id FROM payment_plans WHERE processor = $1 AND recurring_id = $2 AND status IN ($3, $4)`,
+			BuiltinLawPay, id, PlanActive, PlanPastDue).Scan(&plan)
+		if err != nil {
+			continue
+		}
+		if err := s.RecordPlan(ctx, plan); err != nil {
+			logPlan("webhook read of plan %s: %v", plan, err)
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+// recurringIDs are the strings a webhook body may name a recurring charge by.
+func recurringIDs(p map[string]any) []string {
+	nested := func(m map[string]any, k string) map[string]any { v, _ := m[k].(map[string]any); return v }
+	var out []string
+	add := func(v any) {
+		if s, ok := v.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	data := nested(p, "data")
+	for _, m := range []map[string]any{p, data, nested(data, "transaction"), nested(p, "transaction")} {
+		add(m["recurring_charge_id"])
+		add(m["recurring_id"])
+		add(nested(m, "recurring_charge")["id"])
+		add(nested(m, "recurring")["id"])
+	}
+	add(p["id"])
+	add(data["id"])
+	return out
+}
+
+// RecordPlan reads one plan's occurrences from LawPay and records what changed.
+func (s *Service) RecordPlan(ctx context.Context, id domain.ID) error {
+	unlock := lockPlan(id)
+	defer unlock()
+	plan, err := s.loadPlan(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !running(plan.Status) || plan.RecurringID == "" {
+		return nil
+	}
+	gw, st, _, err := s.planGateway(ctx, plan)
+	if err != nil {
+		return err
+	}
+	occs, err := gw.ListOccurrences(ctx, plan.RecurringID)
+	if err != nil {
+		return err
+	}
+	stored, err := s.planOccurrences(ctx, id)
+	if err != nil {
+		return err
+	}
+	prev := map[string]PlanOccurrence{}
+	for _, o := range stored {
+		prev[o.OccurrenceID] = o
+	}
+	var failed []PlanOccurrence
+	err = s.write(context.WithoutCancel(ctx), domain.SystemPrincipal(), func(t *txn) error {
+		failed = nil
+		for _, o := range occs {
+			row, changed, err := s.recordOccurrence(t, plan, prev[o.ID], o, st.trustID)
+			if err != nil {
+				return err
+			}
+			if changed == InstallmentFailed {
+				failed = append(failed, row)
+			}
+		}
+		return s.settlePlanStatus(t, plan)
+	})
+	if err != nil {
+		return err
+	}
+	for _, o := range failed {
+		s.sendPlanFailure(ctx, plan, o)
+	}
+	return nil
+}
+
+// recordOccurrence writes one occurrence as LawPay reports it and returns the status it
+// newly moved to, if any.
+func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence, o adapters.Occurrence, trustID domain.ID) (PlanOccurrence, string, error) {
+	row := prev
+	if row.OccurrenceID == "" {
+		row = PlanOccurrence{PlanID: plan.ID, OccurrenceID: o.ID, Status: InstallmentPending}
+	}
+	row.DueOn, row.AmountCents, row.Attempts, row.LastReadAt = o.DueDate, domain.Cents(o.AmountCents), o.Attempts, s.now()
+	if row.DueOn == "" {
+		row.DueOn = prev.DueOn
+	}
+	changed := ""
+	switch o.Status {
+	case adapters.OccurrencePaid:
+		if o.TransactionID == "" || row.Status == InstallmentPaid {
+			break
+		}
+		pay, err := s.paymentByTransaction(t, o.TransactionID)
+		if err != nil {
+			return row, "", err
+		}
+		if pay.ID.IsZero() {
+			// A taken installment that 8am also charged on its own is money received;
+			// it is recorded as a plan payment too, never dropped.
+			if pay, err = s.planPayment(t, plan, domain.Cents(o.AmountCents), adapters.Transaction{ID: o.TransactionID, MethodType: "card"}, trustID); err != nil {
+				return row, "", err
+			}
+		}
+		if row.Status == InstallmentTaken {
+			break
+		}
+		row.Status, row.TransactionID, row.PaymentID = InstallmentPaid, o.TransactionID, pay.ID
+		changed = InstallmentPaid
+		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+money(row.AmountCents)+" paid", false); err != nil {
+			return row, "", err
+		}
+	case adapters.OccurrenceFailed:
+		if row.Status != InstallmentPending {
+			break
+		}
+		row.Status, changed = InstallmentFailed, InstallmentFailed
+		if err := t.event(EventPlanOccurrenceFailed, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+money(row.AmountCents)+" failed", false); err != nil {
+			return row, "", err
+		}
+	}
+	if err := t.putOccurrence(row); err != nil {
+		return row, "", err
+	}
+	if changed != "" {
+		t.audit(RecordPlanOccurrence, domain.ID(o.ID), "status", prev.Status, row.Status, "read from LawPay")
+	}
+	return row, changed, nil
+}
+
+// paymentByTransaction is the built-in LawPay payment with that transaction id, if any.
+func (s *Service) paymentByTransaction(t *txn, transaction string) (Payment, error) {
+	pays, _, err := findOf[Payment](t.ctx, s.d.Store, kindPayment, Where{LawPayTransactionID: transaction})
+	if err != nil {
+		return Payment{}, err
+	}
+	for _, p := range pays {
+		if p.Source == BuiltinLawPay && p.ReferenceNumber == transaction {
+			return p, nil
+		}
+	}
+	return Payment{}, nil
+}
+
+// PlanEventDetail fills a payments.plan_* module event's ids and amount (CORE-41).
+func (s *Service) PlanEventDetail(ctx context.Context, ev domain.Event) (plan, occurrence, payment string, cents *int64, err error) {
+	switch ev.RecordType {
+	case RecordPlan:
+		p, err := s.loadPlan(ctx, ev.RecordID)
+		if err != nil {
+			return string(ev.RecordID), "", "", nil, nil
+		}
+		total := int64(p.TotalCents)
+		return string(p.ID), "", string(p.DownPaymentID), &total, nil
+	case RecordPlanOccurrence:
+		conn, err := s.planConn(ctx)
+		if err != nil {
+			return "", string(ev.RecordID), "", nil, nil
+		}
+		var planID, paymentID string
+		var amount int64
+		err = conn.QueryRowContext(ctx, `SELECT plan_id, payment_id, amount_cents FROM payment_plan_occurrences WHERE provider_occurrence_id = $1`, string(ev.RecordID)).Scan(&planID, &paymentID, &amount)
+		if err != nil {
+			return "", string(ev.RecordID), "", nil, nil
+		}
+		return planID, string(ev.RecordID), paymentID, &amount, nil
+	}
+	return "", "", "", nil, nil
+}
