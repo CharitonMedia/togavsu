@@ -36,12 +36,20 @@ func TestBuiltInLawPayFeesAndAttachOnPostgres(t *testing.T) {
 		t.Fatal(r.Body)
 	}
 	c.Admin.Must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_enabled", map[string]any{"value": true})
-	c.Admin.Must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": ""})
-	if r := bot.Must(422, "POST", "/api/v1/operating/pay", charge); r.JSON["code"] != "consult_fee_unset" || r.JSON["message"] != "Set the consultation fee in Admin > Payments." {
-		t.Fatal(r.Body)
+	for key, value := range map[string]int{"lawpay.consult_fee_cents": 19100, "lawpay.emergency_fee_cents": 65400} {
+		c.Admin.Must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 	}
-	for _, value := range []any{0, 99, 15001} {
-		c.Admin.Must(400, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": value})
+	for _, key := range []string{"lawpay.consult_fee_cents", "lawpay.emergency_fee_cents"} {
+		for _, value := range []any{"", " ", 0, "0", "0.00", 99, 15001} {
+			refused := c.Admin.Must(400, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
+			if !strings.Contains(refused.Body, "Enter a fee in whole dollars of at least $1.") || !strings.Contains(refused.Body, "To stop charging, turn off consultation fees.") {
+				t.Fatal(refused.Body)
+			}
+			got := bot.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
+			if got.JSON["enabled"] != true || got.JSON["standard_cents"] != float64(19100) || got.JSON["emergency_cents"] != float64(65400) {
+				t.Fatal(got.Body)
+			}
+		}
 	}
 	for k, v := range map[string]any{"lawpay.consult_fee_cents": 15000, "lawpay.emergency_fee_cents": 40000} {
 		c.Admin.Must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})

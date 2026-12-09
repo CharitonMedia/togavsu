@@ -10,6 +10,7 @@ import (
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
+	"github.com/CharitonMedia/togavsu/internal/settings"
 )
 
 func setConsultSettings(t *testing.T, f *fx, values map[string]string) {
@@ -18,6 +19,28 @@ func setConsultSettings(t *testing.T, f *fx, values map[string]string) {
 		t.Cleanup(overrideSettings(f.svc, nil))
 	}
 	for k, v := range values {
+		if v == "" && (k == "lawpay.consult_fee_cents" || k == "lawpay.emergency_fee_cents") {
+			// Simulate an old saved blank, before fee validation existed.
+			store := settings.NewMemory()
+			for _, def := range settings.Definitions() {
+				old, err := f.svc.d.Settings.Get(f.ctx, def.Key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Put(f.ctx, def.Key, old, f.now, f.admin.UserID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := store.Put(f.ctx, k, v, f.now, f.admin.UserID); err != nil {
+				t.Fatal(err)
+			}
+			reg, err := settings.New(store, quiet{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.svc.d.Settings = reg
+			continue
+		}
 		if _, err := f.svc.d.Settings.Set(f.ctx, k, v, f.admin); err != nil {
 			t.Fatal(err)
 		}
@@ -237,5 +260,41 @@ func TestProcessorClientCannotChangeProBonoAfterAuthorization(t *testing.T) {
 				t.Fatalf("completion must keep server fee and authorized flag: %+v, %v", pay, err)
 			}
 		})
+	}
+}
+
+func TestProcessorOtherPaymentsKeepEnteredAmount(t *testing.T) {
+	for _, actor := range []string{"staff", "client"} {
+		for _, enabled := range []string{"true", "false"} {
+			for _, destination := range []string{DestTrust, DestOperating} {
+				if actor == "client" && destination == DestOperating {
+					continue
+				}
+				t.Run(actor+"/"+enabled+"/"+destination, func(t *testing.T) {
+					f, gateway, client, matter, contact, _ := pmsFixture(t)
+					capture := &grantCapture{}
+					f.svc.SetProcessors(capture)
+					setConsultSettings(t, f, map[string]string{"payments.processor": "alternate-pay", "lawpay.consult_fee_enabled": enabled, "lawpay.consult_fee_cents": "21200", "lawpay.emergency_fee_cents": "65400"})
+					p := f.staff
+					if actor == "client" {
+						p = client
+					}
+					in := ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: matter, AmountCents: 12300, Destination: destination}
+					if destination == DestTrust {
+						in.TrustAccountID = f.account
+					}
+					auth, err := f.svc.InitiateProcessorPayment(f.ctx, p, in)
+					if err != nil || auth.AmountCents != in.AmountCents || len(capture.creds) != 1 || gateway.Calls() != 0 {
+						t.Fatalf("authorization: %+v %v", auth, err)
+					}
+					setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_cents": "30000", "lawpay.emergency_fee_cents": "70000"})
+					module := domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}
+					pay, err := f.svc.CreateProcessorPayment(f.ctx, module, capture.creds[0], PaymentInput{ContactID: contact, MatterID: matter, AmountCents: auth.AmountCents, Destination: destination, TrustAccountID: in.TrustAccountID, Method: "card", Status: PayCompleted})
+					if err != nil || pay.AmountCents != in.AmountCents {
+						t.Fatalf("completion: %+v %v", pay, err)
+					}
+				})
+			}
+		}
 	}
 }

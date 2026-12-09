@@ -211,16 +211,20 @@ func TestConsultFeeSettingsRenderedFormOnPostgres(t *testing.T) {
 	if got.JSON["enabled"] != false || got.JSON["standard_cents"] != float64(15000) || got.JSON["emergency_cents"] != float64(40000) {
 		t.Fatal(got.Body)
 	}
-	page = c.Admin.Must(200, "GET", "/admin?tab=payments", nil)
-	fields = browserForm(t, page.Body, "/admin/settings", false)
-	fields.Set("lawpay.consult_fee_enabled:value", "true")
-	fields.Set("lawpay.consult_fee_cents:value", "")
-	saved = c.Admin.Do("POST", "/admin/settings", fields, "X-CSRF-Token", "")
-	if saved.Code != 303 {
-		t.Fatal(saved)
-	}
-	got = c.Staff.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
-	if got.JSON["enabled"] != true || got.JSON["standard_cents"] != nil || got.JSON["emergency_cents"] != float64(40000) {
-		t.Fatal(got.Body)
+	for _, key := range []string{"lawpay.consult_fee_cents", "lawpay.emergency_fee_cents"} {
+		for _, value := range []string{"", "0", "0.00", "1.50"} {
+			page = c.Admin.Must(200, "GET", "/admin?tab=payments", nil)
+			fields = browserForm(t, page.Body, "/admin/settings", false)
+			fields.Set("lawpay.consult_fee_enabled:value", "true")
+			fields.Set(key+":value", value)
+			saved = c.Admin.Do("POST", "/admin/settings", fields, "X-CSRF-Token", "")
+			if saved.Code != 200 || !strings.Contains(saved.Body, "Enter a fee in whole dollars of at least $1.") || !strings.Contains(saved.Body, "To stop charging, turn off consultation fees.") {
+				t.Fatalf("form %s=%q: %d %s", key, value, saved.Code, saved.Body)
+			}
+			got = c.Staff.Must(200, "GET", "/api/v1/payments/consult-fees", nil)
+			if got.JSON["enabled"] != false || got.JSON["standard_cents"] != float64(15000) || got.JSON["emergency_cents"] != float64(40000) {
+				t.Fatal(got.Body)
+			}
+		}
 	}
 }

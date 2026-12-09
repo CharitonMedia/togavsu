@@ -71742,7 +71742,7 @@
       "get": {
         "operationId": "getConsultFees",
         "summary": "Read consultation fees for every intake channel",
-        "description": "Signed-in staff may read. Modules require settings:read and may use a delegated viewer or service principal. Public steps must list getConsultFees in public_operations. Blank fees are null. When enabled, a charge with a missing fee returns consult_fee_unset: Set the consultation fee in Admin > Payments. When off charges return consult_fee_off. Currency is USD.",
+        "description": "Signed-in staff may read. Modules require settings:read and may use a delegated viewer or service principal. Public steps must list getConsultFees in public_operations. Admins must save whole-dollar fees of at least $1; blank and zero values are refused without changing saved amounts. Legacy blank fees saved before validation are null. A consultation charge needing a legacy blank fee returns consult_fee_unset: Set the consultation fee in Admin > Payments. When off, consultation charges return consult_fee_off before LawPay or a processor runs. Manual and bulk entries keep entered amounts. Consultation processor initialization uses the configured fee and completion keeps the authorized amount. Trust deposits and other payments keep their existing behavior. Currency is USD.",
         "tags": [
           "Billing"
         ],
@@ -97149,7 +97149,7 @@
       "default": 17500,
       "secret": false,
       "locked": false,
-      "help": "Admin-set standard consultation fee in whole-dollar cents. Clear to leave unset."
+      "help": "Admin-set standard consultation fee in whole-dollar cents. At least $1. Turn consultation fees off to stop charging."
     },
     {
       "key": "lawpay.emergency_fee_cents",
@@ -97158,7 +97158,7 @@
       "default": 50000,
       "secret": false,
       "locked": false,
-      "help": "Admin-set emergency consultation fee in whole-dollar cents. Clear to leave unset."
+      "help": "Admin-set emergency consultation fee in whole-dollar cents. At least $1. Turn consultation fees off to stop charging."
     },
     {
       "key": "lawpay.min_deposit_cents",

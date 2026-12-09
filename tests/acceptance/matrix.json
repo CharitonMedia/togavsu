@@ -4135,9 +4135,9 @@
         "kind": "integration",
         "title": "Consultation charges use the firm's fees",
         "arrange": "A fresh firm has charging on, a $175 consultation fee and a $500 emergency fee. Admin changes both fees in Payments.",
-        "action": "Charge through LawPay and initialize a processor payment; then record manual and bulk payments and complete an earlier authorization after changing the fees.",
+        "action": "Charge a consultation through core LawPay and initialize a consultation processor payment; also make a trust deposit and record manual and bulk payments and complete an earlier authorization after changing the fees.",
         "expect": [
-          "New consultation charges and initializations use the changed server fee.",
+          "New consultation charges and consultation processor payments use the changed server fee; other payments, including deposits, are unchanged.",
           "Manual and bulk entries keep the entered amount; completion keeps the authorized amount.",
           "Only an admin, attorney or staff member can choose pro bono."
         ],
@@ -8013,22 +8013,20 @@
     ],
     "failure": [
       {
-        "phase": 5,
-        "kind": "security",
-        "title": "A client cannot waive a consultation fee",
-        "arrange": "A client can pay on their own matter through its portal. The firm has configured consultation fees.",
-        "action": "Submit a one-cent consultation with is_pro_bono true through each payment API and MCP tool, the module card window and receipt attachment; also try charges with fees off or unset.",
+        "phase": 1,
+        "kind": "integration",
+        "title": "A named default is missing",
+        "arrange": "Registry dump.",
+        "action": "Diff it against the inventory, including categories and conditional labeling, categorizing, and check-model defaults.",
         "expect": [
-          "The client pro bono request is refused or uses the full server fee, with no discounted authorization or receipt.",
-          "Off or unset fees refuse consultation charges before the gateway or processor runs.",
-          "Staff pro bono authorizations still preserve the entered amount and flag."
+          "Any missing key or wrong default fails the criterion."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-F5-consult-fees",
+        "id": "AC-029-F1",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0
@@ -11682,20 +11680,23 @@
         "expected_exit_code": 0
       },
       {
-        "phase": 1,
-        "kind": "integration",
-        "title": "A named default is missing",
-        "arrange": "Registry dump.",
-        "action": "Diff it against the inventory, including categories and conditional labeling, categorizing, and check-model defaults.",
+        "phase": 5,
+        "kind": "security",
+        "title": "A client cannot waive a consultation fee",
+        "arrange": "A client can pay on their own matter through its portal. The firm has configured consultation fees.",
+        "action": "Submit a one-cent consultation with is_pro_bono true through each payment API and MCP tool, the module card window and receipt attachment; try saving each fee as blank or zero through the admin settings form and API, then turn charging off and try consultation charges and manual payments.",
         "expect": [
-          "Any missing key or wrong default fails the criterion."
+          "The client pro bono request is refused or uses the full server fee, with no discounted authorization or receipt.",
+          "Validation refuses blank or zero fees with a plain message and preserves the saved amounts; the admin turns the switch off to stop charging.",
+          "With the switch off, consultation charges are refused with consult_fee_off and a plain message before the gateway or processor runs; staff manual payments keep the entered amount.",
+          "Staff pro bono authorizations still preserve the entered amount and flag."
         ],
         "evidence": [
           "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
         ],
         "status": "pending",
         "mocks_accepted": false,
-        "id": "AC-029-F1",
+        "id": "AC-029-F5-consult-fees",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0

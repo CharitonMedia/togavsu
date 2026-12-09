@@ -254,8 +254,9 @@ func TestLawPaySettingsDriveLimitsFeesAndSessionLength(t *testing.T) {
 		t.Fatalf("payability %+v %v", v, err)
 	}
 	for _, amount := range []domain.Cents{250, 800} {
-		if _, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, ""); err != nil {
-			t.Fatal(err)
+		pay, err := f.svc.PortalPay(f.ctx, client, PayInput{TokenID: fake.CardToken, SessionToken: init.SessionToken, AmountCents: &amount}, "")
+		if err != nil || pay.AmountCents != amount || g.Charges[len(g.Charges)-1].AmountCents != int64(amount) {
+			t.Fatalf("trust deposit with changed fees: %+v %v, charges=%+v", pay, err, g.Charges)
 		}
 	}
 	for _, fee := range []string{"standard_consultation", "emergency_consultation"} {

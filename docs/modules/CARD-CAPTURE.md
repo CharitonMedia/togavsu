@@ -76,9 +76,19 @@ time. A lost charge response must not trigger another tokenization or charge.
 Read `GET /api/v1/payments/consult-fees` with `settings:read` for every payment
 method and channel. Declare `getConsultFees` in `public_operations` for public
 steps. It returns `enabled`, nullable `standard_cents` and `emergency_cents`, and
-`currency: "usd"`. An off fee returns `consult_fee_off` on operating charges. A
-blank needed fee returns `consult_fee_unset` and
-"Set the consultation fee in Admin > Payments." Do not substitute module fees.
+`currency: "usd"`. Admins must enter whole-dollar fees of at least $1. The
+settings form and API refuse blank and zero amounts and keep saved values. Turn
+consultation fees off to stop charging. While off, consultation charges return
+`consult_fee_off` before LawPay or a processor runs. A legacy blank fee saved
+before validation existed is returned as null; charging it returns
+`consult_fee_unset` and "Set the consultation fee in Admin > Payments."
+
+Configured fees apply to consultation charges through core LawPay and consultation
+processor payments when they start. Trust deposits and other payments keep their
+existing behavior. Manual and bulk entries keep entered amounts, including while
+fees are off. Processor completion keeps the authorized amount. Only admin,
+attorney and staff may mark pro bono. Do not substitute module fees for consultation
+charges.
 
 After making the contact, matter and client party, call
 `POST /api/v1/operating/payments/<receipt_id>/attach` with

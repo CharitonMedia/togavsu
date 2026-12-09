@@ -25,7 +25,7 @@
   },
   {
     "id": "LAW-07",
-    "requirement": "Standard and emergency consultation fees are charged to the operating account at their Admin > Payments settings amounts; a client-supplied amount is ignored."
+    "requirement": "Standard and emergency consultation fees are charged to the operating account at their Admin > Payments settings amounts; a client-supplied amount is ignored. When charging is off, consultation charges are refused with consult_fee_off and a plain message; staff can still record manual payments at the amount they enter. Only firm staff (admin, attorney or staff) may mark a payment pro bono; a client cannot use that flag to skip the fee."
   },
   {
     "id": "LAW-08",
