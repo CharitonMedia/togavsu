@@ -379,7 +379,7 @@ func TestInstallValuesSkipDefaults(t *testing.T) {
 
 func TestSeedSQLQuotesValues(t *testing.T) {
 	q := seedSQL("core.settings", map[string]string{keyFirmTimeZone: "it's"})
-	if !strings.Contains(q, "'it''s'") || strings.Count(q, "INSERT INTO core.settings") != 2 || strings.Count(q, "UPDATE core.settings") != 1 {
+	if !strings.Contains(q, "'it''s'") || strings.Count(q, "INSERT INTO core.settings") != 2 || strings.Count(q, "UPDATE core.settings") != 1 || strings.Count(q, "INSERT INTO core.audit_log") != 1 {
 		t.Fatalf("sql = %s", q)
 	}
 	if q := seedSQL("core.settings", nil); strings.Count(q, "INSERT") != 1 {

@@ -131,10 +131,14 @@ func databaseSeeder(bin, databaseURL, table string) SettingsSeeder {
 
 // seedSQL is one psql command, so it runs as one transaction. It saves each
 // value over a reference row the core wrote at install and nobody changed since,
-// and as a new row where the key has none. It writes nothing to an empty table,
-// so the core's reference seed, which runs only on an empty table, still runs.
+// and as a new row where the key has none, and writes an audit_log row for each
+// value it saves, as the system user. It writes nothing to an empty table, so the
+// core's reference seed, which runs only on an empty table, still runs.
 func seedSQL(table string, values map[string]string) string {
 	const now = "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
+	schema, _, _ := strings.Cut(table, ".")
+	audit := schema + ".audit_log"
+	system := sqlString(string(domain.SystemUserID))
 	marked := "SELECT 1 FROM " + table + " WHERE key = " + sqlString(keyInstallSaved)
 	seeded := "EXISTS (SELECT 1 FROM " + table + ")"
 	keys := make([]string, 0, len(values))
@@ -148,21 +152,24 @@ func seedSQL(table string, values map[string]string) string {
 		for i, k := range keys {
 			rows[i] = "(" + sqlString(k) + ", " + sqlString(values[k]) + ", " + sqlString(settingDefaults[k]) + ")"
 		}
-		list := strings.Join(rows, ", ")
-		fmt.Fprintf(&b, "UPDATE %s s SET value = v.value, updated_at = %s "+
-			"FROM (VALUES %s) AS v(key, value, def) "+
+		fmt.Fprintf(&b, "WITH v(key, value, def) AS (VALUES %s), "+
+			"up AS (UPDATE %s s SET value = v.value, updated_at = %s FROM v "+
 			"WHERE s.key = v.key AND s.value = v.def AND s.created_by = %s AND s.created_at = s.updated_at "+
-			"AND NOT EXISTS (%s); ",
-			table, now, list, sqlString(string(domain.SystemUserID)), marked)
-		fmt.Fprintf(&b, "INSERT INTO %s (id, created_at, updated_at, created_by, key, value) "+
-			"SELECT 'supervisor.install.' || v.key, %s, %s, 'supervisor', v.key, v.value "+
-			"FROM (VALUES %s) AS v(key, value, def) "+
-			"WHERE %s AND NOT EXISTS (%s) AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.key = v.key); ",
-			table, now, now, list, seeded, marked, table)
+			"AND NOT EXISTS (%s) RETURNING s.key, v.def AS old, v.value AS new), "+
+			"ins AS (INSERT INTO %s (id, created_at, updated_at, created_by, key, value) "+
+			"SELECT 'supervisor.install.' || v.key, %s, %s, %s, v.key, v.value FROM v "+
+			"WHERE %s AND NOT EXISTS (%s) AND NOT EXISTS (SELECT 1 FROM %s s WHERE s.key = v.key) "+
+			"RETURNING key, value) "+
+			"INSERT INTO %s (id, created_at, updated_at, created_by, actor_id, role, source, entity, entity_id, field, old_value, new_value, reason) "+
+			"SELECT gen_random_uuid()::text, %s, %s, %s, %s, '', 'system', 'setting', c.key, 'value', c.old, c.new, %s "+
+			"FROM (SELECT key, old, new FROM up UNION ALL SELECT ins.key, v.def, ins.value FROM ins JOIN v ON v.key = ins.key) c; ",
+			strings.Join(rows, ", "), table, now, system, marked,
+			table, now, now, system, seeded, marked, table,
+			audit, now, now, system, system, sqlString("install value saved by the supervisor"))
 	}
 	fmt.Fprintf(&b, "INSERT INTO %s (id, created_at, updated_at, created_by, key, value) "+
-		"SELECT %s, %s, %s, 'supervisor', %s, 'true' WHERE %s AND NOT EXISTS (%s);",
-		table, sqlString(keyInstallSaved), now, now, sqlString(keyInstallSaved), seeded, marked)
+		"SELECT %s, %s, %s, %s, %s, 'true' WHERE %s AND NOT EXISTS (%s);",
+		table, sqlString(keyInstallSaved), now, now, system, sqlString(keyInstallSaved), seeded, marked)
 	return b.String()
 }
 

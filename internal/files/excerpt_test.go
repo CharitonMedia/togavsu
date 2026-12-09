@@ -45,6 +45,16 @@ func TestPGSearchExcerptUsesTheSetting(t *testing.T) {
 	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "zephyr"); err != nil || !about(got, 40) || !strings.Contains(got, "zephyr") {
 		t.Fatalf("40-character excerpt = %q %v", got, err)
 	}
+	// A quarantined current version gives no excerpt.
+	if _, err := e.svc.Quarantine(ctx, e.admin, f.ID, *f.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "zephyr"); err != nil || got != "" {
+		t.Fatalf("quarantined excerpt = %q %v", got, err)
+	}
+	if _, err := e.svc.Quarantine(ctx, e.admin, f.ID, *f.CurrentVersionID, false); err != nil {
+		t.Fatal(err)
+	}
 	// A name-only match has no excerpt.
 	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "brief"); err != nil || got != "" {
 		t.Fatalf("name match = %q %v", got, err)
@@ -100,6 +110,27 @@ func TestPGSearchExcerptReadsLittleAndNeverAlerts(t *testing.T) {
 	}
 	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, long.ID, "zephyr"); err != nil || got != "" {
 		t.Fatalf("match past the cap = %q %v", got, err)
+	}
+}
+
+// TestPGSearchExcerptUsesTheCurrentVersion: an older version's Markdown copy isn't
+// shown once a newer version has none.
+func TestPGSearchExcerptUsesTheCurrentVersion(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	f := e.create(e.attorney, NewFile{Name: "old.docx", MatterID: e.open}, "docx bytes")
+	md := "The old draft names the zephyr clause."
+	if _, err := e.svc.AddRendition(ctx, e.attorney, f.ID, *f.CurrentVersionID, "markdown", strings.NewReader(md), int64(len(md))); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "zephyr"); got == "" {
+		t.Fatal("no excerpt from the current version")
+	}
+	if _, err := e.svc.SaveVersion(ctx, e.attorney, f.ID, strings.NewReader("new docx bytes"), 14, SaveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.SearchExcerpt(ctx, e.attorney, f.ID, "zephyr"); err != nil || got != "" {
+		t.Fatalf("old version's excerpt shown: %q %v", got, err)
 	}
 }
 

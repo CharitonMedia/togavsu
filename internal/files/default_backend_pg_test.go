@@ -103,6 +103,10 @@ func TestPGMigration2100SavesTheMarkedKind(t *testing.T) {
 	if got := saved(); got != "s3" {
 		t.Fatalf("after migration 2100 with s3 marked default: setting = %q", got)
 	}
+	var audited int
+	if err := e.pool.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit_log WHERE entity = 'setting' AND entity_id = 'files.default_backend' AND new_value = 's3' AND source = 'system'`).Scan(&audited); err != nil || audited != 1 {
+		t.Fatalf("audit rows for migration 2100 = %d %v", audited, err)
+	}
 	exec(`UPDATE settings SET value = 'dropbox' WHERE key = 'files.default_backend'`)
 	exec(up)
 	if got := saved(); got != "dropbox" {

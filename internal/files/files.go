@@ -583,12 +583,25 @@ func (s *Service) SearchExcerpt(ctx context.Context, p domain.Principal, fileID 
 	if err := s.visible(ctx, p, f); err != nil {
 		return "", err
 	}
+	// Only the current version's Markdown copy, and none from a quarantined version,
+	// which every other read holds back until the caller confirms.
+	if f.CurrentVersionID == "" {
+		return "", nil
+	}
+	v, err := s.st.getVersion(ctx, f.CurrentVersionID)
+	if err != nil {
+		return "", err
+	}
+	q, err := s.st.quarantined(ctx, v)
+	if err != nil || q {
+		return "", err
+	}
 	rs, err := s.st.renditionsOf(ctx, f.ID, "")
 	if err != nil {
 		return "", err
 	}
 	for i := len(rs) - 1; i >= 0; i-- {
-		if rs[i].Kind == "markdown" {
+		if rs[i].Kind == "markdown" && rs[i].FileVersionID == v.ID {
 			return s.excerptFrom(ctx, renditionObject(rs[i], f.ID), query, int(n))
 		}
 	}
