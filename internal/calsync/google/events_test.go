@@ -354,6 +354,11 @@ func TestExpiredSyncTokenIsFullSyncRequired(t *testing.T) {
 	if err != nil || len(again.Events) != 1 || again.NextSyncToken == "" {
 		t.Fatalf("resync = %+v %v", again, err)
 	}
+	// The token from the full re-read works at once, with nothing changed in between.
+	none, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: again.NextSyncToken})
+	if err != nil || len(none.Events) != 0 || none.NextSyncToken == "" {
+		t.Fatalf("incremental after resync = %+v %v", none, err)
+	}
 	// A 410 on a later page is the same signal.
 	e.fake.SetPageSize(1)
 	if _, err := e.fake.PutEvent(firmCal, fakeTimed("Second", start, 30), jordan); err != nil {

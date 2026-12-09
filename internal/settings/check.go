@@ -42,8 +42,9 @@ func CheckModule(root string) error {
 			if err != nil {
 				return err
 			}
-			// msgraphfake is a test fake of Microsoft's servers that only tests import.
-			if rel == filepath.Join("internal", "calsync", "msgraph", "msgraphfake") {
+			// msgraphfake and googlefake are test fakes of Microsoft's and Google's servers
+			// that only tests import.
+			if rel == filepath.Join("internal", "calsync", "msgraph", "msgraphfake") || rel == filepath.Join("internal", "calsync", "google", "googlefake") {
 				return filepath.SkipDir
 			}
 			if rel == "marketplace" || rel == filepath.Join("cmd", "supervisor") || rel == filepath.Join("internal", "supervisor") || rel == filepath.Join("tests", "update", "loadgen") || rel == filepath.Join("tests", "e2e", "modpack") {

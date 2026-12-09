@@ -137,13 +137,13 @@ type calendar struct {
 	id, summary, tz string
 	acl             map[string]string
 	events          map[string]*stored
-	expiredBefore   int64 // sync tokens at or below this are refused with 410
 }
 
 type syncState struct {
-	cal    string
-	seq    int64
-	single bool
+	cal     string
+	seq     int64
+	single  bool
+	expired bool // refused with 410 fullSyncRequired, as after ExpireSyncTokens
 }
 
 type pageState struct {
@@ -265,11 +265,15 @@ func (s *Server) SetTokenLifetime(seconds int64) { s.mu.Lock(); s.tokenLife = se
 func (s *Server) ExpireTokens() { s.mu.Lock(); s.tokens = map[string]tokenState{}; s.mu.Unlock() }
 
 // ExpireSyncTokens makes every sync token issued so far for a calendar answer 410.
+// Tokens issued afterwards, such as the one from the full re-read, keep working.
 func (s *Server) ExpireSyncTokens(calID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.calendars[calID]; c != nil {
-		c.expiredBefore = s.seq
+	for tok, st := range s.syncTokens {
+		if st.cal == calID {
+			st.expired = true
+			s.syncTokens[tok] = st
+		}
 	}
 }
 
@@ -1081,7 +1085,7 @@ func (s *Server) listEvents(w http.ResponseWriter, r *http.Request, principal st
 			writeErr(w, http.StatusBadRequest, "invalid", "Invalid sync token value.")
 			return
 		}
-		if st.seq <= c.expiredBefore {
+		if st.expired {
 			writeErr(w, http.StatusGone, "fullSyncRequired", "Sync token is no longer valid, a full sync is required.")
 			return
 		}
