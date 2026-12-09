@@ -96,3 +96,39 @@ Pre-matter operating charges require an authenticated module with `payments:writ
 If the module's conversion/write then fails, it calls `POST /api/v1/operating/payments/{payment_id}/write-failure` with `payments:write` and `{"error_message":"conversion transaction failed"}`. Core loads its own stored amount, contact/intake reference and transaction id, logs `PAY-DB-POST`, and sends the LAW-06 missed-charge email through system mail to admins and Payments extra recipients. There is no responsible matter attorney before a matter exists. The response is HTTP 500 with `code:post_charge_write_failed`, `lawpay_transaction_id` and the contact-the-firm message; the module must display that message. Core keeps the approved receipt and never charges or retries from this report. A core receipt-write failure, including a failed contact or permission recheck after approval, immediately uses that same log/email/error path. The module must not supply another transaction id or amount or retry the charge.
 
 Generic matter POST/PATCH/PUT cannot request `conflict_no_go` or change an existing No-Go status. Omitting status still permits ordinary edits. `GET /api/v1/matters/{matter_id}/conflict-audit-records` requires `matters:read` and `conflicts:read`, applies the matter wall, and returns each audit's seal and appended login attempts. Attorneys receive the reason; staff and Admin without Attorney receive `[redacted]`. Rejected identity sign-ins for the deactivated No-Go Client account append timestamp, user id and inactive outcome after the seal, including attempts after anonymous lockout. Unknown and other inactive accounts keep the same public sign-in errors.
+
+## Recurring and scheduled charges
+
+PRD 5.3: LawPay holds the schedule and charges on its own dates, and Togavsu records what LawPay charged. The token stays on LawPay's side, so Togavsu never stores a reusable payment method. These calls are in `internal/lawpay/adapters/recurring.go` and on the `adapters.LawPay` interface. They use the same Basic auth (secret key, empty password), amounts as the decimal string of integer cents, and error mapping as the charge call. Every write takes an idempotency key, sent as the `Idempotency-Key` header when it isn't empty.
+
+| Go method | 8am call | Sends |
+| --- | --- | --- |
+| `Charge` with `ChargeRequest.Recurring` | `POST /v1/charges` | the charge plus `recurring`: `description`, `amount`, `schedule`, `max_occurrences`, `max_amount`; the answer's `recurring_charge_id` is `Transaction.RecurringChargeID` |
+| `CreateRecurring` | `POST /v1/recurring/charges` | `description`, `account_id`, `amount`, `method` (one-time Hosted Fields token), `schedule`, `max_occurrences`, `max_amount`, `reference` |
+| `GetRecurring` | `GET /v1/recurring/charges/{id}` | nothing |
+| `ListOccurrences` | `GET /v1/recurring/charges/{id}/occurrences` | nothing; each occurrence gives `id`, `amount`, `status`, `due_date`, `attempts` and the completed transaction's id once charged |
+| `UpdateRecurringMethod` | `PATCH /v1/recurring/charges/{id}` | `method` (a new one-time token) |
+| `UpdateRecurringSchedule` | `PATCH /v1/recurring/charges/{id}` | `schedule` |
+| `CancelRecurring` | `PATCH /v1/recurring/charges/{id}` | `status: "CANCELED"` |
+| `ScheduleFromCharge` | `POST /v1/charges/{chargeId}/schedule` | `amount`, `schedule`, `max_occurrences` (1 for a single later charge) |
+| `GetScheduled` | `GET /v1/recurring/charges/{id}` | nothing |
+| `CancelScheduled` | `PATCH /v1/recurring/charges/{id}` | `status: "CANCELED"` |
+
+A schedule is `{start, interval_unit, interval_delay}`: `start` is a date such as `2026-12-10`, `interval_unit` is `DAY`, `WEEK` or `MONTH`, and weekly, every two weeks and monthly are `WEEK` 1, `WEEK` 2 and `MONTH` 1. 8am won't start a schedule on the day it's made, so the adapter refuses a start of today or earlier in the firm's time zone (`LawPayHTTP.Zone`, UTC when unset) before it calls 8am, with a validation error on `schedule.start`. `adapters.CheckStart` and `adapters.CheckSchedule` run the same check for forms.
+
+Recurring charge statuses are `ACTIVE`, `COMPLETED` and `CANCELED`. Occurrence statuses are `PENDING`, `PAID`, `FAILED` and `IGNORED`. Answers never carry the token or card digits: the adapter reads only the method type.
+
+Where 8am's reference leaves a name open, the adapter makes these choices, each kept in `recurring.go`: a scheduled charge is read and cancelled as a recurring charge (8am answers `ScheduleFromCharge` with a recurring charge object), the charge answer names its recurring charge in `recurring_charge_id`, and an occurrence list may come bare or wrapped as `{"data": [...]}`.
+
+The demo build answers every one of these calls with `adapters.ErrNotSupported` ("This payment processor doesn't support payment plans or scheduled charges.").
+
+### Test fake
+
+`internal/lawpay/fake` implements every call in memory with 8am's shapes and refusals:
+
+- A clock: `SetNow`, `Advance`, `AdvanceDays` and `SetZone`. Moving the clock makes each occurrence that has come due.
+- Occurrence switches: `OccurrenceOutcomes(id, ...)` queues `fake.Paid`, `fake.Decline` or `fake.Pending` for one schedule's next occurrences, `DefaultOutcome` sets the rest (paid unless changed), and `SettleOccurrence` decides a pending or failed one later. A paid occurrence makes a completed transaction readable with `Transaction`.
+- `RecurringToken(id)` shows the token a schedule now charges, and `RecurringIDs` lists every schedule.
+- `Script` takes `no_recurring_id` (the charge completes with no recurring charge), `network`, `invalid`, `not_found` and, for `CreateRecurring`, `decline`.
+- A repeated idempotency key with the same request returns the first answer and makes nothing new; with a different request it's a 409 `idempotency_conflict`.
+- `RecurringCalls` counts each call by method name.
