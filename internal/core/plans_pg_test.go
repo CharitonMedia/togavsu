@@ -512,10 +512,14 @@ func TestPLN07FailedInstallment(t *testing.T) {
 	rec := str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "recurring_id")
 	g.OccurrenceOutcomes(rec, fake.Decline)
 	g.AdvanceDays(2)
+	calls := g.ChargeCalls
 	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if g.ChargeCalls != calls {
+		t.Fatalf("a failed installment led to %d charge calls", g.ChargeCalls-calls)
+	}
 	if got["status"] != "past_due" || planEvents(f, "payments.plan_occurrence_failed", f.firstOccurrence(id)) != 1 {
 		t.Fatalf("plan %v", got)
 	}
@@ -816,3 +820,42 @@ func captureLog(w io.Writer) (restore func()) {
 
 // mailText is a delivered message's decoded text.
 func mailText(t *testing.T, m smtpMsg) string { t.Helper(); return cu3MailText(t, m.Data) }
+
+// TestPLNPRDNumbers runs PLN-01, PLN-02 and PLN-03 with the PRD's own numbers: a $1,200
+// trust plan with $100 down and 11 monthly $100 installments from tomorrow is offered with
+// the portal link, and authorizing sends one charge with max_occurrences 11 and max_amount
+// 110000; $1,000 over 3 with no down payment previews $333.33 installments and $0.01 down.
+func TestPLNPRDNumbers(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+
+	preview := f.staff.must(200, "POST", "/api/v1/payment-plans/preview", map[string]any{"matter_id": matter, "total_cents": 100000, "down_payment_cents": 0,
+		"installment_count": 3, "interval": "month", "first_on": planDay(1), "destination": "trust"}).json
+	if num(t, preview, "installment_cents") != 33333 || num(t, preview, "down_payment_cents") != 1 {
+		t.Fatalf("PLN-02 preview %v", preview)
+	}
+
+	plan := f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 120000, "down_payment_cents": 10000,
+		"installment_count": 11, "interval": "month", "first_on": planDay(1), "destination": "trust"}).json
+	id := str(t, plan, "id")
+	if plan["status"] != "offered" || num(t, plan, "installment_cents") != 10000 {
+		t.Fatalf("PLN-01 plan %v", plan)
+	}
+	mails := f.smtp.to("avery@example.test")
+	if len(mails) != 1 || !strings.Contains(mailText(t, mails[0]), "https://firm.example/portal/plans/"+id) {
+		t.Fatalf("PLN-01 offered email: %d", len(mails))
+	}
+
+	authorized := c.must(200, "POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true}).json
+	if g.ChargeCalls != 1 || len(g.Charges) != 1 {
+		t.Fatalf("PLN-03 charge calls %d", g.ChargeCalls)
+	}
+	ch := g.Charges[0]
+	if ch.AmountCents != 10000 || ch.Recurring == nil || ch.Recurring.MaxOccurrences != 11 || ch.Recurring.MaxAmountCents != 110000 {
+		t.Fatalf("PLN-03 charge %+v", ch)
+	}
+	if authorized["status"] != "active" || authorized["authorization_text"] == "" || authorized["authorized_at"] == nil || authorized["authorized_ip"] == "" || authorized["authorized_by_user_id"] == nil {
+		t.Fatalf("PLN-03 plan %v", authorized)
+	}
+}
