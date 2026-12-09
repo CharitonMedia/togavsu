@@ -237,7 +237,7 @@ func (s *Service) PreviewClose(ctx context.Context, p domain.Principal, id domai
 	if err != nil {
 		return domain.Matter{}, nil, missing(err, "matter")
 	}
-	warnings, err := s.closeWarnings(row.ID)
+	warnings, err := s.closeWarnings(ctx, row.ID)
 	if err != nil {
 		return domain.Matter{}, nil, err
 	}
@@ -267,7 +267,7 @@ func (s *Service) CloseMatter(ctx context.Context, p domain.Principal, id domain
 	if prev.Status == StatusClosed {
 		return domain.Matter{}, CloseRecord{}, domain.Conflict("matter is already closed")
 	}
-	warnings, err := s.closeWarnings(id)
+	warnings, err := s.closeWarnings(ctx, id)
 	if err != nil {
 		return domain.Matter{}, CloseRecord{}, err
 	}
@@ -767,7 +767,7 @@ func (s *Service) requireLawyer(ctx context.Context, id domain.ID) error {
 	return domain.Invalid("responsible_attorney_id", "The lead attorney must be an attorney or admin.")
 }
 
-func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {
+func (s *Service) closeWarnings(ctx context.Context, matter domain.ID) ([]Warning, error) {
 	var unpaid int
 	var cents domain.Cents
 	for _, invoice := range s.db.Invoices() {
@@ -800,6 +800,15 @@ func (s *Service) closeWarnings(matter domain.ID) ([]Warning, error) {
 	}
 	if trust != 0 {
 		warnings = append(warnings, Warning{Code: WarnNonzeroTrust, Detail: "Remaining trust balance: " + trust.String()})
+	}
+	if s.runningPlans != nil {
+		names, err := s.runningPlans(ctx, matter)
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			warnings = append(warnings, Warning{Code: WarnActivePlan, Detail: "This matter has an active payment plan: " + name + ". LawPay keeps charging the client until you cancel the plan."})
+		}
 	}
 	if warnings == nil {
 		warnings = []Warning{}

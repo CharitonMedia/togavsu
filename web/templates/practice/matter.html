@@ -210,6 +210,11 @@
   {{if .M.Extras.Invoices}}<table><thead><tr><th>Invoice</th><th>Issued</th><th>Status</th><th class="num">Total</th><th class="num">Balance due</th></tr></thead><tbody>
   {{range .M.Extras.Invoices}}<tr><td><a href="/billing/invoices/{{.ID}}">{{if .Number}}{{.Number}}{{else}}Draft{{end}}</a></td><td>{{day .IssuedOn}}</td><td>{{.Status}}</td><td class="num">{{money .Total}}</td><td class="num">{{money .Balance}}</td></tr>{{end}}
   </tbody></table>{{else}}<p class="muted">No invoices yet.</p>{{end}}
+  {{if .M.Extras.HasPlans}}<h3>Payment plans</h3>
+  {{if .M.Extras.PlansOff}}<p>{{.M.Extras.PlansOff}}</p>{{else}}<p><a class="button" href="/billing/plans/new?matter_id={{$m.ID}}">New payment plan</a></p>{{end}}
+  {{if .M.Extras.Plans}}<table><thead><tr><th>Payer</th><th>Status</th><th class="num">Total</th><th class="num">Paid</th><th>Next installment</th></tr></thead><tbody>
+  {{range .M.Extras.Plans}}<tr><td><a href="/billing/plans/{{.ID}}">{{.Payer}}</a></td><td>{{.Status}}</td><td class="num">{{money .Total}}</td><td class="num">{{money .Paid}}</td><td>{{if .Next}}{{day .Next}}{{end}}</td></tr>{{end}}
+  </tbody></table>{{end}}{{end}}
 
   {{else if eq $id "trust-activity"}}
   <p class="big-figure">Balance {{money .Pg.Matter.Glance.TrustCents}}</p>

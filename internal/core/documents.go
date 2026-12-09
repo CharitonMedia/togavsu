@@ -374,6 +374,8 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			}
 			// CORE-41: the daily invoices.due_soon module events ride the same tick.
 			a.runDueSoon(ctx)
+			// Payment plans read LawPay every payments.plan_poll_minutes on the same tick.
+			a.runPlanPoll(ctx)
 		})
 	})
 	wg.Wait()
