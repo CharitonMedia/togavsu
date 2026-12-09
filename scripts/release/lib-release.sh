@@ -70,7 +70,7 @@ import re
 import sys
 import tarfile
 
-IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki'.split()
+IDS = 'documents email client-portal quickbooks lawpay-docuseal intake discovery phone phone-zoom phone-google workflows matter-wiki quick-notes todays-docket mileage-log'.split()
 # The core release's images: core, supervisor and Laya, the category model (REL-01).
 CORE_IMAGES = ['togavsu-core', 'togavsu-supervisor', 'togavsu-laya']
 # The only Laya model files the image may ship, as paths under deploy/laya/model/:
@@ -137,7 +137,7 @@ def main(args):
     elif mode == 'tags':
         rows = [line.split() for line in pathlib.Path(a[0]).read_text().splitlines() if line.strip() and not line.lstrip().startswith('#')]
         need(all(len(row) == 2 for row in rows), 'module tags file must contain <id> <tag> lines')
-        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), 'module tags must name each of the 12 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r[0] for r in rows} == set(IDS), 'module tags must name each of the 15 alpha modules exactly once')
         tags = dict(rows)
         for ident in IDS:
             need(re.fullmatch('v' + SEMVER, tags[ident]), 'invalid module tag: ' + tags[ident])
@@ -183,7 +183,7 @@ def main(args):
         doc = load(path)
         need(set(doc) == {'tag', 'modules'} and doc['tag'] == tag, 'modules.json core tag mismatch')
         rows = doc['modules']
-        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), 'modules.json must name all 12 alpha modules exactly once')
+        need(len(rows) == len(IDS) and {r['id'] for r in rows} == set(IDS), 'modules.json must name all 15 alpha modules exactly once')
         keys = set('id repo tag version image digest package package_url package_sha256'.split())
         for row in rows:
             need(set(row) == keys, 'invalid modules.json record shape')

@@ -17,7 +17,7 @@ Source: togavsu-modules-batch2-prd.md as approved, SHA-256 d36dd2781883b9e8b90ab
 - **Outside services are faked in every test.** No test, CI job or default setting reaches Zoom, Google, NotebookLM, a payment service or an AI provider.
 - **AI goes through the core.** Every model call is a createAiCall with a task the manifest declares in ai_tasks. The module never holds a provider key, and the core's router, wall check and call log apply.
 - **Time.** Every stored time is timestamptz. Provider timestamps pass through as ISO strings. Date-only values stay dates. "Today" is computed in the firm's time zone. Unified's naive-timestamp bug is the reason.
-- **Release stays private until Patrick's publish yes.** Release candidates stay draft releases, images stay private, and no listing goes public until Patrick says yes to publishing (planned Dec 14 for the Dec 15 public alpha). On publish day the 14 images go public, the nine batch 2 module repositories go public, and the core and module releases are published, as the [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) records. The build tests against a local marketplace.
+- **Release stays private until Patrick's publish yes.** Release candidates stay draft releases, images stay private, and no listing goes public until Patrick says yes to publishing (planned Dec 14 for the Dec 15 public alpha). On publish day the 18 images go public, the nine batch 2 module repositories and the Quick Notes, Today's Docket and Mileage Log repositories go public, and the core and module releases are published, as the [alpha release decision](../decisions/2026-12-04-alpha-release-pipeline.md) records. The build tests against a local marketplace.
 
 ## 4. Core update: module API update 2
 
@@ -172,7 +172,7 @@ POST /v1/authors/me/packages takes the kit's signed package file as its body, un
 
 ### 17.4 Public marketplace
 
-The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private. The alpha does not need the public marketplace: firms install the 12 signed packages attached to the core release, which its `modules.json` lists.
+The public marketplace deployment, and the marketplace address that replaces the togavsu-marketplace placeholder, wait for Patrick's release word. Until then the build runs and tests a local marketplace, and every listing stays private. The alpha does not need the public marketplace: firms install the 15 signed packages attached to the core release, which its `modules.json` lists.
 
 ### 17.5 Signing and release
 
