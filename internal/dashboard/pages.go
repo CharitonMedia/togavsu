@@ -1253,6 +1253,29 @@ type settingRow struct {
 	Money          string // dollar amount shown after the $ sign
 	Error          string // why the last Save refused this field
 	Shown          string // stored value the form was drawn from; Save writes only what differs from it
+	// GroupHead heads the first setting of a group inside the tab (CORE-46), with the
+	// page that group's settings work with, if any.
+	GroupHead string
+	GroupLink groupLink
+}
+
+// groupLink is the page a settings group works with.
+type groupLink struct{ Href, Text, Label string }
+
+// groupLinks names the page each settings group works with.
+var groupLinks = map[string]groupLink{
+	settings.GroupConnectedCalendars: {"/calendar/connected", "Accounts and the calendars each person uses are set on their own page.", "Open Connected calendars"},
+}
+
+// headGroups marks the first row of each settings group, so the page heads the group.
+func headGroups(rows []settingRow) {
+	prev := ""
+	for i := range rows {
+		if g := rows[i].Group; g != "" && g != prev {
+			rows[i].GroupHead, rows[i].GroupLink = g, groupLinks[g]
+		}
+		prev = rows[i].Group
+	}
 }
 
 type roleLayoutView struct {
@@ -1383,6 +1406,7 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 		}
 		v.Settings = append(v.Settings, row)
 	}
+	headGroups(v.Settings)
 	switch tab {
 	case settings.TabAppearance:
 		// appearance fields filled above

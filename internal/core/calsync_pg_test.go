@@ -759,6 +759,16 @@ func TestCalendarSyncScreens(t *testing.T) {
 		t.Fatal("people table has no row for Riley Placeholder")
 	}
 	submit(t, d.admin, form(t, page, "/calendar/connected/links", "Link Riley Placeholder's calendar"), nil, http.StatusOK)
+	// CORE-46: the Calendar tab heads the group and points to this page; My settings
+	// points each person to their own calendar.
+	tab := d.admin.must(http.StatusOK, "GET", "/admin?tab=calendar", nil).body
+	if !strings.Contains(tab, `<h3 class="setting-group">Connected calendars</h3>`) || !strings.Contains(tab, `href="/calendar/connected"`) ||
+		!strings.Contains(tab, "What outside calendars show") || strings.Contains(tab, googleKeyMarker) {
+		t.Fatal("the Calendar tab has no Connected calendars group")
+	}
+	if me := riley.must(http.StatusOK, "GET", "/me/settings", nil).body; !strings.Contains(me, `href="/calendar/connected#mine"`) {
+		t.Fatal("My settings has no link to the person's own calendar")
+	}
 	// Riley's own calendar section: she links her own calendar (users choose is on).
 	mine := riley.must(http.StatusOK, "GET", "/calendar/connected", nil).body
 	if strings.Contains(mine, "Save Google account") || strings.Contains(mine, "Link firm calendar") {

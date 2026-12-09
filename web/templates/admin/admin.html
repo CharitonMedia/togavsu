@@ -39,6 +39,7 @@
 {{$root := .Root}}{{$tab := .Tab}}{{$adv := .Advanced}}
 <div class="setting-list">
 {{range .Rows}}{{$key := .Key}}{{$id := .Key}}{{if and $adv (ne .Plain "advanced_only")}}{{$id = printf "%s-advanced" .Key}}{{end}}{{$ro := or .Locked (and (not $adv) .ReadOnlyPlain)}}
+{{if and .GroupHead (not $adv)}}<h3 class="setting-group">{{.GroupHead}}</h3>{{with .GroupLink}}{{if .Href}}<p class="hint">{{.Text}} <a href="{{.Href}}">{{.Label}}</a></p>{{end}}{{end}}{{end}}
 <article id="s-{{$id}}" class="setting{{if .Changed}} changed{{end}}{{if .Error}} invalid{{end}}">
   <div class="setting-head">{{if or $ro (eq .Plain "notifications") (eq .Plain "colors")}}<span class="setting-label">{{.Label}}</span>{{else}}<label class="setting-label" for="v-{{$id}}">{{.Label}}</label>{{end}}{{if .Changed}} <span class="tag changed">changed</span>{{end}}</div>
   <div class="setting-body">
