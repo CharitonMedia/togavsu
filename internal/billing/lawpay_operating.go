@@ -5,13 +5,54 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
 
 const kindOperatingPayment = "operating_payment"
+
+// CheckedOperatingFee resolves a price once, before a charge reservation or any
+// gateway call. The returned server amount is the amount to charge, even if an
+// admin changes the setting while this request is in progress.
+func (s *Service) CheckedOperatingFee(ctx context.Context, fee string, expected *domain.Cents) (domain.Cents, error) {
+	if expected == nil {
+		return s.OperatingFee(ctx, fee)
+	}
+	var key string
+	switch fee {
+	case "standard_consultation", "consult_standard":
+		key = "lawpay.consult_fee_cents"
+	case "emergency_consultation", "consult_emergency":
+		key = "lawpay.emergency_fee_cents"
+	default:
+		return 0, domain.Invalid("fee_type", "Invalid fee type")
+	}
+	enabled := s.setting(ctx, "lawpay.consult_fee_enabled") == "true"
+	raw := s.setting(ctx, key)
+	if raw == "" {
+		return s.OperatingFee(ctx, fee)
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	amount := domain.Cents(n)
+	if *expected != amount {
+		return 0, &PaymentError{Code: "consult_fee_changed", Message: "The consultation fee changed. Show the current fee and ask the client to confirm before trying again.", HTTPStatus: http.StatusConflict,
+			Details: struct {
+				AmountCents domain.Cents `json:"amount_cents"`
+				Enabled     bool         `json:"enabled"`
+			}{amount, enabled}}
+	}
+	if !enabled {
+		return 0, &PaymentError{Code: "consult_fee_off", Message: "Consultation fees are off in Admin > Payments.", HTTPStatus: http.StatusUnprocessableEntity}
+	}
+	return amount, nil
+}
 
 // OperatingPayment retains a pre-matter intake charge in core. IntakeReference
 // belongs to ModuleID; it is not a substitute core contact or matter.
@@ -98,8 +139,8 @@ func (s *Service) IntakePayment(ctx context.Context, p domain.Principal, id doma
 	if err := s.allow(ctx, p, domain.ResPayment, domain.ActionRead, ""); err != nil {
 		return OperatingPayment{}, err
 	}
-	if !row.ContactID.IsZero() {
-		if err := s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{ContactID: row.ContactID}}); err != nil {
+	if !row.MatterID.IsZero() || !row.ContactID.IsZero() {
+		if err := s.allowPayment(ctx, p, domain.ActionRead, Payment{Payment: domain.Payment{MatterID: row.MatterID, ContactID: row.ContactID}}); err != nil {
 			return OperatingPayment{}, err
 		}
 	}
@@ -136,4 +177,65 @@ func (s *Service) intakeWriteFailure(ctx context.Context, contact domain.ID, ref
 
 func intakeFailureError(transaction string) error {
 	return &PaymentError{Message: "Your card was charged but we could not finalize the intake record. Please contact the firm immediately and reference transaction " + transaction, Code: "post_charge_write_failed", TransactionID: transaction, HTTPStatus: http.StatusInternalServerError}
+}
+
+// AttachIntakePayment converts the originating module's approved receipt into the
+// same matter payment as RecordConsultPayment, without calling the gateway again.
+func (s *Service) AttachIntakePayment(ctx context.Context, p domain.Principal, id, matter, contact domain.ID) (PayResult, error) {
+	if p.ModuleID == "" || ClientOnly(p) {
+		return PayResult{}, domain.Forbidden("intake module access required")
+	}
+	if matter.IsZero() || contact.IsZero() {
+		return PayResult{}, domain.Invalid("matter_id", "a matter and contact are required")
+	}
+	var result PayResult
+	err := s.write(ctx, p, func(t *txn) error {
+		// Lock the receipt across core processes as well as this service's write lock.
+		if pg, ok := s.d.Store.(*Postgres); ok {
+			var locked string
+			if err := audit.Conn(t.ctx, pg.pool).QueryRowContext(t.ctx, `SELECT id FROM billing_records WHERE kind=$1 AND id=$2 FOR UPDATE`, kindOperatingPayment, string(id)).Scan(&locked); err != nil {
+				return domain.NotFound("operating_payment")
+			}
+		}
+		var receipt OperatingPayment
+		if err := s.d.Store.Get(t.ctx, kindOperatingPayment, string(id), &receipt); err != nil || receipt.ModuleID != p.ModuleID {
+			return domain.NotFound("operating_payment")
+		}
+		if !receipt.MatterID.IsZero() && (receipt.MatterID != matter || receipt.ContactID != contact) {
+			return domain.Conflict("This payment is already attached to another matter or contact.")
+		}
+		if err := s.ValidateConsultPayment(t.ctx, p, contact, matter); err != nil {
+			return err
+		}
+		if !receipt.MatterID.IsZero() {
+			result = receipt.PayResult
+			return nil
+		}
+		if !receipt.OK || receipt.Status != PayCompleted || receipt.Source != BuiltinLawPay || receipt.Destination != DestOperating || receipt.TransactionID == "" {
+			return domain.Conflict("Only an approved operating receipt can be attached.")
+		}
+		if !receipt.ContactID.IsZero() && receipt.ContactID != contact {
+			return domain.Conflict("This payment belongs to another contact.")
+		}
+		row, err := s.buildPayment(t.ctx, p, PaymentInput{ContactID: contact, MatterID: matter, AmountCents: receipt.AmountCents, Destination: DestOperating, Method: "card", Status: PayCompleted, ReferenceNumber: receipt.TransactionID})
+		if err != nil {
+			return err
+		}
+		row.ID = id
+		row.Source, row.FeeType, row.OperatingModuleID = BuiltinLawPay, receipt.FeeType, p.ModuleID
+		now := s.now()
+		row.ProcessedAt = &now
+		if err := s.insertPayment(t, &row); err != nil {
+			return err
+		}
+		receipt.MatterID, receipt.ContactID = matter, contact
+		receipt.UpdatedAt = now
+		if err := t.put(kindOperatingPayment, id, receipt); err != nil {
+			return err
+		}
+		result = receipt.PayResult
+		t.audit(kindOperatingPayment, id, "matter_id", "", string(matter), "Attach intake payment")
+		return nil
+	})
+	return result, err
 }

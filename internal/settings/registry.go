@@ -225,6 +225,9 @@ func UIError(key string, err error) string {
 	case errors.Is(err, ErrReadOnly):
 		return label + " is read only"
 	case errors.Is(err, ErrInvalid):
+		if strings.Contains(err.Error(), consultFeeMessage) {
+			return consultFeeMessage
+		}
 		reason := strings.TrimSpace(strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
 		if reason == "" || reason == key {
 			return "That value is not allowed for " + label + "."
@@ -713,7 +716,12 @@ func redactedIfSecret(def Definition, value string) string {
 	return value
 }
 
+const consultFeeMessage = "Enter a fee in whole dollars of at least $1. To stop charging, turn off consultation fees."
+
 func validate(def Definition, value string) error {
+	if def.Special == "whole_dollars" {
+		return validateSpecial(def, value)
+	}
 	if def.Optional && value == "" && def.Kind != KindBool {
 		return nil
 	}
@@ -777,6 +785,11 @@ func validateSpecial(def Definition, value string) error {
 	switch def.Special {
 	case "":
 		return nil
+	case "whole_dollars":
+		n, ok := centsOf(def, value)
+		if value == "" || !ok || n%100 != 0 || (def.HasMin && int64(n) < def.Min) || (def.HasMax && int64(n) > def.Max) {
+			return fmt.Errorf("%w: %s", ErrInvalid, consultFeeMessage)
+		}
 	case "https_url":
 		u, err := url.Parse(value)
 		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {

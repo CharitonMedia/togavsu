@@ -38,7 +38,7 @@ class LawPayContractTest(unittest.TestCase):
             operation = spec['paths'][path][method]
             self.assertEqual(operation['x-togavsu-access']['scopes'], scopes)
             self.assertEqual(operation['x-togavsu-access']['client'], 'own')
-            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal' if path == '/api/v1/operating/pay' else 'delegated_viewer')
+            self.assertEqual(operation['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal' if path in {'/api/v1/operating/pay', '/api/v1/payments/hosted-fields'} else 'delegated_viewer')
             self.assertNotEqual(operation['security'], [])
 
 
@@ -53,7 +53,7 @@ class LawPayContractTest(unittest.TestCase):
         schema = spec['paths']['/api/v1/portal/pay']['post']['requestBody']['content']['application/json']['schema']
         self.assertIn('Admin > Payments', schema['properties']['amount_cents']['description'])
         self.assertNotIn('maximum', schema['properties']['amount_cents'])
-        operating = spec['paths']['/api/v1/operating/pay']['post']['requestBody']['content']['application/json']['schema']
+        operating = spec['components']['schemas']['OperatingChargeWrite']
         self.assertIn('Ignored', operating['properties']['amount_cents']['description'])
         self.assertNotIn('token_id', operating['required'])
         self.assertIn('built-in LawPay', operating['properties']['token_id']['description'])
@@ -79,5 +79,39 @@ class LawPayContractTest(unittest.TestCase):
         self.assertTrue(token['required'])
         self.assertIn('Completed, failed and reversed payments remain untouched', hook['description'])
         settings = {s['key']: s for s in spec['x-togavsu-settings']}
-        for key, default in {'emergency_fee_cents': 50000, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
+        for key, default in {'consult_fee_enabled': True, 'consult_fee_cents': 17500, 'emergency_fee_cents': 50000, 'min_deposit_cents': 100, 'max_deposit_cents': 5000000, 'pay_session_minutes': 30, 'missed_charge_email_extra': ''}.items():
             self.assertEqual(settings['lawpay.' + key]['default'], default)
+
+    def test_intake_fee_read_and_attach_contract(self):
+        spec = build_spec()
+        read = spec['paths']['/api/v1/payments/consult-fees']['get']
+        self.assertEqual(read['x-togavsu-access']['scopes'], ['settings:read'])
+        self.assertEqual(read['x-togavsu-access']['roles'], ['admin', 'attorney', 'staff', 'accountant'])
+        self.assertEqual(read['x-togavsu-access']['module_delegation'], 'delegated_viewer_or_service_principal')
+        fields = read['responses']['200']['content']['application/json']['schema']['properties']
+        self.assertEqual(fields['standard_cents']['type'], ['integer', 'null'])
+        attach = spec['paths']['/api/v1/operating/payments/{payment_id}/attach']['post']
+        self.assertEqual(attach['x-togavsu-access']['scopes'], ['payments:write'])
+        self.assertTrue(next(p for p in attach['parameters'] if p.get('name') == 'Idempotency-Key')['required'])
+        self.assertEqual(attach['requestBody']['content']['application/json']['schema']['required'], ['matter_id', 'contact_id'])
+
+    def test_operating_price_confirmation_contract(self):
+        spec = build_spec()
+        operation = spec['paths']['/api/v1/operating/pay']['post']
+        body = spec['components']['schemas']['OperatingChargeWrite']
+        self.assertEqual(body['properties']['expected_amount_cents']['type'], 'integer')
+        self.assertNotIn('expected_amount_cents', body['required'])
+        self.assertIn('consult_standard', body['properties']['fee_type']['enum'])
+        self.assertIn('consult_emergency', body['properties']['fee_type']['enum'])
+        refused = spec['components']['schemas']['ConsultFeeChanged']
+        self.assertEqual(refused['properties']['code']['const'], 'consult_fee_changed')
+        details = refused['properties']['details']
+        self.assertEqual(set(details['required']), {'amount_cents', 'enabled'})
+        self.assertEqual(details['properties']['amount_cents']['type'], 'integer')
+        self.assertEqual(details['properties']['enabled']['type'], 'boolean')
+        self.assertIn({'$ref': '#/components/schemas/ConsultFeeChanged'}, operation['responses']['409']['content']['application/json']['schema']['oneOf'])
+        self.assertIn('original stored result', operation['description'])
+        tool = next(tool for tool in render_mcp(spec)['tools'] if tool['name'] == 'chargeOperatingFee')
+        self.assertIn('expected_amount_cents', tool['description'])
+        self.assertIn('consult_fee_changed', tool['description'])
+        self.assertEqual(tool['path'], '/api/v1/operating/pay')

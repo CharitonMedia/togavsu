@@ -94,6 +94,13 @@ func (a *App) LoadSampleFirm(ctx context.Context) (summary SampleSummary, err er
 			err = fmt.Errorf("sample load stopped; reset or restore this test install before loading again: %w", err)
 		}
 	}()
+	if demo.Enabled {
+		for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "15000", "lawpay.emergency_fee_cents": "40000"} {
+			if _, err = a.Settings.Set(ctx, k, v, admin); err != nil {
+				return summary, err
+			}
+		}
+	}
 	caller := identity.Caller{Principal: admin, Scopes: []string{"users:write"}}
 	var attorneys, staff []domain.User
 	for _, spec := range []struct {

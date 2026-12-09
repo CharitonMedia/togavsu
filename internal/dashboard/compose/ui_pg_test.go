@@ -1083,8 +1083,8 @@ func TestUIAdminSettingsSaveOnce(t *testing.T) {
 
 	// Whole-cent money settings show dollars and store cents.
 	pay := e.admin.must(http.StatusOK, "GET", "/admin?tab=payments", nil).body
-	if fee := between(pay, `<article id="s-lawpay.consult_fee_cents"`, "</article>"); !strings.Contains(fee, `value="175.00"`) || !strings.Contains(fee, "setting-prefix") {
-		t.Fatalf("consultation fee should show $ 175.00: %s", fee)
+	if fee := between(pay, `<article id="s-lawpay.consult_fee_cents"`, "</article>"); !strings.Contains(fee, `name="lawpay.consult_fee_cents:value" inputmode="decimal" value="175.00"`) || !strings.Contains(fee, "setting-prefix") {
+		t.Fatalf("consultation fee should start at $175: %s", fee)
 	}
 	v = settingsFormValues(pay)
 	v.Set("lawpay.consult_fee_cents:value", "200")
@@ -1442,7 +1442,11 @@ func altValue(d settings.Definition) (string, bool) {
 	case settings.KindInt, settings.KindCents:
 		var n int64
 		fmt.Sscan(d.Default, &n)
-		for _, c := range []int64{n + 1, n - 1, d.Min, d.Max} {
+		step := int64(1)
+		if d.Special == "whole_dollars" {
+			step = 100
+		}
+		for _, c := range []int64{n + step, n - step, d.Min, d.Max} {
 			if c != n && (!d.HasMin || c >= d.Min) && (!d.HasMax || c <= d.Max) {
 				if d.Key == "billing.time_increment_minutes" {
 					return "15", true
