@@ -18,7 +18,9 @@ type MigrationPreviewRow struct {
 
 // MigrationAdmin backs the Migration import admin tab (CORE-37 / PRD 8.22).
 type MigrationAdmin interface {
-	// Panel is optional preview/notice data for the tab.
+	// Panel is optional preview/notice data for the tab. Its "matters" entry, a
+	// practice.MatterList of the matters p can pick, feeds the Opening invoices matter
+	// picker; without it the form takes a typed matter id.
 	Panel(r *http.Request, p domain.Principal) (any, error)
 	// Act runs opening-invoice or CSV import and returns a notice.
 	Act(r *http.Request, p domain.Principal, action string) (string, error)

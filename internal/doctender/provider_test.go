@@ -462,7 +462,7 @@ func (f *fakeAI) transcribe(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"text": "steady tone", "duration": float64(len(pcm)) / float64(per), "segments": segs})
 }
 
-// fakeWriteUp is a write-up in the staff portal's sections that repeats the first
+// fakeWriteUp is a write-up in writeUpSections order that repeats the first
 // segment line and the first transcript line it was given, so a test sees it read both.
 func fakeWriteUp(body string) string {
 	seen, said := "nothing on screen", "nothing said"

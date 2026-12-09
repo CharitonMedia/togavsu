@@ -7,7 +7,7 @@ import (
 )
 
 // History returns the audit rows for an invoice, time entry, expense or payment, newest first,
-// after the same read check as the record itself (PRD 8.14 edit history).
+// after the same read check as the record itself.
 // Edit history is staff-only: its rows carry internal notes, dispute notes, reasons and whole
 // staff records that the client allowlist (InvoiceClient) hides, so a client-only principal is
 // refused here for every surface (API, pages, MCP).

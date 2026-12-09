@@ -87,10 +87,12 @@ An expense recorded with a markup keeps it and bills with it, even after the fir
 A billed expense can change only after its invoice is voided.
 
 ## Activity and expense types {#billing-types}
-<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, markup -->
+<!-- template: billing/types.html | path: /billing/types | where: Administrative > Time and billing > Activity and expense types | keywords: activity types, expense types, add type, rename type, remove type, delete type, markup -->
 Admins open this screen from **Activity and expense types** on Administrative > Time and billing. Time entries pick their activity from the first list, and expenses pick their type from the second.
 
 To add a type, type its name under the list and click **Add**. To rename one, change its name and click the list's Save button. To remove one, untick **Active** and save. It drops off the time and expense forms, and entries that already use it keep it. Tick it again to bring it back.
+
+To delete a type for good, click **Delete** on its row. Togavsu deletes it only when no time entry, open timer, or expense uses it; otherwise it says how many do, and you untick **Active** instead.
 
 While expense markup is on, the expense list also has a **Markup %** box for each type. A new expense of that type gets that markup. Leave it blank to use the firm's **Expense markup** setting.
 
@@ -114,7 +116,7 @@ Only admins open the Administrative page. Three of its tabs hold the firm's bill
 
 [Migration import](/help/topics/admin-migration) has two panels for bringing open balances over from an old system:
 
-- **Opening invoices** enters one client's open balance as a sent invoice with a Balance forward line. Fill in the matter id (the last part of the matter's page address), the old invoice number, the invoice date, and the amount due. The due date, amount paid to date, message, the old invoice's file, a contact email, and a reference from the old system are optional. Click **Import opening invoice**.
+- **Opening invoices** enters one client's open balance as a sent invoice with a Balance forward line. Pick the matter; closed matters are listed too, since an old balance can sit on one. Then fill in the old invoice number, the invoice date, and the amount due. The due date, amount paid to date, message, the old invoice's file, a contact email, and a reference from the old system are optional. Click **Import opening invoice**.
 - **CSV upload** takes one opening invoice per row, with the columns the panel lists. The first upload shows a preview and writes nothing. Tick **Commit after preview** and upload the same file again to write it. The whole file goes in or none of it does. A row whose reference was imported before is skipped.
 
 Set **Starting invoice number** on the Time and billing tab before you import. Imported invoices keep their old numbers, and an old number at or above the starting number is refused.
