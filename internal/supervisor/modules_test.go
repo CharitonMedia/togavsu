@@ -3,6 +3,7 @@ package supervisor
 import (
 	"archive/tar"
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -24,6 +25,7 @@ type fakeEngine struct {
 	containers map[string]*fakeContainer
 	order      []string
 	failPut    bool
+	failLogs   bool
 	next       int
 }
 
@@ -35,6 +37,12 @@ type fakeContainer struct {
 	data     map[string]string
 	state    string
 	networks map[string]any
+	// logs are the lines GET .../logs returns, as stdout frames, or as plain text
+	// when tty is set.
+	logs []string
+	tty  bool
+	// badLogs sends one good frame and then bytes that aren't a frame.
+	badLogs bool
 }
 
 func newFakeEngine() *fakeEngine {
@@ -154,6 +162,29 @@ func (e *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				c.data[r.URL.Query().Get("path")+h.Name] = string(raw)
 			}
 			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && action == "logs":
+			q := r.URL.Query()
+			if e.failLogs || q.Get("stdout") != "1" || q.Get("stderr") != "1" || q.Get("timestamps") != "1" {
+				http.Error(w, "logs", http.StatusInternalServerError)
+				return
+			}
+			for _, line := range c.logs {
+				if c.tty {
+					_, _ = w.Write([]byte(line))
+					continue
+				}
+				hdr := make([]byte, 8)
+				hdr[0] = 1
+				binary.BigEndian.PutUint32(hdr[4:], uint32(len(line)))
+				_, _ = w.Write(append(hdr, line...))
+			}
+			if c.badLogs {
+				_, _ = w.Write([]byte("plain text, not a frame\n"))
+			}
+		case r.Method == http.MethodGet && action == "json":
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": c.id, "Name": "/" + c.name,
+				"State": map[string]any{"Status": c.state, "Running": c.state == "running"}, "Config": map[string]any{"Tty": c.tty},
+				"NetworkSettings": map[string]any{"Networks": c.networks}})
 		case r.Method == http.MethodPost && action == "start":
 			if c.state == "running" {
 				w.WriteHeader(http.StatusNotModified)

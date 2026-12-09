@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
@@ -19,6 +20,28 @@ type MatterChoice struct {
 type AttorneyChoice struct {
 	ID   domain.ID `json:"user_id"`
 	Name string    `json:"name"`
+}
+
+// MatterLister lists the matters a caller can pick. PracticeMatters satisfies it; when
+// Deps.Matters also implements it, calendar forms offer a matter picker by name.
+type MatterLister interface {
+	MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
+}
+
+// MatterChoices lists matters for the calendar's matter pickers. Practice checks the walls.
+// ok is false when matters can't be listed; the form then takes a typed matter id.
+func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) (out practice.MatterLists, ok bool, err error) {
+	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
+		return out, false, err
+	}
+	lister, ok := s.d.Matters.(MatterLister)
+	if !ok {
+		return out, false, nil
+	}
+	if out, err = lister.MatterLists(ctx, p); err != nil {
+		return out, false, err
+	}
+	return out, true, nil
 }
 
 // UserLister lists firm users. identity's user repository satisfies it; when Deps.Users

@@ -209,7 +209,7 @@ COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE f
 	return r, nil
 }
 
-// File viewer actions (staff portal documents/[id]/view and api/documents/[id]/tender).
+// File viewer actions: process a file Doc Tender never read, or run a finished one again.
 const (
 	ActionProcess = "process" // a file Doc Tender never processed
 	ActionRerun   = "rerun"   // a finished file: run naming and category again
@@ -627,6 +627,10 @@ type pageData struct {
 	Spend     []SpendRow
 	Enabled   bool
 	Choices   map[string][]string
+	// Matters is the Assign matter picker. HasMatters is false when matters can't be
+	// listed, and the form takes a typed matter id instead.
+	Matters    practice.MatterList
+	HasMatters bool
 }
 
 type itemRow struct {
@@ -737,6 +741,7 @@ func (h *Handler) itemPage(w http.ResponseWriter, r *http.Request) {
 	count, _ := h.Svc.OpenCount(r.Context(), p)
 	data := pageData{Title: "Review: " + row.FileName, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: true, Item: &row, Cats: cats,
 		OpenCount: count, Notice: r.URL.Query().Get("notice")}
+	data.Matters, data.HasMatters = h.Svc.PickableMatters(r.Context(), p)
 	h.render(w, r, "item.html", data, http.StatusOK)
 }
 

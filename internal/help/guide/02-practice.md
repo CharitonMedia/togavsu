@@ -73,13 +73,13 @@ The Contact info panel lists emails, phones, and addresses. Click **Add email**,
 
 The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 
-The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees Attorneys and admins only in its place.
+The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees a line saying only attorneys and admins can see or set it.
 
 Edit history lists every change, with when, who, and the old and new values.
 
 ## Notes {#practice-notes}
 <!-- template: practice/notes.html | path: /practice/notes | where: Communications > Notes | keywords: search notes, pinned, tags -->
-Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. The Matter id and Author user id boxes narrow it too. A matter's id is the last part of its page address, after /practice/matters/. A user's id is the last part of the address that user's **Edit** link opens on Administrative > Users and roles, so only an admin can look it up. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
+Use Communications > Notes to find a note on any matter or contact you can see. Search the title and body, or narrow the list by tag or by a From and To date. Pick a matter, or type an author's user id in **Author user id**, to narrow it further. The matter list shows only matters you can see. It stops at the API maximum page size setting, 200 by default; for a matter past that, type its id, the last part of its page address. A user's id is the last part of the address that user's **Edit** link opens on Administrative > Users and roles, so only an admin can look it up. Click **Filter** to apply. Pinned notes come first, then the newest. A page holds 25 notes by default. Click **Next page** for more.
 
 ## Activities Feed {#practice-activity}
 <!-- template: practice/activity.html | path: /practice/activity | where: Activity > Activities Feed | keywords: recent activity, clients, staff, agents -->

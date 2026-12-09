@@ -2,10 +2,12 @@ package practice
 
 import (
 	"context"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -49,7 +51,7 @@ type contactFixture struct {
 	admin, attorney, staff domain.Principal
 	area                   domain.ID
 	matter, other          domain.Matter
-	// The firm's contact custom fields (PRD 8.14) the fixture defines: details such as
+	// The contact custom fields the fixture defines: details such as
 	// gender, marital status, citizenship and employer are not core contact columns.
 	gender, marital, citizen, employer FieldDef
 }
@@ -187,15 +189,15 @@ func TestNewContactFormCreatesPersonWithDetails(t *testing.T) {
 	if strings.Contains(page, `name="county_id"`) || strings.Contains(page, " County") {
 		t.Fatal("contact page still offers an address county")
 	}
-	if strings.Contains(page, secret) || strings.Contains(page, "6789") {
+	if strings.Contains(page, secret) || lastFour.MatchString(page) {
 		t.Fatal("attorney page shows the SSN")
 	}
 	staffPage := getHTML(t, f.svc, f.staff, "/practice/contacts/"+string(id))
-	if strings.Contains(staffPage, secret) || strings.Contains(staffPage, "6789") || !strings.Contains(staffPage, "Attorneys and admins only") || strings.Contains(staffPage, "On file") {
+	if strings.Contains(staffPage, secret) || lastFour.MatchString(staffPage) || !strings.Contains(staffPage, "Only attorneys and admins can see or set this.") || strings.Contains(staffPage, "On file") {
 		t.Fatal("staff page shows the SSN or its status")
 	}
 	// The label is true: an admin sees whether the SSN is on file.
-	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || strings.Contains(adminPage, "6789") {
+	if adminPage := getHTML(t, f.svc, f.admin, "/practice/contacts/"+string(id)); !strings.Contains(adminPage, "On file") || lastFour.MatchString(adminPage) {
 		t.Fatal("admin page does not show the SSN status")
 	}
 	status, api := getAPI(t, f.svc, f.attorney, "/api/v1/contacts/"+string(id))
@@ -835,7 +837,7 @@ func TestEditEmailVersionsTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	today := f.svc.today()
+	today := f.svc.today(ctx)
 	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/emails/"+string(old.ID),
 		url.Values{"email": {"lia@new.example"}, "label": {"home"}, "primary": {"1"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
@@ -901,7 +903,7 @@ func TestEditAddressVersionsTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	today := f.svc.today()
+	today := f.svc.today(ctx)
 	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/addresses/"+string(old.ID),
 		url.Values{"address_label": {"home"}, "line1": {"9 Oak St"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}, "primary": {"1"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
@@ -1027,3 +1029,34 @@ func TestNewContactFormShowsCurrentWording(t *testing.T) {
 		}
 	}
 }
+
+// The phone, start date and tag refusals read as plain instructions and keep the
+// validation code and field an API caller matches on.
+func TestContactRefusalsUsePlainWording(t *testing.T) {
+	f := newContactFixture(t)
+	ctx := context.Background()
+	row, err := f.svc.CreateContact(ctx, f.staff, ContactInput{Kind: KindPerson, GivenName: "Nell", FamilyName: "Gray"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, phoneErr := f.svc.AddPhone(ctx, f.staff, row.ID, "", "660-555-0100", "2026-03-14", true)
+	_, dateErr := f.svc.AddPhone(ctx, f.staff, row.ID, "", "+16605550100", "3/14/2026", true)
+	_, tagErr := f.svc.AddContactTag(ctx, f.staff, row.ID, "  ")
+	for _, c := range []struct {
+		err          error
+		field, words string
+	}{
+		{phoneErr, "phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100"},
+		{dateErr, "effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14"},
+		{tagErr, "tag", "enter a tag"},
+	} {
+		var api *domain.APIError
+		if !errors.As(c.err, &api) || api.Code != domain.CodeValidation || api.Field != c.field || api.Message != c.words {
+			t.Fatalf("want %s %q, got %v", c.field, c.words, c.err)
+		}
+	}
+}
+
+// lastFour finds the test SSN's last four digits standing on their own, not inside a
+// generated id that happens to contain them.
+var lastFour = regexp.MustCompile(`(^|[^0-9A-Za-z])6789([^0-9A-Za-z]|$)`)
