@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -101,16 +102,34 @@ var funcs = template.FuncMap{
 	},
 }
 
-// when shows t in the firm's time zone with the zone's abbreviation. Zero is blank.
-func (h *Handler) when(t time.Time) string {
-	if t.IsZero() {
-		return ""
+// whenIn is the "when" template func for loc: t with the zone's abbreviation. Zero is
+// blank.
+func whenIn(loc *time.Location) func(time.Time) string {
+	return func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(loc).Format("Jan 2, 2006 15:04 MST")
 	}
-	loc := h.zone.Load()
-	if loc == nil {
-		loc = time.UTC
+}
+
+// execute runs the named template with "when" in the firm's time zone for r. The zone
+// comes from r alone; each zone has its own clone of the template set.
+func (h *Handler) execute(r *http.Request, w io.Writer, name string, v any) error {
+	loc := time.UTC
+	if h.Svc != nil {
+		loc = h.Svc.firmZone(r.Context())
 	}
-	return t.In(loc).Format("Jan 2, 2006 15:04 MST")
+	t, ok := h.zoned.Load(loc.String())
+	if !ok {
+		c, err := h.tpl.Clone()
+		if err != nil {
+			return err
+		}
+		c.Funcs(template.FuncMap{"when": whenIn(loc)})
+		t, _ = h.zoned.LoadOrStore(loc.String(), c)
+	}
+	return t.(*template.Template).ExecuteTemplate(w, name, v)
 }
 
 // activeEntry is the sidebar entry whose path is the longest prefix of path. A screen no
@@ -232,11 +251,8 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 }
 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, code int, name string, v any) {
-	if h.Svc != nil {
-		h.zone.Store(h.Svc.firmZone(r.Context()))
-	}
 	var buf bytes.Buffer
-	if err := h.tpl.ExecuteTemplate(&buf, name, v); err != nil {
+	if err := h.execute(r, &buf, name, v); err != nil {
 		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}

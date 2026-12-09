@@ -56,10 +56,7 @@ var funcs = template.FuncMap{
 
 // dateIn is t's date in loc, the firm's time zone. Nil is UTC.
 func dateIn(t time.Time, loc *time.Location) string {
-	if loc == nil {
-		loc = time.UTC
-	}
-	return t.In(loc).Format("2006-01-02")
+	return t.In(zoneOr(loc)).Format("2006-01-02")
 }
 
 // Matters lists matters for the page pickers. practice.Memory and Durable satisfy it.
@@ -147,7 +144,8 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 		h.fail(w, r, err)
 		return p, nil, false
 	}
-	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: h.Svc.now().Format("2006-01-02"), Labels: map[string]string{}, Zone: h.Svc.zone(r.Context())}
+	zone := h.Svc.zone(r.Context())
+	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: dateIn(h.Svc.now(), zone), Labels: map[string]string{}, Zone: zone}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}
@@ -622,7 +620,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice")}
+	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"), Zone: h.Svc.zone(r.Context())}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}

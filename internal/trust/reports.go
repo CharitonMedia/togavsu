@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -41,7 +42,7 @@ func (s *Service) ClientLedger(ctx context.Context, who domain.Principal, client
 	if err != nil {
 		return Report{}, err
 	}
-	return ledgerReport("trust-client-ledger", entries), nil
+	return ledgerReport("trust-client-ledger", entries, s.zone(ctx)), nil
 }
 
 // AccountLedger is one account's entries with a running balance between two dates. The
@@ -57,16 +58,17 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	if from != "" && !validDate(from) {
 		return Report{}, domain.Invalid("from_date", "use YYYY-MM-DD")
 	}
+	loc := s.zone(ctx)
 	var opening int64
 	var in []Entry
 	for _, e := range entries {
-		if from != "" && micro(e.CreatedAt) < dayStart(from) {
+		if from != "" && micro(e.CreatedAt) < dayStart(from, loc) {
 			opening += int64(e.Signed)
 			continue
 		}
 		in = append(in, e)
 	}
-	rep := ledgerReport("trust-account-ledger", in)
+	rep := ledgerReport("trust-account-ledger", in, loc)
 	if from != "" {
 		run := opening
 		for _, r := range rep.Rows {
@@ -79,7 +81,8 @@ func (s *Service) AccountLedger(ctx context.Context, who domain.Principal, accou
 	return rep, nil
 }
 
-func ledgerReport(name string, entries []Entry) Report {
+// ledgerReport dates each row by its day in loc, the firm's time zone.
+func ledgerReport(name string, entries []Entry, loc *time.Location) Report {
 	rep := Report{Report: name, Columns: []string{"date", "entry_id", "trust_account_id", "client_id", "matter_id", "entry_type", "method", "description", "amount", "balance", "reverses_entry_id"}, Rows: []map[string]string{}}
 	var run int64
 	for _, e := range entries {
@@ -89,7 +92,7 @@ func ledgerReport(name string, entries []Entry) Report {
 			rev = string(*e.ReversesEntryID)
 		}
 		rep.Rows = append(rep.Rows, map[string]string{
-			"date": e.CreatedAt.Format("2006-01-02"), "entry_id": string(e.ID), "trust_account_id": string(e.TrustAccountID),
+			"date": dateIn(e.CreatedAt, loc), "entry_id": string(e.ID), "trust_account_id": string(e.TrustAccountID),
 			"client_id": string(e.ClientID), "matter_id": string(e.MatterID), "entry_type": e.EntryType, "method": e.Method,
 			"description": e.Description, "amount": e.Signed.String(), "balance": domain.Cents(run).String(), "reverses_entry_id": rev,
 		})

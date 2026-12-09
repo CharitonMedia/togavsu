@@ -225,6 +225,9 @@ func (s *Service) publish(ctx context.Context, joined bool, events []Event) {
 
 // zone is the firm's time zone (firm.time_zone). Blank or unreadable is UTC.
 func (s *Service) zone(ctx context.Context) *time.Location {
+	if s.settings == nil {
+		return time.UTC
+	}
 	if loc, err := domain.LoadZone(s.setting(ctx, "firm.time_zone")); err == nil {
 		return loc
 	}
@@ -303,18 +306,24 @@ func validDate(s string) bool {
 	return err == nil
 }
 
-// dayEnd is the first microsecond after the UTC date d.
-// ponytail: ceiling: report and reconciliation dates are UTC days, not firm-time-zone
-// days. Upgrade path: convert with the firm.time_zone setting. Trigger: a firm west of
-// UTC posts entries in the evening of a statement date.
-func dayEnd(d string) int64 {
-	t, _ := time.Parse("2006-01-02", d)
-	return micro(time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, time.UTC))
+// dayEnd is the first microsecond after the date d in loc, the firm's time zone.
+func dayEnd(d string, loc *time.Location) int64 {
+	t, _ := time.ParseInLocation("2006-01-02", d, zoneOr(loc))
+	return micro(t.AddDate(0, 0, 1))
 }
 
-func dayStart(d string) int64 {
-	t, _ := time.Parse("2006-01-02", d)
+// dayStart is midnight at the start of the date d in loc, the firm's time zone.
+func dayStart(d string, loc *time.Location) int64 {
+	t, _ := time.ParseInLocation("2006-01-02", d, zoneOr(loc))
 	return micro(t)
+}
+
+// zoneOr is loc, or UTC when loc is nil.
+func zoneOr(loc *time.Location) *time.Location {
+	if loc == nil {
+		return time.UTC
+	}
+	return loc
 }
 
 func trimmed(s string) string { return strings.TrimSpace(s) }

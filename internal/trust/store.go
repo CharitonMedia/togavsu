@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
@@ -54,8 +55,8 @@ func (s *Service) entry(ctx context.Context, id domain.ID) (Entry, error) {
 }
 
 // entryWhere is the WHERE conditions and arguments for f's matter, client, account and
-// date filters.
-func entryWhere(f EntryFilter) ([]string, []any) {
+// date filters. Dates are days in loc, the firm's time zone.
+func entryWhere(f EntryFilter, loc *time.Location) ([]string, []any) {
 	var where []string
 	var args []any
 	add := func(cond string, v any) {
@@ -72,10 +73,10 @@ func entryWhere(f EntryFilter) ([]string, []any) {
 		add("trust_account_id =", string(f.TrustAccountID))
 	}
 	if f.FromDate != "" {
-		add("created_at >=", dayStart(f.FromDate))
+		add("created_at >=", dayStart(f.FromDate, loc))
 	}
 	if f.ToDate != "" {
-		add("created_at <", dayEnd(f.ToDate))
+		add("created_at <", dayEnd(f.ToDate, loc))
 	}
 	return where, args
 }
@@ -90,7 +91,7 @@ type balanceSum struct {
 // so a balance report reads one row per group instead of every entry. The ledger is still
 // the only source; each group's matter is checked by the caller.
 func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum, error) {
-	where, args := entryWhere(f)
+	where, args := entryWhere(f, s.zone(ctx))
 	q := `SELECT trust_account_id, client_id, matter_id, SUM(amount_cents) FROM trust_ledger`
 	if len(where) > 0 {
 		q += ` WHERE ` + strings.Join(where, " AND ")
@@ -112,7 +113,7 @@ func (s *Service) balanceSums(ctx context.Context, f EntryFilter) ([]balanceSum,
 }
 
 func (s *Service) entries(ctx context.Context, f EntryFilter) ([]Entry, error) {
-	where, args := entryWhere(f)
+	where, args := entryWhere(f, s.zone(ctx))
 	add := func(cond string, v any) {
 		args = append(args, v)
 		where = append(where, cond+" $"+strconv.Itoa(len(args)))
