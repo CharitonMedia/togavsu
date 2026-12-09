@@ -759,8 +759,9 @@ func fixedSite(path, fn string) bool {
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/trust/service.go"):
-		// A date's end is the next calendar day in the firm's zone. Not a firm limit.
-		return fn == "dayEnd"
+		// A date's bounds are calendar days in the firm's zone, and UTC-12 is the
+		// westernmost zone there is. Not firm limits.
+		return fn == "dayEnd" || fn == "dayStart" || fn == "latestDayEnd" || fn == "localMidnight"
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"
