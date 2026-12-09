@@ -3165,7 +3165,10 @@ SCHEMAS = _register(
         "Backup": _meta(
             {
                 "id": _BACKUP_ID,
-                "status": _enum(["running", "completed", "failed"]),
+                "status": _enum(
+                    ["completed", "deleting"],
+                    "The supervisor records a backup only after its archive and checksum are written, so a listed backup is completed. deleting means a delete started and didn't finish, most often because a destination copy couldn't be removed; delete it again to finish.",
+                ),
                 "checksum": {"type": "string", "description": "SHA-256 of the encrypted archive, as the downloaded file and every destination copy must match."},
                 "bytes": {"type": "integer", "minimum": 0},
                 "kind": _enum(["nightly", "pre_update", "manual", "safety", "imported"]),
@@ -3539,7 +3542,7 @@ SCHEMAS = _register(
                 "title": {"type": "string", "minLength": 1},
                 "body": {"type": "string", "description": "Markdown body. The core sanitizes it when it renders the page."},
                 "keywords": _arr({"type": "string"}, "Search keywords."),
-                "covers": _arr({"type": "string"}, "Ids of the widgets and tabs this page covers."),
+                "covers": _arr({"type": "string"}, "What this page covers. Each entry starts with the module id and a dot, such as matter-clock.hours, or with /modules/ and the module id. If any entry breaks this rule, core doesn't publish the guide and records the refusal as the module's last error."),
             },
             ["id", "title"],
             "One guide page.",
@@ -3557,7 +3560,7 @@ SCHEMAS = _register(
                 "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
                 "title": {"type": "string", "minLength": 1},
                 "placement": _enum(["home", "matter", "client"]),
-                "path": {"type": "string", "pattern": "^/", "description": "Module path such as /tab."},
+                "path": {"type": "string", "pattern": "^/", "description": "Path the module serves the tab at under /m/{module_id}, such as /tab. It starts with one slash and can't contain \"..\"."},
                 "params": _arr({"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"}, "Query parameters the core passes through."),
                 "nav": {"type": "boolean", "default": True, "description": "False keeps a client tab out of portal navigation."},
             },
@@ -3695,7 +3698,7 @@ SCHEMAS = _register(
         ),
         "ModuleManifest": _obj(
             {
-                "id": _module_id("Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
+                "id": _module_id("Module slug, 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit. It's the same pattern as the {module_id} path parameter. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
                 "name": {"type": "string", "minLength": 1},
                 "version": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"},
                 "author": {"type": "string", "minLength": 1},
@@ -4208,6 +4211,11 @@ QUERY = {
     ),
     "format": _query("format", _enum(["json", "csv"]), "json is the default. csv returns text/csv."),
     "q": _query("q", {"type": "string"}, "Case-insensitive substring."),
+    "tab": _query(
+        "tab",
+        {"type": "string"},
+        "Lists only the settings on this tab, such as agents_and_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way.",
+    ),
     "archived": _query("archived", {"type": "boolean"}, "Filter by the archived flag. Default lists omit archived rows."),
     "kind": _query("kind", {"type": "string"}, "Kind filter. The operation description lists the values."),
     "tag": _query("tag", {"type": "string"}, "Tag filter."),

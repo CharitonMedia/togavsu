@@ -172,19 +172,19 @@ func (s *Service) Pump(ctx context.Context) (int, error) {
 		}
 		pageAt, pageID := horizon, "" // id > '' takes every event stamped at the horizon
 		for {
-			rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, action, record_type, record_id, COALESCE(matter_id, '') FROM core.events
+			rows, err := s.q(ctx).QueryContext(ctx, `SELECT id, created_at, action, record_type, record_id, COALESCE(matter_id, ''), module_id FROM core.events
 WHERE created_at > $1 OR (created_at = $1 AND id > $2) ORDER BY created_at, id LIMIT $3`, pageAt, pageID, limits().PumpBatch)
 			if err != nil {
 				return err
 			}
 			type ev struct {
-				id, action, rtype, rid, matter string
-				at                             int64
+				id, action, rtype, rid, matter, module string
+				at                                     int64
 			}
 			var evs []ev
 			for rows.Next() {
 				var e ev
-				if err := rows.Scan(&e.id, &e.at, &e.action, &e.rtype, &e.rid, &e.matter); err != nil {
+				if err := rows.Scan(&e.id, &e.at, &e.action, &e.rtype, &e.rid, &e.matter, &e.module); err != nil {
 					rows.Close()
 					return err
 				}
@@ -196,7 +196,7 @@ WHERE created_at > $1 OR (created_at = $1 AND id > $2) ORDER BY created_at, id L
 			}
 			for _, e := range evs {
 				n, err := s.enqueue(ctx, mods, domain.Event{Meta: domain.Meta{ID: domain.ID(e.id), CreatedAt: time.UnixMicro(e.at).UTC()}, Action: e.action,
-					RecordType: e.rtype, RecordID: domain.ID(e.rid), MatterID: domain.ID(e.matter)})
+					RecordType: e.rtype, RecordID: domain.ID(e.rid), MatterID: domain.ID(e.matter), ModuleID: e.module})
 				if err != nil {
 					return err
 				}
@@ -499,6 +499,10 @@ func (s *Service) mayRead(ctx context.Context, m *Installed, ev domain.Event, ca
 		if ok, err := s.d.PaymentReadable(ctx, m.ID, ev); err != nil || !ok {
 			return false, err
 		}
+	}
+	// An upload event goes only to the module that opened the upload.
+	if ev.RecordType == "file_upload" && ev.ModuleID != m.ID {
+		return false, nil
 	}
 	// Ordinary file events expose file identifiers. Check the same live service
 	// principal read policy before queueing them.
@@ -805,7 +809,7 @@ func (s *Service) sendable(ctx context.Context, module, sender, payload string) 
 	if err != nil {
 		return nil, false, err
 	}
-	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, payload))
+	ok, err := s.moduleMayRead(ctx, in, deliveryEvent(p.ID, module, payload))
 	if err != nil || !ok {
 		return nil, err == nil, err
 	}
@@ -935,7 +939,7 @@ ORDER BY created_at DESC, id DESC LIMIT $4`, q.Module, at, id, q.Limit+one)
 		}
 		for _, d := range batch {
 			at, id = d.created, d.ID
-			ev := deliveryEvent(d.EventID, d.payload)
+			ev := deliveryEvent(d.EventID, d.Module, d.payload)
 			if !ev.MatterID.IsZero() {
 				ok, seen := readable[ev.MatterID]
 				if !seen {
@@ -988,12 +992,17 @@ func coreBroadcast(sender, action string) bool {
 	return sender == "" && action != grantEvent && !directEvents[action]
 }
 
-// deliveryEvent reads back the event a queued payload names.
-func deliveryEvent(eventID, payload string) domain.Event {
+// deliveryEvent reads back the event a queued payload names. A file_upload event is
+// queued only to the module that opened the upload, so the row's module is its owner.
+func deliveryEvent(eventID, module, payload string) domain.Event {
 	var p EventPayload
 	_ = json.Unmarshal([]byte(payload), &p)
-	return domain.Event{Meta: domain.Meta{ID: domain.ID(eventID)}, Action: p.Action, RecordType: p.RecordType,
+	ev := domain.Event{Meta: domain.Meta{ID: domain.ID(eventID)}, Action: p.Action, RecordType: p.RecordType,
 		RecordID: domain.ID(p.RecordID), MatterID: domain.ID(p.MatterID)}
+	if ev.RecordType == "file_upload" {
+		ev.ModuleID = module
+	}
+	return ev
 }
 
 // Run pumps and delivers until ctx ends, every interval. The core starts it beside its

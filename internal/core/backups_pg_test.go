@@ -556,3 +556,13 @@ func TestBackupsAreAdminOnlyAuditedAndOnMCP(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+// A listed backup reports deleting while a started delete hasn't finished.
+func TestBackupStatusFollowsTheSupervisorRecord(t *testing.T) {
+	if got := backupJSON(supBackup{ID: "20261112T090000Z-0123456789abcdef"})["status"]; got != "completed" {
+		t.Fatalf("finished backup status %v", got)
+	}
+	if got := backupJSON(supBackup{ID: "20261112T090000Z-0123456789abcdef", Deleting: true})["status"]; got != "deleting" {
+		t.Fatalf("half-deleted backup status %v", got)
+	}
+}

@@ -42,6 +42,7 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 	}
 	hidden, normal := makeFile(hiddenName, true), makeFile(normalName, false)
 	fullActivity, err := x.app.Practice.Activity(ctx, x.principal(x.atty), practice.ActivityQuery{})
+	ownUploads := x.count(`SELECT COUNT(*) FROM core.events WHERE action='file_upload.created' AND actor_id=$1`, x.principal(x.atty).UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,6 +111,10 @@ func TestCoreUpdate2DFileEventVisibility(t *testing.T) {
 			hiddenCount := 4
 			if who.only {
 				hiddenCount = 0
+			}
+			// Only the uploader sees file_upload.created for their own uploads.
+			if who.name != "attorney" {
+				hiddenCount += ownUploads
 			}
 			if activity.All != fullActivity.All-hiddenCount || activity.Staff != fullActivity.Staff-hiddenCount {
 				t.Fatalf("hidden file events leaked into tab counts: %+v", activity)

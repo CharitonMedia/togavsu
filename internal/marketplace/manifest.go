@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules/yamlsubset"
 )
 
@@ -55,14 +56,11 @@ type Manifest struct {
 	Raw         json.RawMessage `json:"-"`
 }
 
-// moduleID is the module id form the dashboard and the module runtime use.
-var moduleID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-
 // version is a dotted release number with an optional pre-release or build suffix.
 var versionForm = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,3}([-+][0-9A-Za-z.-]{1,64})?$`)
 
 // ValidModuleID reports whether id is a module id, excluding core's reserved identity.
-func ValidModuleID(id string) bool { return moduleID.MatchString(id) && !ReservedModuleID(id) }
+func ValidModuleID(id string) bool { return domain.ValidModuleID(id) && !ReservedModuleID(id) }
 
 // ValidVersion reports whether v is a version string the marketplace accepts.
 func ValidVersion(v string) bool { return versionForm.MatchString(v) }

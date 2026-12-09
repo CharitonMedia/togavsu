@@ -339,7 +339,13 @@ func backupJSON(m supBackup) map[string]any {
 	if by == "" {
 		by = string(domain.SystemUserID)
 	}
-	out := map[string]any{"id": m.ID, "created_at": m.CreatedAt.UTC(), "created_by": by, "status": "completed",
+	// The supervisor writes a backup's record only once it's finished, so a listed
+	// backup is completed unless a delete started and stopped partway.
+	status := "completed"
+	if m.Deleting {
+		status = "deleting"
+	}
+	out := map[string]any{"id": m.ID, "created_at": m.CreatedAt.UTC(), "created_by": by, "status": status,
 		"checksum": m.SHA256, "bytes": m.Bytes, "kind": reasonKind(m), "files": m.Files,
 		"destination_errors": m.DestinationErrors}
 	if m.DestinationErrors == nil {

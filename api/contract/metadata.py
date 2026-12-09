@@ -10,8 +10,9 @@ Stage 1 baseline: b4350f8af3803b8dc8439b2b2e7a431f198583d9
 
 from __future__ import annotations
 
-# The path parameter {module_id} uses this same pattern. Callers do not get a second, looser rule.
-MODULE_ID_PATTERN = "^[a-z0-9][a-z0-9-]{0,63}$"
+# The manifest module-id rule (internal/domain ModuleIDPattern): 2 to 42 lowercase slug characters.
+# The {module_id} path parameter, help, widget, and sender ids use this same pattern.
+MODULE_ID_PATTERN = "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
 
 MODULE_SENDER_DESCRIPTION = (
     "X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling "
@@ -20,7 +21,7 @@ MODULE_SENDER_DESCRIPTION = (
     "payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is "
     "t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed "
     "by the recipient module's webhook secret. The literal v2. marks the signature version. The sender "
-    "matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. "
+    "is core or a module id matching " + MODULE_ID_PATTERN + ", and every timestamp is the same canonical decimal Unix seconds. "
     "X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both "
     "timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a "
     "repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either "
@@ -832,7 +833,7 @@ def finalize(spec: dict) -> None:
 # context: the key documents post-authorization behavior and does not by itself allow a call.
 _CONTEXT_QUALIFIERS = frozenset(
     {
-        "anonymous_when",
+        "anonymous_methods",
         "archive_cases",
         "assigns_matter",
         "audit",
@@ -988,6 +989,10 @@ EVENT_EXEMPTIONS = {
     "putFileChunk": (
         "Carries bytes of an upload that isn't a file yet. A file and file.version_created come only after "
         "publish commits. A failed chunk emits nothing."
+    ),
+    "completeFileUpload": (
+        "Stages an upload's bytes and emits no event. The file events come when publishFile, addFileVersion, "
+        "or bulkFile commits."
     ),
     "putModuleSecret": (
         "Stores a sealed module credential. The audit log records the secret name only, and no "

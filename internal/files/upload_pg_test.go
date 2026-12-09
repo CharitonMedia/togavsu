@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -291,5 +292,65 @@ func TestPGDuplicateSHAWarnsAndStillUploads(t *testing.T) {
 		NewFile{Name: "photo.jpg", MatterID: e.open, Source: "client_upload"}, strings.NewReader("p"), 1)
 	if err != nil || cf.Origin != "received" || cf.Status == nil || *cf.Status != "received" {
 		t.Fatalf("client upload = %+v %v", cf, err)
+	}
+}
+
+// TestPGUploadWritesItsEventWithTheRow: createFileUpload writes file_upload.created in
+// the same transaction as the upload row. A refused upload writes neither, and an event
+// write that fails takes the upload row and its staged bytes with it.
+func TestPGUploadWritesItsEventWithTheRow(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.set("files.max_upload_bytes", "20")
+	up, err := e.svc.CreateUpload(ctx, e.staff, UploadRequest{FileName: "note.txt", MatterID: e.open, SizeBytes: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actor, module, matter, recordType string
+	if err := e.pool.QueryRowContext(ctx, `SELECT actor_id, module_id, COALESCE(matter_id, ''), record_type FROM events WHERE action = 'file_upload.created' AND record_id = $1`, string(up.ID)).
+		Scan(&actor, &module, &matter, &recordType); err != nil {
+		t.Fatalf("no file_upload.created event for the upload: %v", err)
+	}
+	if actor != string(e.staff.UserID) || module != "" || matter != string(e.open) || recordType != "file_upload" {
+		t.Fatalf("event actor %q module %q matter %q type %q", actor, module, matter, recordType)
+	}
+	if _, err := e.svc.CreateUpload(ctx, e.staff, UploadRequest{FileName: "big.bin", MatterID: e.open, SizeBytes: 21}); !isCode(err, domain.CodeValidation) {
+		t.Fatalf("over the largest upload = %v", err)
+	}
+	count := func(q string) int {
+		t.Helper()
+		var n int
+		if err := e.pool.QueryRowContext(ctx, q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := count(`SELECT COUNT(*) FROM events WHERE action = 'file_upload.created'`); n != 1 {
+		t.Fatalf("file_upload.created rows = %d, want 1", n)
+	}
+	// The event insert fails inside the transaction: the upload row must roll back.
+	for _, q := range []string{
+		`CREATE OR REPLACE FUNCTION test_refuse_upload_event() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN IF NEW.action = 'file_upload.created' THEN RAISE EXCEPTION 'synthetic event failure'; END IF; RETURN NEW; END $$`,
+		`CREATE TRIGGER test_refuse_upload_event BEFORE INSERT ON events FOR EACH ROW EXECUTE FUNCTION test_refuse_upload_event()`,
+	} {
+		if _, err := e.pool.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { _, _ = e.pool.ExecContext(ctx, `DROP TRIGGER IF EXISTS test_refuse_upload_event ON events`) })
+	uploads := count(`SELECT COUNT(*) FROM file_uploads`)
+	if _, err := e.svc.CreateUpload(ctx, e.staff, UploadRequest{FileName: "lost.txt", MatterID: e.open, SizeBytes: 4}); err == nil {
+		t.Fatal("the upload succeeded though its event write failed")
+	}
+	if n := count(`SELECT COUNT(*) FROM file_uploads`); n != uploads {
+		t.Fatalf("upload rows went from %d to %d; the row outlived its failed event", uploads, n)
+	}
+	if n := count(`SELECT COUNT(*) FROM file_uploads WHERE file_name = 'lost.txt'`); n != 0 {
+		t.Fatal("the refused upload's row was kept")
+	}
+	staged, err := filepath.Glob(filepath.Join(e.root, "staging", "*.part"))
+	if err != nil || len(staged) != 1 {
+		t.Fatalf("staged files = %v (%v), want only the first upload's", staged, err)
 	}
 }
