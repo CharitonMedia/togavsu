@@ -66,6 +66,11 @@ func (a *App) clientAccessCaller(w http.ResponseWriter, r *http.Request, write b
 		writeErr(w, err)
 		return p, false
 	}
+	return a.clientAccessPrincipal(w, r, p, write)
+}
+
+// clientAccessPrincipal checks staff access after the caller has resolved p once.
+func (a *App) clientAccessPrincipal(w http.ResponseWriter, r *http.Request, p domain.Principal, write bool) (domain.Principal, bool) {
 	if err := clientAccessStaff(p); err != nil {
 		writeErr(w, err)
 		return p, false

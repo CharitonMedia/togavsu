@@ -14,7 +14,7 @@ func (a *App) clientInvitationCaller(w http.ResponseWriter, r *http.Request) (do
 		return p, false
 	}
 	if p.ModuleID == "" || !p.UserID.IsZero() {
-		return a.clientAccessCaller(w, r, true)
+		return a.clientAccessPrincipal(w, r, p, true)
 	}
 	c, err := a.caller(r)
 	if err == nil {

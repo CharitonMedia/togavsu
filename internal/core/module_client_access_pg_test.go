@@ -303,12 +303,20 @@ func TestModuleClientInvitations(t *testing.T) {
 	// Delegated staff keep the existing creation, email override and refresh behavior.
 	ct := x.staff.must(http.StatusCreated, "POST", "/api/v1/modules/portal-intake/context-tokens", map[string]any{})
 	viewer := str(t, ct.json, "token")
+	serviceCalls := func() int {
+		t.Helper()
+		return x.count(`SELECT COUNT(*) FROM core.audit_log WHERE entity = 'service_call' AND field = 'operation' AND new_value = 'grantClientAccess' AND reason LIKE '%module=portal-intake%'`)
+	}
 	for _, mcp := range []bool{false, true} {
 		_, contact := x.matter("Staff portal client", fmt.Sprintf("on-file-%t@example.com", mcp), nil)
 		email := fmt.Sprintf("staff-override-%t@example.com", mcp)
+		beforeGrant := serviceCalls()
 		grant := call(service, mcp, map[string]any{"contact_id": contact, "email": email}, modules.ContextHeader, viewer)
 		if grant.code != 200 || grant.json["created"] != true || grant.json["email"] != email || grant.json["mail_status"] != "sent" {
 			t.Fatalf("delegated creation: %d %s", grant.code, grant.body)
+		}
+		if calls := serviceCalls() - beforeGrant; calls != 1 {
+			t.Fatalf("delegated creation MCP=%t wrote %d service_call rows, want 1", mcp, calls)
 		}
 		uid := str(t, grant.json, "user_id")
 		messages := x.smtp.to(email)
@@ -321,9 +329,13 @@ func TestModuleClientInvitations(t *testing.T) {
 		portal.csrf = str(t, login.json, "csrf_token")
 		portal.must(http.StatusNoContent, "POST", "/api/v1/me/password", map[string]string{"current_password": password, "new_password": "synthetic-staff-client-password"})
 		portal.must(200, "GET", "/api/v1/me", nil)
+		beforeRefresh := serviceCalls()
 		refresh := call(service, mcp, map[string]any{"contact_id": contact}, modules.ContextHeader, viewer)
 		if refresh.code != 200 || refresh.json["created"] != false || refresh.json["user_id"] != uid || refresh.json["mail_status"] != "sent" {
 			t.Fatalf("delegated refresh: %d %s", refresh.code, refresh.body)
+		}
+		if calls := serviceCalls() - beforeRefresh; calls != 1 {
+			t.Fatalf("delegated refresh MCP=%t wrote %d service_call rows, want 1", mcp, calls)
 		}
 		portal.must(http.StatusUnauthorized, "GET", "/api/v1/me", nil)
 		messages = x.smtp.to(email)
