@@ -85,11 +85,14 @@ type fileRow struct {
 	FinancialClass string
 	PurgedAt       int64
 	PurgedBy       domain.ID
+	// Record is set only when the file is created (migration 2320). A record file's
+	// content, matter, trash and purge marks never change.
+	Record bool
 }
 
 const fileCols = `id, created_at, updated_at, created_by, name, extension, matter_id, contact_id, folder, category,
 status, origin, attorney_only, shared_with_client, source, arrived_name, locked_fields, current_version_id,
-trashed_at, trashed_by, financial_class, purged_at, purged_by, library`
+trashed_at, trashed_by, financial_class, purged_at, purged_by, library, record`
 
 func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var f fileRow
@@ -97,7 +100,7 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 	var ao, shared int
 	err := sc.Scan(&f.ID, ts(&f.CreatedAt), ts(&f.UpdatedAt), &f.CreatedBy, &f.Name, &f.Extension, &matter, &contact,
 		&f.Folder, &category, &f.Status, &f.Origin, &ao, &shared, &f.Source, &f.ArrivedName, &f.LockedFields,
-		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library)
+		&f.CurrentVersionID, &f.TrashedAt, &trashedBy, &f.FinancialClass, &f.PurgedAt, &purgedBy, &f.Library, &f.Record)
 	if err != nil {
 		return fileRow{}, notFound(err)
 	}
@@ -108,11 +111,11 @@ func scanFile(sc interface{ Scan(...any) error }) (fileRow, error) {
 }
 
 func (s *store) insertFile(ctx context.Context, f fileRow) error {
-	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	return s.exec(ctx, `INSERT INTO files (`+fileCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		f.ID, us(f.CreatedAt), us(f.UpdatedAt), f.CreatedBy, f.Name, f.Extension, nullID(f.MatterID), nullID(f.ContactID),
 		f.Folder, nullCategory(f.Category), f.Status, f.Origin, flag(f.AttorneyOnly), flag(f.SharedWithClient), f.Source,
 		f.ArrivedName, f.LockedFields, f.CurrentVersionID, f.TrashedAt, nullID(f.TrashedBy), f.FinancialClass,
-		f.PurgedAt, nullID(f.PurgedBy), f.Library)
+		f.PurgedAt, nullID(f.PurgedBy), f.Library, f.Record)
 }
 
 func nullCategory(c string) any {

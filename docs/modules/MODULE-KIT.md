@@ -1013,6 +1013,33 @@ purge, the check uses the retained row and ignores only its purge marker; ordina
 of a purged file still return `not_found`. If the check can't run, the event isn't queued.
 Targeted publication grants and books-reader filtering keep their own rules.
 
+#### Files kept as records
+
+A file published with `"record": true` (`modulekit.FileRecordField`) in the `publishFile`
+or `files:bulk` item body is kept as a record. Only that publish can set the flag, and no
+write clears it: `PATCH /api/v1/files/{file_id}` doesn't take `record`. The File answer
+always carries `record`. A record's content never changes. These are refused with
+`conflict` and the message "This file is kept as a record and can't be changed or
+deleted." for every caller, admins included:
+
+- a new version from any route (`addFileVersion`, the editor, Doc Tender, a sync folder,
+  a module), and `restoreFileVersion`
+- `trashFile` and `purgeFile`
+- a move to another matter. A record published with no matter can be filed on one once.
+
+Its name, folder, status, category and sharing still change, and walls and attorney-only
+rules still apply to reading it. Closing and reopening its matter work as before. A
+database trigger (migration 2320 in `internal/files/migrations`) refuses the same changes,
+and any delete or `TRUNCATE`, even from raw SQL.
+
+Use it for a message the module receives and must keep, such as a text filed in full with
+its transmission details. `modulekit.PublishFile(ctx, client, coreURL, token,
+contextToken, modulekit.PublishFileRequest{Name, MatterID, MediaType, Origin, Record: true,
+Data})` stages the bytes in the chunks the core asks for, completes the upload and
+publishes it with `"record": true`. It needs `files:write`; a service call without a
+context token needs a publication grant for the matter. It returns an error when the core
+answers without `record` true.
+
 <a id="batch-1-file-event-subscriptions"></a>
 ### Which first-party modules subscribe to file events
 
