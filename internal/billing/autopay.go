@@ -29,6 +29,8 @@ import (
 const (
 	EventAutopayScheduled = "payments.autopay_scheduled"
 	EventAutopayFailed    = "payments.autopay_failed"
+	// EventAutopayStopped is the stop endpoint's own event.
+	EventAutopayStopped = "invoice_autopay.stopped"
 	// AutopayChargeRecord is the record type of those events.
 	AutopayChargeRecord = "invoice_autopay_charge"
 )
@@ -297,7 +299,7 @@ func (s *Service) scheduleCharge(ctx context.Context, ap InvoiceAutopay, inv Inv
 			return err
 		}
 		return t.event(EventAutopayScheduled, AutopayChargeRecord, id, inv.MatterID,
-			"Autopay scheduled "+money(row.AmountCents)+" for invoice "+inv.Number+" on "+start, false)
+			"Autopay scheduled "+dollars(row.AmountCents)+" for invoice "+inv.Number+" on "+start, false)
 	})
 	if err != nil {
 		// LawPay holds a charge Togavsu couldn't record: cancel it rather than let it run.
@@ -526,7 +528,7 @@ func (s *Service) recordAutopayFailed(ctx context.Context, c AutopayCharge, o ad
 			return err
 		}
 		changed = true
-		return t.event(EventAutopayFailed, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+money(row.AmountCents)+" failed", false)
+		return t.event(EventAutopayFailed, AutopayChargeRecord, row.ID, row.MatterID, "Autopay charge of "+dollars(row.AmountCents)+" failed", false)
 	})
 	if err != nil || !changed {
 		return err
@@ -685,7 +687,10 @@ func (s *Service) StopAutopay(ctx context.Context, p domain.Principal, id domain
 		if err := s.updateAutopay(t.ctx, row); err != nil {
 			return err
 		}
-		return t.diff("invoice_autopay", row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off")
+		if err := t.diff("invoice_autopay", row.ID, autopayAudit(before), autopayAudit(row), "Autopay turned off"); err != nil {
+			return err
+		}
+		return t.event(EventAutopayStopped, "invoice_autopay", row.ID, row.MatterID, "Invoice autopay turned off", false)
 	})
 	if err != nil {
 		return InvoiceAutopay{}, err
@@ -786,10 +791,10 @@ func (s *Service) overLimitEmail(ctx context.Context, ap InvoiceAutopay, inv Inv
 	subject := "Invoice " + inv.Number + " is over the autopay limit"
 	s.autopayMail(ctx, s.contactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 		"Invoice %s from %s on %s has a balance of %s, which is over your autopay limit of %s per invoice. It won't be charged automatically. Please pay it from your client portal or contact the firm.%s",
-		inv.Number, firm, m.Name, money(inv.BalanceDueCents), money(ap.CapCents), s.portalLine(ctx, inv.ID)))
+		inv.Number, firm, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), s.portalLine(ctx, inv.ID)))
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
 		"Invoice %s on %s %s has a balance of %s, which is over the autopay limit of %s per invoice that %s set. Nothing was scheduled. The client got an email asking them to pay it another way.",
-		inv.Number, m.Number, m.Name, money(inv.BalanceDueCents), money(ap.CapCents), client))
+		inv.Number, m.Number, m.Name, dollars(inv.BalanceDueCents), dollars(ap.CapCents), client))
 }
 
 func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoice, c AutopayCharge) {
@@ -805,8 +810,8 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 	subject := "Autopay for invoice " + inv.Number + " didn't go through"
 	s.autopayMail(ctx, s.contactEmail(ctx, ap.ContactID), subject, fmt.Sprintf(
 		"The autopay charge of %s for invoice %s from %s, set for %s, didn't go through. The invoice is still open and won't be charged again automatically. Please pay it from your client portal or contact the firm.%s",
-		money(c.AmountCents), inv.Number, firm, c.ScheduledFor, s.portalLine(ctx, inv.ID)))
+		dollars(c.AmountCents), inv.Number, firm, c.ScheduledFor, s.portalLine(ctx, inv.ID)))
 	s.autopayMail(ctx, s.attorneyEmail(ctx, m), subject, fmt.Sprintf(
 		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open and Togavsu won't try the charge again.",
-		money(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))
+		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))
 }

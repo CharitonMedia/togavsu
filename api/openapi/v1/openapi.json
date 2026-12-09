@@ -68922,7 +68922,9 @@
               "getClientNavContext",
               "getPaymentHostedFields",
               "getInvoicePayability",
-              "getMatterPayability"
+              "getMatterPayability",
+              "list_invoice_autopay",
+              "getInvoiceAutopay"
             ],
             "grants_admin": false,
             "firmwide_bypass": false
@@ -71851,6 +71853,19 @@
                     "type": "integer",
                     "minimum": 1,
                     "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."
+                  },
+                  "autopay": {
+                    "type": "boolean",
+                    "description": "The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."
+                  },
+                  "autopay_cap_cents": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."
+                  },
+                  "autopay_authorization_text": {
+                    "type": "string",
+                    "description": "With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."
                   }
                 },
                 "required": [
@@ -73360,6 +73375,409 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/invoice-autopay": {
+      "get": {
+        "operationId": "list_invoice_autopay",
+        "summary": "List invoice autopay",
+        "description": "Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque cursor from page.next_cursor."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 50
+            },
+            "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "matter_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Matter filter."
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Status filter."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "data",
+                    "page"
+                  ],
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/InvoiceAutopay"
+                      }
+                    },
+                    "page": {
+                      "$ref": "#/components/schemas/Page"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "page_size_setting": "api.page_size",
+          "page_size_cap_setting": "api.max_page_size"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "list_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}": {
+      "get": {
+        "operationId": "getInvoiceAutopay",
+        "summary": "Get one invoice autopay",
+        "description": "Reads one autopay authorization with its invoice charges. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "accountant",
+            "client"
+          ],
+          "scopes": [
+            "payments:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getInvoiceAutopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/api/v1/invoice-autopay/{autopay_id}/stop": {
+      "post": {
+        "operationId": "stop_invoice_autopay",
+        "summary": "Turn off invoice autopay",
+        "description": "Turns autopay off. Every charge LawPay still holds for it is cancelled first, then the autopay is stopped with who stopped it and when. Invoices stay open. If LawPay doesn't confirm a cancel, autopay stays on and the answer is 502 autopay_cancel_failed; try again. Stopping an autopay that is already off returns it unchanged. A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers not_found.",
+        "tags": [
+          "Billing"
+        ],
+        "parameters": [
+          {
+            "name": "autopay_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter autopay_id."
+          },
+          {
+            "$ref": "#/components/parameters/idempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/csrfToken"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceAutopay"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "$ref": "#/components/responses/Unprocessable"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "502": {
+            "description": "LawPay didn't confirm a cancel. Autopay is still on."
+          }
+        },
+        "x-togavsu-features": [
+          "payments"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff",
+            "client"
+          ],
+          "scopes": [
+            "payments:write"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "own",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer",
+          "events_on": "commit",
+          "events_on_failure": "none"
+        },
+        "x-togavsu-events": [
+          "invoice_autopay.stopped"
+        ],
+        "x-togavsu-writes": true,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "stop_invoice_autopay",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "idempotency_key",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     }
   },
@@ -79821,6 +80239,207 @@
           "note"
         ],
         "description": "An attorney or admin resolves the flag with a note."
+      },
+      "AutopayCharge": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "autopay_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "invoice_number": {
+            "type": "string",
+            "description": "The invoice's number, for display."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "scheduled_id": {
+            "type": "string",
+            "description": "LawPay's id for the scheduled charge."
+          },
+          "amount_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Integer cents, zero or greater."
+          },
+          "scheduled_for": {
+            "type": "string",
+            "format": "date",
+            "description": "The day LawPay charges it: the invoice's due date, or the next day when that had passed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "paid",
+              "failed",
+              "cancelled"
+            ]
+          },
+          "lawpay_transaction_id": {
+            "type": "string",
+            "description": "Set once LawPay has charged it."
+          },
+          "payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The trust deposit recorded for the paid charge."
+          },
+          "failure_reason": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          }
+        },
+        "required": [
+          "id",
+          "autopay_id",
+          "invoice_id",
+          "invoice_number",
+          "matter_id",
+          "scheduled_id",
+          "amount_cents",
+          "scheduled_for",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "description": "One invoice charge made from an autopay. A failed charge stays failed and is never tried again."
+      },
+      "InvoiceAutopay": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matter_name": {
+            "type": "string",
+            "description": "The matter's number and name, for display."
+          },
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client who turned it on."
+          },
+          "contact_name": {
+            "type": "string",
+            "description": "The client's name, for display."
+          },
+          "client_user_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The client's portal user."
+          },
+          "source_charge_id": {
+            "type": "string",
+            "description": "The LawPay charge whose card or bank account pays each invoice."
+          },
+          "source_payment_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment that charge recorded."
+          },
+          "cap_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The most charged for one invoice."
+          },
+          "authorization_text": {
+            "type": "string",
+            "description": "A frozen copy of the words the client agreed to."
+          },
+          "authorized_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "authorized_ip": {
+            "type": "string",
+            "description": "The address the client agreed from."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "stopped"
+            ]
+          },
+          "stopped_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "stopped_by": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Who turned it off."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "UTC timestamp."
+          },
+          "charges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AutopayCharge"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "matter_id",
+          "matter_name",
+          "contact_id",
+          "contact_name",
+          "client_user_id",
+          "source_charge_id",
+          "cap_cents",
+          "authorization_text",
+          "authorized_at",
+          "authorized_ip",
+          "status",
+          "created_at",
+          "updated_at",
+          "charges"
+        ],
+        "description": "A client's standing authorization to pay a matter's future invoices from the card or bank account of one LawPay charge, up to cap_cents each."
       },
       "TrustReplenishment": {
         "type": "object",
@@ -95895,6 +96514,9 @@
     "domain.switched": [
       "modules:read"
     ],
+    "invoice_autopay.stopped": [
+      "payments:read"
+    ],
     "matter.marker_removed": [
       "matters:read"
     ],
@@ -98846,6 +99468,7 @@
     "invoice.updated",
     "invoice.viewed",
     "invoice.voided",
+    "invoice_autopay.stopped",
     "invoices.due_soon",
     "invoices.sent",
     "layout.applied",

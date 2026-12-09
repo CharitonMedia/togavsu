@@ -1,7 +1,7 @@
 {{template "subnav" .}}
 {{template "billing-panels" .}}
 
-{{define "bp-payments"}}{{if .Payments}}
+{{define "bp-payments"}}<p><a href="/billing/autopay">Invoice autopay</a></p>{{if .Payments}}
 <div class="scroll"><table>
 <thead><tr><th>Received</th><th>Matter</th><th>Destination</th><th>Method</th><th>Reference</th><th>Status</th><th class="num">Amount</th><th>Invoice</th></tr></thead>
 <tbody>{{range .Payments}}<tr><td data-label="Received">{{.ReceivedOn}}</td><td data-label="Matter">{{index $.MatterNames .MatterID}}</td><td data-label="Destination">{{.Destination}}</td><td data-label="Method">{{.Method}}</td><td data-label="Reference">{{.ReferenceNumber}}</td><td data-label="Status">{{.Status}}</td><td data-label="Amount" class="num">{{money .AmountCents}}</td>

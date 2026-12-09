@@ -22,7 +22,7 @@
 </tfoot>
 </table></div>
 {{if .VoidReason}}<p class="error">Void: {{.VoidReason}}</p>{{end}}
-{{end}}
+{{end}}{{with $.Autopay}}<p class="notice">Autopay on {{.ScheduledFor}} for {{money .AmountCents}}. <a href="/billing/autopay/{{.AutopayID}}">See autopay</a></p>{{end}}
 
 {{$inv := .Invoice}}
 {{if and (eq .Invoice.Status "draft") .CanApprove}}

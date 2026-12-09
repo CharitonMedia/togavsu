@@ -19,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/demo"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/modules"
 )
 
 func (a *App) openLawPay(gateway func(string, string) adapters.LawPay, key []byte) {
@@ -127,6 +128,7 @@ func (a *App) lawPayRoutes(m *http.ServeMux) {
 	})
 	a.payPageRoutes(m)
 	a.moduleCardRoutes(m)
+	a.autopayRoutes(m)
 }
 func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal, error) {
 	p, err := a.principal(r)
@@ -182,6 +184,7 @@ func (a *App) portalPayJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	in.ClientIP = modules.ClientIP(r)
 	a.idempotentCharge(w, r, p, "chargePortalPay", raw, func(w http.ResponseWriter) {
 		v, err := a.Billing.PortalPay(r.Context(), p, in, r.UserAgent())
 		if err != nil {

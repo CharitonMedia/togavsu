@@ -427,6 +427,14 @@ CORE_EXTENSION_EXCLUSIONS = {
         "client trust replenishment view",
         'client-facing replenishment projection (CORE-12 / PRD 9.10). TrustReplenishment is the extension target.',
     ),
+    "InvoiceAutopay": (
+        "invoice_autopay",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). A client's standing autopay authorization; the payments and trust entries it makes are the targets.",
+    ),
+    "AutopayCharge": (
+        "invoice_autopay_charges",
+        "payment authorization working data (batch 3 PRD 5.7 and 5.9). One scheduled LawPay charge for an invoice; the payment it records is the target.",
+    ),
 }
 # Section 5 records that have no read or list operation of their own, so there is no read to take include=.
 # edit_locks is returned only by acquire and renew. doc_tender_units is internal to a job.

@@ -236,6 +236,7 @@ def add_routes(api: Contract) -> None:
     _admin(api)
     _modules(api)
     _payments(api)
+    _invoice_autopay(api)
     finalize(api.spec)
 
 
@@ -6124,6 +6125,71 @@ def _report_description(report_id: str) -> str:
     return "Report rows. format=csv returns text/csv with every matching row." + notes.get(report_id, "")
 
 
+def _invoice_autopay(api: Contract) -> None:
+    """Invoice autopay (batch 3 PRD 5.7 and 5.10). A client turns it on with the autopay box on the core pay page;
+    there is no endpoint that turns it on, so neither an agent nor staff can authorize it."""
+    about = (
+        " A client turns on autopay by ticking the box on the core pay page when they pay on a matter: that LawPay charge "
+        "becomes the source, with the client's limit per invoice and a frozen copy of the words they agreed to. Each invoice "
+        "then sent on the matter with a balance at or under the limit is scheduled with LawPay for its due date, or tomorrow "
+        "when the due date has passed; an invoice over the limit isn't scheduled and the client and the responsible attorney "
+        "get an email. Paying, voiding or lowering the invoice before the date cancels or moves the charge. A paid charge is "
+        "a trust deposit on the matter, recorded once by its LawPay transaction id; with payments.autopay_apply_to_invoice on, "
+        "the system then applies it to its invoice. A failed charge is never tried again. No response holds a card number, "
+        "bank account number, Hosted Fields token or LawPay key. Staff need payments:read or payments:write and pass the matter "
+        "wall; a walled matter answers not_found. A client sees and stops only their own autopay, and another client's answers "
+        "not_found."
+    )
+    access = {**WALL, "client": "own", "module_delegation": "delegated_viewer"}
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay",
+        operation_id="list_invoice_autopay",
+        summary="List invoice autopay",
+        description="Lists the autopay authorizations the caller may see, newest first, each with its scheduled, paid, failed and cancelled invoice charges. matter_id and status (active or stopped) narrow the list." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        query=["matter_id", "status"],
+        response_schema=_page("InvoiceAutopay"),
+        paginate=True,
+        extra_access=access,
+    )
+    api.add(
+        "get",
+        "/api/v1/invoice-autopay/{autopay_id}",
+        operation_id="getInvoiceAutopay",
+        summary="Get one invoice autopay",
+        description="Reads one autopay authorization with its invoice charges." + about,
+        tag="Billing",
+        features=["payments"],
+        roles=ANY,
+        scopes=["payments:read"],
+        response="InvoiceAutopay",
+        extra_access=access,
+    )
+    api.add(
+        "post",
+        "/api/v1/invoice-autopay/{autopay_id}/stop",
+        operation_id="stop_invoice_autopay",
+        summary="Turn off invoice autopay",
+        description=(
+            "Turns autopay off. Every charge LawPay still holds for it is cancelled first, then the autopay is stopped with "
+            "who stopped it and when. Invoices stay open. If LawPay doesn't confirm a cancel, autopay stays on and the answer "
+            "is 502 autopay_cancel_failed; try again. Stopping an autopay that is already off returns it unchanged." + about
+        ),
+        tag="Billing",
+        features=["payments"],
+        roles=DIRECTORY,
+        scopes=["payments:write"],
+        response="InvoiceAutopay",
+        events=["invoice_autopay.stopped"],
+        extra_responses={"502": {"description": "LawPay didn't confirm a cancel. Autopay is still on."}},
+        extra_access=access,
+    )
+
+
 def _payments(api: Contract) -> None:
     ident = {"type": "string"}
     def obj(properties, required=()):
@@ -6132,7 +6198,10 @@ def _payments(api: Contract) -> None:
     amount = {"type": "integer", "minimum": 1, "description": "Deposit in cents, bounded by the current Admin > Payments minimum and maximum deposit settings."}
     init = obj({"purpose": {"type":"string","enum":["trust_deposit"]}, "matter_id": ident,
                 "replenishment_request_id": ident, "amount_cents": {"type":"integer","minimum":0,"description":"Zero lets the client enter an amount; otherwise subject to Admin > Payments deposit settings."}}, ["purpose","matter_id"])
-    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount},["token_id","session_token"])
+    pay = obj({"token_id":ident,"session_token":ident,"amount_cents":amount,
+               "autopay":{"type":"boolean","description":"The pay page's autopay box (batch 3 PRD 5.7). True makes this charge the source for the matter's future invoices. Send it only when pay init returned autopay.offered."},
+               "autopay_cap_cents":{"type":"integer","minimum":1,"description":"With autopay: the most autopay charges for one invoice, in cents. An invoice over it isn't charged."},
+               "autopay_authorization_text":{"type":"string","description":"With autopay: the words the client agreed to, exactly as pay init returned them in autopay.authorization_text. Different words get 409 autopay_terms_changed and no charge."}},["token_id","session_token"])
     operations = [
         ("post", "/api/v1/portal/pay/init", "initPortalPay", "Sign a portal trust-deposit session", CLIENT, ["payments:write","trust:write"], init, "200"),
         ("post", "/api/v1/portal/pay", "chargePortalPay", "Charge a portal trust deposit and record it", CLIENT, ["payments:write","trust:write"], pay, "200"),

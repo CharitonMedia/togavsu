@@ -100,6 +100,10 @@ Here is the OpenAPI shape for a chunk upload. `/mcp` reads `path`, `query`, `ide
 
 `tools/list` leaves out any tool whose route this install doesn't serve. `docs/api/coverage.md` is the full matrix of operations and tools. `sh api/check.sh` fails when these files are out of date. Regenerate them from the repository root with `PYTHONPATH=api python3 -m contract.build`.
 
+## Invoice autopay tools
+
+The batch 3 PRD (section 5.10) names two autopay tools, and they keep those names: `list_invoice_autopay` and `stop_invoice_autopay`. Reading one autopay uses the usual name, `getInvoiceAutopay`. No tool turns autopay on: only the client can, by ticking the autopay box on the core pay page when they pay. Staff and agents need `payments:read` to read and `payments:write` to stop, and a caller outside a matter's wall gets `not_found`. A client, or a module acting for one, sees and stops only that client's own autopay.
+
 ## Module records and walls
 
 Module record reads use the same scopes and service-layer walls as REST. A read of a walled record needs a context token for a user inside the wall; a module's own service call gets `not_found`. Events grant no extra access.

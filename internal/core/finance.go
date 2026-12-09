@@ -111,6 +111,7 @@ func openFinance(ctx context.Context, pool *sql.DB, aud *audit.Service, reg *set
 	if err != nil {
 		return nil, err
 	}
+	bs.SetAutopayStore(pool)
 	events.Bind(bs)
 	// Repair the practice copies a crash between a commit and its after-commit push left
 	// stale: trust balances first, then invoices and flat-fee credits.

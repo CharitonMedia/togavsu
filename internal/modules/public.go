@@ -80,6 +80,10 @@ func (r *publicRate) evict(now time.Time, window time.Duration) {
 	}
 }
 
+// ClientIP is clientIP for core handlers that store where a request came from, such as
+// the address an autopay authorization was given from (batch 3 PRD 5.7).
+func ClientIP(r *http.Request) string { return clientIP(r) }
+
 // clientIP returns the client address for public-page rate limits (CORE-32).
 // RemoteAddr is parsed with SplitHostPort (IPv6-safe). X-Forwarded-For is trusted
 // only when the immediate peer looks like an on-host/docker reverse proxy; the
