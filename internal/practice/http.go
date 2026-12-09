@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
@@ -544,7 +545,21 @@ func (h *Handler) activityPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	loc := h.firmZone(r.Context())
+	for _, g := range feed.Groups {
+		for i := range g.Rows {
+			g.Rows[i].At = g.Rows[i].At.In(loc)
+		}
+	}
 	h.render(w, r, "activity.html", page{Title: "Activities Feed", CSRF: h.csrf(w, r), Feed: feed, Activity: feed.Groups})
+}
+
+// firmZone is the firm's time zone for times a page shows. Unreadable is UTC.
+func (h *Handler) firmZone(ctx context.Context) *time.Location {
+	if loc, err := domain.LoadZone(h.Svc.setting(ctx, "firm.time_zone", "UTC")); err == nil {
+		return loc
+	}
+	return time.UTC
 }
 
 func (h *Handler) needsCasePage(w http.ResponseWriter, r *http.Request) {

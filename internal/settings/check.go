@@ -758,6 +758,9 @@ func fixedSite(path, fn string) bool {
 		case "PutSecret", "PutSecretIfAbsent", "putSecret", "GetSecret", "DeleteSecret":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/trust/service.go"):
+		// A date's end is the next calendar day in the firm's zone. Not a firm limit.
+		return fn == "dayEnd"
 	case strings.HasSuffix(slash, "internal/trust/create_notification.go"):
 		// Exactly-one recipient rule; title max is domain.NotificationTitleMaxChars.
 		return fn == "CreateNotification"
