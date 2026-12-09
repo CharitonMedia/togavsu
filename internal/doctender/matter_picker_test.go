@@ -51,10 +51,10 @@ func TestReviewItemPicksMatterByName(t *testing.T) {
 	if !strings.Contains(body, `<select id="matter_id" name="matter_id"><option value="">Select matter</option>`) || !strings.Contains(body, want) {
 		t.Fatalf("no matter picker:\n%s", body)
 	}
-	if strings.Contains(body, "Old matter") || strings.Contains(body, "Matter id") {
-		t.Fatalf("the picker offered a closed matter or a typed id field:\n%s", body)
+	if !strings.Contains(body, "Old matter") || strings.Contains(body, "Matter id") {
+		t.Fatalf("the picker left out a closed matter or offered a typed id field:\n%s", body)
 	}
-	lists.Pickable.Full = true
+	lists.Readable.Full = true
 	e.svc.d.Matters = listedMatters{Matters: base, lists: lists}
 	if body := e.call(h, e.admin, "GET", path, "").Body.String(); !strings.Contains(body, `<input id="matter_id" name="matter_id" list="matter_id-choices"`) || !strings.Contains(body, "The list stops at the API maximum page size, 5.") {
 		t.Fatalf("a full list doesn't say so or take a typed id:\n%s", body)

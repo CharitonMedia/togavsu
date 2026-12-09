@@ -52,8 +52,9 @@ func (m *migrationAdmin) Panel(r *http.Request, p domain.Principal) (any, error)
 	return out, nil
 }
 
-// matters lists the matters p can pick for the Opening invoices form, walls checked by
-// practice. ok is false when they can't be listed.
+// matters lists the matters p can pick for the Opening invoices form: every matter p can
+// read, walls checked by practice. Closed matters stay in, since an old balance can sit on
+// one. ok is false when they can't be listed.
 func (m *migrationAdmin) matters(r *http.Request, p domain.Principal) (practice.MatterList, bool) {
 	if m.app == nil || m.app.Practice == nil {
 		return practice.MatterList{}, false
@@ -62,7 +63,7 @@ func (m *migrationAdmin) matters(r *http.Request, p domain.Principal) (practice.
 	if err != nil {
 		return practice.MatterList{}, false
 	}
-	return lists.Pickable, true
+	return lists.Readable, true
 }
 
 func (m *migrationAdmin) Act(r *http.Request, p domain.Principal, action string) (string, error) {

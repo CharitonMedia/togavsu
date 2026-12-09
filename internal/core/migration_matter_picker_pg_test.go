@@ -11,8 +11,9 @@ import (
 )
 
 // The Opening invoices form picks its matter by name and posts the matter id. A walled
-// matter the admin isn't on and a closed matter stay out of the list. Doc Tender's Assign
-// matter picker and the calendar's pickers draw on the same practice lists.
+// matter the admin isn't on stays out of the list; a closed matter stays in, since an old
+// balance can sit on one. Doc Tender's Assign matter picker draws on the same readable
+// list, and the calendar's create pickers leave closed matters out.
 func TestMigrationOpeningInvoiceMatterPicker(t *testing.T) {
 	f := newFin(t)
 	ctx := context.Background()
@@ -31,8 +32,8 @@ func TestMigrationOpeningInvoiceMatterPicker(t *testing.T) {
 	if !strings.Contains(page, `<option value="`+open+`">`) || !strings.Contains(page, "Estate of Picker</option>") {
 		t.Fatal("the open matter isn't in the picker")
 	}
-	if strings.Contains(page, walled) || strings.Contains(page, "Estate of Hidden") || strings.Contains(page, "Estate of Done") {
-		t.Fatal("the walled or closed matter is in the admin's picker")
+	if strings.Contains(page, walled) || strings.Contains(page, "Estate of Hidden") || !strings.Contains(page, "Estate of Done") {
+		t.Fatal("the walled matter is in the admin's picker, or the closed one isn't")
 	}
 	has := func(l practice.MatterList, id string) bool {
 		for _, c := range l.Choices {
@@ -43,7 +44,7 @@ func TestMigrationOpeningInvoiceMatterPicker(t *testing.T) {
 		return false
 	}
 	dt, ok := f.app.DocTender.PickableMatters(ctx, admin)
-	if !ok || !has(dt, open) || has(dt, walled) || has(dt, closed) {
+	if !ok || !has(dt, open) || has(dt, walled) || !has(dt, closed) {
 		t.Fatalf("Doc Tender picker: %v %+v", ok, dt)
 	}
 	cal, ok, err := f.app.Calendar.MatterChoices(ctx, admin)

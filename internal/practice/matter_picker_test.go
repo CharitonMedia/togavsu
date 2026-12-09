@@ -104,3 +104,20 @@ func TestMatterListField(t *testing.T) {
 		t.Fatalf("a full list drew a select:\n%s", got)
 	}
 }
+
+// A chosen matter that isn't listed stays chosen, and an empty list takes a typed id.
+func TestMatterListFieldKeepsUnlistedChoice(t *testing.T) {
+	l := MatterList{Cap: 5, Choices: []MatterChoice{{ID: "m-open", Label: "2026-0001 · Open"}}}
+	got := string(l.Field("matter_id", "event-matter", "No matter", false, "m-closed"))
+	if !strings.Contains(got, `<option value="m-closed" selected>Matter m-closed</option>`) || strings.Contains(got, `value="m-open" selected`) {
+		t.Fatalf("unlisted choice dropped: %s", got)
+	}
+	if got := string(l.Field("matter_id", "event-matter", "No matter", false, "m-open")); strings.Contains(got, "Matter m-open") || !strings.Contains(got, `value="m-open" selected`) {
+		t.Fatalf("listed choice: %s", got)
+	}
+	empty := MatterList{Cap: 5}
+	got = string(empty.Field("matter_id", "deadline-matter", "Select matter", true, ""))
+	if !strings.Contains(got, `<input id="deadline-matter" name="matter_id" required list="deadline-matter-choices"`) || strings.Contains(got, "maximum page size") {
+		t.Fatalf("empty list: %s", got)
+	}
+}

@@ -76,9 +76,10 @@ func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (Matter
 }
 
 // Field renders the picker for a form field named name, with id as its element id when
-// set. empty labels the blank choice, and selected is the matter id already chosen. A
-// full list renders as a matter id box with the list as suggestions, so a matter past
-// the cap can still be typed in; the posted value is a matter id either way.
+// set. empty labels the blank choice, and selected is the matter id already chosen; a
+// selected id that isn't in the list stays selected as its own choice. A full or empty
+// list renders as a matter id box with the list as suggestions, so a matter past the cap
+// can still be typed in; the posted value is a matter id either way.
 func (l MatterList) Field(name, id, empty string, required bool, selected string) template.HTML {
 	esc := template.HTMLEscapeString
 	var b strings.Builder
@@ -92,10 +93,19 @@ func (l MatterList) Field(name, id, empty string, required bool, selected string
 			b.WriteString(` required`)
 		}
 	}
-	if !l.Full {
+	if !l.Full && len(l.Choices) > 0 {
 		b.WriteString(`<select`)
 		attrs()
 		b.WriteString(`><option value="">` + esc(empty) + `</option>`)
+		listed := selected == ""
+		for _, c := range l.Choices {
+			if string(c.ID) == selected {
+				listed = true
+			}
+		}
+		if !listed {
+			b.WriteString(`<option value="` + esc(selected) + `" selected>Matter ` + esc(selected) + `</option>`)
+		}
 		for _, c := range l.Choices {
 			b.WriteString(`<option value="` + esc(string(c.ID)) + `"`)
 			if string(c.ID) == selected {
@@ -118,7 +128,10 @@ func (l MatterList) Field(name, id, empty string, required bool, selected string
 	for _, c := range l.Choices {
 		b.WriteString(`<option value="` + esc(string(c.ID)) + `">` + esc(c.Label) + `</option>`)
 	}
-	b.WriteString(`</datalist> <span class="muted">The list stops at the API maximum page size, ` + strconv.Itoa(l.Cap) +
-		`. For a matter that isn't listed, type its id: the last part of its page address.</span>`)
+	b.WriteString(`</datalist> <span class="muted">`)
+	if l.Full {
+		b.WriteString(`The list stops at the API maximum page size, ` + strconv.Itoa(l.Cap) + `. `)
+	}
+	b.WriteString(`For a matter that isn't listed, type its id: the last part of its page address.</span>`)
 	return template.HTML(b.String())
 }
