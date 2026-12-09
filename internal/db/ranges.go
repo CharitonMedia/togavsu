@@ -44,6 +44,7 @@ func MigrationRanges() []MigrationRange {
 		{Task: "admin-settings", Min: 2100, Max: 2149},
 		{Task: "intake-portal-invite", Min: 2150, Max: 2199},
 		{Task: "core-update-3", Min: 2200, Max: 2219},
+		{Task: "b3-pln-autopay", Min: 2240, Max: 2259},
 	}
 }
 

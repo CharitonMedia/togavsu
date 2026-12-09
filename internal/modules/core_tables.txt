@@ -57,6 +57,8 @@ help_sections
 home_layouts
 home_working_layouts
 ical_feeds
+invoice_autopay
+invoice_autopay_charges
 invoice_lines
 invoices
 mail_outbox
