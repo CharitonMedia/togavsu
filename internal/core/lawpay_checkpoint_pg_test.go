@@ -202,12 +202,12 @@ func TestCheckpointIntakeOperatingReceiptAndFailureMail(t *testing.T) {
 	}
 	_, contact := x.matter("Contact intake", "intake@example.test", nil)
 	before := g.ChargeCalls
-	bot.must(400, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation"})
+	bot.must(400, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500})
 	if g.ChargeCalls != before {
 		t.Fatal("unbound operating charge")
 	}
 	for _, ref := range []map[string]any{{"contact_id": contact}, {"intake_reference": "intake-42"}} {
-		body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "amount_cents": 1}
+		body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "amount_cents": 1}
 		for k, v := range ref {
 			body[k] = v
 		}
@@ -256,7 +256,7 @@ func TestCheckpointIntakeOperatingReceiptAndFailureMail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorded := bot.do("POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "fee_type": "standard_consultation", "token_id": fake.CardToken}, modules.ContextHeader, ct.Token)
+	recorded := bot.do("POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "token_id": fake.CardToken}, modules.ContextHeader, ct.Token)
 	if recorded.code != 200 {
 		t.Fatal(recorded.body)
 	}
@@ -280,7 +280,7 @@ func TestCheckpointIntakeOperatingReceiptAndFailureMail(t *testing.T) {
 	if _, err := su.Exec(`ALTER TABLE core.billing_records ADD CONSTRAINT checkpoint_operating_failure CHECK(kind <> 'operating_payment') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	r := bot.must(500, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "intake_reference": "intake-core-failure"})
+	r := bot.must(500, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "expected_amount_cents": 50000, "intake_reference": "intake-core-failure"})
 	txn := str(t, r.json, "lawpay_transaction_id")
 	if g.ChargeCalls != 4 || x.count(`SELECT count(*) FROM core.billing_records WHERE kind='operating_payment'`) != 2 {
 		t.Fatal("failed receipt state")

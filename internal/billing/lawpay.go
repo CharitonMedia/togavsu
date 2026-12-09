@@ -222,6 +222,7 @@ type PayResult struct {
 type PaymentError struct {
 	Message, Code, TransactionID string
 	HTTPStatus                   int
+	Details                      any
 }
 
 func (e *PaymentError) Error() string { return e.Message }
@@ -373,9 +374,9 @@ func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, e
 	}
 	var key string
 	switch fee {
-	case "standard_consultation":
+	case "standard_consultation", "consult_standard":
 		key = "lawpay.consult_fee_cents"
-	case "emergency_consultation":
+	case "emergency_consultation", "consult_emergency":
 		key = "lawpay.emergency_fee_cents"
 	default:
 		return noCents, domain.Invalid("fee_type", "Invalid fee type")
@@ -386,6 +387,16 @@ func (s *Service) OperatingFee(ctx context.Context, fee string) (domain.Cents, e
 	return domain.Cents(s.settingInt(ctx, key)), nil
 }
 func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal, token, fee string) (adapters.Transaction, error) {
+	amount, err := s.OperatingFee(ctx, fee)
+	if err != nil {
+		return adapters.Transaction{}, err
+	}
+	return s.ChargeOperatingAmount(ctx, p, token, amount)
+}
+
+// ChargeOperatingAmount charges the server amount already checked against the
+// caller's expected price. Keep that snapshot through the gateway call.
+func (s *Service) ChargeOperatingAmount(ctx context.Context, p domain.Principal, token string, amount domain.Cents) (adapters.Transaction, error) {
 	serviceModule := p.ModuleID != "" && p.Source == domain.SourceService
 	if p.UserID.IsZero() && !serviceModule || !ClientOnly(p) && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
 		return adapters.Transaction{}, domain.Forbidden("staff or intake module access required")
@@ -396,9 +407,8 @@ func (s *Service) CreateOperatingCharge(ctx context.Context, p domain.Principal,
 	if token == "" {
 		return adapters.Transaction{}, domain.Invalid("token_id", "hosted fields token required")
 	}
-	amount, err := s.OperatingFee(ctx, fee)
-	if err != nil {
-		return adapters.Transaction{}, err
+	if amount <= noCents {
+		return adapters.Transaction{}, domain.Invalid("amount_cents", "a positive operating amount is required")
 	}
 	st, err := s.lawPaySettings(ctx)
 	if err != nil {

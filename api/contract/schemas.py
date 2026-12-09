@@ -1240,6 +1240,29 @@ SCHEMAS = _register(
             "completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. "
             "Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust.",
         ),
+        "OperatingChargeWrite": _obj(
+            {
+                "amount_cents": {"type": "integer", "description": "Ignored. The current consultation fee setting sets the amount."},
+                "expected_amount_cents": {"type": "integer", "description": "The price shown to and confirmed by the client, in cents. Optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed before any write or LawPay call."},
+                "token_id": {"type": "string", "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."},
+                "fee_type": _enum(["standard_consultation", "emergency_consultation", "consult_standard", "consult_emergency"], "consult_standard and consult_emergency are aliases for standard_consultation and emergency_consultation. Only consultation charges are currently supported by this route."),
+                "matter_id": {"type": "string"},
+                "contact_id": {"type": "string"},
+                "intake_reference": {"type": "string"},
+            },
+            ["fee_type"],
+        ),
+        "ConsultFeeChanged": _obj(
+            {
+                "code": {"const": "consult_fee_changed"},
+                "message": {"type": "string"},
+                "error": {"type": "string"},
+                "lawpay_transaction_id": {"type": "string", "const": ""},
+                "details": _obj({"amount_cents": {"type": "integer"}, "enabled": {"type": "boolean"}}, ["amount_cents", "enabled"]),
+            },
+            ["code", "message", "error", "lawpay_transaction_id", "details"],
+            "No charge or write occurred. Show the current price and ask the client to confirm before submitting again. Completed idempotent replays return the original result even after fee changes.",
+        ),
         "ProcessorInitializationWrite": {
             "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
             "oneOf": [

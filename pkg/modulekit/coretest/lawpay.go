@@ -59,6 +59,15 @@ func (l *LawPay) Configure() {
 		l.core.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 }
+
+// SetConsultFees changes core's admin settings. A module can keep its earlier
+// expected_amount_cents and assert consult_fee_changed with no new Charges.
+func (l *LawPay) SetConsultFees(standard, emergency int64, enabled bool) {
+	l.core.T.Helper()
+	for key, value := range map[string]any{"lawpay.consult_fee_cents": standard, "lawpay.emergency_fee_cents": emergency, "lawpay.consult_fee_enabled": enabled} {
+		l.core.Admin.Must(http.StatusOK, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
+	}
+}
 func (l *LawPay) Approve() { l.mu.Lock(); defer l.mu.Unlock(); l.decline = false }
 func (l *LawPay) Decline() { l.mu.Lock(); defer l.mu.Unlock(); l.decline = true }
 func (l *LawPay) Charges() []LawPayCharge {

@@ -10588,6 +10588,16 @@ class PracticeAreaDirectoryContractTest(unittest.TestCase):
             operation = _operation(spec, operation_id)
             self.assertEqual(operation["x-togavsu-access"]["module_delegation"], "delegated_viewer_or_service_principal")
             self.assertEqual(operation["x-togavsu-access"]["scopes"], ["settings:read"])
+            tool = next(tool for tool in render_mcp(spec)["tools"] if tool["name"] == operation_id)
+            for transfer in (operation["x-togavsu-mcp"]["transfer"], tool["transfer"]):
+                bearer = transfer["credentials"]["module_bearer"]
+                self.assertEqual(bearer["header"], "Authorization")
+                self.assertEqual(bearer["scheme"], "Bearer")
+                self.assertFalse(bearer["viewer_required"])
+                self.assertIn("context_token", transfer["arguments"])
+                context = transfer["credentials"]["context_token"]
+                self.assertEqual(context["header"], "X-Togavsu-Context-Token")
+                self.assertEqual(context["argument"], "context_token")
             self.assertIn("public_operations", operation["description"])
             self.assertIn("only id, name and active", operation["description"])
             self.assertIn("even when include is requested", operation["description"])

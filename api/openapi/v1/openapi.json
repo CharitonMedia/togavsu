@@ -19665,13 +19665,32 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
             "result": {
               "encoding": "json",
               "media_type": "application/json"
             },
             "arguments": [
               "path",
-              "query"
+              "query",
+              "context_token"
             ]
           }
         },
@@ -19905,13 +19924,32 @@
             "shape": "path_query_body",
             "path": "Object of path parameters.",
             "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
             "result": {
               "encoding": "json",
               "media_type": "application/json"
             },
             "arguments": [
               "path",
-              "query"
+              "query",
+              "context_token"
             ]
           }
         },
@@ -71245,7 +71283,7 @@
       "post": {
         "operationId": "chargeOperatingFee",
         "summary": "Charge the consultation fee set on the server",
-        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Delegated viewers and module service principals may read this public configuration; public steps must list getPaymentHostedFields. It contains no secret key or account credentials. The core-owned module card window reads it after checking module approvals and its viewer context or public step. Init and ordinary pay pages do not carry it. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL.",
+        "description": "LawPay payments. The client portal takes trust deposits and replenishment requests only: a direct invoice payment returns 422, and a deposit leaves invoices alone until staff apply trust. A portal payment needs the signed pay session and the matching client, and the deposit has to fall within the Admin > Payments minimum and maximum. The core charges the card once and records the payment and the trust deposit together. Operating charges use the fee set on the server; intake conversion belongs to the intake module. The core never receives raw card data and never retries a charge. If the charge succeeds and the write after it fails, no later job records it: the response returns the transaction id and asks the client to contact the firm, and the core emails the admins, the lead attorney, and any extra Payments-tab recipients. Pay init and operating pay name the selected, enabled processor; POST /api/v1/payments/processor-initializations carries its authorization and records the charge. Built-in LawPay charges only while it's the selected processor. A client calls with their own session, or a module calls with its token and the client's context; generic payment and trust writes refuse clients. Only GET /api/v1/payments/hosted-fields returns the Hosted Fields public_key, and only to payments:read callers. Delegated viewers and module service principals may read this public configuration; public steps must list getPaymentHostedFields. It contains no secret key or account credentials. The core-owned module card window reads it after checking module approvals and its viewer context or public step. Init and ordinary pay pages do not carry it. Credentials stay sealed and redacted; only the admin Payments tab shows the tokenized webhook URL. Send expected_amount_cents with the price shown to the client. It is optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A different current fee returns HTTP 409 consult_fee_changed with details.amount_cents and details.enabled before any LawPay call or write, including a charge reservation. A supplied null or non-integer expectation returns a validation error. An unchanged idempotent replay returns the original stored result even when fees have changed or been turned off; changing fee_type on a used key returns idempotency_conflict.",
         "tags": [
           "Billing"
         ],
@@ -71287,7 +71325,33 @@
             "$ref": "#/components/responses/NotFound"
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "The fee changed, or the idempotency key conflicts or has an unconfirmed payment outcome.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ConsultFeeChanged"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            "idempotency_conflict",
+                            "payment_outcome_unknown"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code"
+                      ],
+                      "additionalProperties": true
+                    }
+                  ]
+                }
+              }
+            }
           },
           "422": {
             "$ref": "#/components/responses/Unprocessable"
@@ -71361,7 +71425,8 @@
               "context_token",
               "body"
             ]
-          }
+          },
+          "description": "Charge the consultation price. Optional integer expected_amount_cents checks the price shown to the client; modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed with details.amount_cents and details.enabled before any write or LawPay call. Completed idempotent replays return the original result after fee changes."
         },
         "security": [
           {
@@ -71376,37 +71441,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "properties": {
-                  "amount_cents": {
-                    "type": "integer",
-                    "description": "Ignored. The current consultation fee setting sets the amount."
-                  },
-                  "token_id": {
-                    "type": "string",
-                    "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."
-                  },
-                  "fee_type": {
-                    "type": "string",
-                    "enum": [
-                      "standard_consultation",
-                      "emergency_consultation"
-                    ]
-                  },
-                  "matter_id": {
-                    "type": "string"
-                  },
-                  "contact_id": {
-                    "type": "string"
-                  },
-                  "intake_reference": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "fee_type"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/OperatingChargeWrite"
               }
             }
           }
@@ -77571,6 +77606,89 @@
           "status"
         ],
         "description": "pending can move to completed or failed. Sending the current status again writes nothing. completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust."
+      },
+      "OperatingChargeWrite": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "type": "integer",
+            "description": "Ignored. The current consultation fee setting sets the amount."
+          },
+          "expected_amount_cents": {
+            "type": "integer",
+            "description": "The price shown to and confirmed by the client, in cents. Optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed before any write or LawPay call."
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."
+          },
+          "fee_type": {
+            "type": "string",
+            "enum": [
+              "standard_consultation",
+              "emergency_consultation",
+              "consult_standard",
+              "consult_emergency"
+            ],
+            "description": "consult_standard and consult_emergency are aliases for standard_consultation and emergency_consultation. Only consultation charges are currently supported by this route."
+          },
+          "matter_id": {
+            "type": "string"
+          },
+          "contact_id": {
+            "type": "string"
+          },
+          "intake_reference": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "fee_type"
+        ]
+      },
+      "ConsultFeeChanged": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "const": "consult_fee_changed"
+          },
+          "message": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "lawpay_transaction_id": {
+            "type": "string",
+            "const": ""
+          },
+          "details": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "amount_cents": {
+                "type": "integer"
+              },
+              "enabled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "amount_cents",
+              "enabled"
+            ]
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "error",
+          "lawpay_transaction_id",
+          "details"
+        ],
+        "description": "No charge or write occurred. Show the current price and ask the client to confirm before submitting again. Completed idempotent replays return the original result even after fee changes."
       },
       "ProcessorInitializationWrite": {
         "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
@@ -91829,6 +91947,44 @@
           }
         },
         "description": "pending can move to completed or failed. Sending the current status again writes nothing. completed, failed, and reversed never move through this method; sending failed for a completed payment is refused. Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust. Patch: every field is optional."
+      },
+      "OperatingChargeWritePatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "amount_cents": {
+            "type": "integer",
+            "description": "Ignored. The current consultation fee setting sets the amount."
+          },
+          "expected_amount_cents": {
+            "type": "integer",
+            "description": "The price shown to and confirmed by the client, in cents. Optional for every fee type and checked when supplied. Modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed before any write or LawPay call."
+          },
+          "token_id": {
+            "type": "string",
+            "description": "Required for built-in LawPay. Omit when asking operating pay to name the selected processor module."
+          },
+          "fee_type": {
+            "type": "string",
+            "enum": [
+              "standard_consultation",
+              "emergency_consultation",
+              "consult_standard",
+              "consult_emergency"
+            ],
+            "description": "consult_standard and consult_emergency are aliases for standard_consultation and emergency_consultation. Only consultation charges are currently supported by this route."
+          },
+          "matter_id": {
+            "type": "string"
+          },
+          "contact_id": {
+            "type": "string"
+          },
+          "intake_reference": {
+            "type": "string"
+          }
+        },
+        "description": "OperatingChargeWrite Patch: every field is optional."
       },
       "ProcessorInitializationWritePatch": {
         "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request. Patch: every field is optional.",

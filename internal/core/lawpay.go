@@ -4,12 +4,15 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
@@ -138,7 +141,11 @@ func (a *App) paymentCaller(r *http.Request, scopes ...string) (domain.Principal
 func writePaymentError(w http.ResponseWriter, err error) {
 	var e *billing.PaymentError
 	if errors.As(err, &e) {
-		writeJSON(w, e.HTTPStatus, map[string]any{"message": e.Message, "error": e.Message, "code": e.Code, "lawpay_transaction_id": e.TransactionID})
+		body := map[string]any{"message": e.Message, "error": e.Message, "code": e.Code, "lawpay_transaction_id": e.TransactionID}
+		if e.Details != nil {
+			body["details"] = e.Details
+		}
+		writeJSON(w, e.HTTPStatus, body)
 		return
 	}
 	writeErr(w, err)
@@ -214,6 +221,7 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	var in struct {
 		IgnoredAmount   json.RawMessage `json:"amount_cents"`
+		ExpectedAmount  json.RawMessage `json:"expected_amount_cents"`
 		TokenID         string          `json:"token_id"`
 		FeeType         string          `json:"fee_type"`
 		MatterID        domain.ID       `json:"matter_id"`
@@ -224,6 +232,32 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 	raw, err := readStrict(w, r, &in)
 	if err != nil {
 		writeErr(w, err)
+		return
+	}
+	// Store the established fee names on receipts for downstream consultation rules.
+	switch in.FeeType {
+	case "consult_standard":
+		in.FeeType = "standard_consultation"
+	case "consult_emergency":
+		in.FeeType = "emergency_consultation"
+	}
+	// Replay before looking at today's fee. This read must not reserve a key:
+	// a refused price must leave no writes and must allow a confirmed retry.
+	if a.replayOperatingCharge(w, r, p, raw) {
+		return
+	}
+	var expected *domain.Cents
+	if len(in.ExpectedAmount) != 0 {
+		var cents domain.Cents
+		if string(in.ExpectedAmount) == "null" || json.Unmarshal(in.ExpectedAmount, &cents) != nil {
+			writeErr(w, domain.Invalid("expected_amount_cents", "Send the price shown to the client as an integer number of cents."))
+			return
+		}
+		expected = &cents
+	}
+	amount, err := a.Billing.CheckedOperatingFee(r.Context(), in.FeeType, expected)
+	if err != nil {
+		writePaymentError(w, err)
 		return
 	}
 	a.idempotentCharge(w, r, p, "chargeOperatingFee", raw, func(w http.ResponseWriter) {
@@ -243,15 +277,10 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if processor != billing.BuiltinLawPay {
-			fee, err := a.Billing.OperatingFee(r.Context(), in.FeeType)
-			if err != nil {
-				writePaymentError(w, err)
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": fee})
+			writeJSON(w, http.StatusOK, map[string]any{"processor": processor, "amount_cents": amount})
 			return
 		}
-		tx, err := a.Billing.CreateOperatingCharge(r.Context(), p, in.TokenID, in.FeeType)
+		tx, err := a.Billing.ChargeOperatingAmount(r.Context(), p, in.TokenID, amount)
 		if err != nil {
 			writePaymentError(w, err)
 			return
@@ -272,6 +301,58 @@ func (a *App) operatingPayJSON(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, v)
 	})
+}
+
+// replayOperatingCharge reads the existing reservation/result without inserting
+// one. New requests still use idempotentCharge's atomic reservation, so racing
+// calls cannot charge twice. Retention, actor and body checks match idempotentTx.
+func (a *App) replayOperatingCharge(w http.ResponseWriter, r *http.Request, p domain.Principal, raw []byte) bool {
+	key := r.Header.Get("Idempotency-Key")
+	if key == "" {
+		return false
+	}
+	if len(key) > domain.IdempotencyKeyMaxChars {
+		writeErr(w, domain.Invalid("Idempotency-Key", "an Idempotency-Key is at most 200 characters"))
+		return true
+	}
+	var hash, body string
+	var status int
+	var at int64
+	err := a.Pool.QueryRowContext(r.Context(), `SELECT request_hash,status,response,created_at FROM core_idempotency WHERE actor=$1 AND operation='chargeOperatingFee' AND idem_key=$2`, idempotencyActor(p), key).Scan(&hash, &status, &body, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false
+	}
+	if err != nil {
+		writeErr(w, err)
+		return true
+	}
+	hours, err := a.intSetting(r.Context(), "api.idempotency_retention_hours")
+	if err != nil {
+		writeErr(w, err)
+		return true
+	}
+	keep, err := time.ParseDuration(strconv.Itoa(hours) + "h")
+	if err != nil {
+		writeErr(w, err)
+		return true
+	}
+	if !domain.FromUnixMicro(at).Add(keep).After(time.Now().UTC()) {
+		return false
+	}
+	sum := sha256.Sum256(raw)
+	if hash != hex.EncodeToString(sum[:]) {
+		writeErr(w, &domain.APIError{Code: domain.CodeIdempotencyConflict, Message: "this Idempotency-Key was used with a different body"})
+		return true
+	}
+	var response chargeResponse
+	if err := json.Unmarshal([]byte(body), &response); err != nil {
+		writeErr(w, err)
+		return true
+	}
+	w.Header().Set("Content-Type", response.ContentType)
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(response.Data))
+	return true
 }
 func (a *App) invoicePayabilityJSON(w http.ResponseWriter, r *http.Request) {
 	p, err := a.paymentCaller(r, "invoices:read")

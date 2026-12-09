@@ -298,3 +298,43 @@ func TestProcessorOtherPaymentsKeepEnteredAmount(t *testing.T) {
 		}
 	}
 }
+
+func TestOperatingFeeExpectation(t *testing.T) {
+	for _, fee := range []string{"standard_consultation", "emergency_consultation", "consult_standard", "consult_emergency"} {
+		t.Run(fee, func(t *testing.T) {
+			f, g, _, _, _, _ := pmsFixture(t)
+			setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "19100", "lawpay.emergency_fee_cents": "65400"})
+			want := domain.Cents(19100)
+			if fee == "emergency_consultation" || fee == "consult_emergency" {
+				want = 65400
+			}
+			if amount, err := f.svc.CheckedOperatingFee(f.ctx, fee, nil); err != nil || amount != want {
+				t.Fatalf("omitted expectation: %d %v", amount, err)
+			}
+			for _, expected := range []domain.Cents{0, -1, want - 100, want + 100} {
+				_, err := f.svc.CheckedOperatingFee(f.ctx, fee, &expected)
+				var changed *PaymentError
+				if !errors.As(err, &changed) || changed.Code != "consult_fee_changed" || changed.HTTPStatus != http.StatusConflict {
+					t.Fatalf("expected %d: %v", expected, err)
+				}
+				raw, _ := json.Marshal(changed.Details)
+				if string(raw) != fmt.Sprintf(`{"amount_cents":%d,"enabled":true}`, want) {
+					t.Fatal(string(raw))
+				}
+			}
+			amount, err := f.svc.CheckedOperatingFee(f.ctx, fee, &want)
+			if err != nil || amount != want {
+				t.Fatalf("match: %d %v", amount, err)
+			}
+			if g.ChargeCalls != 0 || countKind(t, f, kindPayment) != 0 || countKind(t, f, kindOperatingPayment) != 0 {
+				t.Fatal("price check charged or wrote a payment")
+			}
+			// A later setting edit cannot change this checked request's charge.
+			setConsultSettings(t, f, map[string]string{"lawpay.consult_fee_cents": "20100", "lawpay.emergency_fee_cents": "70100"})
+			tx, err := f.svc.ChargeOperatingAmount(f.ctx, f.staff, fake.CardToken, amount)
+			if err != nil || tx.AmountCents != int64(want) || g.ChargeCalls != 1 || g.Charges[0].AmountCents != int64(want) {
+				t.Fatalf("charge: %+v %v %+v", tx, err, g.Charges)
+			}
+		})
+	}
+}

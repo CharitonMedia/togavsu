@@ -5953,13 +5953,32 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -6016,13 +6035,32 @@
         "shape": "path_query_body",
         "path": "Object of path parameters.",
         "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
         "result": {
           "encoding": "json",
           "media_type": "application/json"
         },
         "arguments": [
           "path",
-          "query"
+          "query",
+          "context_token"
         ]
       }
     },
@@ -20747,7 +20785,8 @@
           "context_token",
           "body"
         ]
-      }
+      },
+      "description": "Charge the consultation price. Optional integer expected_amount_cents checks the price shown to the client; modules taking consultation fees should always send it. Omitting it keeps the existing charge behavior. A mismatch returns 409 consult_fee_changed with details.amount_cents and details.enabled before any write or LawPay call. Completed idempotent replays return the original result after fee changes."
     },
     {
       "name": "getPaymentHostedFields",

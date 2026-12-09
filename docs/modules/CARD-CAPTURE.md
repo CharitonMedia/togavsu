@@ -68,8 +68,8 @@ promise. After closing a configuration error page, show the rejection beside
 the intake form and let the person try again.
 
 Capture does not charge. Keep the returned single-use token in memory and send
-it once to the intake payment action. The core determines the amount at charge
-time. A lost charge response must not trigger another tokenization or charge.
+it once to the intake payment action with the fee the client confirmed. The core
+checks that expectation against its current setting before charging. A lost charge response must not trigger another tokenization or charge.
 
 # Fees and receipts
 
@@ -90,6 +90,47 @@ fees are off. Processor completion keeps the authorized amount. Only admin,
 attorney and staff may mark pro bono. Do not substitute module fees for consultation
 charges.
 
+Charge with `POST /api/v1/operating/pay` (`chargeOperatingFee` over MCP):
+
+```json
+{
+  "token_id": "single-use-hosted-fields-token",
+  "fee_type": "standard_consultation",
+  "expected_amount_cents": 17500,
+  "intake_reference": "module-intake-reference"
+}
+```
+
+The example amount must come from `getConsultFees` and be the price shown to and
+confirmed by the client. Send `contact_id` or `intake_reference` for a pre-matter
+charge. For an existing matter, send `matter_id` and its client `contact_id`.
+`expected_amount_cents` is optional for every fee type and must be an integer
+when supplied. Omitting it keeps the existing charge behavior. Modules taking
+consultation fees should always send it for `standard_consultation` and
+`emergency_consultation`, including their aliases `consult_standard` and
+`consult_emergency`. This route currently supports only those two consultation
+purposes. `amount_cents` remains ignored and cannot replace the
+expectation. `TogavsuCard.collect` only collects a token; your payment action
+builds this request. Keep the same `Idempotency-Key` and request body when
+recovering a lost response. A completed replay returns the original response
+unchanged, even if fees change or charging is turned off afterward.
+
+Charge refusals:
+
+- HTTP 400, validation error: a supplied `expected_amount_cents` is null or not an
+  integer. Send the price the client confirmed.
+- HTTP 409, `consult_fee_changed`: the expected price differs from the current
+  fee. `details` contains the current integer `amount_cents` and boolean
+  `enabled`. No LawPay call or write occurs, including no idempotency reservation.
+  Show the current fee and ask the client to confirm before trying again.
+- HTTP 422, `consult_fee_off`: charging is off and the amount still matches.
+  Continue without a consultation charge or ask staff to review the setting.
+- HTTP 422, `consult_fee_unset`: the fee has a legacy blank value. Ask an admin
+  to set the consultation fee in Admin > Payments.
+- HTTP 409, `idempotency_conflict`: a used key has a different request body,
+  including a different `fee_type`. Recover the original result before starting
+  a separate payment.
+
 After making the contact, matter and client party, call
 `POST /api/v1/operating/payments/<receipt_id>/attach` with
 `{matter_id, contact_id}` and an `Idempotency-Key`. The core allows only the module
@@ -106,7 +147,10 @@ and client-party checks still apply. This operation never calls LawPay.
 The core trusts that server's certificate through its injected adapter. Set the
 fee toggle and amounts through the admin API, just as an install does. Call
 `c.LawPay.Decline()` or `c.LawPay.Approve()` to change the response; inspect
-`c.LawPay.Charges()` for requests. No real account or network service is used.
+`c.LawPay.Charges()` for requests. Use
+`c.LawPay.SetConsultFees(standardCents, emergencyCents, enabled)` to change the
+admin settings after saving a module price, then submit that earlier price as
+`expected_amount_cents` and assert HTTP 409 with no new charge or payment row. No real account or network service is used.
 
 The browser regression uses the dashboard QC harness dependencies. Run:
 

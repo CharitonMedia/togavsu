@@ -29,9 +29,9 @@ func TestFinalNoGoGuardsAndRepeat(t *testing.T) {
 			}
 			matter, contact := f.matter("Final No-Go", email, nil)
 			p := testkit.Caller(t, f.app.Identity, f.atty.kit()).Principal
-			f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact})
+			f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact})
 			// Keep an older completed consultation: a repeated decision must not refund it.
-			f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "matter_id": matter, "contact_id": contact})
+			f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "expected_amount_cents": 50000, "matter_id": matter, "contact_id": contact})
 			_, err := f.app.Practice.CreateConflict(ctx, p, practice.ConflictInput{Name: "Final conflict", Reason: "private attorney explanation"})
 			if err != nil {
 				t.Fatal(err)
@@ -264,7 +264,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	token := str(t, r.json, "session_token")
 	call(200, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 100})
 	call(204, "POST", "/api/v1/portal/pay/client-error", map[string]any{"matter_id": matter, "error_code": "final-test"})
-	call(200, "POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "token_id": fake.CardToken, "fee_type": "standard_consultation", "amount_cents": 1})
+	call(200, "POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "amount_cents": 1})
 	if g.ChargeCalls != 2 || g.Charges[1].AmountCents != 17500 {
 		t.Fatalf("charges %+v", g.Charges)
 	}
@@ -279,7 +279,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	for _, route := range []struct {
 		method, path string
 		body         any
-	}{{"POST", "/api/v1/portal/pay/init", initBody}, {"POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token}}, {"POST", "/api/v1/portal/pay/client-error", map[string]any{"error_code": "wrong"}}, {"POST", "/api/v1/operating/pay", map[string]any{"fee_type": "standard_consultation", "token_id": fake.CardToken}}, {"GET", "/api/v1/payments/hosted-fields", nil}} {
+	}{{"POST", "/api/v1/portal/pay/init", initBody}, {"POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token}}, {"POST", "/api/v1/portal/pay/client-error", map[string]any{"error_code": "wrong"}}, {"POST", "/api/v1/operating/pay", map[string]any{"fee_type": "standard_consultation", "expected_amount_cents": 17500, "token_id": fake.CardToken}}, {"GET", "/api/v1/payments/hosted-fields", nil}} {
 		want := 403
 		if route.path == "/api/v1/operating/pay" {
 			want = 400
@@ -341,7 +341,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 			call(403, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token})
 			if scope == "payments:write" {
 				call(403, "POST", "/api/v1/portal/pay/client-error", map[string]any{"error_code": "scope"})
-				call(403, "POST", "/api/v1/operating/pay", map[string]any{"fee_type": "standard_consultation", "token_id": fake.CardToken})
+				call(403, "POST", "/api/v1/operating/pay", map[string]any{"fee_type": "standard_consultation", "expected_amount_cents": 17500, "token_id": fake.CardToken})
 			}
 		}
 	}
@@ -354,7 +354,7 @@ func TestFinalPayRoutesScopesProcessorAndClientWriteLimits(t *testing.T) {
 	if res := call(200, "POST", "/api/v1/portal/pay/init", initBody); res.json["processor"] != "pay-proc" {
 		t.Fatal(res.body)
 	}
-	if res := call(200, "POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "fee_type": "emergency_consultation"}); res.json["processor"] != "pay-proc" || num(t, res.json, "amount_cents") != 50000 {
+	if res := call(200, "POST", "/api/v1/operating/pay", map[string]any{"matter_id": matter, "contact_id": contact, "fee_type": "emergency_consultation", "expected_amount_cents": 50000}); res.json["processor"] != "pay-proc" || num(t, res.json, "amount_cents") != 50000 {
 		t.Fatal(res.body)
 	}
 	call(409, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": token, "amount_cents": 100})

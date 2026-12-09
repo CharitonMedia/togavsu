@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -13,6 +14,45 @@ import (
 )
 
 const kindOperatingPayment = "operating_payment"
+
+// CheckedOperatingFee resolves a price once, before a charge reservation or any
+// gateway call. The returned server amount is the amount to charge, even if an
+// admin changes the setting while this request is in progress.
+func (s *Service) CheckedOperatingFee(ctx context.Context, fee string, expected *domain.Cents) (domain.Cents, error) {
+	if expected == nil {
+		return s.OperatingFee(ctx, fee)
+	}
+	var key string
+	switch fee {
+	case "standard_consultation", "consult_standard":
+		key = "lawpay.consult_fee_cents"
+	case "emergency_consultation", "consult_emergency":
+		key = "lawpay.emergency_fee_cents"
+	default:
+		return 0, domain.Invalid("fee_type", "Invalid fee type")
+	}
+	enabled := s.setting(ctx, "lawpay.consult_fee_enabled") == "true"
+	raw := s.setting(ctx, key)
+	if raw == "" {
+		return s.OperatingFee(ctx, fee)
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	amount := domain.Cents(n)
+	if *expected != amount {
+		return 0, &PaymentError{Code: "consult_fee_changed", Message: "The consultation fee changed. Show the current fee and ask the client to confirm before trying again.", HTTPStatus: http.StatusConflict,
+			Details: struct {
+				AmountCents domain.Cents `json:"amount_cents"`
+				Enabled     bool         `json:"enabled"`
+			}{amount, enabled}}
+	}
+	if !enabled {
+		return 0, &PaymentError{Code: "consult_fee_off", Message: "Consultation fees are off in Admin > Payments.", HTTPStatus: http.StatusUnprocessableEntity}
+	}
+	return amount, nil
+}
 
 // OperatingPayment retains a pre-matter intake charge in core. IntakeReference
 // belongs to ModuleID; it is not a substitute core contact or matter.

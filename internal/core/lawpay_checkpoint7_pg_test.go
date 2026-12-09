@@ -24,7 +24,7 @@ func TestCheckpoint7ChargeIdempotency(t *testing.T) {
 			c := f.staff
 			path := "/api/v1/operating/pay"
 			op := "chargeOperatingFee"
-			body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact}
+			body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact}
 			if portal {
 				name = "portal"
 				c = payer
@@ -68,7 +68,7 @@ func TestCheckpoint7ChargeIdempotency(t *testing.T) {
 		t.Fatal("replay wrote money more than once")
 	}
 	// Keys belong to principals as well as operations.
-	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact}
+	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact}
 	before := g.ChargeCalls
 	for _, c := range []*client{f.staff, f.atty} {
 		r := c.do("POST", "/api/v1/operating/pay", body, "Idempotency-Key", "principal-key")
@@ -94,7 +94,7 @@ func TestCheckpoint7PostChargeFailureReplay(t *testing.T) {
 		c := f.staff
 		path := "/api/v1/operating/pay"
 		key := "operating-failure"
-		body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact}
+		body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact}
 		if portal {
 			c = payer
 			path = "/api/v1/portal/pay"
@@ -130,7 +130,7 @@ func TestCheckpoint7ConcurrentChargeAndLostResult(t *testing.T) {
 	f.app.openLawPay(func(string, string) adapters.LawPay {
 		return checkpointCharge{LawPay: g, before: func() { close(entered); <-release }}
 	}, testKey)
-	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact}
+	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact}
 	done := make(chan resp, 1)
 	go func() { done <- f.staff.do("POST", "/api/v1/operating/pay", body, "Idempotency-Key", "concurrent") }()
 	<-entered
@@ -244,7 +244,7 @@ func TestCheckpoint7IntakeModuleChargeIdempotency(t *testing.T) {
 	for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op"} {
 		x.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
-	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "intake_reference": "intake-7"}
+	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "intake_reference": "intake-7"}
 	rpc := func(key string) resp {
 		return bot.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "chargeOperatingFee", "arguments": map[string]any{"body": body, "idempotency_key": key}}})
 	}

@@ -53,7 +53,7 @@ class LawPayContractTest(unittest.TestCase):
         schema = spec['paths']['/api/v1/portal/pay']['post']['requestBody']['content']['application/json']['schema']
         self.assertIn('Admin > Payments', schema['properties']['amount_cents']['description'])
         self.assertNotIn('maximum', schema['properties']['amount_cents'])
-        operating = spec['paths']['/api/v1/operating/pay']['post']['requestBody']['content']['application/json']['schema']
+        operating = spec['components']['schemas']['OperatingChargeWrite']
         self.assertIn('Ignored', operating['properties']['amount_cents']['description'])
         self.assertNotIn('token_id', operating['required'])
         self.assertIn('built-in LawPay', operating['properties']['token_id']['description'])
@@ -94,3 +94,24 @@ class LawPayContractTest(unittest.TestCase):
         self.assertEqual(attach['x-togavsu-access']['scopes'], ['payments:write'])
         self.assertTrue(next(p for p in attach['parameters'] if p.get('name') == 'Idempotency-Key')['required'])
         self.assertEqual(attach['requestBody']['content']['application/json']['schema']['required'], ['matter_id', 'contact_id'])
+
+    def test_operating_price_confirmation_contract(self):
+        spec = build_spec()
+        operation = spec['paths']['/api/v1/operating/pay']['post']
+        body = spec['components']['schemas']['OperatingChargeWrite']
+        self.assertEqual(body['properties']['expected_amount_cents']['type'], 'integer')
+        self.assertNotIn('expected_amount_cents', body['required'])
+        self.assertIn('consult_standard', body['properties']['fee_type']['enum'])
+        self.assertIn('consult_emergency', body['properties']['fee_type']['enum'])
+        refused = spec['components']['schemas']['ConsultFeeChanged']
+        self.assertEqual(refused['properties']['code']['const'], 'consult_fee_changed')
+        details = refused['properties']['details']
+        self.assertEqual(set(details['required']), {'amount_cents', 'enabled'})
+        self.assertEqual(details['properties']['amount_cents']['type'], 'integer')
+        self.assertEqual(details['properties']['enabled']['type'], 'boolean')
+        self.assertIn({'$ref': '#/components/schemas/ConsultFeeChanged'}, operation['responses']['409']['content']['application/json']['schema']['oneOf'])
+        self.assertIn('original stored result', operation['description'])
+        tool = next(tool for tool in render_mcp(spec)['tools'] if tool['name'] == 'chargeOperatingFee')
+        self.assertIn('expected_amount_cents', tool['description'])
+        self.assertIn('consult_fee_changed', tool['description'])
+        self.assertEqual(tool['path'], '/api/v1/operating/pay')
