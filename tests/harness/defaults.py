@@ -31,6 +31,7 @@ DEFAULTS = (
     {"key": "late_interest", "value": "off", "tab": "Time and billing", "setting": True, "anchor": "late interest (default off"},
     {"key": "evergreen_minimum", "value": "none", "tab": "Trust", "setting": True, "anchor": "default evergreen minimum for new matters (default none)"},
     {"key": "reconciliation_reminder_day", "value": "the 5th", "tab": "Trust", "setting": True, "anchor": "default the 5th"},
+    {"key": "lawpay.consult_fee_enabled", "value": "on", "tab": "Payments", "setting": True, "anchor": "charge a consultation fee at intake (default on)"},
     {"key": "deadline_reminders", "value": "7 days and 1 day before", "tab": "Calendar", "setting": True, "anchor": "deadlines 7 days and 1 day before"},
     {"key": "event_reminder", "value": "1 day before", "tab": "Calendar", "setting": True, "anchor": "events 1 day before"},
     {"key": "available_dates_range", "value": "three months", "tab": "Calendar", "setting": True, "anchor": "range three months"},

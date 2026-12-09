@@ -11,8 +11,8 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
 | AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run | 3 | pending |
-| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core | 5 | pending |
-| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core | 8 | pending |
+| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees | 5 | pending |
+| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 383 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees | 389 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -127,9 +127,9 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core.
-Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core.
-Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core, intake-consult-fees.
+Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees.
+Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -206,9 +206,9 @@ A staff user can't see a walled matter anywhere: list, search, widget, report or
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core.
-Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core.
-Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, billing, trust, ui, files, modules.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core, intake-consult-fees.
+Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees.
+Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -2296,15 +2296,27 @@ Every default named in this PRD is a setting on its admin page tab with that def
 Phases in scope: 1, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, intake-consult-fees.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees.
 Legacy Doc Tender failures: none.
 Status: pending.
 
 The harness inventory in tests/harness/defaults.py is the list of named defaults, including every Doc Tender category and the conditional labeling, categorizing, and check-model defaults. Phase 1 checks the registry. Phase 5 changes, audits, and resets each resettable default on its own. One working setting does not cover the rest. Fixed rules are not switches.
 
 ### Positive
+
+#### AC-029-P4-consult-fees Consultation charges use the firm's fees
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: A fresh firm has charging on, a $175 consultation fee and a $500 emergency fee. Admin changes both fees in Payments.
+
+Action: Charge through LawPay and initialize a processor payment; then record manual and bulk payments and complete an earlier authorization after changing the fees.
+
+Expect: New consultation charges and initializations use the changed server fee.; Manual and bulk entries keep the entered amount; completion keeps the authorized amount.; Only an admin, attorney or staff member can choose pro bono.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
 #### AC-029-P1 Registry holds every named default
 
@@ -2747,6 +2759,30 @@ Arrange: reconciliation_reminder_day on the Trust tab has been changed away from
 Action: Press Reset to default on reconciliation_reminder_day and issue the next request.
 
 Expect: reconciliation_reminder_day is back to its inventoried default: the 5th.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P2-lawpay.consult_fee_enabled Change lawpay.consult_fee_enabled applies on the next request
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: Record the process start time. Setting lawpay.consult_fee_enabled on the Payments tab starts at its inventoried default.
+
+Action: Change lawpay.consult_fee_enabled on its admin tab and issue the next request.
+
+Expect: The new value of lawpay.consult_fee_enabled is in effect.; The audit row for lawpay.consult_fee_enabled has the old value and the new value.; The process start time is unchanged.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P3-lawpay.consult_fee_enabled Reset lawpay.consult_fee_enabled to its default
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled on the Payments tab has been changed away from its inventoried default.
+
+Action: Press Reset to default on lawpay.consult_fee_enabled and issue the next request.
+
+Expect: lawpay.consult_fee_enabled is back to its inventoried default: on.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -4600,15 +4636,15 @@ Evidence: Command, integer exit code, and the observation named above. A mock, a
 
 ### Failure
 
-#### AC-029-F1 A named default is missing
+#### AC-029-F5-consult-fees A client cannot waive a consultation fee
 
-Phase 1. Kind: integration. Status: pending. Expected exit code: 0.
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
 
-Arrange: Registry dump.
+Arrange: A client can pay on their own matter through its portal. The firm has configured consultation fees.
 
-Action: Diff it against the inventory, including categories and conditional labeling, categorizing, and check-model defaults.
+Action: Submit a one-cent consultation with is_pro_bono true through each payment API and MCP tool, the module card window and receipt attachment; also try charges with fees off or unset.
 
-Expect: Any missing key or wrong default fails the criterion.
+Expect: The client pro bono request is refused or uses the full server fee, with no discounted authorization or receipt.; Off or unset fees refuse consultation charges before the gateway or processor runs.; Staff pro bono authorizations still preserve the entered amount and flag.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -5041,6 +5077,30 @@ Arrange: reconciliation_reminder_day was changed away from its inventoried defau
 Action: Reset reconciliation_reminder_day and read it.
 
 Expect: A value of reconciliation_reminder_day other than the 5th fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F2-lawpay.consult_fee_enabled Change to lawpay.consult_fee_enabled requires a restart
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled on the Payments tab was changed.
+
+Action: Issue the next request without a restart.
+
+Expect: lawpay.consult_fee_enabled still at its previous value fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F3-lawpay.consult_fee_enabled Reset leaves lawpay.consult_fee_enabled changed
+
+Phase 5. Kind: e2e. Status: pending. Expected exit code: 0.
+
+Arrange: lawpay.consult_fee_enabled was changed away from its inventoried default.
+
+Action: Reset lawpay.consult_fee_enabled and read it.
+
+Expect: A value of lawpay.consult_fee_enabled other than on fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6889,6 +6949,18 @@ Arrange: doc_category_reference was changed away from its inventoried default.
 Action: Reset doc_category_reference and read it.
 
 Expect: A value of doc_category_reference other than reference: Article, statute, template, logo or blank form; not about a client matter; folder Notes; tier standard fails the criterion.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F1 A named default is missing
+
+Phase 1. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Registry dump.
+
+Action: Diff it against the inventory, including categories and conditional labeling, categorizing, and check-model defaults.
+
+Expect: Any missing key or wrong default fails the criterion.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
