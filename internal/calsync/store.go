@@ -95,7 +95,14 @@ type Copy struct {
 	Busy bool
 	// Source marks the copy an external event came in from.
 	Source bool
+	// Attempts counts the tries to send the waiting change that the outside calendar
+	// refused. At calendar.sync_retry_limit the copy is marked failed and left out of
+	// the queue, so it stops holding up the rest.
+	Attempts int
 }
+
+// noTries is a copy's Attempts once it is sent or changed again.
+const noTries = pgFalse
 
 // Deleted is an event deleted from an outside calendar, kept so it can be restored
 // from the event's history.

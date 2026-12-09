@@ -163,6 +163,14 @@ type accountRow struct {
 type linkRow struct {
 	ID, Account, Calendar, LastSync, LastError string
 	Push                                       bool
+	// Failed are the changes this calendar kept refusing until they were marked failed.
+	Failed []failedRow
+}
+
+// failedRow is one change marked failed: the event's title as the viewer may see it,
+// a link to it when they may open it, and the provider's last message.
+type failedRow struct {
+	Title, Href, Error string
 }
 
 type userRow struct {
@@ -238,6 +246,9 @@ func (h *Handler) connected(ctx context.Context, p domain.Principal, form url.Va
 	for _, l := range links {
 		row := &linkRow{ID: string(l.ID), Account: labels[l.AccountID], Calendar: l.ExternalCalendarID, LastSync: h.when(ctx, l.LastSyncAt),
 			LastError: l.LastError, Push: l.WatchID != ""}
+		if row.Failed, err = h.failedRows(ctx, p, l.ID); err != nil {
+			return d, err
+		}
 		if l.Firm() {
 			d.Firm = row
 		} else {
@@ -276,6 +287,26 @@ func (h *Handler) connected(ctx context.Context, p domain.Principal, form url.Va
 	}
 	d.Deleted = len(gone)
 	return d, nil
+}
+
+// failedRows lists a linked calendar's failed changes for p. An event p can't open
+// shows without its title.
+func (h *Handler) failedRows(ctx context.Context, p domain.Principal, link domain.ID) ([]failedRow, error) {
+	copies, err := h.Sync.failedCopies(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	var out []failedRow
+	for _, c := range copies {
+		row := failedRow{Title: "An event you can't open", Error: c.LastError}
+		if c.Pending == OpDelete {
+			row.Title = "A deleted event"
+		} else if ev, err := h.Sync.cal.GetEvent(ctx, p, c.EventID); err == nil {
+			row.Title, row.Href = ev.Title, "/calendar/events/"+string(ev.ID)
+		}
+		out = append(out, row)
+	}
+	return out, nil
 }
 
 func (h *Handler) connectedPage(w http.ResponseWriter, r *http.Request) {

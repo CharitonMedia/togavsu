@@ -43,6 +43,8 @@ type Fake struct {
 	ids     int64
 	calls   []Call
 	fail    map[string]error
+	refuse  map[string]error
+	owners  map[string]string
 	watches map[string]string
 	// Now stamps each change's update time. Nil uses time.Now.
 	Now func() time.Time
@@ -54,13 +56,14 @@ type Fake struct {
 }
 
 var (
-	_ calsync.Provider   = (*Fake)(nil)
-	_ calsync.PushReader = (*Fake)(nil)
+	_ calsync.Provider    = (*Fake)(nil)
+	_ calsync.PushReader  = (*Fake)(nil)
+	_ calsync.OwnerReader = (*Fake)(nil)
 )
 
 // New returns an empty fake.
 func New() *Fake {
-	return &Fake{cals: map[string]*cal{}, fail: map[string]error{}, watches: map[string]string{}, Account: "togavsu@service.example.test"}
+	return &Fake{cals: map[string]*cal{}, fail: map[string]error{}, refuse: map[string]error{}, owners: map[string]string{}, watches: map[string]string{}, Account: "togavsu@service.example.test"}
 }
 
 // Connector returns a calsync.Connector that signs in to f whatever the secret.
@@ -112,6 +115,32 @@ func (f *Fake) failing(op string) error {
 		delete(f.fail, op)
 	}
 	return err
+}
+
+// Refuse makes every insert, patch and delete on calendarID return err until Refuse is
+// called again with a nil err, the way a calendar that was unshared keeps answering 403.
+func (f *Fake) Refuse(calendarID string, err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err == nil {
+		delete(f.refuse, calendarID)
+		return
+	}
+	f.refuse[calendarID] = err
+}
+
+// SetOwner names the owner of calendarID, as the provider would report it.
+func (f *Fake) SetOwner(calendarID, email string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owners[calendarID] = email
+}
+
+// CalendarOwner returns the owner SetOwner named, or empty.
+func (f *Fake) CalendarOwner(_ context.Context, calendarID string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owners[calendarID], nil
 }
 
 func (f *Fake) record(c Call) { f.calls = append(f.calls, c) }
@@ -281,6 +310,9 @@ func (f *Fake) Insert(_ context.Context, calendarID string, p calsync.Payload) (
 	if err := f.failing("insert"); err != nil {
 		return calsync.Remote{}, err
 	}
+	if err := f.refuse[calendarID]; err != nil {
+		return calsync.Remote{}, err
+	}
 	return f.put(calendarID, f.nextID(), p), nil
 }
 
@@ -289,6 +321,9 @@ func (f *Fake) Patch(_ context.Context, calendarID, eventID string, p calsync.Pa
 	defer f.mu.Unlock()
 	f.record(Call{Op: "patch", Calendar: calendarID, EventID: eventID, Payload: p})
 	if err := f.failing("patch"); err != nil {
+		return calsync.Remote{}, err
+	}
+	if err := f.refuse[calendarID]; err != nil {
 		return calsync.Remote{}, err
 	}
 	ev, ok := f.calendar(calendarID).events[eventID]
@@ -304,6 +339,9 @@ func (f *Fake) Delete(_ context.Context, calendarID, eventID string) error {
 	defer f.mu.Unlock()
 	f.record(Call{Op: "delete", Calendar: calendarID, EventID: eventID})
 	if err := f.failing("delete"); err != nil {
+		return err
+	}
+	if err := f.refuse[calendarID]; err != nil {
 		return err
 	}
 	ev, ok := f.calendar(calendarID).events[eventID]

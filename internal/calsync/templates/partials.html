@@ -13,6 +13,10 @@
   <dt>Last read</dt><dd>{{.LastSync}}{{if .Push}} <span class="muted">(instant change notices on)</span>{{end}}</dd>
   {{if .LastError}}<dt>Last problem</dt><dd>{{.LastError}}</dd>{{end}}
 </dl>
+{{if .Failed}}<div class="failed-changes">
+  <p class="error">This calendar kept refusing {{len .Failed}} {{if eq (len .Failed) 1}}change{{else}}changes{{end}}, so Togavsu stopped trying. Other changes still go out. Fix the problem, then use Sync now to try again.</p>
+  <ul>{{range .Failed}}<li>{{if .Href}}<a href="{{.Href}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}: {{.Error}}</li>{{end}}</ul>
+</div>{{end}}
 <div class="actions">
   <form method="post" action="/calendar/connected/links/{{.ID}}/test" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Test</button></form>
   <form method="post" action="/calendar/connected/links/{{.ID}}/sync" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button type="submit">Sync now</button></form>

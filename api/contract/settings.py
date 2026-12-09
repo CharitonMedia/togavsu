@@ -167,6 +167,7 @@ SETTINGS: list[dict] = [
     _s("calendar.sync_protected_kinds", "string", "calendar", "court_date,deadline", "Event kinds Togavsu puts back when someone deletes them in an outside calendar, separated by commas. The owner and the responsible attorney get a notice. Other kinds are deleted in Togavsu and can be restored."),
     _s("calendar.sync_window_days", "integer", "calendar", 365, "How far ahead, in days, Togavsu reads events made in outside calendars, including each repeat of a series.", minimum=1, maximum=3650),
     _s("calendar.sync_window_back_days", "integer", "calendar", 30, "How far back, in days, Togavsu reads events made in outside calendars.", minimum=0, maximum=3650),
+    _s("calendar.sync_retry_limit", "integer", "calendar", 5, "How many times Togavsu tries to send one change an outside calendar keeps refusing. After that the change is marked failed and listed on the Connected calendars page, and the other changes keep going out.", minimum=1, maximum=100),
     _s("calendar.google_service_account_key", "string", "calendar", "", "The JSON key file of the Google service account. It's stored encrypted and never shown.", secret=True),
     _s("calendar.microsoft_client_secret", "string", "calendar", "", "The client secret of the firm's Entra app registration. It's stored encrypted and never shown.", secret=True),
     _s("files.max_upload_bytes", "integer", "files_storage", 2 * 1024 * 1024 * 1024, "Largest file one upload can hold, in bytes.", minimum=1),
