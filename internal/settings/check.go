@@ -492,12 +492,10 @@ func fixedSite(path, fn string) bool {
 		// ceiling are protocol rules, never firm tunables. Other functions stay checked.
 		return fn == "VerifyWebhookHeaders" || fn == "WebhookTimestamp" || fn == "verifyWebhook" || fn == "webhookTime"
 	case strings.HasSuffix(slash, "internal/core/mail.go"):
-		// The RFC 2045 base64 line length of a mail attachment, "no tries yet", and the
-		// hour unit of api.webhook_window_hours. Not firm limits.
+		// The RFC 2045 base64 line length of a mail attachment, "no tries yet", the step
+		// from the try limit to its last wait, and the hour unit of
+		// api.webhook_window_hours. Not firm limits.
 		return fn == "base64Lines" || fn == "due" || fn == "retryWindow"
-	case strings.HasSuffix(slash, "internal/trust/notify.go"):
-		// A claim must change exactly one outbox row. Not a firm limit.
-		return fn == "claimMail"
 	case strings.HasSuffix(slash, "internal/db/ranges.go"):
 		// Version allocation bands and the "exactly one band" invariant.
 		switch fn {

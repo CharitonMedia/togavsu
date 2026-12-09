@@ -2,7 +2,6 @@ package trust
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"sort"
@@ -842,71 +841,86 @@ VALUES ('mail-notdue',1,1700000000000000,'system','trust_flag','synthetic','one@
 	}
 }
 
-// claimSender stands in for the system mailer on a held mail's last try: before it
-// sends by SMTP it claims the row. raced changes the row first, as another drain would.
-type claimSender struct {
-	db     *sql.DB
-	raced  bool
-	claims []bool
-	smtp   int
+// slowSender stands in for the system mailer on a slow SMTP send. While the first
+// drain is inside its send, it runs a second drain, which reads the row after the
+// first drain has it.
+type slowSender struct {
+	svc    *Service
+	second *countSender
+	during int
+	sends  int
 }
 
-func (s *claimSender) Send(context.Context, string, string, string) error { return nil }
-func (s *claimSender) SendOutbox(ctx context.Context, m Mail) error {
-	if s.raced {
-		if _, err := s.db.ExecContext(ctx, `UPDATE mail_outbox SET attempts = attempts + 1 WHERE id = $1`, string(m.ID)); err != nil {
-			return err
-		}
-	}
-	ok, err := m.Claim(ctx)
+func (s *slowSender) Send(context.Context, string, string, string) error { return nil }
+func (s *slowSender) SendOutbox(ctx context.Context, m Mail) error {
+	s.sends++
+	n, err := s.svc.DeliverMail(ctx, s.second)
 	if err != nil {
 		return err
 	}
-	s.claims = append(s.claims, ok)
-	if !ok {
-		return ErrNotDue
-	}
-	s.smtp++
+	s.during = n
 	return nil
 }
 
-// A row whose attempts changed since DeliverMail read it can't be claimed, so it isn't
-// sent by SMTP and DeliverMail leaves it as the other drain left it. An unchanged row
-// is claimed and sent.
-func TestPGDeliverMailClaimsRowBeforeSMTP(t *testing.T) {
+// countSender counts the sends it is asked for and takes every one.
+type countSender struct{ sends int }
+
+func (s *countSender) Send(context.Context, string, string, string) error { return nil }
+func (s *countSender) SendOutbox(context.Context, Mail) error {
+	s.sends++
+	return nil
+}
+
+// Two drains at once never both send a row: the second reads the row while the first
+// is sending it and must not send. Once the first has written its result, a later
+// drain sees the row sent and sends nothing either.
+func TestPGDeliverMailSecondDrainDoesNotSendLockedRow(t *testing.T) {
 	e := newEnv(t)
-	insert := func(id string) {
-		t.Helper()
-		if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
-VALUES ($1,1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',7,'held: synthetic timeout')`, id); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
+VALUES ('mail-locked',1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',7,'synthetic module failure')`); err != nil {
+		t.Fatal(err)
 	}
-	insert("mail-raced")
-	raced := &claimSender{db: e.db, raced: true}
-	if n, err := e.svc.DeliverMail(e.ctx, raced); err != nil || n != 0 {
-		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	second := &countSender{}
+	first := &slowSender{svc: e.svc, second: second}
+	if n, err := e.svc.DeliverMail(e.ctx, first); err != nil || n != 1 {
+		t.Fatalf("first drain: sent %d err %v", n, err)
 	}
-	if len(raced.claims) != 1 || raced.claims[0] || raced.smtp != 0 {
-		t.Fatalf("raced row: claims %v, smtp %d, want a lost claim and no send", raced.claims, raced.smtp)
+	if first.sends != 1 || second.sends != 0 || first.during != 0 {
+		t.Fatalf("first drain sends %d, second drain sends %d (reported %d), want 1 and 0", first.sends, second.sends, first.during)
+	}
+	if n, err := e.svc.DeliverMail(e.ctx, second); err != nil || n != 0 || second.sends != 0 {
+		t.Fatalf("later drain: sent %d err %v sends %d, want nothing", n, err, second.sends)
 	}
 	mail, err := e.svc.Outbox(e.ctx, "")
 	if err != nil || len(mail) != 1 {
 		t.Fatalf("outbox %+v %v", mail, err)
 	}
-	if m := mail[0]; m.SentAt != nil || m.Attempts != 8 || m.Error != "held: synthetic timeout" {
-		t.Fatalf("raced row changed by the losing drain: %+v", m)
+	if m := mail[0]; m.SentAt == nil || m.Attempts != 8 || m.Error != "" {
+		t.Fatalf("row after the first drain: %+v, want sent once with 8 attempts", m)
 	}
+}
 
-	if _, err := e.db.ExecContext(e.ctx, `DELETE FROM mail_outbox`); err != nil {
+// A drain reads the row again under its lock, so the sender sees what an earlier drain
+// wrote, not the copy from the outbox listing.
+func TestPGDeliverMailSenderSeesRowUnderLock(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.db.ExecContext(e.ctx, `INSERT INTO mail_outbox (id, created_at, updated_at, created_by, kind, record_id, to_address, subject, body, attempts, last_error)
+VALUES ('mail-reread',1,1700000000000000,'system','trust_flag','synthetic','one@example.test','Synthetic','Synthetic',2,'synthetic module failure')`); err != nil {
 		t.Fatal(err)
 	}
-	insert("mail-claimed")
-	clean := &claimSender{db: e.db}
-	if n, err := e.svc.DeliverMail(e.ctx, clean); err != nil || n != 1 {
-		t.Fatalf("DeliverMail: sent %d err %v", n, err)
+	pending, err := e.svc.Outbox(e.ctx, "")
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("outbox %+v %v", pending, err)
 	}
-	if len(clean.claims) != 1 || !clean.claims[0] || clean.smtp != 1 {
-		t.Fatalf("unchanged row: claims %v, smtp %d, want one claim and one send", clean.claims, clean.smtp)
+	// Another drain records a try after this one listed the row.
+	if _, err := e.db.ExecContext(e.ctx, `UPDATE mail_outbox SET attempts = 3, last_error = 'held: newer', updated_at = 1700000000000001 WHERE id = 'mail-reread'`); err != nil {
+		t.Fatal(err)
+	}
+	s := &notDueSender{}
+	if _, err := e.svc.deliverRow(e.ctx, s, pending[0]); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.seen) != 1 || s.seen[0].Attempts != 3 || s.seen[0].Error != "held: newer" || !s.seen[0].UpdatedAt.Equal(time.UnixMicro(1700000000000001)) {
+		t.Fatalf("sender saw %+v, want the row as the other drain left it", s.seen)
 	}
 }

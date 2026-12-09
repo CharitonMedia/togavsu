@@ -54,7 +54,7 @@ type Notice struct {
 	Attempts  int    `json:"attempts,omitempty"`
 	LastError string `json:"last_error,omitempty"`
 	// LastTry is when the core last tried the notice. Module tries are spread over
-	// api.webhook_window_hours from it, then the notice goes by SMTP.
+	// api.webhook_window_hours from it.
 	LastTry *time.Time `json:"last_try,omitempty"`
 	// To is the recipient list of the notice's first try (CORE-05). Every retry goes
 	// out with these addresses, not the current admins, so the request under its
