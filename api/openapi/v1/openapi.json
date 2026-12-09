@@ -32625,7 +32625,7 @@
       "post": {
         "operationId": "updatePaymentRefundStatus",
         "summary": "Update a payment refund status",
-        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
+        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a payment made by check also needs the refund check's number, sent as reference_number with status completed or set when the refund was created. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
         "tags": [
           "Billing"
         ],
@@ -77741,6 +77741,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "required": [
@@ -92191,6 +92195,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "description": "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer. Patch: every field is optional."

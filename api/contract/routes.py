@@ -2521,7 +2521,9 @@ def _billing(api: Contract) -> None:
         description=(
             "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a "
             "viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. "
-            "Completing a trust refund needs trust:withdraw before the ledger write. A real change emits "
+            "Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a "
+            "payment made by check also needs the refund check's number, sent as reference_number with status "
+            "completed or set when the refund was created. A real change emits "
             "payment.refunded or payment.refund_failed; a replay emits nothing."
         ),
         tag="Billing",

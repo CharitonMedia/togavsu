@@ -1248,7 +1248,13 @@ SCHEMAS = _register(
             "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
         ),
         "PaymentRefundStatusWrite": _obj(
-            {"status": _enum(["pending", "completed", "failed"])},
+            {
+                "status": _enum(["pending", "completed", "failed"]),
+                "reference_number": {
+                    "type": "string",
+                    "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund.",
+                },
+            },
             ["status"],
             "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
         ),
