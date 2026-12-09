@@ -1,0 +1,494 @@
+package google_test
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/calsync/google"
+	"github.com/CharitonMedia/togavsu/internal/calsync/google/googlefake"
+)
+
+func TestListCalendarsNeedsSharedCalendarAddedAndPages(t *testing.T) {
+	e := newEnv(t)
+	cals, err := e.c.ListCalendars(ctx)
+	if err != nil || len(cals) != 0 {
+		t.Fatalf("shared calendar listed before calendarList.insert: %+v %v", cals, err)
+	}
+	if _, err := e.c.AddCalendar(ctx, riley); !errors.Is(err, google.ErrNotFound) {
+		t.Fatalf("calendar not shared: err = %v", err)
+	}
+	added, err := e.c.AddCalendar(ctx, firmCal)
+	if err != nil || added.ID != firmCal || !added.Writable() || added.Name() != "Example Law LLC" {
+		t.Fatalf("added = %+v %v", added, err)
+	}
+	for _, id := range []string{"a-docket@group.calendar.google.com", "b-reader@group.calendar.google.com"} {
+		e.fake.AddCalendar(id, id, zone, jordan)
+		e.fake.Share(id, saEmail, "reader")
+		if _, err := e.c.AddCalendar(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.fake.SetPageSize(1)
+	cals, err = e.c.ListCalendars(ctx)
+	if err != nil || len(cals) != 3 {
+		t.Fatalf("paged list = %+v %v", cals, err)
+	}
+	pages := 0
+	for _, r := range e.fake.Requests() {
+		if r.Op == "calendarList.list" && r.Query.Get("pageToken") != "" {
+			pages++
+		}
+	}
+	if pages != 2 {
+		t.Fatalf("follow-up pages = %d", pages)
+	}
+	got, err := e.c.GetCalendar(ctx, "b-reader@group.calendar.google.com")
+	if err != nil || got.Writable() || got.AccessRole != "reader" {
+		t.Fatalf("reader calendar = %+v %v", got, err)
+	}
+}
+
+// CAL-01, CAL-03 and PRD 6.4: insert carries the private Togavsu id; delete treats 404 and 410 as success.
+func TestInsertGetPatchDeleteWithTogavsuID(t *testing.T) {
+	e := newEnv(t)
+	ev := timed("Hearing: Sample v. Placeholder", start, 60)
+	ev.Description = "Matter 2026-0001"
+	ev.Location = "Testcounty Courthouse"
+	ev.ID = google.EventIDFor("evt-0001")
+	ev.SetTogavsuID("evt-0001")
+	ev.Attendees = []google.Attendee{{Email: "avery.sample@example.test"}}
+	made, err := e.c.InsertEvent(ctx, firmCal, ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.ID != ev.ID || made.TogavsuID() != "evt-0001" || made.ETag == "" || made.Updated == "" {
+		t.Fatalf("made = %+v", made)
+	}
+	ins := lastRequest(t, e.fake, "events.insert")
+	if ins.Query.Get("sendUpdates") != "none" || strings.Contains(string(ins.Body), "attendees") || strings.Contains(string(ins.Body), "avery") {
+		t.Fatalf("insert could invite someone: %s %v", ins.Body, ins.Query)
+	}
+	var body map[string]any
+	_ = json.Unmarshal(ins.Body, &body)
+	if body["extendedProperties"].(map[string]any)["private"].(map[string]any)[google.TogavsuIDProperty] != "evt-0001" {
+		t.Fatalf("private property missing: %s", ins.Body)
+	}
+
+	// Sending the same insert again is caught by the id.
+	if _, err := e.c.InsertEvent(ctx, firmCal, ev); !errors.Is(err, google.ErrConflict) {
+		t.Fatalf("second insert err = %v", err)
+	}
+
+	got, err := e.c.GetEvent(ctx, firmCal, made.ID)
+	if err != nil || got.TogavsuID() != "evt-0001" || got.Location != "Testcounty Courthouse" {
+		t.Fatalf("got = %+v %v", got, err)
+	}
+	when, err := got.Start.Time()
+	if err != nil || !when.Equal(start) {
+		t.Fatalf("start = %v %v", when, err)
+	}
+
+	// A patch that lowers the detail level clears notes and location in Google.
+	moved := start.Add(2 * time.Hour)
+	e.fake.Advance(time.Minute)
+	patched, err := e.c.PatchEvent(ctx, firmCal, made.ID, google.Event{Summary: "Busy", Start: google.At(moved), End: google.At(moved.Add(time.Hour))}, made.ETag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if patched.Summary != "Busy" || patched.Description != "" || patched.Location != "" || patched.TogavsuID() != "evt-0001" {
+		t.Fatalf("patched = %+v", patched)
+	}
+	if patched.Start.DateTime != moved.Format(time.RFC3339) || lastRequest(t, e.fake, "events.patch").Query.Get("sendUpdates") != "none" {
+		t.Fatalf("patch start = %v", patched.Start)
+	}
+	pu, _ := patched.UpdatedTime()
+	mu, _ := made.UpdatedTime()
+	if !pu.After(mu) {
+		t.Fatalf("updated did not move: %v -> %v", mu, pu)
+	}
+	// A patch based on an old etag is refused.
+	if _, err := e.c.PatchEvent(ctx, firmCal, made.ID, google.Event{Summary: "Stale"}, made.ETag); !errors.Is(err, google.ErrPrecondition) {
+		t.Fatalf("stale patch err = %v", err)
+	}
+
+	if err := e.c.DeleteEvent(ctx, firmCal, made.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.c.DeleteEvent(ctx, firmCal, made.ID); err != nil {
+		t.Fatalf("410 on second delete not success: %v", err)
+	}
+	if err := e.c.DeleteEvent(ctx, firmCal, "unknownevent1"); err != nil {
+		t.Fatalf("404 on delete not success: %v", err)
+	}
+	if n := e.fake.Count("events.delete"); n != 3 {
+		t.Fatalf("deletes = %d", n)
+	}
+	gone, err := e.c.GetEvent(ctx, firmCal, made.ID)
+	if err != nil || !gone.Cancelled() {
+		t.Fatalf("deleted event = %+v %v", gone, err)
+	}
+	if _, err := e.c.GetEvent(ctx, firmCal, "unknownevent1"); !errors.Is(err, google.ErrNotFound) {
+		t.Fatalf("get unknown err = %v", err)
+	}
+
+	// CAL-07: a protected event deleted in Google is written back out under the same id.
+	restored, err := e.c.RestoreEvent(ctx, firmCal, made.ID, timed("Hearing: Sample v. Placeholder", start, 60))
+	if err != nil || restored.Cancelled() || restored.ID != made.ID {
+		t.Fatalf("restored = %+v %v", restored, err)
+	}
+}
+
+// CAL-01, CAL-02, CAL-03: the failures the write order and rollback depend on.
+func TestRollbackRelevantFailures(t *testing.T) {
+	e := newEnv(t)
+	ev := timed("Client meeting", start, 30)
+	ev.ID = google.EventIDFor("evt-0002")
+	ev.SetTogavsuID("evt-0002")
+
+	// Create: Google's answer is lost after it stored the event. The copy can be found by its
+	// Togavsu id and deleted, which is the rollback when the database write then fails.
+	e.fake.LoseAnswer("events.insert")
+	if _, err := e.c.InsertEvent(ctx, firmCal, ev); kindOf(t, err) != google.KindNetwork {
+		t.Fatalf("lost insert err = %v", err)
+	}
+	found, err := e.c.FindByTogavsuID(ctx, firmCal, "evt-0002")
+	if err != nil || len(found) != 1 || found[0].ID != ev.ID {
+		t.Fatalf("found = %+v %v", found, err)
+	}
+	if got := lastRequest(t, e.fake, "events.list").Query.Get("privateExtendedProperty"); got != google.TogavsuIDProperty+"=evt-0002" {
+		t.Fatalf("filter = %q", got)
+	}
+	if err := e.c.DeleteEvent(ctx, firmCal, found[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if left := e.fake.Events(firmCal); len(left) != 0 {
+		t.Fatalf("rollback left %+v", left)
+	}
+	if found, _ := e.c.FindByTogavsuID(ctx, firmCal, "evt-0002"); len(found) != 0 {
+		t.Fatalf("deleted copy still found: %+v", found)
+	}
+
+	// Update: Google refuses the patch, and the person sees Google's own message.
+	other := timed("Call with Avery Sample", start, 30)
+	made, err := e.c.InsertEvent(ctx, firmCal, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.Fail("events.patch", 400, "invalid", "The specified time range is empty.")
+	_, err = e.c.PatchEvent(ctx, firmCal, made.ID, other, "")
+	if kindOf(t, err) != google.KindInvalid || !strings.Contains(err.Error(), "Google said: The specified time range is empty.") {
+		t.Fatalf("patch err = %q", err)
+	}
+	e.fake.Fail("events.patch", 403, "requiredAccessLevel", "You need to have writer access to this calendar.")
+	_, err = e.c.PatchEvent(ctx, firmCal, made.ID, other, "")
+	if kindOf(t, err) != google.KindForbidden || !strings.Contains(err.Error(), saEmail) || !strings.Contains(err.Error(), "Make changes to events") {
+		t.Fatalf("forbidden err = %q", err)
+	}
+	e.fake.FailNetwork("events.patch")
+	if _, err = e.c.PatchEvent(ctx, firmCal, made.ID, other, ""); kindOf(t, err) != google.KindNetwork {
+		t.Fatalf("network patch err = %v", err)
+	}
+	if got, _ := e.fake.Event(firmCal, made.ID); got.Sequence != 0 {
+		t.Fatalf("failed patches changed the event: %+v", got)
+	}
+
+	// Delete: a server error is not success, so the caller keeps the local event.
+	e.fake.Fail("events.delete", 500, "backendError", "Backend Error")
+	if err := e.c.DeleteEvent(ctx, firmCal, made.ID); kindOf(t, err) != google.KindServer {
+		t.Fatalf("delete 500 err = %v", err)
+	}
+	e.fake.Fail("events.delete", 403, "requiredAccessLevel", "You need to have writer access to this calendar.")
+	if err := e.c.DeleteEvent(ctx, firmCal, made.ID); kindOf(t, err) != google.KindForbidden {
+		t.Fatalf("delete 403 err = %v", err)
+	}
+	if len(e.fake.Events(firmCal)) != 1 {
+		t.Fatal("failed delete removed the event")
+	}
+
+	// Writing to a calendar the account can only read.
+	e.fake.AddCalendar("readonly@group.calendar.google.com", "Docket", zone, jordan)
+	e.fake.Share("readonly@group.calendar.google.com", saEmail, "reader")
+	if _, err := e.c.InsertEvent(ctx, "readonly@group.calendar.google.com", other); kindOf(t, err) != google.KindForbidden {
+		t.Fatalf("reader insert err = %v", err)
+	}
+	if _, err := e.c.InsertEvent(ctx, riley, other); !errors.Is(err, google.ErrNotFound) {
+		t.Fatalf("unshared insert err = %v", err)
+	}
+}
+
+func TestEventTimesAllDayAndIDs(t *testing.T) {
+	day := google.OnDate("2026-12-10")
+	day.TimeZone = zone
+	got, err := day.Time()
+	if err != nil || got.Format(time.RFC3339) != "2026-12-10T00:00:00-06:00" {
+		t.Fatalf("all-day = %v %v", got, err)
+	}
+	var missing *google.EventTime
+	if _, err := missing.Time(); err == nil {
+		t.Fatal("nil time parsed")
+	}
+	id := google.EventIDFor("0b6f1d2c-3e4f-4a5b-8c9d-aaaaaaaaaaaa")
+	if len(id) < 5 || strings.Trim(id, "0123456789abcdefghijklmnopqrstuv") != "" {
+		t.Fatalf("id %q is outside Google's alphabet", id)
+	}
+	if google.EventIDFor("a") == google.EventIDFor("b") {
+		t.Fatal("ids collide")
+	}
+}
+
+func TestListEventsRefusesSyncTokenWithWindow(t *testing.T) {
+	e := newEnv(t)
+	_, err := e.c.ListEvents(ctx, firmCal, google.ListOptions{SyncToken: "x", TimeMin: start})
+	if kindOf(t, err) != google.KindInvalid || e.fake.Count("events.list") != 0 {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSyncPagesAndIncrementalChanges(t *testing.T) {
+	e := newEnv(t)
+	for i := 0; i < 5; i++ {
+		if _, err := e.fake.PutEvent(firmCal, fakeTimed("Outside "+string(rune('A'+i)), start.Add(time.Duration(i)*time.Hour), 30), jordan); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.fake.SetPageSize(2)
+	window := google.SyncRequest{TimeMin: start.AddDate(0, 0, -30), TimeMax: start.AddDate(0, 0, 365)}
+	full, err := e.c.Sync(ctx, firmCal, window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !full.Full || len(full.Events) != 5 || full.NextSyncToken == "" {
+		t.Fatalf("full = %+v", full)
+	}
+	var withPage, withWindow int
+	for _, r := range e.fake.Requests() {
+		if r.Op != "events.list" {
+			continue
+		}
+		if r.Query.Get("pageToken") != "" {
+			withPage++
+		}
+		if r.Query.Get("timeMin") != "" && r.Query.Get("singleEvents") == "true" && r.Query.Get("pageToken") == "" {
+			withWindow++
+		}
+	}
+	if withPage != 2 || withWindow != 1 {
+		t.Fatalf("pages=%d window=%d", withPage, withWindow)
+	}
+
+	// One page by hand shows Google's tokens.
+	page, err := e.c.ListEvents(ctx, firmCal, google.ListOptions{MaxResults: 3, SingleEvents: true})
+	if err != nil || len(page.Events) != 3 || page.NextPageToken == "" || page.NextSyncToken != "" {
+		t.Fatalf("page = %+v %v", page, err)
+	}
+
+	// CAL-05: a time change made in Google comes back, with who and when.
+	e.fake.Advance(5 * time.Minute)
+	target := full.Events[1]
+	if _, err := e.fake.EditEvent(firmCal, target.ID, riley, func(ev *googlefake.Event) {
+		ev.Start.DateTime = start.Add(4 * time.Hour).Format(time.RFC3339)
+		ev.End.DateTime = start.Add(5 * time.Hour).Format(time.RFC3339)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.fake.RemoveEvent(firmCal, full.Events[2].ID); err != nil {
+		t.Fatal(err)
+	}
+	inc, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: full.NextSyncToken, TimeMin: window.TimeMin, TimeMax: window.TimeMax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inc.Full || len(inc.Events) != 2 || inc.NextSyncToken == "" || inc.NextSyncToken == full.NextSyncToken {
+		t.Fatalf("incremental = %+v", inc)
+	}
+	changed, deleted := inc.Events[0], inc.Events[1]
+	if changed.ID != target.ID || changed.Creator.Email != riley || changed.Start.DateTime != start.Add(4*time.Hour).Format(time.RFC3339) {
+		t.Fatalf("changed = %+v", changed)
+	}
+	if u, _ := changed.UpdatedTime(); !u.Equal(start.Add(5 * time.Minute)) {
+		t.Fatalf("updated = %v", changed.Updated)
+	}
+	if !deleted.Cancelled() || deleted.ID != full.Events[2].ID {
+		t.Fatalf("deleted = %+v", deleted)
+	}
+	for _, r := range e.fake.Requests() {
+		if r.Op == "events.list" && r.Query.Get("syncToken") != "" && (r.Query.Has("timeMin") || r.Query.Has("timeMax")) {
+			t.Fatal("window sent with a sync token")
+		}
+	}
+	again, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: inc.NextSyncToken})
+	if err != nil || len(again.Events) != 0 {
+		t.Fatalf("nothing changed, got %+v %v", again, err)
+	}
+}
+
+func TestExpiredSyncTokenIsFullSyncRequired(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.fake.PutEvent(firmCal, fakeTimed("Outside", start, 30), jordan); err != nil {
+		t.Fatal(err)
+	}
+	full, err := e.c.Sync(ctx, firmCal, google.SyncRequest{TimeMin: start.Add(-time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.ExpireSyncTokens(firmCal)
+	_, err = e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: full.NextSyncToken})
+	if !errors.Is(err, google.ErrFullSyncRequired) || kindOf(t, err) != google.KindFullSync {
+		t.Fatalf("err = %v", err)
+	}
+	if errors.Is(err, google.ErrGone) || errors.Is(err, google.ErrNotFound) {
+		t.Fatal("full sync error matches the wrong sentinel")
+	}
+	var ge *google.Error
+	if !errors.As(err, &ge) || ge.HTTPStatus != 410 || ge.Reason != "fullSyncRequired" || !strings.Contains(ge.Plain(), "from the start") {
+		t.Fatalf("error = %+v", ge)
+	}
+	again, err := e.c.Sync(ctx, firmCal, google.SyncRequest{TimeMin: start.Add(-time.Hour)})
+	if err != nil || len(again.Events) != 1 || again.NextSyncToken == "" {
+		t.Fatalf("resync = %+v %v", again, err)
+	}
+	// A 410 on a later page is the same signal.
+	e.fake.SetPageSize(1)
+	if _, err := e.fake.PutEvent(firmCal, fakeTimed("Second", start, 30), jordan); err != nil {
+		t.Fatal(err)
+	}
+	e.fake.Fail("events.list", 410, "fullSyncRequired", "Sync token is no longer valid, a full sync is required.")
+	if _, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: again.NextSyncToken}); !errors.Is(err, google.ErrFullSyncRequired) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// CAL-11: a recurring series made outside comes in as its single events inside the window only.
+func TestRecurringSeriesExpandsInsideWindowOnly(t *testing.T) {
+	e := newEnv(t)
+	series := fakeTimed("Weekly staff meeting", start.AddDate(0, 0, -70), 60)
+	series.Recurrence = []string{"RRULE:FREQ=WEEKLY;COUNT=80"}
+	master, err := e.fake.PutEvent(riley, series, riley)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.fake.AllowDelegation(saEmail)
+	c := e.c.As(riley)
+	tmin, tmax := start.AddDate(0, 0, -30), start.AddDate(0, 0, 365)
+	full, err := c.Sync(ctx, riley, google.SyncRequest{TimeMin: tmin, TimeMax: tmax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Starts at -70+7k days for k = 0..79; inside [-30, 365) are k = 6..62, 57 instances.
+	if len(full.Events) != 57 {
+		t.Fatalf("instances = %d", len(full.Events))
+	}
+	for _, ev := range full.Events {
+		at, _ := ev.Start.Time()
+		if ev.RecurringEventID != master.ID || len(ev.Recurrence) != 0 || at.Before(tmin.Add(-time.Hour)) || !at.Before(tmax) {
+			t.Fatalf("instance = %+v", ev)
+		}
+		if ev.OriginalStartTime == nil || ev.OriginalStartTime.DateTime != ev.Start.DateTime {
+			t.Fatalf("original start = %+v", ev.OriginalStartTime)
+		}
+	}
+	// The series changes outside: the incremental sync returns instances inside the window only.
+	if _, err := e.fake.EditEvent(riley, master.ID, riley, func(ev *googlefake.Event) { ev.Summary = "Staff meeting" }); err != nil {
+		t.Fatal(err)
+	}
+	inc, err := c.Sync(ctx, riley, google.SyncRequest{SyncToken: full.NextSyncToken, TimeMin: tmin, TimeMax: tmax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inc.Events) != 57 || inc.Events[0].Summary != "Staff meeting" {
+		t.Fatalf("incremental instances = %d", len(inc.Events))
+	}
+	for _, r := range e.fake.Requests() {
+		if r.Op == "events.list" && r.Query.Get("singleEvents") != "true" {
+			t.Fatalf("sync without singleEvents: %v", r.Query)
+		}
+	}
+}
+
+func fakeTimed(summary string, at time.Time, minutes int) googlefake.Event {
+	return googlefake.Event{Summary: summary, Start: &googlefake.EventTime{DateTime: at.Format(time.RFC3339)}, End: &googlefake.EventTime{DateTime: at.Add(time.Duration(minutes) * time.Minute).Format(time.RFC3339)}}
+}
+
+func lastRequest(t *testing.T, f *googlefake.Server, op string) googlefake.Request {
+	t.Helper()
+	reqs := f.Requests()
+	for i := len(reqs) - 1; i >= 0; i-- {
+		if reqs[i].Op == op {
+			return reqs[i]
+		}
+	}
+	t.Fatalf("no %s request", op)
+	return googlefake.Request{}
+}
+
+// A patch that turns an all-day deadline into a timed event clears the date, and back.
+func TestPatchSwitchesBetweenAllDayAndTimed(t *testing.T) {
+	e := newEnv(t)
+	made, err := e.c.InsertEvent(ctx, firmCal, google.Event{Summary: "Deadline", Start: google.OnDate("2026-12-10"), End: google.OnDate("2026-12-11")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	timedEv, err := e.c.PatchEvent(ctx, firmCal, made.ID, timed("Deadline", start, 30), "")
+	if err != nil || timedEv.Start.Date != "" || timedEv.Start.DateTime == "" || timedEv.End.Date != "" {
+		t.Fatalf("timed = %+v %+v %v", timedEv.Start, timedEv.End, err)
+	}
+	if body := string(lastRequest(t, e.fake, "events.patch").Body); !strings.Contains(body, `"date":null`) {
+		t.Fatalf("patch body does not clear the date: %s", body)
+	}
+	back, err := e.c.PatchEvent(ctx, firmCal, made.ID, google.Event{Summary: "Deadline", Start: google.OnDate("2026-12-11"), End: google.OnDate("2026-12-12")}, "")
+	if err != nil || back.Start.DateTime != "" || back.Start.Date != "2026-12-11" {
+		t.Fatalf("all-day again = %+v %v", back.Start, err)
+	}
+}
+
+// PRD 6.5: a Togavsu event moved far outside the window in Google still comes back; an
+// outside-only event beyond the window is set apart, not lost.
+func TestIncrementalSyncKeepsMovesOutsideTheWindow(t *testing.T) {
+	e := newEnv(t)
+	ours := timed("Hearing", start, 60)
+	ours.ID = google.EventIDFor("evt-0009")
+	ours.SetTogavsuID("evt-0009")
+	if _, err := e.c.InsertEvent(ctx, firmCal, ours); err != nil {
+		t.Fatal(err)
+	}
+	tmin, tmax := start.AddDate(0, 0, -30), start.AddDate(0, 0, 365)
+	full, err := e.c.Sync(ctx, firmCal, google.SyncRequest{TimeMin: tmin, TimeMax: tmax})
+	if err != nil || len(full.Events) != 1 {
+		t.Fatalf("full = %+v %v", full, err)
+	}
+	far := start.AddDate(0, 0, 400)
+	if _, err := e.fake.EditEvent(firmCal, ours.ID, riley, func(ev *googlefake.Event) {
+		ev.Start.DateTime, ev.End.DateTime = far.Format(time.RFC3339), far.Add(time.Hour).Format(time.RFC3339)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.fake.PutEvent(firmCal, fakeTimed("Retreat", far, 60), jordan); err != nil {
+		t.Fatal(err)
+	}
+	inc, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: full.NextSyncToken, TimeMin: tmin, TimeMax: tmax})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(inc.Events) != 1 || inc.Events[0].TogavsuID() != "evt-0009" || len(inc.Outside) != 1 || inc.Outside[0].Summary != "Retreat" {
+		t.Fatalf("events=%+v outside=%+v", inc.Events, inc.Outside)
+	}
+}
+
+func TestAny410OnListMeansFullSync(t *testing.T) {
+	e := newEnv(t)
+	e.fake.Fail("events.list", 410, "", "Gone")
+	if _, err := e.c.Sync(ctx, firmCal, google.SyncRequest{SyncToken: "old"}); !errors.Is(err, google.ErrFullSyncRequired) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAllDayWindowUsesCalendarZone(t *testing.T) {
+	d := google.OnDate("2026-12-10")
+	got, err := d.TimeIn(zone)
+	if err != nil || got.Format(time.RFC3339) != "2026-12-10T00:00:00-06:00" {
+		t.Fatalf("got %v %v", got, err)
+	}
+}
