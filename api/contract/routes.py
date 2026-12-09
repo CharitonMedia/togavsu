@@ -1229,6 +1229,29 @@ def _practice(api: Contract) -> None:
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
     api.add(
+        "get",
+        "/api/v1/contacts/lookup-phone",
+        operation_id="lookupContactPhone",
+        summary="Find contacts by phone number",
+        description=(
+            "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each "
+            "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
+            "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
+            "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
+            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164."
+        ),
+        tag="Contacts",
+        features=["contacts", "contact-channels"],
+        roles=STAFF,
+        scopes=["contacts:read"],
+        query=["e164"],
+        required_query=["e164"],
+        response="PhoneLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation_failed"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
         "post",
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",

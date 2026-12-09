@@ -186,6 +186,10 @@ On `PATCH /api/v1/me/contact`:
 
 Manifest `contact_phone_items` adds actions to a contact's phone rows and needs `contacts:read`. `GET /api/v1/modules/contact-phone-items?phone_id=` (`listContactPhoneItems`) returns the viewer's actions, paged. Contact screens and the sandboxed action frames run the same access check.
 
+## Phone lookup
+
+`GET /api/v1/contacts/lookup-phone?e164=` (`lookupContactPhone`, CORE-43) needs `contacts:read` and works with a viewer or the module's own token. It returns every contact whose current phone number is that E.164 number, with the contact's name, the phone's id, and the contact's open and on-hold matters by number and name. Stored numbers typed with spaces, dashes or brackets match too. Encode the plus as `%2B`. Walls apply: a walled matter the caller is outside of is left out, so a module's own token can get a contact with no matter. The kit has `modulekit.PhoneLookupPath`, `modulekit.PhoneLookupContact` and `coretest.Core.LookupPhone`.
+
 ## Files
 
 A module that publishes a file may set its `origin`.

@@ -489,6 +489,31 @@ SCHEMAS = _register(
             },
             ["contact_id", "e164"],
         ),
+        "PhoneLookupMatter": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": {"type": "string", "enum": ["open", "on_hold"]},
+            },
+            ["id", "number", "name", "status"],
+            "An open or on-hold matter the caller may read.",
+        ),
+        "PhoneLookupContact": _obj(
+            {
+                "contact_id": _uuid(),
+                "name": {"type": "string", "description": "The contact's display name."},
+                "phone_id": _uuid(),
+                "matters": {"type": "array", "items": _ref("PhoneLookupMatter")},
+            },
+            ["contact_id", "name", "phone_id", "matters"],
+            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
+        ),
+        "PhoneLookupResult": _obj(
+            {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
+            ["data"],
+            "Every contact holding the number, by name.",
+        ),
         "ContactTag": _meta(
             {"contact_id": _uuid(), "tag": {"type": "string", "minLength": 1}},
             ["contact_id", "tag"],
@@ -4191,6 +4216,11 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 QUERY = {
  "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
+    "e164": _query(
+        "e164",
+        {"type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$"},
+        "Phone number in E.164 form, such as +15555550100. Encode the plus as %2B.",
+    ),
     "page": _query(
         "page",
         {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},

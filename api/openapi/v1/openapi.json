@@ -11046,6 +11046,130 @@
         }
       }
     },
+    "/api/v1/contacts/lookup-phone": {
+      "get": {
+        "operationId": "lookupContactPhone",
+        "summary": "Find contacts by phone number",
+        "description": "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters are walled comes back with its name and no matter. A module may call it with a viewer or with its own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164.",
+        "tags": [
+          "Contacts"
+        ],
+        "parameters": [
+          {
+            "name": "e164",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^\\+[1-9][0-9]{6,14}$"
+            },
+            "description": "Phone number in E.164 form, such as +15555550100. Encode the plus as %2B."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhoneLookupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "contacts",
+          "contact-channels"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "contacts:read"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "matter",
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "lookupContactPhone",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "forbidden",
+          "scope_denied",
+          "validation_failed"
+        ]
+      }
+    },
     "/api/v1/contacts/{contact_id}/merge": {
       "post": {
         "operationId": "mergeContact",
@@ -74298,6 +74422,86 @@
           "contact_id",
           "e164"
         ]
+      },
+      "PhoneLookupMatter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "number": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "on_hold"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "name",
+          "status"
+        ],
+        "description": "An open or on-hold matter the caller may read."
+      },
+      "PhoneLookupContact": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "contact_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "name": {
+            "type": "string",
+            "description": "The contact's display name."
+          },
+          "phone_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "UUIDv7."
+          },
+          "matters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhoneLookupMatter"
+            }
+          }
+        },
+        "required": [
+          "contact_id",
+          "name",
+          "phone_id",
+          "matters"
+        ],
+        "description": "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out."
+      },
+      "PhoneLookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PhoneLookupContact"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "description": "Every contact holding the number, by name."
       },
       "ContactTag": {
         "type": "object",

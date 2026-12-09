@@ -60,6 +60,7 @@ func (a *App) routes() {
 	a.meTrustRoutes(m)
 	a.directoryRoutes(m)
 	m.HandleFunc("GET /api/v1/modules/contact-phone-items", a.contactPhoneItemsJSON)
+	m.HandleFunc("GET /api/v1/contacts/lookup-phone", a.lookupPhoneJSON)
 	a.booksRoutes(m)
 	a.clientAccessRoutes(m)
 	a.portalRoutes(m)

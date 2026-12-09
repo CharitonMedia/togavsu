@@ -345,6 +345,7 @@
     "logPaymentClientError",
     "login",
     "logout",
+    "lookupContactPhone",
     "markAllNotificationsRead",
     "markFileStatus",
     "markNotificationRead",
