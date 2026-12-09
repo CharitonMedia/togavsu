@@ -50,7 +50,8 @@ func (s *Service) validateDeadline(ctx context.Context, p domain.Principal, in *
 	return s.checkMatter(ctx, p, in.MatterID)
 }
 
-// CreateDeadline adds a deadline. An empty offset list takes the firm default.
+// CreateDeadline adds a deadline. An empty offset list takes the responsible user's own
+// deadline reminder days from My settings, or the firm default when they set none.
 func (s *Service) CreateDeadline(ctx context.Context, p domain.Principal, in DeadlineInput) (Deadline, error) {
 	if err := s.gate(ctx, p, domain.ActionWrite, ""); err != nil {
 		return Deadline{}, err
@@ -60,7 +61,9 @@ func (s *Service) CreateDeadline(ctx context.Context, p domain.Principal, in Dea
 		if err != nil {
 			return Deadline{}, err
 		}
-		in.Offsets = def
+		if in.Offsets, err = s.deadlineOffsets(ctx, in.ResponsibleUserID, def); err != nil {
+			return Deadline{}, err
+		}
 	}
 	if err := s.validateDeadline(ctx, p, &in, ""); err != nil {
 		return Deadline{}, err

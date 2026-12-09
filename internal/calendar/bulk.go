@@ -59,7 +59,9 @@ func (s *Service) BulkDeadlines(ctx context.Context, p domain.Principal, ins []D
 	for i := range ins {
 		cp := ins[i]
 		if len(cp.Offsets) == 0 {
-			cp.Offsets = defaults
+			if cp.Offsets, err = s.deadlineOffsets(ctx, cp.ResponsibleUserID, defaults); err != nil {
+				return nil, indexed(i, err)
+			}
 		}
 		if err := s.validateDeadline(ctx, p, &cp, ""); err != nil {
 			return nil, indexed(i, err)

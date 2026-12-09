@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,6 +17,65 @@ type fixedLeads map[domain.ID][]int
 func (l fixedLeads) EventReminderDays(_ context.Context, user domain.ID) ([]int, bool, error) {
 	days, ok := l[user]
 	return days, ok, nil
+}
+
+func (fixedLeads) DeadlineReminderDays(context.Context, domain.ID) ([]int, bool, error) {
+	return nil, false, nil
+}
+
+// deadlineLeads is My settings' deadline reminder lead times by user.
+type deadlineLeads map[domain.ID][]int
+
+func (deadlineLeads) EventReminderDays(context.Context, domain.ID) ([]int, bool, error) {
+	return nil, false, nil
+}
+
+func (l deadlineLeads) DeadlineReminderDays(_ context.Context, user domain.ID) ([]int, bool, error) {
+	days, ok := l[user]
+	return days, ok, nil
+}
+
+// TestNewDeadlinesUseTheResponsibleUsersDays: a deadline with no reminder days of its
+// own takes the responsible user's days from My settings; a user who set none gets the
+// firm's 7 and 1; a user who cleared theirs gets none; days given on the deadline win.
+func TestNewDeadlinesUseTheResponsibleUsersDays(t *testing.T) {
+	f := newFixture(t)
+	f.rewire(func(d *Deps) {
+		d.Leads = deadlineLeads{f.staff.UserID: {3}, f.admin.UserID: {}}
+	})
+	m := f.matter("Reminder days")
+	offsets := func(d Deadline) string {
+		t.Helper()
+		parts := make([]string, len(d.Offsets))
+		for i, n := range d.Offsets {
+			parts[i] = strconv.Itoa(n)
+		}
+		return strings.Join(parts, ",")
+	}
+	in := func(user domain.ID) DeadlineInput {
+		return DeadlineInput{MatterID: m.ID, Title: "Answer due", DueOn: "2026-12-01", ResponsibleUserID: user}
+	}
+	if got := offsets(f.deadline(f.staff, in(f.staff.UserID))); got != "3" {
+		t.Fatalf("own days: got %q, want 3", got)
+	}
+	if got := offsets(f.deadline(f.staff, in(f.attorney.UserID))); got != "7,1" {
+		t.Fatalf("firm days: got %q, want 7,1", got)
+	}
+	if got := offsets(f.deadline(f.staff, in(f.admin.UserID))); got != "" {
+		t.Fatalf("cleared days: got %q, want none", got)
+	}
+	given := in(f.staff.UserID)
+	given.Offsets = []int{10}
+	if got := offsets(f.deadline(f.staff, given)); got != "10" {
+		t.Fatalf("given days: got %q, want 10", got)
+	}
+	bulk, err := f.svc.BulkDeadlines(f.ctx, f.staff, []DeadlineInput{in(f.staff.UserID), in(f.attorney.UserID)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if offsets(bulk[0]) != "3" || offsets(bulk[1]) != "7,1" {
+		t.Fatalf("bulk: got %q and %q, want 3 and 7,1", offsets(bulk[0]), offsets(bulk[1]))
+	}
 }
 
 // TestEventRemindersUseEachUsersLeadTime: an attendee with their own lead times gets

@@ -25,7 +25,7 @@ func TestUIMySettingsFollowsFirmReminders(t *testing.T) {
 		}
 	}
 	page := e.staff.must(http.StatusOK, "GET", "/me/settings", nil).body
-	if strings.Count(page, "Following the firm's setting") != 2 {
+	if !strings.Contains(page, "Following the firm's setting") || !strings.Contains(page, "They follow the firm's setting.") {
 		i := strings.Index(page, "<h2>Reminders")
 		t.Fatalf("page doesn't say it follows the firm: %.1500s", page[max(i, 0):])
 	}
@@ -43,7 +43,7 @@ func TestUIMySettingsFollowsFirmReminders(t *testing.T) {
 		t.Fatalf("own event days: event %s, deadline %s", ev, dl)
 	}
 	page = e.staff.must(http.StatusOK, "GET", "/me/settings", nil).body
-	if !strings.Contains(page, "Your own setting; the firm's is 4.") || strings.Count(page, "Following the firm's setting") != 1 {
+	if !strings.Contains(page, "Your own setting; the firm's is 4.") || !strings.Contains(page, "They follow the firm's setting.") {
 		t.Fatalf("page doesn't show the own setting: %.3000s", page)
 	}
 	// Blank means no reminders, kept through a firm change.
