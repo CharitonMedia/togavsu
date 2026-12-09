@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -176,7 +177,7 @@ func TestEventsFeedAndAppend(t *testing.T) {
 	}
 	// Pages of one walk the whole feed newest first, once each.
 	seen := map[string]bool{}
-	cursor, last := "", ""
+	cursor, last := "", time.Time{}
 	for pages := 0; ; pages++ {
 		path := "/api/v1/events?limit=1"
 		if cursor != "" {
@@ -188,10 +189,16 @@ func TestEventsFeedAndAppend(t *testing.T) {
 				t.Fatalf("page %d repeated %s", pages, id)
 			}
 			seen[id] = true
-			if last != "" && strings.Compare(r.json["data"].([]any)[0].(map[string]any)["created_at"].(string), last) > 0 {
+			// Compare as times: RFC 3339 drops trailing zeros from the fraction, so
+			// the strings don't sort in time order.
+			at, err := time.Parse(time.RFC3339Nano, r.json["data"].([]any)[0].(map[string]any)["created_at"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !last.IsZero() && at.After(last) {
 				t.Fatal("feed is not newest first")
 			}
-			last = r.json["data"].([]any)[0].(map[string]any)["created_at"].(string)
+			last = at
 		}
 		next, _ := r.json["page"].(map[string]any)["next_cursor"].(string)
 		if next == "" {
