@@ -226,6 +226,8 @@ func TestMeContactClearPhone(t *testing.T) {
 				t.Fatalf("rollback did not preserve phone in Postgres: %s", r.body)
 			}
 
+			// The row ends on the firm's date, not the UTC date.
+			zone := str(t, f.admin.must(http.StatusOK, "GET", "/api/v1/settings/firm.time_zone", nil).json, "value")
 			started := time.Now().UTC().Truncate(time.Second)
 			assertNull(t, cli.must(http.StatusOK, "PATCH", "/api/v1/me/contact", map[string]any{"phone": clear}))
 			finished := time.Now().UTC()
@@ -239,7 +241,7 @@ func TestMeContactClearPhone(t *testing.T) {
 			if err != nil || updatedAt.Before(started) || updatedAt.After(finished) ||
 				old.json["primary"] != false || old.json["e164"] != "+15555550199" ||
 				old.json["created_at"] != current["created_at"] || old.json["created_by"] != current["created_by"] ||
-				(old.json["effective_to"] != started.Format("2006-01-02") && old.json["effective_to"] != finished.Format("2006-01-02")) {
+				(old.json["effective_to"] != domain.FirmDate(started, zone) && old.json["effective_to"] != domain.FirmDate(finished, zone)) {
 				t.Fatalf("retained phone: %s (timestamp error %v)", old.body, err)
 			}
 			if events() != beforeEvents+1 || audits() != beforeAudits+3 {

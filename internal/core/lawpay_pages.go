@@ -12,6 +12,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/frame"
 	"github.com/CharitonMedia/togavsu/internal/help"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 var payScreen = template.Must(template.New("pay").Parse(`<link rel="stylesheet" href="/portal/pay/hostedfields.css"><div role="dialog" aria-modal="true" aria-labelledby="pay-heading" class="lawpay-overlay"><div class="lawpay-dialog"><h1 id="pay-heading">{{if .Staff}}Consultation payment{{else}}Deposit to trust{{end}}</h1><p>Enter your card details manually.</p><form id="pay-form" data-return="{{.Return}}" data-staff="{{.Staff}}" data-hosted-fields="{{.Hosted}}" data-matter="{{.Matter}}" data-replenishment="{{.Replenishment}}" data-contact="{{.Contact}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Staff}}<input type="hidden" id="expected-amount" name="expected_amount_cents"><label>Consultation <select id="fee-type"><option value="standard_consultation">Standard</option><option value="emergency_consultation">Emergency</option></select></label><p id="fee-amount"></p>{{else}}<label>Deposit amount (USD) <input id="pay-amount" inputmode="decimal" required></label>{{end}}<label>Name on card <input id="billing-name" required autocomplete="off"></label><label>Email <input id="billing-email" type="email" required autocomplete="off"></label><label>Billing address <input id="billing-address" required autocomplete="off"></label><label>Billing ZIP <input id="billing-postal" required autocomplete="off"></label><label>Card number<div id="card-number" class="lawpay-field"></div></label><label>Expiration month <input id="exp-month" inputmode="numeric" required autocomplete="off"></label><label>Expiration year <input id="exp-year" inputmode="numeric" required autocomplete="off"></label><label>CVV<div id="card-cvv" class="lawpay-field"></div></label><p id="pay-error" role="alert"></p><button id="pay-submit" type="submit" disabled>{{if .Staff}}Pay consultation fee{{else}}Deposit to trust{{end}}</button></form><p>Payments processed securely by LawPay. Your card details never reach our servers.</p><p><a href="{{.Return}}">Close</a> · <a href="/portal/pay/help">Payment help</a></p></div></div>`))
@@ -79,7 +80,7 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Query().Get("matter_id") == "" || r.URL.Query().Get("contact_id") == "" {
-		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: template.HTML(`<form method="get"><label>Matter id <input name="matter_id" required></label><label>Client's contact id <input name="contact_id" required></label><button>Continue to secure card fields</button></form>`)})
+		frame.Write(w, r, frame.Page{Title: "Take consultation payment", Area: "billing", Body: a.consultForm(r, p)})
 		return
 	}
 	if err = a.Billing.ValidateConsultPayment(r.Context(), p, domain.ID(r.URL.Query().Get("contact_id")), domain.ID(r.URL.Query().Get("matter_id"))); err != nil {
@@ -88,6 +89,23 @@ func (a *App) staffPayPage(w http.ResponseWriter, r *http.Request) {
 	}
 	a.renderPaymentScreen(w, r, true)
 }
+
+// consultForm asks which matter and client a consultation payment is for. The matter
+// picker lists the open matters p can read, walls checked by practice; when they can't
+// be listed it's a typed matter id box.
+func (a *App) consultForm(r *http.Request, p domain.Principal) template.HTML {
+	var picks practice.MatterList
+	if a.Practice != nil {
+		if lists, err := a.Practice.PickerMatters(r.Context(), p); err == nil {
+			picks = lists.Pickable
+		}
+	}
+	q := r.URL.Query()
+	return template.HTML(`<form method="get"><label>Matter ` + string(picks.Field("matter_id", "consult-matter", "Select matter", true, q.Get("matter_id"))) +
+		`</label><label>Client's contact id <input name="contact_id" required value="` + template.HTMLEscapeString(q.Get("contact_id")) +
+		`"></label><button>Continue to secure card fields</button></form>`)
+}
+
 func (a *App) renderPaymentScreen(w http.ResponseWriter, r *http.Request, staff bool) {
 	if demo.Enabled {
 		a.renderDemoPaymentScreen(w, r, staff)

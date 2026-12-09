@@ -80,7 +80,7 @@ func (s *Service) CreateContactWith(ctx context.Context, p domain.Principal, in 
 	if err != nil {
 		return domain.Contact{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	for _, ph := range phones {
 		if _, err := s.AddPhone(ctx, p, row.ID, ph.Label, ph.Phone, today, ph.Primary); err != nil {
 			return domain.Contact{}, err
@@ -113,7 +113,11 @@ func addressGiven(a domain.ContactAddress) bool {
 	return strings.TrimSpace(a.Line1+a.Line2+a.City+a.PostalCode) != ""
 }
 
-func (s *Service) today() string { return s.clock().Format("2006-01-02") }
+// today is the date in the firm's time zone, so a contact row changed late in the
+// evening is stamped with the firm's date, not the UTC date.
+func (s *Service) today(ctx context.Context) string {
+	return domain.FirmDate(s.clock(), s.setting(ctx, "firm.time_zone", ""))
+}
 
 // A US number typed without +: ten digits, or eleven starting with the country code 1.
 var (
@@ -173,7 +177,7 @@ func (s *Service) CurrentPhones(ctx context.Context, p domain.Principal, contact
 	if err != nil {
 		return nil, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	var out []domain.ContactPhone
 	for _, row := range rows {
 		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
@@ -189,7 +193,7 @@ func (s *Service) CurrentEmails(ctx context.Context, p domain.Principal, contact
 	if err != nil {
 		return nil, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	var out []domain.ContactEmail
 	for _, row := range rows {
 		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
@@ -205,7 +209,7 @@ func (s *Service) CurrentAddresses(ctx context.Context, p domain.Principal, cont
 	if err != nil {
 		return nil, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	var out []domain.ContactAddress
 	for _, row := range rows {
 		if domain.EffectiveOn(row.EffectiveFrom, row.EffectiveTo, today) {
@@ -229,7 +233,7 @@ func (s *Service) EditPhone(ctx context.Context, p domain.Principal, id domain.I
 	if err != nil {
 		return domain.ContactPhone{}, err
 	}
-	if !current(prev.EffectiveTo, s.today()) {
+	if !current(prev.EffectiveTo, s.today(ctx)) {
 		return domain.ContactPhone{}, domain.Invalid("phone", "this phone was removed; add it again instead")
 	}
 	row, err := s.RevisePhone(ctx, p, id, e164, "", strings.TrimSpace(label))
@@ -273,7 +277,7 @@ func (s *Service) EndPhone(ctx context.Context, p domain.Principal, id domain.ID
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactPhone{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
@@ -305,7 +309,7 @@ func (s *Service) EditEmail(ctx context.Context, p domain.Principal, id domain.I
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactEmail{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	if !current(row.EffectiveTo, today) {
 		return domain.ContactEmail{}, domain.Invalid("email", "this email was removed; add it again instead")
 	}
@@ -360,7 +364,7 @@ func (s *Service) EndEmail(ctx context.Context, p domain.Principal, id domain.ID
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactEmail{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
@@ -389,7 +393,7 @@ func (s *Service) EditAddress(ctx context.Context, p domain.Principal, id domain
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactAddress{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	if !current(row.EffectiveTo, today) {
 		return domain.ContactAddress{}, domain.Invalid("line1", "this address was removed; add it again instead")
 	}
@@ -452,7 +456,7 @@ func (s *Service) EndAddress(ctx context.Context, p domain.Principal, id domain.
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return domain.ContactAddress{}, err
 	}
-	today := s.today()
+	today := s.today(ctx)
 	if !current(row.EffectiveTo, today) {
 		return row, nil
 	}
@@ -610,17 +614,27 @@ type MatterChoice struct {
 
 // MatterChoices lists open matters p can read and write, for the matter picker's
 // suggestions. Only a user who may write contacts gets any, since only they can link one.
-// ponytail: ceiling: the suggestions stop at api.max_page_size readable open matters in
-// list order (newest opened first), so an older matter is not suggested; MatchMatter still
-// finds it when its number or name is typed in full. Upgrade path: a search-as-you-type
-// matter lookup endpoint behind the picker. Trigger: a firm reports a matter it cannot
-// find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
+// ponytail: ceiling: the suggestions are PickerMatters' pickable list, so they stop at
+// api.max_page_size readable open matters in list order (newest opened first) and an older
+// matter is not suggested; MatchMatter still finds it when its number or name is typed in
+// full. Upgrade path: a search-as-you-type matter lookup endpoint behind the picker.
+// Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95
+// passes 300 ms with the cap in place.
 func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) ([]MatterChoice, error) {
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return nil, nil
 	}
-	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
-	return s.writableMatters(ctx, p, MatterQuery{Bare: true, Max: max, Keep: pickableMatter})
+	lists, err := s.PickerMatters(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MatterChoice, 0, len(lists.Pickable.Choices))
+	for _, c := range lists.Pickable.Choices {
+		if s.gateMatter(ctx, p, c.ID, domain.ActionWrite) == nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 // MatchMatter finds the open matter p can read and write that the picker's text names: its

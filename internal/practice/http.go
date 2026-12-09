@@ -187,44 +187,48 @@ func (h *Handler) staticCSS(w http.ResponseWriter, r *http.Request) {
 }
 
 type page struct {
-	Title         string
-	CSRF          string
-	Query         string
-	Scope         string
-	Notice        string
-	Matters       []MatterView
-	MattersNext   string
-	Matter        MatterView
-	History       []HistoryRow
-	Timeline      []TimelineEntry
-	Warnings      []Warning
-	Search        SearchResult
-	Notes         []domain.Note
-	NoteNext      string
-	NoteMatter    string
-	NoteAuthor    string
-	NoteAuthors   []StaffChoice // author picker; empty falls back to a user id field
-	NoteTag       string
-	NoteFrom      string
-	NoteTo        string
-	Contacts      []domain.Contact
-	Contact       domain.Contact
-	PhoneRows     []PhoneRow
-	Activity      []ActivityGroup
-	Feed          ActivityView
-	Needs         []domain.Matter
-	CanFiles      bool
-	CanReopen     bool
-	MarkerChoices []string
-	Areas         []domain.PracticeArea
-	MatterNotes   []domain.Note
-	Checks        []ConflictRun
-	ContactFields []ShownField
-	AttorneyName  string
-	PartyRoles    []string
-	Panels        []ModulePanel
-	Screen        *MatterScreen
-	ContactScreen ContactScreen
+	Title       string
+	CSRF        string
+	Query       string
+	Scope       string
+	Notice      string
+	Matters     []MatterView
+	MattersNext string
+	Matter      MatterView
+	History     []HistoryRow
+	Timeline    []TimelineEntry
+	Warnings    []Warning
+	Search      SearchResult
+	Notes       []domain.Note
+	NoteNext    string
+	NoteMatter  string
+	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
+	// matters can't be listed, and the filter takes a typed matter id instead.
+	NoteMatters    MatterList
+	NoteMatterPick bool
+	NoteAuthor     string
+	NoteAuthors    []StaffChoice // author picker; empty falls back to a user id field
+	NoteTag        string
+	NoteFrom       string
+	NoteTo         string
+	Contacts       []domain.Contact
+	Contact        domain.Contact
+	PhoneRows      []PhoneRow
+	Activity       []ActivityGroup
+	Feed           ActivityView
+	Needs          []domain.Matter
+	CanFiles       bool
+	CanReopen      bool
+	MarkerChoices  []string
+	Areas          []domain.PracticeArea
+	MatterNotes    []domain.Note
+	Checks         []ConflictRun
+	ContactFields  []ShownField
+	AttorneyName   string
+	PartyRoles     []string
+	Panels         []ModulePanel
+	Screen         *MatterScreen
+	ContactScreen  ContactScreen
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
 	Error  string
 	Status int
@@ -491,11 +495,15 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	h.render(w, r, "notes.html", page{
+	data := page{
 		Title: "Notes", CSRF: h.csrf(w, r), Notes: notes, Query: q.Get("q"), NoteNext: next,
 		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteAuthors: h.noteAuthors(r.Context(), q.Get("author")), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
-	})
+	}
+	if lists, err := h.Svc.PickerMatters(r.Context(), p); err == nil {
+		data.NoteMatters, data.NoteMatterPick = lists.Readable, true
+	}
+	h.render(w, r, "notes.html", data)
 }
 
 // noteAuthors is the Author filter's list. The staff list holds active users only, so a

@@ -114,6 +114,7 @@ type Layouts interface {
 	Arrange(r *http.Request, p domain.Principal, page Page, back string) (Arrangement, error)
 }
 
+// slug is the page id rule. A panel id's module part follows domain.ValidModuleID.
 var slug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
 // ModulePanelID is the panel id of a module's panel on a page: "module.<module>.<id>".
@@ -126,7 +127,7 @@ func IsModulePanel(id string) bool {
 		return false
 	}
 	mod, item, ok := strings.Cut(rest, ".")
-	return ok && slug.MatchString(mod) && item != "" && len(item) <= domain.PanelItemMaxLen && !strings.ContainsAny(item, "/?#&")
+	return ok && domain.ValidModuleID(mod) && item != "" && len(item) <= domain.PanelItemMaxLen && !strings.ContainsAny(item, "/?#&")
 }
 
 // ValidPageID reports a page id a layout may be stored under.
