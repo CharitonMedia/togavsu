@@ -24,7 +24,17 @@
     <label>Matter id <input name="matter_id" value="{{with .V.Data}}{{.MatterID}}{{end}}" size="38"></label>
     <label>Location <input name="location"></label>
     <label><input type="checkbox" name="attend_me" checked> I attend</label>
+    {{with .V.Data}}{{if .HasRoster}}{{with .Colleagues}}
+    <label>Other attendees (hold Ctrl or Cmd to pick more than one)
+      <select name="attendee_user_ids" multiple size="{{if gt (len .) 6}}6{{else}}{{len .}}{{end}}">
+        {{range .}}<option value="{{.ID}}">{{.Name}}</option>{{end}}
+      </select>
+    </label>
+    {{end}}{{else}}
     <label>Other attendees (user ids, separated by commas) <input name="attendee_user_ids" size="60"></label>
+    {{end}}{{else}}
+    <label>Other attendees (user ids, separated by commas) <input name="attendee_user_ids" size="60"></label>
+    {{end}}
     <label>Notes <textarea name="notes" rows="3"></textarea></label>
     <button type="submit">Save event</button>
   </form>

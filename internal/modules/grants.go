@@ -82,3 +82,31 @@ func (s *Service) DeliverGrant(ctx context.Context, module string, ev domain.Eve
 VALUES ($1,$2,$2,'',$3,$4,$5,$6,'pending',0,$2,'',0,$7)`, string(id), now, module, string(ev.ID), ev.Action, string(payload), sealed)
 	return err
 }
+
+// ProcessorSetting returns module's saved value for a non-secret setting its manifest
+// declares, or the manifest default. An unknown module, an undeclared key or a secret
+// setting reads "".
+func (s *Service) ProcessorSetting(ctx context.Context, module, key string) (string, error) {
+	in, err := s.Installed(ctx, module)
+	var api *domain.APIError
+	if errors.As(err, &api) && api.Code == domain.CodeNotFound {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	for _, spec := range in.Manifest.Settings {
+		if spec.Key != key || spec.Secret {
+			continue
+		}
+		stored, err := s.settingsOf(ctx, module)
+		if err != nil {
+			return "", err
+		}
+		if v, ok := stored[key]; ok {
+			return v, nil
+		}
+		return spec.Default, nil
+	}
+	return "", nil
+}
