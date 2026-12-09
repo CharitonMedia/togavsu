@@ -1353,4 +1353,3 @@ until `files.share_link_minutes` runs out (60 by default); after that, or after 
 use, it answers 410. Hand it straight to the provider that fetches the file. Never store
 it, log it, put it in an event, or show it on a page: the core keeps only a hash, and
 your module must keep nothing.
-
