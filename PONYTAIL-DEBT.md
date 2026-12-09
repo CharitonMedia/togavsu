@@ -64,7 +64,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a search-as-you-type matter lookup behind the picker. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 4. `internal/practice/matter_picker.go` `PickerMatters`: every matter picker (billing, trust, calendar, Doc Tender, LawPay, migration and the practice pages) lists at most `api.max_page_size` (200 by default) matters the user can read, open matters first and then newest opened, and the pickable list also leaves out closed, archived and no-go matters. Ceiling: once a firm passes the cap, an older matter is not in the list, and the form takes its typed matter id instead. Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm reports a matter it cannot find in a picker, or an install's open matters near the cap.
 
-Debt count: 70.
+Debt count: 71.
 
 ## Integration ceilings
 
@@ -118,3 +118,7 @@ Recorded by the documents integration (phase 4).
 3. `internal/core/extensions.go` `start` — event pump and webhook delivery run on an in-process five-second ticker, like the trust mail loop. Ceiling: one core process delivers. Upgrade: the Postgres job queue owns delivery. Trigger: the job queue ships (PRD section 6).
 4. `internal/modules/nav.go` `NavEntries` — a module's sidebar entries are its home tabs under Activity, and a manifest sidebar link shows only when it names a home tab's page. Ceiling: no per-module section choice. Upgrade: a `section` field in the manifest's sidebar links. Trigger: a module asks for a sidebar entry outside Activity.
 5. `internal/modules/public.go` `publicRate` — CORE-32 public page rate counters live in this process (`modules.public_page_rate_per_minute` is the ceiling). Ceiling: a second core process has its own counters, so the firm-wide per-IP rate is not shared. Upgrade path: shared Postgres hits (or the job queue's rate table). Trigger: more than one core process serves `/p/{id}/`.
+
+## Calendar sync ceilings
+
+1. `internal/calsync/google/googlefake/fake.go` `expand`: with no timeMax (an incremental list, or a list with no window) an open-ended recurring series lists at most 730 instances; Google's reference gives no stopping point for that case. Recurrence the fake can't expand (BYDAY, BYMONTHDAY, WKST, YEARLY, EXDATE, RDATE and the like) is refused on write rather than listed wrong. Ceiling: open-ended series past 730 instances without a window. Upgrade: match Google's own limit once it is measured. Trigger: a sync test needs an open-ended series listed without timeMax past 730 instances.

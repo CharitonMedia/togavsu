@@ -37,14 +37,12 @@ const (
 	Audience      = "https://oauth2.googleapis.com/token"
 	jwtBearer     = "urn:ietf:params:oauth:grant-type:jwt-bearer"
 
-	assertionMaxSeconds = 60 * 60                       // Google refuses longer assertions
-	tokenSeconds        = 60*60 - 1                     // Google's usual expires_in
-	channelMillis       = 7 * 24 * 60 * 60 * 1000       // a watch channel's default lifetime
-	keyBits             = 1 << 11                       // RSA 2048, as Google Cloud issues
-	nanosPerSecond      = 1000 * 1000 * 1000            // for whole-second arithmetic
-	daySpan             = 24 * 60 * 60 * nanosPerSecond // one day in nanoseconds
-	weekSpan            = 7 * daySpan
-	instanceCap         = 2 * 365 // instances a series expands to with no window end
+	assertionMaxSeconds = 60 * 60                 // Google refuses longer assertions
+	tokenSeconds        = 60*60 - 1               // Google's usual expires_in
+	channelMillis       = 7 * 24 * 60 * 60 * 1000 // a watch channel's default lifetime
+	keyBits             = 1 << 11                 // RSA 2048, as Google Cloud issues
+	daysPerWeek         = 7
+	instanceCap         = 2 * 365 // instances an open-ended series lists with no timeMax
 	idMinLen            = 1 + 4   // Google's event id length limits
 	idMaxLen            = 1 << 10
 )
@@ -416,11 +414,17 @@ func (s *Server) PutEvent(calID string, ev Event, by string) (Event, error) {
 	if _, ok := c.events[ev.ID]; ok {
 		return Event{}, errors.New("googlefake: event id taken")
 	}
+	if err := checkRecurrence(ev.Recurrence); err != nil {
+		return Event{}, err
+	}
 	ev.Creator, ev.Organizer = &Person{Email: by}, &Person{Email: by}
 	return s.store(c, ev, true), nil
 }
 
-// EditEvent changes an event the way a person would in Google Calendar, as by.
+// EditEvent changes an event the way a person would in Google Calendar. by names that
+// person for the test's own reading only: Google's Events resource keeps no record of who
+// edited an event (creator and organizer are read-only and never change on an edit, and
+// updated is only a time), so the fake stores nothing from by either (CAL-05).
 func (s *Server) EditEvent(calID, eventID, by string, change func(*Event)) (Event, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -429,8 +433,12 @@ func (s *Server) EditEvent(calID, eventID, by string, change func(*Event)) (Even
 		return Event{}, errors.New("googlefake: no such event")
 	}
 	ev := c.events[eventID].ev
+	creator, organizer := ev.Creator, ev.Organizer
 	change(&ev)
-	ev.Creator = &Person{Email: by}
+	ev.Creator, ev.Organizer = creator, organizer // read-only in Google
+	if err := checkRecurrence(ev.Recurrence); err != nil {
+		return Event{}, err
+	}
 	ev.Sequence++
 	return s.store(c, ev, false), nil
 }
@@ -914,6 +922,10 @@ func (s *Server) insertEvent(w http.ResponseWriter, r *http.Request, principal s
 		writeErr(w, http.StatusBadRequest, "invalid", "Invalid resource id value.")
 		return
 	}
+	if err := checkRecurrence(ev.Recurrence); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
+		return
+	}
 	if ev.ID == "" {
 		ev.ID = newID()
 	}
@@ -980,6 +992,10 @@ func (s *Server) patchEvent(w http.ResponseWriter, r *http.Request, principal st
 	}
 	if start, end := parseTime(ev.Start, c.tz), parseTime(ev.End, c.tz); !end.After(start) {
 		writeErr(w, http.StatusBadRequest, "timeRangeEmpty", "The specified time range is empty.")
+		return
+	}
+	if err := checkRecurrence(ev.Recurrence); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid", err.Error())
 		return
 	}
 	ev.Sequence++
@@ -1159,11 +1175,25 @@ func (s *Server) expand(c *calendar, ev Event, single bool, timeMin, timeMax tim
 		}
 		return []Event{ev}
 	}
-	rule := parseRule(ev.Recurrence)
+	rule, _ := parseRule(ev.Recurrence) // checked when the event was written
+	// Google expands a series in its start time zone; the fake falls back to the calendar's
+	// when the event names none.
+	zone := c.tz
+	if ev.Start != nil && ev.Start.TimeZone != "" {
+		zone = ev.Start.TimeZone
+	}
+	if loc, err := time.LoadLocation(zone); err == nil && zone != "" {
+		start = start.In(loc)
+	}
 	length := end.Sub(start)
 	var out []Event
 	for i, at := zero, start; ; i++ {
-		if (rule.count > zero && i >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || i >= instanceCap {
+		// ponytail: ceiling: with no timeMax (an incremental list, or a list with no window)
+		// an open-ended series stops after instanceCap instances listed; Google's reference
+		// gives no stopping point for that case. Upgrade path: match Google's own limit once
+		// it is measured. trigger: a sync test needs an open-ended series listed without
+		// timeMax past instanceCap instances.
+		if (rule.count > zero && i >= rule.count) || (!rule.until.IsZero() && at.After(rule.until)) || (!timeMax.IsZero() && !at.Before(timeMax)) || (timeMax.IsZero() && len(out) >= instanceCap) {
 			break
 		}
 		if overlaps(at, at.Add(length), timeMin, timeMax) {
@@ -1194,8 +1224,10 @@ func timeOf(t time.Time, like *EventTime) *EventTime {
 	return out
 }
 
-// rule is the part of an RRULE the fake understands: FREQ DAILY, WEEKLY or MONTHLY, with
-// INTERVAL, COUNT and UNTIL.
+// rule is the part of an RRULE the fake models: FREQ DAILY, WEEKLY or MONTHLY, with
+// INTERVAL and one of COUNT or UNTIL. checkRecurrence refuses every other part (BYDAY,
+// BYMONTHDAY, WKST and so on) and every other recurrence line (EXDATE, RDATE), so a test
+// gets a plain error instead of a series that quietly expands to the wrong days.
 type rule struct {
 	freq     string
 	interval int
@@ -1203,46 +1235,68 @@ type rule struct {
 	until    time.Time
 }
 
-func parseRule(lines []string) rule {
-	r := rule{freq: "DAILY", interval: one}
+// checkRecurrence is the fake's write-time check on an event's recurrence lines.
+func checkRecurrence(lines []string) error {
+	_, err := parseRule(lines)
+	return err
+}
+
+func parseRule(lines []string) (rule, error) {
+	r := rule{interval: one}
+	if len(lines) > one {
+		return r, errors.New("googlefake: only one recurrence line is supported; this event has " + strconv.Itoa(len(lines)))
+	}
 	for _, line := range lines {
 		body, ok := strings.CutPrefix(line, "RRULE:")
 		if !ok {
-			continue
+			return r, fmt.Errorf("googlefake: recurrence line %q is not supported; the fake models a single RRULE only", line)
 		}
 		for _, part := range strings.Split(body, ";") {
 			k, v, _ := strings.Cut(part, "=")
+			bad := false
 			switch k {
 			case "FREQ":
 				r.freq = v
+				bad = v != "DAILY" && v != "WEEKLY" && v != "MONTHLY"
 			case "INTERVAL":
-				if n, err := strconv.Atoi(v); err == nil && n > zero {
-					r.interval = n
-				}
+				n, err := strconv.Atoi(v)
+				r.interval, bad = n, err != nil || n < one
 			case "COUNT":
-				if n, err := strconv.Atoi(v); err == nil {
-					r.count = n
-				}
+				n, err := strconv.Atoi(v)
+				r.count, bad = n, err != nil || n < one
 			case "UNTIL":
-				if t, err := time.Parse("20060102T150405Z", v); err == nil {
-					r.until = t
-				} else if t, err := time.Parse("20060102", v); err == nil {
-					r.until = t
+				t, err := time.Parse("20060102T150405Z", v)
+				if err != nil {
+					t, err = time.Parse("20060102", v)
 				}
+				r.until, bad = t, err != nil
+			default:
+				return r, fmt.Errorf("googlefake: RRULE part %s is not supported; the fake expands FREQ DAILY, WEEKLY or MONTHLY with INTERVAL and COUNT or UNTIL only", k)
+			}
+			if bad {
+				return r, fmt.Errorf("googlefake: RRULE %s=%s is not supported", k, v)
 			}
 		}
+		if r.freq == "" {
+			return r, errors.New("googlefake: RRULE needs FREQ")
+		}
+		if r.count > zero && !r.until.IsZero() {
+			return r, errors.New("googlefake: RRULE can't have both COUNT and UNTIL")
+		}
 	}
-	return r
+	return r, nil
 }
 
+// next is the following start. Days and weeks are calendar days in t's zone, so a series
+// keeps its wall-clock time across a daylight saving change, as Google expands it.
 func (r rule) next(t time.Time) time.Time {
 	switch r.freq {
 	case "WEEKLY":
-		return t.Add(time.Duration(r.interval * weekSpan))
+		return t.AddDate(zero, zero, r.interval*daysPerWeek)
 	case "MONTHLY":
 		return t.AddDate(zero, r.interval, zero)
 	default:
-		return t.Add(time.Duration(r.interval * daySpan))
+		return t.AddDate(zero, zero, r.interval)
 	}
 }
 

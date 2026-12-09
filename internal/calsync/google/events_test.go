@@ -3,6 +3,9 @@ package google_test
 import (
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -285,7 +288,8 @@ func TestSyncPagesAndIncrementalChanges(t *testing.T) {
 		t.Fatalf("page = %+v %v", page, err)
 	}
 
-	// CAL-05: a time change made in Google comes back, with who and when.
+	// CAL-05: a time change made in Google comes back with its new time and when. Google
+	// names no editor: the creator stays Jordan though Riley moved it, and ChangedBy is empty.
 	e.fake.Advance(5 * time.Minute)
 	target := full.Events[1]
 	if _, err := e.fake.EditEvent(firmCal, target.ID, riley, func(ev *googlefake.Event) {
@@ -305,7 +309,7 @@ func TestSyncPagesAndIncrementalChanges(t *testing.T) {
 		t.Fatalf("incremental = %+v", inc)
 	}
 	changed, deleted := inc.Events[0], inc.Events[1]
-	if changed.ID != target.ID || changed.Creator.Email != riley || changed.Start.DateTime != start.Add(4*time.Hour).Format(time.RFC3339) {
+	if changed.ID != target.ID || changed.Creator.Email != jordan || changed.ChangedBy() != "" || changed.Start.DateTime != start.Add(4*time.Hour).Format(time.RFC3339) {
 		t.Fatalf("changed = %+v", changed)
 	}
 	if u, _ := changed.UpdatedTime(); !u.Equal(start.Add(5 * time.Minute)) {
@@ -490,5 +494,86 @@ func TestAllDayWindowUsesCalendarZone(t *testing.T) {
 	got, err := d.TimeIn(zone)
 	if err != nil || got.Format(time.RFC3339) != "2026-12-10T00:00:00-06:00" {
 		t.Fatalf("got %v %v", got, err)
+	}
+}
+
+// CAL-11: an insert or patch through the API with a rule part the fake can't expand gets
+// a 400 that says which part, so a test can't pass on a wrong expansion. Togavsu's client
+// never writes recurrence, so these requests are sent by hand with the client's token.
+func TestCAL11FakeRefusesUnsupportedRuleOverTheAPI(t *testing.T) {
+	e := newEnv(t)
+	seen := &tokenSeen{next: e.fake.Client().Transport}
+	c, err := google.New(google.Config{Key: e.key, HTTP: &http.Client{Transport: seen}, BaseURL: e.fake.BaseURL(), TokenURL: e.fake.TokenURL(), Now: e.fake.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	made, err := c.InsertEvent(ctx, firmCal, timed("Staff meeting", start, 60))
+	if err != nil || seen.auth == "" {
+		t.Fatalf("insert = %+v %v", made, err)
+	}
+	send := func(method, path, body string) (int, string) {
+		req, _ := http.NewRequest(method, e.fake.BaseURL()+"/calendars/"+url.PathEscape(firmCal)+"/events"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", seen.auth)
+		resp, err := e.fake.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	when := `"start":{"dateTime":"2026-12-14T09:00:00-06:00","timeZone":"America/Chicago"},"end":{"dateTime":"2026-12-14T10:00:00-06:00","timeZone":"America/Chicago"}`
+	if code, body := send(http.MethodPost, "", `{"summary":"Staff meeting",`+when+`,"recurrence":["RRULE:FREQ=WEEKLY;BYDAY=MO,WE"]}`); code != http.StatusBadRequest || !strings.Contains(body, "BYDAY is not supported") {
+		t.Fatalf("insert = %d %s", code, body)
+	}
+	if code, body := send(http.MethodPatch, "/"+made.ID, `{"recurrence":["RRULE:FREQ=WEEKLY;BYDAY=FR"]}`); code != http.StatusBadRequest || !strings.Contains(body, "BYDAY is not supported") {
+		t.Fatalf("patch = %d %s", code, body)
+	}
+	if code, body := send(http.MethodPost, "", `{"summary":"Staff meeting",`+when+`,"recurrence":["RRULE:FREQ=WEEKLY;COUNT=4"]}`); code != http.StatusOK {
+		t.Fatalf("supported rule = %d %s", code, body)
+	}
+}
+
+// tokenSeen keeps the bearer token the client sends, for hand-made requests to the fake.
+type tokenSeen struct {
+	next http.RoundTripper
+	auth string
+}
+
+func (s *tokenSeen) RoundTrip(r *http.Request) (*http.Response, error) {
+	if a := r.Header.Get("Authorization"); a != "" {
+		s.auth = a
+	}
+	return s.next.RoundTrip(r)
+}
+
+// CAL-11: a weekly series keeps its wall-clock time across a daylight saving change, as
+// Google expands it in the event's time zone.
+func TestCAL11SeriesKeepsLocalTimeAcrossDaylightSaving(t *testing.T) {
+	e := newEnv(t)
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := time.Date(2027, 3, 1, 9, 0, 0, 0, loc) // two Mondays before DST starts on 2027-03-14
+	series := fakeTimed("Weekly staff meeting", first, 60)
+	series.Start.TimeZone, series.End.TimeZone = zone, zone
+	series.Recurrence = []string{"RRULE:FREQ=WEEKLY;COUNT=4"}
+	master, err := e.fake.PutEvent(firmCal, series, jordan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := e.c.ListEvents(ctx, firmCal, google.ListOptions{SingleEvents: true, TimeMin: first.AddDate(0, 0, -1), TimeMax: first.AddDate(0, 1, 0)})
+	if err != nil || len(page.Events) != 4 {
+		t.Fatalf("page = %+v %v", page, err)
+	}
+	for i, ev := range page.Events {
+		at, err := ev.Start.Time()
+		if err != nil || ev.RecurringEventID != master.ID {
+			t.Fatalf("instance %d = %+v %v", i, ev, err)
+		}
+		if local := at.In(loc); local.Hour() != 9 || local.Weekday() != time.Monday || !local.Equal(time.Date(2027, 3, 1+7*i, 9, 0, 0, 0, loc)) {
+			t.Fatalf("instance %d starts %v, want 9:00 Monday local", i, local)
+		}
 	}
 }

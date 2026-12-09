@@ -33,8 +33,8 @@ type Event struct {
 	End                *EventTime          `json:"end,omitempty"`
 	Transparency       string              `json:"transparency,omitempty"` // opaque (busy) or transparent
 	Visibility         string              `json:"visibility,omitempty"`   // default, public, private, confidential
-	Creator            *Person             `json:"creator,omitempty"`
-	Organizer          *Person             `json:"organizer,omitempty"`
+	Creator            *Person             `json:"creator,omitempty"`      // who made it; never changes on an edit
+	Organizer          *Person             `json:"organizer,omitempty"`    // read-only; never changes on an edit
 	Attendees          []Attendee          `json:"attendees,omitempty"`
 	HangoutLink        string              `json:"hangoutLink,omitempty"`
 	Recurrence         []string            `json:"recurrence,omitempty"`
@@ -105,6 +105,14 @@ func (t *EventTime) TimeIn(calendarZone string) (time.Time, error) {
 	}
 	return time.ParseInLocation(time.DateOnly, t.Date, loc)
 }
+
+// ChangedBy is the email of whoever last changed the event, as far as Google says, and it
+// is always "". Google's Events resource names no editor: creator and organizer are
+// read-only and stay the same on every edit, and updated is only a time. A history line
+// for a change made in Google (PRD 6.5, CAL-05) therefore has no email to show. Don't use
+// Creator or Organizer in its place; they would name someone who may not have made the
+// change.
+func (e Event) ChangedBy() string { return "" }
 
 // TogavsuID is the Togavsu event id this event carries, or "" for an event made outside.
 func (e Event) TogavsuID() string {
