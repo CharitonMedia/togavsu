@@ -2,8 +2,8 @@ package calendar
 
 import (
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"

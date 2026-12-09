@@ -350,6 +350,10 @@ func (e *Engine) SyncNow(ctx context.Context, p domain.Principal, id domain.ID) 
 	if _, err := e.LinkFor(ctx, p, id); err != nil {
 		return PullResult{}, err
 	}
+	// Changes waiting from a pause go out first, in the order they were made.
+	if err := e.Flush(detached(ctx)); err != nil {
+		return PullResult{}, domain.Conflict("a change waiting to be sent was refused: " + plainError(err))
+	}
 	res, err := e.SyncLink(ctx, id)
 	if err != nil {
 		return res, domain.Conflict("the outside calendar didn't answer as expected: " + plainError(err))

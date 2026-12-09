@@ -62,6 +62,9 @@ type eventRow struct {
 	ID, Title, Kind, When, Location, MatterID, Notes string
 	AllDay                                           bool
 	Attendees                                        []string
+	// External is an event brought in from an outside calendar; Mine is set when the
+	// viewer may change it (an event from another user's own calendar is only busy).
+	External, Mine bool
 }
 
 type deadlineRow struct {
@@ -79,12 +82,14 @@ type dayCell struct {
 
 type calendarData struct {
 	View, Date, UserID, MatterID, Kind string
-	Heading, Prev, Next, Today         string
-	DayLink, WeekLink, MonthLink       string
-	FirmLink, MineLink                 string
-	Weeks                              [][]dayCell
-	Days                               []dayCell
-	Kinds                              []string
+	// Origin keeps events made in Togavsu or brought in from outside calendars.
+	Origin                       string
+	Heading, Prev, Next, Today   string
+	DayLink, WeekLink, MonthLink string
+	FirmLink, MineLink           string
+	Weeks                        [][]dayCell
+	Days                         []dayCell
+	Kinds                        []string
 	// Attendee picker: colleagues other than the viewer. HasRoster is false when users
 	// cannot be listed, and the form takes user ids.
 	Colleagues []AttorneyChoice
@@ -234,7 +239,7 @@ func (n *rowNames) event(e Event) eventRow {
 		}
 	}
 	row := eventRow{ID: string(e.ID), Title: e.Title, Kind: e.Kind, When: when, Location: e.Location,
-		MatterID: string(e.MatterID), Notes: e.Notes, AllDay: e.AllDay}
+		MatterID: string(e.MatterID), Notes: e.Notes, AllDay: e.AllDay, External: e.IsExternal(), Mine: true}
 	for _, id := range e.Attendees {
 		row.Attendees = append(row.Attendees, n.user(id))
 	}
@@ -265,11 +270,11 @@ func eventDaysAllDay(e Event, loc *time.Location) []time.Time {
 
 func (h *Handler) deadlineRow(r *http.Request, d Deadline) deadlineRow { return h.rows(r).deadline(d) }
 
-func calLink(view, date, user, matter, kind string) string {
+func calLink(view, date, user, matter, kind, origin string) string {
 	q := url.Values{}
 	q.Set("view", view)
 	q.Set("date", date)
-	for k, v := range map[string]string{"user_id": user, "matter_id": matter, "kind": kind} {
+	for k, v := range map[string]string{"user_id": user, "matter_id": matter, "kind": kind, "origin": origin} {
 		if v != "" {
 			q.Set(k, v)
 		}
@@ -306,15 +311,15 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	user, matter, kind := domain.ID(q.Get("user_id")), domain.ID(q.Get("matter_id")), q.Get("kind")
-	events, err := h.Svc.ListEvents(ctx, p, EventFilter{From: start, To: end, UserID: user, MatterID: matter, Kind: kind})
+	user, matter, kind, origin := domain.ID(q.Get("user_id")), domain.ID(q.Get("matter_id")), q.Get("kind"), q.Get("origin")
+	events, err := h.Svc.ListEvents(ctx, p, EventFilter{From: start, To: end, UserID: user, MatterID: matter, Kind: kind, Origin: origin})
 	if err != nil {
 		h.pageErr(w, r, err)
 		return
 	}
 	firstDay, lastDay := localDate(start, loc), localDate(end.Add(-time.Nanosecond), loc)
 	var deadlines []Deadline
-	if kind == "" || kind == KindDeadline {
+	if (kind == "" || kind == KindDeadline) && origin != OriginExternal {
 		deadlines, err = h.Svc.ListDeadlines(ctx, p, DeadlineFilter{From: firstDay.Format(dateLayout), To: lastDay.Format(dateLayout), MatterID: matter, ResponsibleUserID: user})
 		if err != nil {
 			h.pageErr(w, r, err)
@@ -357,13 +362,13 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	}
 	ds := date.Format(dateLayout)
 	data := calendarData{
-		View: mode, Date: ds, UserID: string(user), MatterID: string(matter), Kind: kind,
-		Prev:    calLink(mode, prev.Format(dateLayout), string(user), string(matter), kind),
-		Next:    calLink(mode, next.Format(dateLayout), string(user), string(matter), kind),
-		Today:   calLink(mode, today.Format(dateLayout), string(user), string(matter), kind),
-		DayLink: calLink("day", ds, string(user), string(matter), kind), WeekLink: calLink("week", ds, string(user), string(matter), kind),
-		MonthLink: calLink("month", ds, string(user), string(matter), kind),
-		FirmLink:  calLink(mode, ds, "", string(matter), kind), MineLink: calLink(mode, ds, string(p.UserID), string(matter), kind),
+		View: mode, Date: ds, UserID: string(user), MatterID: string(matter), Kind: kind, Origin: origin,
+		Prev:    calLink(mode, prev.Format(dateLayout), string(user), string(matter), kind, origin),
+		Next:    calLink(mode, next.Format(dateLayout), string(user), string(matter), kind, origin),
+		Today:   calLink(mode, today.Format(dateLayout), string(user), string(matter), kind, origin),
+		DayLink: calLink("day", ds, string(user), string(matter), kind, origin), WeekLink: calLink("week", ds, string(user), string(matter), kind, origin),
+		MonthLink: calLink("month", ds, string(user), string(matter), kind, origin),
+		FirmLink:  calLink(mode, ds, "", string(matter), kind, origin), MineLink: calLink(mode, ds, string(p.UserID), string(matter), kind, origin),
 		Kinds: []string{KindCourtDate, KindClientMeeting, KindDeadline, KindBlock, KindOther},
 	}
 	switch mode {
@@ -477,7 +482,9 @@ func (h *Handler) eventPage(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	v := view{Title: e.Title, Data: h.eventRow(r, e)}
+	row := h.eventRow(r, e)
+	row.Mine = !e.BusyOnly || e.ExternalOwner == p.UserID
+	v := view{Title: e.Title, Data: row}
 	h.chrome(r, p, &v)
 	if err := h.arrange(r, p, &v, PageEvent); err != nil {
 		h.pageErr(w, r, err)

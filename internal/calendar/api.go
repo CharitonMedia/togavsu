@@ -33,8 +33,12 @@ func eventJSON(e Event) map[string]any {
 		"starts_at": fmtTime(e.StartsAt), "ends_at": fmtTime(e.EndsAt), "all_day": e.AllDay,
 		"matter_id": nullID(e.MatterID), "location": e.Location, "travel_minutes": e.TravelMinutes,
 		"notes": e.Notes, "attendee_user_ids": att, "video": e.Video,
+		"origin": originOf(e), "external_owner_user_id": nullID(e.ExternalOwner), "external_busy_only": e.BusyOnly,
 	}
 }
+
+// EventJSON is the contract CalendarEvent body for e, for other packages' handlers.
+func EventJSON(e Event) map[string]any { return eventJSON(e) }
 
 func deadlineJSON(d Deadline) map[string]any {
 	offsets := d.Offsets
