@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -73,16 +74,10 @@ var funcs = template.FuncMap{
 	"join":       strings.Join,
 	"lower":      strings.ToLower,
 	"dict":       templateDict,
-	"when": func(t time.Time) string {
-		if t.IsZero() {
-			return ""
-		}
-		return t.UTC().Format("Jan 2, 2006 15:04 UTC")
-	},
-	"md":       func(s string) template.HTML { return template.HTML(help.RenderMarkdown(s)) },
-	"tabLabel": tabLabel,
-	"qr":       qrcode.HTML,
-	"inc":      func(i int) int { return i + 1 },
+	"md":         func(s string) template.HTML { return template.HTML(help.RenderMarkdown(s)) },
+	"tabLabel":   tabLabel,
+	"qr":         qrcode.HTML,
+	"inc":        func(i int) int { return i + 1 },
 	"has": func(list []string, v string) bool {
 		for _, x := range list {
 			if x == v {
@@ -106,6 +101,36 @@ var funcs = template.FuncMap{
 	"dict2": func(e NavEntry, active string) map[string]any {
 		return map[string]any{"E": e, "Active": e.ID == active}
 	},
+}
+
+// whenIn is the "when" template func for loc: t with the zone's abbreviation. Zero is
+// blank.
+func whenIn(loc *time.Location) func(time.Time) string {
+	return func(t time.Time) string {
+		if t.IsZero() {
+			return ""
+		}
+		return t.In(loc).Format("Jan 2, 2006 15:04 MST")
+	}
+}
+
+// execute runs the named template with "when" in the firm's time zone for r. The zone
+// comes from r alone; each zone has its own clone of the template set.
+func (h *Handler) execute(r *http.Request, w io.Writer, name string, v any) error {
+	loc := time.UTC
+	if h.Svc != nil {
+		loc = h.Svc.firmZone(r.Context())
+	}
+	t, ok := h.zoned.Load(loc.String())
+	if !ok {
+		c, err := h.tpl.Clone()
+		if err != nil {
+			return err
+		}
+		c.Funcs(template.FuncMap{"when": whenIn(loc)})
+		t, _ = h.zoned.LoadOrStore(loc.String(), c)
+	}
+	return t.(*template.Template).ExecuteTemplate(w, name, v)
 }
 
 // activeEntry is the sidebar entry whose path is the longest prefix of path. A screen no
@@ -229,9 +254,9 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 	return c, nil
 }
 
-func (h *Handler) render(w http.ResponseWriter, code int, name string, v any) {
+func (h *Handler) render(w http.ResponseWriter, r *http.Request, code int, name string, v any) {
 	var buf bytes.Buffer
-	if err := h.tpl.ExecuteTemplate(&buf, name, v); err != nil {
+	if err := h.execute(r, &buf, name, v); err != nil {
 		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -309,7 +334,7 @@ func (h *Handler) screen(fn func(w http.ResponseWriter, r *http.Request, p domai
 			help.WriteErr(w, err)
 			return
 		}
-		h.render(w, http.StatusOK, name, view{Chrome: c, Page: page})
+		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: page})
 	}
 }
 
@@ -334,7 +359,7 @@ func (h *Handler) Frame(w http.ResponseWriter, r *http.Request, pg frame.Page) {
 	if pg.Error != "" {
 		c.Error = pg.Error
 	}
-	h.render(w, pg.StatusCode(), "framed", view{Chrome: c, Page: pg.Body})
+	h.render(w, r, pg.StatusCode(), "framed", view{Chrome: c, Page: pg.Body})
 }
 
 func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, p domain.Principal, code int, msg string) {
@@ -344,7 +369,7 @@ func (h *Handler) renderError(w http.ResponseWriter, r *http.Request, p domain.P
 		return
 	}
 	c.Error = msg
-	h.render(w, code, "error.html", view{Chrome: c})
+	h.render(w, r, code, "error.html", view{Chrome: c})
 }
 
 // form wraps a POST: it authenticates (CSRF is checked by Principal), runs fn and
@@ -473,7 +498,7 @@ func (h *Handler) partial(fn func(r *http.Request, p domain.Principal) (string, 
 		if h.CSRF != nil {
 			c.CSRF = h.CSRF(r)
 		}
-		h.render(w, http.StatusOK, name, view{Chrome: c, Page: v})
+		h.render(w, r, http.StatusOK, name, view{Chrome: c, Page: v})
 	}
 }
 

@@ -638,6 +638,8 @@ type itemRow struct {
 	BestJSON  string
 	MatterNum string
 	Flags     []Flag
+	// Opened is when the exception opened, in the firm's time zone.
+	Opened string
 }
 
 func csrfOf(r *http.Request) string {
@@ -674,6 +676,13 @@ func (h *Handler) pageErr(w http.ResponseWriter, r *http.Request, err error) {
 
 func (h *Handler) row(r *http.Request, p domain.Principal, e Exception) itemRow {
 	row := itemRow{Exception: e, FileName: string(e.FileID), FileLink: "/files/" + string(e.FileID)}
+	if t, err := domain.ParseUTC(e.CreatedAt); err == nil {
+		zone, _ := h.Svc.setting(r.Context(), "firm.time_zone")
+		if in, err := domain.InZone(t, zone); err == nil {
+			t = in
+		}
+		row.Opened = t.Format("2006-01-02 15:04 MST")
+	}
 	if f, err := h.Svc.d.Files.Get(r.Context(), p, e.FileID); err == nil {
 		row.FileName = f.Name
 		if f.CurrentVersionID != nil {

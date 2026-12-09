@@ -79185,7 +79185,7 @@
           "date": {
             "type": "string",
             "format": "date",
-            "description": "Calendar date of the ledger entry (UTC date of created_at)."
+            "description": "Calendar date of the ledger entry: created_at's date in the firm's time zone, or UTC when none is set."
           },
           "type": {
             "type": "string",

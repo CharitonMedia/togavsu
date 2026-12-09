@@ -101,7 +101,7 @@ func (s *Service) ReconcileBulk(ctx context.Context, who domain.Principal, items
 }
 
 func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in ReconcileInput) (Reconciliation, error) {
-	end := dayEnd(in.StatementOn)
+	end := dayEnd(in.StatementOn, s.zone(ctx))
 	ledger, err := s.sum(ctx, `trust_account_id = $1 AND created_at < $2`, string(in.TrustAccountID), end)
 	if err != nil {
 		return Reconciliation{}, err
@@ -146,10 +146,11 @@ func (s *Service) reconcileOne(ctx context.Context, who domain.Principal, in Rec
 }
 
 // seesAccount reports whether rd may read every matter with ledger rows in the account
-// before the end of the statement date: the matters a reconciliation's totals count.
+// before the statement date ends in any time zone: every matter a reconciliation's
+// totals could count, whatever the firm's zone was when it was made.
 func (s *Service) seesAccount(ctx context.Context, rd *readable, account domain.ID, statementOn string) (bool, error) {
 	rows, err := s.q(ctx).QueryContext(ctx, `SELECT DISTINCT matter_id FROM trust_ledger WHERE trust_account_id = $1 AND created_at < $2`,
-		string(account), dayEnd(statementOn))
+		string(account), latestDayEnd(statementOn))
 	if err != nil {
 		return false, err
 	}

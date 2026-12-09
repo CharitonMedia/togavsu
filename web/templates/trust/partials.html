@@ -9,7 +9,7 @@
 <tbody>
 {{range .Entries}}
 <tr{{if .ReversesEntryID}} class="reversal"{{end}}>
-  <td>{{date .CreatedAt}}</td>
+  <td>{{date .CreatedAt $.Zone}}</td>
   <td><a href="/trust/matters/{{.MatterID}}">{{label $.Labels .MatterID}}</a></td>
   <td>{{label $.Labels .ClientID}}</td>
   <td>{{.EntryType}}{{if .ReversesEntryID}} <small>of {{deref .ReversesEntryID}}</small>{{end}}</td>
@@ -138,7 +138,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 <thead><tr><th>Requested</th><th>Matter</th><th>Client</th><th class="num">Amount</th><th class="num">Minimum</th><th>Message</th><th>Status</th>{{if .CanDeposit}}<th></th>{{end}}</tr></thead>
 <tbody>
 {{range .Repls}}
-<tr id="{{.ID}}"><td>{{date .CreatedAt}}</td><td><a href="/trust/matters/{{.MatterID}}">{{label $.Labels .MatterID}}</a></td><td>{{label $.Labels .ClientID}}</td>
+<tr id="{{.ID}}"><td>{{date .CreatedAt $.Zone}}</td><td><a href="/trust/matters/{{.MatterID}}">{{label $.Labels .MatterID}}</a></td><td>{{label $.Labels .ClientID}}</td>
 <td class="num">{{money .AmountCents}}</td><td class="num">{{if .ThresholdCents}}{{money (derefc .ThresholdCents)}}{{end}}</td><td>{{.Message}}</td><td>{{.Status}}</td>
 {{if $.CanDeposit}}<td>{{if eq .Status "active"}}
   <form method="post" action="/trust/replenishment/{{.ID}}/satisfy" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button>Satisfied</button></form>
@@ -154,7 +154,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 <thead><tr><th>Raised</th><th>Matter</th><th>Scope</th><th class="num">Balance</th><th>Status</th></tr></thead>
 <tbody>
 {{range .Flags}}
-<tr><td>{{date .CreatedAt}}</td><td><a href="/trust/flags/{{.ID}}">{{flagLabel $.Labels .ID}}</a></td><td>{{.Scope}}</td><td class="num debit">{{money .BalanceCents}}</td><td>{{.Status}}</td></tr>
+<tr><td>{{date .CreatedAt $.Zone}}</td><td><a href="/trust/flags/{{.ID}}">{{flagLabel $.Labels .ID}}</a></td><td>{{.Scope}}</td><td class="num debit">{{money .BalanceCents}}</td><td>{{.Status}}</td></tr>
 {{else}}<tr><td colspan="5">No trust flags.</td></tr>{{end}}
 </tbody>
 </table></div>

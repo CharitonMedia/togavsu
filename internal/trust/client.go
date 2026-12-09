@@ -119,12 +119,13 @@ func (s *Service) ClientTrustLedger(ctx context.Context, who domain.Principal, m
 		return nil, err
 	}
 	out := make([]ClientLedgerEntry, 0, len(entries))
+	loc := s.zone(ctx)
 	for _, e := range entries {
 		if e.ClientID != contact {
 			continue
 		}
 		out = append(out, ClientLedgerEntry{
-			Date: e.CreatedAt.UTC().Format("2006-01-02"), Type: e.EntryType,
+			Date: dateIn(e.CreatedAt, loc), Type: e.EntryType,
 			AmountCents: e.AmountCents, Description: e.Description,
 		})
 	}

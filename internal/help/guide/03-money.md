@@ -161,7 +161,7 @@ The list shows the date requested, matter, client, amount, minimum, message, and
 
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
-Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total.
+Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total. The totals count every entry through the end of the statement date in the firm's time zone.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->

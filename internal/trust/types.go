@@ -312,7 +312,7 @@ type Page[T any] struct {
 	NextCursor string
 }
 
-// EntryFilter selects ledger rows. Dates are inclusive, YYYY-MM-DD, UTC.
+// EntryFilter selects ledger rows. Dates are inclusive, YYYY-MM-DD, days in the firm time zone.
 type EntryFilter struct {
 	Cursor         string
 	Limit          int
