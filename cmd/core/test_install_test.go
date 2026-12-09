@@ -88,7 +88,7 @@ func TestTestInstallCommandOutcomes(t *testing.T) {
 					t.Fatal(status, errout.String())
 				}
 				if command == "setup-test-install" {
-					if !strings.Contains(out.String(), "Fictional Firm") || !strings.Contains(out.String(), "admin@example.test") || !strings.Contains(out.String(), "sign in with the demo role buttons") || !strings.Contains(out.String(), "backups.passphrase") {
+					if !strings.Contains(out.String(), "Fictional Firm") || !strings.Contains(out.String(), "admin@example.test") || !strings.Contains(out.String(), "sign in with the demo role buttons") || !strings.Contains(out.String(), "takes no backups") || strings.Contains(out.String(), "Admin > Backups") {
 						t.Fatal(out.String())
 					}
 				} else if !strings.Contains(out.String(), "avery.quill@example.test") || !strings.Contains(out.String(), "casey.paper@example.test") {

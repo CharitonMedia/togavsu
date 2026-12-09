@@ -312,8 +312,8 @@ func (m *Market) ban(st *State, authorID, malwareListing, malwareVersion, note s
 			continue
 		}
 		// A verified-malware ban permanently pulls every existing author listing,
-		// including ones already quarantined. Manual operator bans (no malwareListing)
-		// retain their existing restore behavior after unban.
+		// including ones already quarantined. Malware is the only caller; an
+		// empty malwareListing would leave the listings restorable after unban.
 		if malwareListing != "" {
 			l.VerifiedMalwarePull = true
 		}

@@ -31,7 +31,7 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 | `CheckAll` reported only the first refused manifest value, so authors fixed one per run | review of PR 57 | fixed in PR 57: every refused value (`ValidateAll`), and `Installable` repeats the check until nothing covered is left; the widget checks still report their first, and a value of the wrong type stops the manifest checks (documented) | none |
 | A held part's own comment lines stayed in the manifest | review of PR 57 | fixed in PR 57: comment lines directly above a held part, at its indent, go with it | none |
 | No way to see what `-installable` would ship without signing it | review of PR 57 | fixed in PR 57: `package -installable -unsigned -out DIR` | none |
-| `Build` now checks before signing and refuses a package with `pending.yaml`; at core `3d9453e` it signed unchecked | review of PR 57 | documented in PR 57: MODULE-KIT.md upgrade note | none |
+| `Build` now checks before signing and refuses a package with `pending.yaml`; at core `3d9453e` it signed unchecked | review of PR 57 | documented in PR 57: MODULE-KIT.md, Building and signing before your core items land | none |
 | A pending entry's `core` took one item, though some parts wait on two | lawpay-docuseal (`0005_payment_refund_link.sql`, CORE-22 and CORE-24) | fixed in PR 57: `core` is one item or a list | none |
 | A held migration came back as soon as the relation it references was allowed by name, whether or not the core's schema had it | review of PR 57 | fixed in PR 57: the reference check also needs the relation in the core's schema (`core_relation_missing`), from `internal/modules/core_tables.txt`, which a test keeps equal to the core's migrations | none |
 | A pending entry covered every refusal in its place, so a migration entry hid any other problem in its file | review of PR 57 | fixed in PR 57: each entry kind covers only its refusal kinds, and a held migration is checked as if the core relations it references existed | none |
@@ -51,7 +51,7 @@ Status is `fixed` (with where) or `open`. "Follow-up" names the CORE item in
 | There is no public marketplace to submit to: `modules.marketplace_address` defaults to the placeholder `togavsu-marketplace` | documents dry run | partly fixed: Compose profile `marketplace` runs `togavsu-marketplace` on the firm network (`deploy/marketplace/`); Lane A sets the core address and catalog. Still no public internet marketplace | a public marketplace address when one is operated |
 | `check -installable` printed held-back parts in the order the passes found them (client-portal: `tabs[3]`, `[4]`, `[5]`, `[2]`, `[6]`) | client-portal | fixed: `Held` is in manifest order (manifest parts by the line they start on, then migrations by file name) | none |
 | `Pending.Core` became `CoreItems` with no way to ask for one item, so modules compared joined strings | all five | fixed: `CoreItems.Has(item)` | none |
-| The upgrade note didn't cover the pending kit's signature changes (`Installable` and `BuildInstallable` return an `InstallablePackage`; `Pending.Core` is `CoreItems`) | all five | fixed: MODULE-KIT.md, Upgrading | none |
+| The upgrade note didn't cover the pending kit's signature changes (`Installable` and `BuildInstallable` return an `InstallablePackage`; `Pending.Core` is `CoreItems`) | all five | fixed: MODULE-KIT.md, pkg/modulekit table and Building and signing before your core items land | none |
 
 ## Core behavior modules work around
 

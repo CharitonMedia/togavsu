@@ -339,32 +339,13 @@ func (s *Service) ChangePassword(ctx context.Context, caller Caller, current, ne
 	if err := caller.RequireScopes("profile:write"); err != nil {
 		return err
 	}
-	if caller.Principal.UserID.IsZero() {
-		return domain.Unauthenticated("sign in is required")
-	}
-	user, err := s.users.Get(ctx, caller.Principal.UserID)
+	user, roles, previous, ok, err := s.currentPassword(ctx, caller, current)
 	if err != nil {
-		return domain.Unauthenticated("sign in is required")
-	}
-	roles, err := rolesOf(user)
-	if err != nil {
-		return err
-	}
-	ok := false
-	var previous string
-	cred, err := s.passwords.GetByUser(ctx, user.ID)
-	if err == nil {
-		previous = cred.Argon2Hash
-		ok = VerifyPassword(current, cred.Argon2Hash)
-	} else if !errors.Is(err, repository.ErrNotFound) {
 		return err
 	}
 	return s.withUser(ctx, user.ID, func() error {
-		if err := s.rejectIfLocked(ctx, user); err != nil {
+		if err := s.passwordGate(ctx, user, roles, ok); err != nil {
 			return err
-		}
-		if !ok {
-			return s.recordFailure(ctx, user, roles)
 		}
 		if err := s.setPassword(ctx, user, caller.Principal.Roles, next, previous); err != nil {
 			return err
@@ -378,6 +359,55 @@ func (s *Service) ChangePassword(ctx context.Context, caller Caller, current, ne
 		}
 		return s.revokeOtherSessions(ctx, user.ID, caller.Principal.SessionID, caller.Principal)
 	})
+}
+
+// CheckPassword proves the caller's current password the same way ChangePassword does:
+// a locked account is refused and a wrong password counts toward lockout.
+func (s *Service) CheckPassword(ctx context.Context, caller Caller, current string) error {
+	if err := caller.RequireScopes("profile:write"); err != nil {
+		return err
+	}
+	user, roles, _, ok, err := s.currentPassword(ctx, caller, current)
+	if err != nil {
+		return err
+	}
+	return s.withUser(ctx, user.ID, func() error { return s.passwordGate(ctx, user, roles, ok) })
+}
+
+// currentPassword loads the caller and checks the password against the stored hash,
+// which it returns for the audit row.
+func (s *Service) currentPassword(ctx context.Context, caller Caller, current string) (domain.User, []domain.Role, string, bool, error) {
+	if caller.Principal.UserID.IsZero() {
+		return domain.User{}, nil, "", false, domain.Unauthenticated("sign in is required")
+	}
+	user, err := s.users.Get(ctx, caller.Principal.UserID)
+	if err != nil {
+		return domain.User{}, nil, "", false, domain.Unauthenticated("sign in is required")
+	}
+	roles, err := rolesOf(user)
+	if err != nil {
+		return domain.User{}, nil, "", false, err
+	}
+	cred, err := s.passwords.GetByUser(ctx, user.ID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return user, roles, "", false, nil
+	}
+	if err != nil {
+		return domain.User{}, nil, "", false, err
+	}
+	return user, roles, cred.Argon2Hash, VerifyPassword(current, cred.Argon2Hash), nil
+}
+
+// passwordGate refuses a locked account and records a wrong password. Call it inside
+// withUser.
+func (s *Service) passwordGate(ctx context.Context, user domain.User, roles []domain.Role, ok bool) error {
+	if err := s.rejectIfLocked(ctx, user); err != nil {
+		return err
+	}
+	if !ok {
+		return s.recordFailure(ctx, user, roles)
+	}
+	return nil
 }
 
 func (s *Service) setPassword(ctx context.Context, user domain.User, roles []domain.Role, next, previous string) error {

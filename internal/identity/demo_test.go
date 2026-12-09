@@ -112,6 +112,13 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 		if _, err := b.svc.ConfirmReset(ctx, c, "any", "000000"); err == nil || !strings.Contains(err.Error(), "two-factor") {
 			t.Fatalf("%s: a visitor confirmed two-factor on a demo button account: %v", role, err)
 		}
+		// The email change is refused at the request, before any token goes out.
+		if err := b.svc.GuardEmailChange(ctx, sample.ID); err == nil || !strings.Contains(err.Error(), demo.Locked) {
+			t.Fatalf("%s: My profile's email change guard passed a demo button account: %v", role, err)
+		}
+		if _, err := b.svc.RequestEmailChange(ctx, c, "visitor.next@example.test"); err == nil || !strings.Contains(err.Error(), demo.Locked) {
+			t.Fatalf("%s: a visitor asked to change a demo button account's email: %v", role, err)
+		}
 	}
 	extra, err := b.svc.CreateTestUser(ctx, caller, NewUser{Name: "Visitor made", Email: "visitor@example.test", Roles: []domain.Role{domain.RoleAttorney}})
 	if err != nil {
@@ -119,6 +126,9 @@ func TestPublicDemoIdentityGates(t *testing.T) {
 	}
 	if button, err := b.svc.DemoButtonAccount(ctx, extra.ID); err != nil || button {
 		t.Fatal("a visitor-created account reported as a demo button account", err)
+	}
+	if err := b.svc.GuardEmailChange(ctx, extra.ID); err != nil {
+		t.Fatal("a visitor-created account's email change was refused", err)
 	}
 	extra.Name = "Visitor renamed"
 	extra.Active = false
