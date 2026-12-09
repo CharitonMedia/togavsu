@@ -168,10 +168,12 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | activity-types | `POST` | `/api/v1/activity-types` | `createActivityType` | required:createActivityType | admin | settings:write |
 | activity-types | `GET` | `/api/v1/activity-types/{activity_type_id}` | `getActivityType` | required:getActivityType | admin, attorney, staff | settings:read |
 | activity-types | `PATCH` | `/api/v1/activity-types/{activity_type_id}` | `updateActivityType` | required:updateActivityType | admin | settings:write |
+| activity-types | `DELETE` | `/api/v1/activity-types/{activity_type_id}` | `deleteActivityType` | required:deleteActivityType | admin | settings:write |
 | expense-types | `GET` | `/api/v1/expense-types` | `listExpenseType` | required:listExpenseType | admin, attorney, staff | settings:read |
 | expense-types | `POST` | `/api/v1/expense-types` | `createExpenseType` | required:createExpenseType | admin | settings:write |
 | expense-types | `GET` | `/api/v1/expense-types/{expense_type_id}` | `getExpenseType` | required:getExpenseType | admin, attorney, staff | settings:read |
 | expense-types | `PATCH` | `/api/v1/expense-types/{expense_type_id}` | `updateExpenseType` | required:updateExpenseType | admin | settings:write |
+| expense-types | `DELETE` | `/api/v1/expense-types/{expense_type_id}` | `deleteExpenseType` | required:deleteExpenseType | admin | settings:write |
 | custom-fields | `GET` | `/api/v1/custom-field-definitions` | `listCustomFieldDefinition` | required:listCustomFieldDefinition | admin, attorney, staff | settings:read |
 | custom-fields | `POST` | `/api/v1/custom-field-definitions` | `createCustomFieldDefinition` | required:createCustomFieldDefinition | admin | settings:write |
 | custom-fields | `GET` | `/api/v1/custom-field-definitions/{definition_id}` | `getCustomFieldDefinition` | required:getCustomFieldDefinition | admin, attorney, staff | settings:read |
@@ -515,4 +517,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 509.
+Operations: 511.
