@@ -995,13 +995,25 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 	return u.Journal.Put(item)
 }
 
+// logSaver is the Runtime that can save a container's logs before removing it.
+type logSaver interface {
+	SaveLogs(ctx context.Context, id, name string)
+}
+
 func confirmAbsent(id string, rt Runtime) error {
 	if id == "" || rt == nil {
 		return errors.New("container was not observed")
 	}
+	stop, cancelStop := context.WithTimeout(context.Background(), updateCleanupTimeout)
+	_ = rt.Stop(stop, id)
+	cancelStop()
+	// Docker deletes a container's logs with it, so they're saved to the log folder
+	// after the stop, with its last lines, and before the remove.
+	if s, ok := rt.(logSaver); ok {
+		s.SaveLogs(context.Background(), id, "core")
+	}
 	clean, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
 	defer cancel()
-	_ = rt.Stop(clean, id)
 	_ = rt.Remove(clean, id)
 	_, err := rt.Inspect(clean, id)
 	if errors.Is(err, ErrNotFound) {

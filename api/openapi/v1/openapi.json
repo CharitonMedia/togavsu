@@ -96138,7 +96138,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 36500,
-      "help": "Removes files older than this from the supervisor's log folder. Docker logs aren't affected. The core, supervisor, Caddy and modules write their logs to Docker, not to this folder, so this setting doesn't shorten or extend them. Docker's logging settings on the server decide how long they last. With Docker's default logging, a container's logs are deleted when the container is removed, as when an update replaces the core. The first time the supervisor reads this setting, it saves the value the server was installed with."
+      "help": "Removes files older than this from the supervisor's log folder, saved container logs included. Before the supervisor removes a core or module container, as when an update replaces the core, it saves that container's logs to a dated file in this folder. A file's age counts from when it's saved. Logs of containers still running stay in Docker, under the server's own logging settings. The first time the supervisor reads this setting, it saves the value the server was installed with."
     },
     {
       "key": "api.webhook_attempts",

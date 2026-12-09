@@ -325,7 +325,7 @@ func (s *Service) updateType(t *txn, kind, entity string, expense bool, id domai
 	return after, nil
 }
 
-// DeleteType removes an activity or expense type that no time entry, timer or expense
+// DeleteType removes an activity or expense type that no time entry, open timer or expense
 // uses. A type in use stays; the admin unticks Active to take it off the forms.
 func (s *Service) DeleteType(ctx context.Context, p domain.Principal, expense bool, id domain.ID) error {
 	if err := s.settingsWrite(ctx, p); err != nil {

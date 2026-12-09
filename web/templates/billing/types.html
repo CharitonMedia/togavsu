@@ -1,5 +1,5 @@
 {{template "subnav" .}}
-<p class="muted">Time entries pick from the activity types and expenses from the expense types. Untick Active to take a type off those forms. Entries that already use it keep it. Delete works only on a type no time entry, timer or expense uses.</p>
+<p class="muted">Time entries pick from the activity types and expenses from the expense types. Untick Active to take a type off those forms. Entries that already use it keep it. Delete works only on a type no time entry, open timer or expense uses.</p>
 {{range .TypeLists}}{{$l := .}}
 <section class="card" id="{{.Slug}}-types" aria-labelledby="{{.Slug}}-h">
 <h2 id="{{.Slug}}-h">{{.Title}}</h2>

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -55,6 +57,9 @@ type DockerRuntime struct {
 	Env     []string
 	// Binds, when set, replaces CoreBinds(Volumes) on a replacement core only.
 	Binds []string
+	// LogDir is the supervisor's log folder (Config.LogDir). When set, a core or module
+	// container's logs are saved there before the supervisor removes it.
+	LogDir string
 }
 
 // CoreEnv is the process environment shared by Compose and by containers
@@ -824,23 +829,107 @@ func (m DockerMigrator) logs(ctx context.Context, id string) (string, error) {
 // ReadDockerLog demuxes the non-TTY docker log stream.
 func ReadDockerLog(r io.Reader) (string, error) {
 	var out strings.Builder
+	if err := copyDockerLog(&out, r); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+// copyDockerLog demuxes the non-TTY docker log stream into w, one frame at a time.
+func copyDockerLog(w io.Writer, r io.Reader) error {
 	for {
 		var hdr [8]byte
 		_, err := io.ReadFull(r, hdr[:])
 		if err == io.EOF {
-			return out.String(), nil
+			return nil
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		n := binary.BigEndian.Uint32(hdr[4:])
 		if n > 1<<20 {
-			return "", fmt.Errorf("docker log frame too large")
+			return fmt.Errorf("docker log frame too large")
 		}
 		buf := make([]byte, n)
 		if _, err := io.ReadFull(r, buf); err != nil {
-			return "", err
+			return err
 		}
-		out.Write(buf)
+		if _, err := w.Write(buf); err != nil {
+			return err
+		}
 	}
+}
+
+// SaveLogs copies a container's logs, stdout and stderr with timestamps, into a dated
+// file in LogDir, so log retention governs them after Docker removes the container.
+// It does nothing without a LogDir. A failure is logged as a warning and never stops
+// the removal that follows.
+func (d *DockerRuntime) SaveLogs(ctx context.Context, id, name string) {
+	if strings.TrimSpace(d.LogDir) == "" || id == "" {
+		return
+	}
+	if _, err := d.saveLogs(ctx, id, name); err != nil && !errors.Is(err, ErrNotFound) {
+		slog.Warn("container logs were not saved before removal", "container", id, "err", err)
+	}
+}
+
+func (d *DockerRuntime) saveLogs(ctx context.Context, id, name string) (string, error) {
+	ctx, cancel := boundDocker(context.WithoutCancel(ctx), dockerWaitLimit)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1&timestamps=1", nil)
+	if err != nil {
+		return "", err
+	}
+	res, err := dockerHTTPClient(d.Client).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return "", ErrNotFound
+	}
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", fmt.Errorf("docker logs %s", res.Status)
+	}
+	if err := os.MkdirAll(d.LogDir, 0o700); err != nil {
+		return "", err
+	}
+	short := id
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	label := logFileLabel(name)
+	path := filepath.Join(d.LogDir, label+"-"+time.Now().UTC().Format("20060102T150405Z")+"-"+logFileLabel(short)+".log")
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	copyErr := copyDockerLog(f, res.Body)
+	closeErr := f.Close()
+	if err := errors.Join(copyErr, closeErr); err != nil {
+		// Keep what was read; the rest is lost either way once the container goes.
+		return path, err
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() == 0 {
+		// A container that never wrote a line leaves no file.
+		return "", os.Remove(path)
+	}
+	return path, nil
+}
+
+// logFileLabel keeps a container name safe as part of a file name.
+func logFileLabel(name string) string {
+	name = strings.TrimPrefix(strings.TrimSpace(name), "/")
+	var b strings.Builder
+	for _, c := range name {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' || c == '.' {
+			b.WriteRune(c)
+		} else {
+			b.WriteRune('_')
+		}
+	}
+	if b.Len() == 0 || strings.Trim(b.String(), ".") == "" {
+		return "container"
+	}
+	return b.String()
 }

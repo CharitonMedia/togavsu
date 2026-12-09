@@ -218,7 +218,7 @@ func TestNeedsFeeLinksToMatterField(t *testing.T) {
 	}
 }
 
-// A type nothing uses can be deleted, on the screen or the API. A type an entry, timer or
+// A type nothing uses can be deleted, on the screen or the API. A type an entry, open timer or
 // expense uses is refused and points the admin to Active.
 func TestDeleteUnusedType(t *testing.T) {
 	f := newFx(t)
@@ -262,5 +262,93 @@ func TestDeleteUnusedType(t *testing.T) {
 	}
 	if code, _, _ := a.do(f.admin, "GET", "/api/v1/expense-types/"+string(courier.ID), nil); code != http.StatusNotFound {
 		t.Fatalf("a deleted type must be gone: %d", code)
+	}
+}
+
+// An open timer holds its activity type; a stopped one doesn't, once its entry is gone.
+func TestDeleteTypeOpenTimer(t *testing.T) {
+	f := newFx(t)
+	m, _ := f.matter("Timer types", "hourly", 0, 0)
+	name := "Spare"
+	spare, err := f.svc.CreateType(f.ctx, f.admin, false, TypeInput{Name: &name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tm, _, err := f.svc.StartTimer(f.ctx, f.staff, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.UpdateTimer(f.ctx, f.staff, tm.ID, TimerInput{ActivityTypeID: &spare.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeleteType(f.ctx, f.admin, false, spare.ID); err == nil || !strings.Contains(err.Error(), "is on 1 timer") {
+		t.Fatalf("an open timer must block the delete: %v", err)
+	}
+	stopped, entry, err := f.svc.StopTimer(f.ctx, f.staff, tm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stopped.ActivityType != string(spare.ID) {
+		t.Fatalf("the stopped timer must keep its type: %q", stopped.ActivityType)
+	}
+	if err := f.svc.DeleteTime(f.ctx, f.admin, entry.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.DeleteType(f.ctx, f.admin, false, spare.ID); err != nil {
+		t.Fatalf("a stopped timer must not block the delete: %v", err)
+	}
+}
+
+// deleteOnRead runs hook once, right after the first read of one type, to delete it
+// between a write's first type check and its lock.
+type deleteOnRead struct {
+	Store
+	id   string
+	hook func()
+}
+
+func (s *deleteOnRead) Get(ctx context.Context, kind, id string, dst any) error {
+	err := s.Store.Get(ctx, kind, id, dst)
+	if err == nil && id == s.id && s.hook != nil {
+		hook := s.hook
+		s.hook = nil
+		hook()
+	}
+	return err
+}
+
+// A type deleted after a new entry's first check is checked again under billing's lock,
+// so the entry or expense isn't saved with a type that's gone.
+func TestTypeDeletedBeforeWrite(t *testing.T) {
+	st := &deleteOnRead{Store: NewMemory()}
+	f := newFxStore(t, st)
+	m, _ := f.matter("Race", "hourly", 0, 0)
+	for _, expense := range []bool{false, true} {
+		name := "Gone"
+		gone, err := f.svc.CreateType(f.ctx, f.admin, expense, TypeInput{Name: &name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.id = string(gone.ID)
+		st.hook = func() {
+			if err := f.svc.DeleteType(f.ctx, f.admin, expense, gone.ID); err != nil {
+				t.Errorf("delete: %v", err)
+			}
+		}
+		date, desc, n := "2026-06-01", "Work", 1
+		if expense {
+			amount, markup := domain.Cents(5_00), 0
+			_, err = f.svc.CreateExpense(f.ctx, f.staff, ExpenseInput{MatterID: &m.ID, IncurredOn: &date, Description: &desc,
+				AmountCents: &amount, ExpenseTypeID: &gone.ID, MarkupPercent: &markup})
+		} else {
+			_, err = f.svc.CreateTime(f.ctx, f.staff, TimeInput{MatterID: &m.ID, WorkedOn: &date, Increments: &n,
+				Description: &desc, ActivityTypeID: &gone.ID})
+		}
+		if st.hook != nil {
+			t.Fatal("the type was never read")
+		}
+		if err == nil || !strings.Contains(err.Error(), "That type doesn't exist") {
+			t.Fatalf("expense=%v: a write must refuse a type deleted before its lock: %v", expense, err)
+		}
 	}
 }
