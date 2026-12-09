@@ -73,7 +73,7 @@ func (a *App) stopAutopayJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 var autopayScreens = template.Must(template.New("autopay").Funcs(template.FuncMap{
-	"money": func(c domain.Cents) string { return "$" + c.String() },
+	"money": billing.Dollars,
 	"status": func(s string) string {
 		return map[string]string{billing.AutopayActive: "On", billing.AutopayStopped: "Off",
 			billing.AutopayChargeScheduled: "Scheduled", billing.AutopayChargePaid: "Paid",

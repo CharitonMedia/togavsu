@@ -280,7 +280,7 @@ func (s *Service) PortalPay(ctx context.Context, p domain.Principal, in PayInput
 	if err = s.depositAmount(ctx, amount, false); err != nil {
 		return PayResult{}, err
 	}
-	if err = s.checkAutopayInput(ctx, in); err != nil {
+	if err = s.checkAutopayInput(ctx, p, in); err != nil {
 		return PayResult{}, err
 	}
 	st, err := s.lawPaySettings(ctx)

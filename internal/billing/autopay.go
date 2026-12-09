@@ -78,12 +78,17 @@ func (s *Service) autopayText(ctx context.Context) string {
 
 // checkAutopayInput runs before the charge, so a pay request whose autopay part can't be
 // kept charges nothing.
-func (s *Service) checkAutopayInput(ctx context.Context, in PayInput) error {
+func (s *Service) checkAutopayInput(ctx context.Context, p domain.Principal, in PayInput) error {
 	if !in.Autopay {
 		if in.AutopayCapCents != nil || in.AutopayAuthorizationText != "" {
 			return domain.Invalid("autopay", "Tick the autopay box to set an autopay limit, or leave the limit out.")
 		}
 		return nil
+	}
+	// Only the client, signed in on the pay page, can authorize autopay. Staff, an API
+	// token and a module acting for the client can't tick the box for them (PRD 5.10).
+	if !ClientOnly(p) || p.SessionID.IsZero() || !p.TokenID.IsZero() || p.ModuleID != "" {
+		return domain.Forbidden("Only the client can turn on autopay, from the pay page in their portal. No charge was made.")
 	}
 	if !s.autopayOffer(ctx).Offered {
 		return &PaymentError{Message: "Autopay isn't offered right now, so no charge was made. Untick the autopay box and pay again.", Code: "autopay_unavailable", HTTPStatus: http.StatusConflict}
@@ -815,3 +820,6 @@ func (s *Service) failedEmail(ctx context.Context, ap InvoiceAutopay, inv Invoic
 		"The autopay charge of %s for invoice %s on %s %s, set for %s, didn't go through. %s got an email. The invoice is still open and Togavsu won't try the charge again.",
 		dollars(c.AmountCents), inv.Number, m.Number, m.Name, c.ScheduledFor, client))
 }
+
+// Dollars writes cents as the autopay screens and emails show money, such as $2,000.00.
+func Dollars(c domain.Cents) string { return dollars(c) }

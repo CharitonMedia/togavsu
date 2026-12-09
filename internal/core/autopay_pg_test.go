@@ -1,0 +1,592 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/billing"
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
+	"golang.org/x/net/html"
+)
+
+// Invoice autopay (batch 3 PRD 5.7) on the composed core against the LawPay fake.
+
+const (
+	apClientEmail = "avery.sample@example.test"
+	apCapCents    = 200000 // $2,000
+)
+
+// autopayRig is a matter whose client paid a trust deposit with the autopay box ticked.
+type autopayRig struct {
+	f         *fin
+	g         *fake.LawPay
+	matter    string
+	contact   string
+	client    *client
+	autopayID string
+	sourceTx  string
+}
+
+func newAutopayRig(t *testing.T) *autopayRig {
+	t.Helper()
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", apClientEmail, nil)
+	c := pmsClient(t, f, contact, apClientEmail)
+	r := &autopayRig{f: f, g: g, matter: matter, contact: contact, client: c}
+	r.autopayID, r.sourceTx = r.pay(t, c, matter, apCapCents)
+	return r
+}
+
+// pay is the client's deposit with the box ticked, using the cap and words the pay page
+// was given.
+func (r *autopayRig) pay(t *testing.T, c *client, matter string, capCents int64) (autopayID, tx string) {
+	t.Helper()
+	init := c.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": matter})
+	offer, _ := init.json["autopay"].(map[string]any)
+	if offer == nil || offer["offered"] != true || num(t, offer, "default_cap_cents") != 500000 {
+		t.Fatalf("autopay offer: %s", init.body)
+	}
+	text := str(t, offer, "authorization_text")
+	if strings.Contains(text, "{firm_name}") || !strings.Contains(text, "up to the limit I set per invoice") {
+		t.Fatalf("authorization text: %q", text)
+	}
+	res := c.must(http.StatusOK, "POST", "/api/v1/portal/pay", map[string]any{"token_id": fake.CardToken, "session_token": str(t, init.json, "session_token"),
+		"amount_cents": 10000, "autopay": true, "autopay_cap_cents": capCents, "autopay_authorization_text": text})
+	autopayID = str(t, res.json, "autopay_id")
+	tx = str(t, res.json, "lawpay_transaction_id")
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND source_charge_id=$2 AND cap_cents=$3 AND authorization_text=$4 AND status='active' AND client_user_id <> ''`,
+		autopayID, tx, capCents, text) != 1 {
+		t.Fatalf("autopay row missing for %s", res.body)
+	}
+	return autopayID, tx
+}
+
+// invoice drafts, approves and sends an invoice of increments tenths of an hour at rate.
+func (r *autopayRig) invoice(t *testing.T, matter string, increments int, rate int64) (id, due string) {
+	t.Helper()
+	r.f.timeEntry(matter, increments, rate)
+	id = items(t, r.f.atty.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter}))[0]["id"].(string)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+id+"/approve", nil)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+id+"/send", map[string]any{"deliver": "file"})
+	if err := r.f.app.Pool.QueryRow(`SELECT body::json->>'due_on' FROM core.billing_records WHERE kind='invoice' AND id=$1`, id).Scan(&due); err != nil || due == "" {
+		t.Fatalf("due date of %s: %q %v", id, due, err)
+	}
+	return id, due
+}
+
+func (r *autopayRig) scheduled(t *testing.T) []adapters.Recurring {
+	t.Helper()
+	var out []adapters.Recurring
+	for _, id := range r.g.RecurringIDs() {
+		rec, err := r.g.GetScheduled(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+func (r *autopayRig) charge(t *testing.T, invoice string) (id, scheduledID, status string, amount int64) {
+	t.Helper()
+	err := r.f.app.Pool.QueryRow(`SELECT id, scheduled_id, status, amount_cents FROM core.invoice_autopay_charges WHERE invoice_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1`, invoice).
+		Scan(&id, &scheduledID, &status, &amount)
+	if err != nil {
+		t.Fatalf("charge for %s: %v", invoice, err)
+	}
+	return
+}
+
+// reach moves the fake's clock to noon UTC on day, so a charge due then runs.
+func (r *autopayRig) reach(t *testing.T, day string) {
+	t.Helper()
+	d, err := time.Parse(time.DateOnly, day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.g.SetNow(d.Add(12 * time.Hour))
+}
+
+func (r *autopayRig) poll(t *testing.T) {
+	t.Helper()
+	if err := r.f.app.Billing.PollAutopay(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (r *autopayRig) events(action string) int {
+	return r.f.count(`SELECT count(*) FROM core.billing_records WHERE kind='event' AND body LIKE '%' || $1 || '%'`, `"`+action+`"`)
+}
+
+func mailWith(msgs []smtpMsg, text string) bool {
+	for _, m := range msgs {
+		if strings.Contains(m.Data, text) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestAutopayPLN10SchedulesUnderTheCapAndEmailsOverIt is PLN-10.
+func TestAutopayPLN10SchedulesUnderTheCapAndEmailsOverIt(t *testing.T) {
+	r := newAutopayRig(t)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 0 {
+		t.Fatal("paying scheduled a charge")
+	}
+	inv, due := r.invoice(t, r.matter, 25, 300_00) // 2.5 hours at $300 is $750
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatalf("schedule calls %v", r.g.RecurringCalls)
+	}
+	recs := r.scheduled(t)
+	if len(recs) != 1 || recs[0].AmountCents != 75000 || recs[0].Schedule.Start != due || recs[0].MaxOccurrences != 1 || recs[0].Status != adapters.RecurringActive {
+		t.Fatalf("scheduled %+v, due %s", recs, due)
+	}
+	if r.g.RecurringToken(recs[0].ID) != fake.CardToken {
+		t.Fatal("not scheduled from the source charge")
+	}
+	_, sid, status, amount := r.charge(t, inv)
+	if sid != recs[0].ID || status != "scheduled" || amount != 75000 {
+		t.Fatalf("charge row %s %s %d", sid, status, amount)
+	}
+	if r.events("payments.autopay_scheduled") != 1 {
+		t.Fatal("no payments.autopay_scheduled event")
+	}
+	page := r.f.atty.must(http.StatusOK, "GET", "/billing/invoices/"+inv, nil)
+	if !strings.Contains(page.body, "Autopay on "+due) {
+		t.Fatal("invoice page doesn't show the autopay date")
+	}
+
+	// $2,500 is over the $2,000 limit: nothing is scheduled and both people are told.
+	big, _ := r.invoice(t, r.matter, 25, 1000_00)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 1 || r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1`, big) != 0 {
+		t.Fatal("over-limit invoice was scheduled")
+	}
+	var number string
+	if err := r.f.app.Pool.QueryRow(`SELECT number FROM core.invoices WHERE id=$1`, big).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{apClientEmail, attyEmail} {
+		if !mailWith(r.f.smtp.to(to), "Invoice "+number+" is over the autopay limit") {
+			t.Fatalf("no over-limit email to %s", to)
+		}
+	}
+}
+
+// TestAutopayPLN11FollowsTheInvoice is PLN-11: a credit reschedules for the new balance,
+// a payment by hand cancels, and a void cancels.
+func TestAutopayPLN11FollowsTheInvoice(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	_, first, _, _ := r.charge(t, inv)
+
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 25000, "reason": "Synthetic courtesy credit"})
+	if rec, _ := r.g.GetScheduled(context.Background(), first); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("old charge %s", rec.Status)
+	}
+	_, second, status, amount := r.charge(t, inv)
+	rec, _ := r.g.GetScheduled(context.Background(), second)
+	if second == first || status != "scheduled" || amount != 50000 || rec.AmountCents != 50000 || rec.Schedule.Start != due {
+		t.Fatalf("rescheduled %s %s %d %+v", second, status, amount, rec)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='cancelled'`, inv) != 1 {
+		t.Fatal("first charge not marked cancelled")
+	}
+
+	// Paying by hand before the date cancels the charge.
+	r.f.admin.must(http.StatusCreated, "POST", "/api/v1/payments", map[string]any{"contact_id": r.contact, "matter_id": r.matter, "amount_cents": 50000,
+		"destination": "operating", "method": "check", "invoice_id": inv})
+	if rec, _ := r.g.GetScheduled(context.Background(), second); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("charge after manual payment %s", rec.Status)
+	}
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE invoice_id=$1 AND status='scheduled'`, inv) != 0 || r.g.RecurringCalls["ScheduleFromCharge"] != 2 {
+		t.Fatal("paid invoice still scheduled")
+	}
+
+	// A void cancels too.
+	voided, _ := r.invoice(t, r.matter, 10, 300_00)
+	_, sid, _, _ := r.charge(t, voided)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+voided+"/void", map[string]any{"reason": "Synthetic mistake"})
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("charge after void %s", rec.Status)
+	}
+}
+
+// TestAutopayPLN12RecordsThePaidCharge is PLN-12: the paid charge is a trust deposit,
+// recorded once by its transaction id, and applied by the system only with the setting on.
+func TestAutopayPLN12RecordsThePaidCharge(t *testing.T) {
+	for _, apply := range []bool{true, false} {
+		name := "deposit_only"
+		if apply {
+			name = "applied"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newAutopayRig(t)
+			if apply {
+				r.f.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.autopay_apply_to_invoice", map[string]any{"value": true})
+			}
+			inv, due := r.invoice(t, r.matter, 25, 300_00)
+			charge, sid, _, _ := r.charge(t, inv)
+			r.poll(t) // not due yet
+			if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE status='scheduled'`) != 1 {
+				t.Fatal("poll before the date changed the charge")
+			}
+			r.reach(t, due)
+			r.poll(t)
+			var tx, payment string
+			if err := r.f.app.Pool.QueryRow(`SELECT lawpay_transaction_id, payment_id FROM core.invoice_autopay_charges WHERE id=$1 AND status='paid'`, charge).Scan(&tx, &payment); err != nil {
+				t.Fatal(err)
+			}
+			if r.f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND reference_number=$2 AND source='lawpay' AND status='completed' AND amount_cents=75000 AND matter_id=$3`, payment, tx, r.matter) != 1 {
+				t.Fatal("deposit payment missing")
+			}
+			if r.f.count(`SELECT count(*) FROM core.trust_ledger WHERE id=(SELECT trust_entry_id FROM core.payments WHERE id=$1)`, payment) != 1 {
+				t.Fatal("trust deposit missing")
+			}
+			sys := string(domain.SystemUserID)
+			if r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity_id=$1 AND actor_id=$2`, payment, sys) == 0 ||
+				r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='status' AND new_value='paid'`, charge) != 1 {
+				t.Fatal("deposit not in the audit log")
+			}
+			applied := r.f.count(`SELECT count(*) FROM core.audit_log WHERE entity='invoice_autopay_charge' AND entity_id=$1 AND field='applied_payment_id' AND actor_id=$2`, charge, sys)
+			var balance int64
+			if err := r.f.app.Pool.QueryRow(`SELECT balance_due_cents FROM core.invoices WHERE id=$1`, inv).Scan(&balance); err != nil {
+				t.Fatal(err)
+			}
+			if apply && (applied != 1 || balance != 0) || !apply && (applied != 0 || balance != 75000) {
+				t.Fatalf("apply=%v: applied %d, balance %d", apply, applied, balance)
+			}
+			if apply && r.f.count(`SELECT count(*) FROM core.audit_log WHERE reason LIKE '%autopay ' || $1 || '%' AND actor_id=$2 AND entity <> 'invoice_autopay_charge'`, r.autopayID, sys) == 0 {
+				t.Fatal("application not audited with the autopay id")
+			}
+
+			// A second read and a webhook naming the charge write nothing more.
+			payments := r.f.count(`SELECT count(*) FROM core.payments`)
+			r.poll(t)
+			hookPMS(t, r.f, []byte(`{"data":{"id":"`+sid+`","status":"PAID"}}`))
+			if r.f.count(`SELECT count(*) FROM core.payments`) != payments || r.f.count(`SELECT count(*) FROM core.payments WHERE reference_number=$1`, tx) != 1 {
+				t.Fatal("paid charge recorded twice")
+			}
+		})
+	}
+}
+
+// TestAutopayFailedChargeStaysFailed is PRD 5.7's failure rule: both people are emailed,
+// the invoice stays open and nothing tries again.
+func TestAutopayFailedChargeStaysFailed(t *testing.T) {
+	r := newAutopayRig(t)
+	inv, due := r.invoice(t, r.matter, 25, 300_00)
+	charge, sid, _, _ := r.charge(t, inv)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	hookPMS(t, r.f, []byte(`{"data":{"id":"`+sid+`","status":"FAILED"}}`)) // the webhook reads it from LawPay
+	if r.f.count(`SELECT count(*) FROM core.invoice_autopay_charges WHERE id=$1 AND status='failed' AND failure_reason <> ''`, charge) != 1 {
+		t.Fatal("charge not failed")
+	}
+	if r.events("payments.autopay_failed") != 1 {
+		t.Fatal("no payments.autopay_failed event")
+	}
+	var number string
+	var balance int64
+	if err := r.f.app.Pool.QueryRow(`SELECT number, balance_due_cents FROM core.invoices WHERE id=$1`, inv).Scan(&number, &balance); err != nil || balance != 75000 {
+		t.Fatalf("invoice %d %v", balance, err)
+	}
+	for _, to := range []string{apClientEmail, attyEmail} {
+		if !mailWith(r.f.smtp.to(to), "Autopay for invoice "+number+" didn") {
+			t.Fatalf("no failure email to %s", to)
+		}
+	}
+	mails := len(r.f.smtp.messages())
+	r.poll(t)
+	r.f.atty.must(http.StatusOK, "POST", "/api/v1/invoices/"+inv+"/write-off", map[string]any{"amount_cents": 100, "reason": "Synthetic rounding"})
+	if len(r.f.smtp.messages()) != mails || r.events("payments.autopay_failed") != 1 || r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatal("failed charge was retried or reported again")
+	}
+}
+
+// TestAutopayPLN14APIAndMCP is PLN-14 for autopay: list, get and stop through the API and
+// MCP tools, scopes, walls, a client's own view, and no authorization by token or staff.
+func TestAutopayPLN14APIAndMCP(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	inv, _ := r.invoice(t, r.matter, 25, 300_00)
+	_, sid, _, _ := r.charge(t, inv)
+
+	list := f.atty.must(http.StatusOK, "GET", "/api/v1/invoice-autopay?matter_id="+r.matter, nil)
+	rows := items(t, list)
+	if len(rows) != 1 || rows[0]["id"] != r.autopayID || num(t, rows[0], "cap_cents") != apCapCents {
+		t.Fatalf("list: %s", list.body)
+	}
+	got := f.atty.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+r.autopayID, nil)
+	if !strings.Contains(got.body, sid) || !strings.Contains(got.body, "Sample v. Placeholder") {
+		t.Fatalf("get: %s", got.body)
+	}
+	viaMCP := mcpCall(f.atty, "list_invoice_autopay", map[string]any{"query": map[string]any{"matter_id": r.matter}})
+	if !strings.Contains(viaMCP.body, r.autopayID) || strings.Contains(viaMCP.body, `"isError":true`) {
+		t.Fatalf("MCP list: %s", viaMCP.body)
+	}
+	if call := mcpCall(f.atty, toolName(t, "GET", "/api/v1/invoice-autopay/{autopay_id}"), map[string]any{"path": map[string]any{"autopay_id": r.autopayID}}); !strings.Contains(call.body, sid) {
+		t.Fatalf("MCP get: %s", call.body)
+	}
+
+	// The client sees their own autopay; another client sees nothing.
+	r.client.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+r.autopayID, nil)
+	other, otherContact := f.matter("Placeholder estate", "riley.placeholder@example.test", nil)
+	_ = other
+	stranger := pmsClient(t, f, otherContact, "riley.placeholder@example.test")
+	if res := stranger.do("GET", "/api/v1/invoice-autopay/"+r.autopayID, nil); res.code != http.StatusNotFound {
+		t.Fatalf("other client get: %d", res.code)
+	}
+	if res := stranger.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil); strings.Contains(res.body, r.autopayID) {
+		t.Fatal("other client listed the autopay")
+	}
+
+	// Scopes: read lists, write stops.
+	token := func(owner string, scopes ...string) *client {
+		tok := f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{"name": "autopay agent", "owner_user_id": owner, "scopes": scopes})
+		c := newClient(t, f.srv.URL)
+		c.bearer = str(t, tok.json, "secret")
+		return c
+	}
+	reader := token(f.attyID, "payments:read")
+	reader.must(http.StatusOK, "GET", "/api/v1/invoice-autopay/"+r.autopayID, nil)
+	if res := reader.do("POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil); res.code != http.StatusForbidden {
+		t.Fatalf("stop without payments:write: %d", res.code)
+	}
+	if res := token(f.attyID, "matters:read").do("GET", "/api/v1/invoice-autopay", nil); res.code != http.StatusForbidden {
+		t.Fatalf("list without payments:read: %d", res.code)
+	}
+
+	// An agent token or a staff user can't authorize autopay, and neither can a module
+	// acting for the client or a token the client holds; nothing is charged.
+	charges := r.g.ChargeCalls
+	agent := token(f.attyID, "payments:write", "trust:write", "payments:read")
+	for _, who := range []*client{agent, f.staff} {
+		if res := who.do("POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": r.matter}); res.code != http.StatusForbidden {
+			t.Fatalf("non-client init: %d %s", res.code, res.body)
+		}
+		body := map[string]any{"token_id": fake.CardToken, "session_token": "synthetic", "amount_cents": 100, "autopay": true, "autopay_cap_cents": 100000, "autopay_authorization_text": "I agree"}
+		if res := who.do("POST", "/api/v1/portal/pay", body); res.code == http.StatusOK {
+			t.Fatalf("authorized by a non-client: %s", res.body)
+		}
+	}
+	ctx := context.Background()
+	session := portalInit(t, r.client, r.matter, nil)
+	text := str(t, r.client.must(http.StatusOK, "POST", "/api/v1/portal/pay/init", map[string]any{"purpose": "trust_deposit", "matter_id": r.matter}).json, "autopay", "authorization_text")
+	cp := testkit.Caller(t, f.app.Identity, r.client.kit()).Principal
+	viaModule, viaToken := cp, cp
+	viaModule.SessionID, viaModule.ModuleID = "", "client-portal"
+	viaToken.SessionID, viaToken.TokenID = "", domain.ID(f.attyID)
+	capCents := domain.Cents(100000)
+	amount := domain.Cents(100)
+	for _, p := range []domain.Principal{viaModule, viaToken} {
+		_, err := f.app.Billing.PortalPay(ctx, p, billing.PayInput{TokenID: fake.CardToken, SessionToken: session, AmountCents: &amount,
+			Autopay: true, AutopayCapCents: &capCents, AutopayAuthorizationText: text}, "synthetic")
+		if err == nil || !strings.Contains(err.Error(), "Only the client can turn on autopay") {
+			t.Fatalf("module or token authorized autopay: %v", err)
+		}
+	}
+	if r.g.ChargeCalls != charges || f.count(`SELECT count(*) FROM core.invoice_autopay`) != 1 {
+		t.Fatal("a non-client authorization charged or saved autopay")
+	}
+
+	// A wall the staff user is outside hides the autopay from them.
+	if err := f.app.Practice.SetWall(context.Background(), domain.SystemPrincipal(), domain.ID(r.matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.staff.do("GET", "/api/v1/invoice-autopay/"+r.autopayID, nil); res.code != http.StatusNotFound {
+		t.Fatalf("walled get: %d", res.code)
+	}
+	if res := f.staff.must(http.StatusOK, "GET", "/api/v1/invoice-autopay", nil); strings.Contains(res.body, r.autopayID) {
+		t.Fatal("walled autopay listed")
+	}
+	if res := f.staff.do("POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil); res.code != http.StatusNotFound {
+		t.Fatalf("walled stop: %d", res.code)
+	}
+	if res := f.staff.do("GET", "/billing/autopay/"+r.autopayID, nil); res.code != http.StatusNotFound {
+		t.Fatalf("walled page: %d", res.code)
+	}
+
+	// Stop through MCP with a write token cancels the scheduled charge at LawPay.
+	stopper := token(f.attyID, "payments:write", "payments:read")
+	call := mcpCall(stopper, "stop_invoice_autopay", map[string]any{"path": map[string]any{"autopay_id": r.autopayID}})
+	if strings.Contains(call.body, `"isError":true`) || !strings.Contains(call.body, "stopped") {
+		t.Fatalf("MCP stop: %s", call.body)
+	}
+	if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+		t.Fatalf("scheduled charge %s after stop", rec.Status)
+	}
+	if r.events("invoice_autopay.stopped") != 1 || f.count(`SELECT count(*) FROM core.invoice_autopay WHERE id=$1 AND status='stopped' AND stopped_at IS NOT NULL`, r.autopayID) != 1 {
+		t.Fatal("stop not recorded")
+	}
+	// A later invoice schedules nothing.
+	r.invoice(t, r.matter, 5, 300_00)
+	if r.g.RecurringCalls["ScheduleFromCharge"] != 1 {
+		t.Fatal("stopped autopay scheduled a charge")
+	}
+}
+
+// autopayFormFields returns what a browser sends for the form posting to action.
+func autopayFormFields(t *testing.T, page, action string) url.Values {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attr := func(n *html.Node, key string) string {
+		for _, a := range n.Attr {
+			if a.Key == key {
+				return a.Val
+			}
+		}
+		return ""
+	}
+	var form *html.Node
+	var find func(*html.Node)
+	find = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "form" && attr(n, "action") == action {
+			form = n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			find(c)
+		}
+	}
+	find(doc)
+	if form == nil {
+		t.Fatalf("no form posting to %s", action)
+	}
+	v := url.Values{}
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode && (n.Data == "input" || n.Data == "button") && attr(n, "name") != "" {
+			v.Add(attr(n, "name"), attr(n, "value"))
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(form)
+	return v
+}
+
+// TestAutopayScreens: the pay page carries the box, the cap and the words; the staff
+// screen's stop form, submitted with exactly its fields, turns autopay off and cancels
+// every pending charge.
+func TestAutopayScreens(t *testing.T) {
+	r := newAutopayRig(t)
+	f := r.f
+	pay := r.client.must(http.StatusOK, "GET", "/portal/pay?matter_id="+r.matter, nil)
+	for _, id := range []string{`id="autopay-on"`, `id="autopay-cap"`, `id="autopay-terms"`} {
+		if !strings.Contains(pay.body, id) {
+			t.Fatalf("pay page lacks %s", id)
+		}
+	}
+	staffPay := f.staff.must(http.StatusOK, "GET", "/billing/take-payment?matter_id="+r.matter+"&contact_id="+r.contact, nil)
+	if strings.Contains(staffPay.body, `id="autopay-on"`) {
+		t.Fatal("staff pay page offers autopay")
+	}
+
+	one, _ := r.invoice(t, r.matter, 25, 300_00)
+	two, _ := r.invoice(t, r.matter, 10, 300_00)
+	_, sid1, _, _ := r.charge(t, one)
+	_, sid2, _, _ := r.charge(t, two)
+
+	list := f.atty.must(http.StatusOK, "GET", "/billing/autopay", nil)
+	if !strings.Contains(list.body, "Sample v. Placeholder") || !strings.Contains(list.body, "/billing/autopay/"+r.autopayID) {
+		t.Fatal("autopay list page")
+	}
+	page := f.atty.must(http.StatusOK, "GET", "/billing/autopay/"+r.autopayID, nil)
+	if !strings.Contains(page.body, "$2,000.00") || strings.Contains(page.body, r.autopayID+"</") {
+		t.Fatal("autopay page should show the limit and names")
+	}
+	action := "/billing/autopay/" + r.autopayID + "/stop"
+	done := f.atty.must(http.StatusOK, "POST", action, autopayFormFields(t, page.body, action))
+	if !strings.Contains(done.body, "Autopay turned off") || !strings.Contains(done.body, "Cancelled 2 scheduled charges") || strings.HasPrefix(strings.TrimSpace(done.body), "{") || !strings.Contains(done.body, `href="/billing/autopay"`) {
+		t.Fatalf("result page: %s", done.body)
+	}
+	for _, sid := range []string{sid1, sid2} {
+		if rec, _ := r.g.GetScheduled(context.Background(), sid); rec.Status != adapters.RecurringCancelled {
+			t.Fatalf("%s left %s", sid, rec.Status)
+		}
+	}
+	again := f.atty.do("POST", action, autopayFormFields(t, page.body, action))
+	if again.code != http.StatusOK || !strings.Contains(again.body, "is off") || strings.Contains(again.body, "Cancelled") {
+		t.Fatalf("second stop: %d %s", again.code, again.body)
+	}
+	if res := r.client.do("GET", "/billing/autopay/"+r.autopayID, nil); res.code == http.StatusOK {
+		t.Fatal("client reached the staff screen")
+	}
+}
+
+// TestAutopayPLN13KeepsNoSecrets is PLN-13 for autopay: after an autopay is turned on,
+// scheduled, paid, failed and stopped, no table, log line, page, event or response holds
+// the card token or a LawPay key.
+func TestAutopayPLN13KeepsNoSecrets(t *testing.T) {
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	r := newAutopayRig(t)
+	f := r.f
+	var seen []string
+	paid, due := r.invoice(t, r.matter, 25, 300_00)
+	failed, _ := r.invoice(t, r.matter, 10, 300_00)
+	_, sid, _, _ := r.charge(t, failed)
+	r.g.OccurrenceOutcomes(sid, fake.Decline)
+	r.reach(t, due)
+	hookPMS(t, f, []byte(`{"data":{"id":"`+sid+`","status":"FAILED"}}`))
+	r.poll(t)
+	for _, path := range []string{"/api/v1/invoice-autopay", "/api/v1/invoice-autopay/" + r.autopayID, "/billing/autopay", "/billing/autopay/" + r.autopayID,
+		"/billing/invoices/" + paid, "/api/v1/events?limit=100", "/api/v1/audit-log?limit=200"} {
+		seen = append(seen, f.admin.do("GET", path, nil).body)
+	}
+	seen = append(seen, r.client.do("GET", "/api/v1/invoice-autopay/"+r.autopayID, nil).body)
+	seen = append(seen, f.atty.must(http.StatusOK, "POST", "/api/v1/invoice-autopay/"+r.autopayID+"/stop", nil).body)
+	for _, m := range f.smtp.messages() {
+		seen = append(seen, m.Data)
+	}
+
+	su := f.superuser()
+	defer su.Close()
+	tables, err := su.Query(`SELECT table_schema || '.' || table_name FROM information_schema.tables WHERE table_type='BASE TABLE' AND table_schema NOT IN ('pg_catalog', 'information_schema')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for tables.Next() {
+		var n string
+		if err := tables.Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	tables.Close()
+	for _, table := range names {
+		var data string
+		if err := su.QueryRow(`SELECT coalesce(string_agg(row_to_json(r)::text, ''), '') FROM ` + table + ` r`).Scan(&data); err != nil {
+			t.Fatal(table, err)
+		}
+		seen = append(seen, table+": "+data)
+	}
+	seen = append(seen, logs.String())
+	for _, secret := range []string{fake.CardToken, "synthetic-secret", "synthetic-public", "synthetic-hook"} {
+		for _, body := range seen {
+			if strings.Contains(body, secret) {
+				i := strings.Index(body, secret)
+				t.Fatalf("%s found in %.80s ... %s", secret, body, body[max(0, i-120):min(len(body), i+40)])
+			}
+		}
+	}
+	if f.count(`SELECT count(*) FROM core.invoice_autopay_charges`) != 2 {
+		t.Fatal("expected two charges")
+	}
+}
