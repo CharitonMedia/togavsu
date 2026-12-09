@@ -17,8 +17,9 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// The batch 3 calendar sync acceptance cases (PRD 6.8) on the running core, against
-// the in-memory provider fake. The wiring lane reruns them on the Google and Graph fakes.
+// The batch 3 calendar sync acceptance cases (PRD 6.8) on the running core. Each runs
+// against the in-memory provider, the Google fake and the Graph fake
+// (calsync_backends_pg_test.go).
 
 // Synthetic credentials. Each carries a marker CAL-12 looks for everywhere.
 const (
@@ -30,28 +31,31 @@ const (
 
 type syncSuite struct {
 	*docs
-	fake    *calfake.Fake
+	b       syncBackend
+	firmCal string
 	riley   *client
 	rileyID string
 	account string
 	firm    string
 }
 
-func newSyncSuite(t *testing.T) *syncSuite {
+func newSyncSuite(t *testing.T, b syncBackend) *syncSuite {
 	t.Helper()
-	fake := calfake.New()
 	d := newDocs(t, func(c *Config) {
 		c.NoBackground = true
-		c.CalendarProviders = map[string]calsync.Connector{calsync.ProviderGoogle: fake.Connector(), calsync.ProviderMicrosoft: fake.Connector()}
+		c.CalendarProviders = b.connectors()
 	})
-	s := &syncSuite{docs: d, fake: fake}
+	for _, email := range []string{"riley@firm.example", attyEmail, "sam@firm.example"} {
+		b.addUser(email)
+	}
+	b.serve(d.srv.URL)
+	s := &syncSuite{docs: d, b: b, firmCal: b.firmCalendar()}
 	var id domain.ID
 	s.riley, id = enrollUser(t, d.app, d.srv.URL, d.admin, "Riley Placeholder", "riley@firm.example", domain.RoleStaff)
 	s.rileyID = string(id)
-	acct := d.admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", map[string]any{
-		"provider": "google", "secret": googleKey, "delegated_admin": "admin@firm.example"})
+	acct := d.admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", b.account())
 	s.account = str(t, acct.json, "id")
-	link := d.admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "calendar_id": firmCalendar})
+	link := d.admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "calendar_id": s.firmCal})
 	s.firm = str(t, link.json, "id")
 	s.sync(d.admin, s.firm)
 	return s
@@ -79,7 +83,7 @@ func (s *syncSuite) event(c *client, body map[string]any) string {
 
 func (s *syncSuite) remote(cal, id string) calsync.Remote {
 	s.t.Helper()
-	r, ok := s.fake.Find(cal, id)
+	r, ok := s.b.find(cal, id)
 	if !ok {
 		s.t.Fatalf("%s has no copy of %s", cal, id)
 	}
@@ -113,9 +117,13 @@ func has(list []string, want string) bool {
 	return false
 }
 
-// CAL-01 to CAL-05, CAL-07, CAL-10 and CAL-11 through the API on Postgres.
-func TestCalendarSyncAcceptance(t *testing.T) {
-	s := newSyncSuite(t)
+// CAL-01 to CAL-06, CAL-07, CAL-10 and CAL-11 through the API on Postgres; CAL-06 is
+// the Microsoft run, whose pulls follow Graph delta links.
+func TestCalendarSyncAcceptance(t *testing.T) { forEachBackend(t, testCalendarSyncAcceptance) }
+
+func testCalendarSyncAcceptance(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	firmCalendar := s.firmCal
 	matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
 	number := str(t, s.admin.must(http.StatusOK, "GET", "/api/v1/matters/"+matter, nil).json, "number")
 
@@ -136,14 +144,14 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before := len(s.fake.Calls())
+	before := len(s.b.calls())
 	events := s.count(`SELECT COUNT(*) FROM calendar_events`)
 	if res := s.staff.do("POST", "/api/v1/calendar-events", map[string]any{"title": "Breaks the save", "kind": "client_meeting",
 		"starts_at": s.at(8, 15), "ends_at": s.at(8, 16)}); res.code < http.StatusInternalServerError {
 		t.Fatalf("save with a failing database write: %d %s", res.code, res.body)
 	}
 	var ops []string
-	for _, c := range s.fake.Calls()[before:] {
+	for _, c := range s.b.calls()[before:] {
 		ops = append(ops, c.Op)
 	}
 	if strings.Join(ops, ",") != "insert,delete" || s.count(`SELECT COUNT(*) FROM calendar_events`) != events {
@@ -154,7 +162,7 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	}
 	// A bulk save whose second item fails rolls back the first too, and the first
 	// item's Google copy is deleted again.
-	before = len(s.fake.Calls())
+	before = len(s.b.calls())
 	batch := map[string]any{"items": []any{
 		map[string]any{"title": "Bulk first", "kind": "client_meeting", "starts_at": s.at(8, 9), "ends_at": s.at(8, 10)},
 		map[string]any{"title": "Breaks the save", "kind": "client_meeting", "starts_at": s.at(8, 11), "ends_at": s.at(8, 12)},
@@ -162,7 +170,7 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	if res := s.staff.do("POST", "/api/v1/calendar-events:bulk", batch, "Idempotency-Key", "calsync-bulk-1"); res.code < http.StatusInternalServerError {
 		t.Fatalf("bulk with a failing item: %d %s", res.code, res.body)
 	}
-	for _, r := range s.fake.Events(firmCalendar) {
+	for _, r := range s.b.events(firmCalendar) {
 		if r.Title == "Bulk first" || r.Title == "Breaks the save" {
 			t.Fatalf("CAL-01 %q outlived the rolled-back bulk save", r.Title)
 		}
@@ -172,7 +180,7 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	}
 
 	// CAL-02: Google refuses the patch; the update rolls back and the message shows.
-	s.fake.FailNext("patch", calfake.Errorf("Rate Limit Exceeded"))
+	s.b.failNext("patch", "Rate Limit Exceeded")
 	res := s.staff.do("PATCH", "/api/v1/calendar-events/"+hearing, map[string]any{"starts_at": s.at(9, 15), "ends_at": s.at(9, 16)})
 	if res.code != http.StatusConflict || !strings.Contains(res.body, "Rate Limit Exceeded") {
 		t.Fatalf("CAL-02 %d %s", res.code, res.body)
@@ -183,25 +191,23 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 
 	// CAL-03: delete goes to Google first; already gone counts as success.
 	call := s.event(s.staff, map[string]any{"title": "Status call", "kind": "client_meeting", "starts_at": s.at(10, 15), "ends_at": s.at(10, 16)})
-	if err := s.fake.OutsideDelete(firmCalendar, s.remote(firmCalendar, call).ID, "riley@firm.example"); err != nil {
-		t.Fatal(err)
-	}
+	s.b.outsideDelete(firmCalendar, s.remote(firmCalendar, call).ID, "riley@firm.example")
 	s.staff.must(http.StatusNoContent, "DELETE", "/api/v1/calendar-events/"+call, nil)
 	other := s.event(s.staff, map[string]any{"title": "Second call", "kind": "client_meeting", "starts_at": s.at(10, 17), "ends_at": s.at(10, 18)})
 	s.staff.must(http.StatusNoContent, "DELETE", "/api/v1/calendar-events/"+other, nil)
-	if _, ok := s.fake.Find(firmCalendar, other); ok {
+	if _, ok := s.b.find(firmCalendar, other); ok {
 		t.Fatal("CAL-03 Google kept the deleted event")
 	}
 
 	// CAL-04: paused saves stay local, marked not sent, and go out in order.
 	s.setting(calsync.SettingPaused, true)
-	before = len(s.fake.Calls())
+	before = len(s.b.calls())
 	first := s.event(s.staff, map[string]any{"title": "First while paused", "kind": "client_meeting", "starts_at": s.at(11, 15), "ends_at": s.at(11, 16)})
 	s.staff.must(http.StatusOK, "PATCH", "/api/v1/calendar-events/"+hearing, map[string]any{"title": "Motion hearing, renamed"})
 	if got := s.count(`SELECT COUNT(*) FROM calendar_event_copies WHERE state = 'not_sent'`); got != 2 {
 		t.Fatalf("CAL-04 %d copies not sent", got)
 	}
-	for _, c := range s.fake.Calls()[before:] {
+	for _, c := range s.b.calls()[before:] {
 		if c.Op != "list" {
 			t.Fatalf("CAL-04 Google got %s while paused", c.Op)
 		}
@@ -209,9 +215,9 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	s.setting(calsync.SettingPaused, false)
 	s.sync(s.admin, s.firm)
 	var replay []string
-	for _, c := range s.fake.Calls()[before:] {
+	for _, c := range s.b.calls()[before:] {
 		if c.Op == "insert" || c.Op == "patch" {
-			replay = append(replay, c.Payload.Title)
+			replay = append(replay, c.Title)
 		}
 	}
 	if strings.Join(replay, "|") != "First while paused|Motion hearing, renamed" {
@@ -224,17 +230,15 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 
 	// CAL-05: a time change in Google comes in with a history entry; notes stay.
 	moved := time.Now().UTC().AddDate(0, 0, 12).Truncate(time.Hour)
-	if err := s.fake.OutsideEdit(firmCalendar, s.remote(firmCalendar, hearing).ID, "riley@firm.example", func(x *calsync.Remote) {
+	s.b.outsideEdit(firmCalendar, s.remote(firmCalendar, hearing).ID, "riley@firm.example", func(x *calsync.Remote) {
 		x.Start, x.End, x.Description = moved, moved.Add(time.Hour), "Outside text never comes in"
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	s.sync(s.admin, s.firm)
 	got := s.staff.must(http.StatusOK, "GET", "/api/v1/calendar-events/"+hearing, nil).json
 	if got["starts_at"] != moved.Format(time.RFC3339) || got["notes"] != "Work product: cross outline" || got["matter_id"] != matter {
 		t.Fatalf("CAL-05 event %v", got)
 	}
-	if !has(s.summaries(hearing), "Changed in Google Calendar by riley@firm.example") {
+	if !has(s.summaries(hearing), "Changed in "+b.label()+" by "+b.changedBy(firmCalendar, "riley@firm.example")) {
 		t.Fatalf("CAL-05 history %v", s.summaries(hearing))
 	}
 
@@ -243,16 +247,14 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	meeting := s.event(s.staff, map[string]any{"title": "Meeting with Avery Sample", "kind": "client_meeting", "matter_id": matter,
 		"starts_at": s.at(13, 15), "ends_at": s.at(13, 16)})
 	for _, id := range []string{hearing, meeting} {
-		if err := s.fake.OutsideDelete(firmCalendar, s.remote(firmCalendar, id).ID, "riley@firm.example"); err != nil {
-			t.Fatal(err)
-		}
+		s.b.outsideDelete(firmCalendar, s.remote(firmCalendar, id).ID, "riley@firm.example")
 	}
 	pull := s.sync(s.admin, s.firm)
 	if pull["put_back"] != float64(1) || pull["removed"] != float64(1) {
 		t.Fatalf("CAL-07 pull %v", pull)
 	}
 	s.remote(firmCalendar, hearing)
-	notice := "A court date was deleted in Google Calendar and Togavsu put it back."
+	notice := "A court date was deleted in " + b.label() + " and Togavsu put it back."
 	if n := s.count(`SELECT COUNT(*) FROM calendar_notices WHERE body = '` + notice + `' AND user_id IN ('` + s.staffID + `', '` + s.attyID + `')`); n != 2 {
 		t.Fatalf("CAL-07 notices to the owner and responsible attorney: %d", n)
 	}
@@ -284,7 +286,7 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 	s.setting(calsync.SettingWindowAhead, 30)
 	s.setting(calsync.SettingWindowBack, 7)
 	start := time.Now().UTC().AddDate(0, 0, -21).Truncate(time.Hour)
-	s.fake.OutsideSeries(firmCalendar, calsync.Remote{Title: "Weekly docket review", Start: start, End: start.Add(time.Hour)}, 7*24*time.Hour, 12, "admin@firm.example")
+	s.b.outsideSeries(firmCalendar, calsync.Remote{Title: "Weekly docket review", Start: start, End: start.Add(time.Hour)}, 7*24*time.Hour, 12, "admin@firm.example")
 	s.sync(s.admin, s.firm)
 	n := s.count(`SELECT COUNT(*) FROM calendar_events WHERE title = 'Weekly docket review'`)
 	from, to := time.Now().UTC().AddDate(0, 0, -7), time.Now().UTC().AddDate(0, 0, 30)
@@ -310,8 +312,11 @@ func TestCalendarSyncAcceptance(t *testing.T) {
 
 // CAL-08 and CORE-45: an event only on Riley's calendar is busy to others with no
 // title, counts in busy blocks, and Riley links it to 2026-0001.
-func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
-	s := newSyncSuite(t)
+func TestCalendarSyncOutsideOnlyEvents(t *testing.T) { forEachBackend(t, testCalendarSyncOutsideOnlyEvents) }
+
+func testCalendarSyncOutsideOnlyEvents(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	firmCalendar := s.firmCal
 	matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
 	link := s.riley.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.rileyID}).json
 	if link["calendar_id"] != "riley@firm.example" {
@@ -320,7 +325,7 @@ func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
 	rileyLink := str(t, link, "id")
 	s.sync(s.riley, rileyLink)
 	day := time.Now().UTC().AddDate(0, 0, 9).Truncate(24 * time.Hour)
-	s.fake.OutsideAdd("riley@firm.example", calsync.Remote{Title: "Dentist", Location: "Main Street", Start: day.Add(15 * time.Hour), End: day.Add(16 * time.Hour)}, "riley@firm.example")
+	s.b.outsideAdd("riley@firm.example", calsync.Remote{Title: "Dentist", Location: "Main Street", Start: day.Add(15 * time.Hour), End: day.Add(16 * time.Hour)}, "riley@firm.example")
 	s.sync(s.riley, rileyLink)
 	window := "&from_time=" + day.Format(time.RFC3339) + "&to_time=" + day.AddDate(0, 0, 1).Format(time.RFC3339)
 	mine := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external"+window, nil).json["data"].([]any)
@@ -351,7 +356,7 @@ func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
 	// takes that day.
 	atty := s.atty.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.attyID}).json
 	s.sync(s.atty, str(t, atty, "id"))
-	s.fake.OutsideAdd(str(t, atty, "calendar_id"), calsync.Remote{Title: "Bar lunch", Start: day.Add(9 * time.Hour), End: day.Add(20 * time.Hour)}, "ada@firm.example")
+	s.b.outsideAdd(str(t, atty, "calendar_id"), calsync.Remote{Title: "Bar lunch", Start: day.Add(9 * time.Hour), End: day.Add(20 * time.Hour)}, "ada@firm.example")
 	s.sync(s.atty, str(t, atty, "id"))
 	avail := s.admin.must(http.StatusOK, "POST", "/api/v1/calendar/available-dates", map[string]any{"user_id": s.attyID,
 		"start_date": day.AddDate(0, 0, -1).Format("2006-01-02"), "end_date": day.AddDate(0, 0, 1).Format("2006-01-02")})
@@ -375,8 +380,11 @@ func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
 
 // CAL-09 and walls: a walled matter's event is Busy on the firm calendar and outside
 // the wall; a user outside the wall can't read, link to or restore it.
-func TestCalendarSyncWalls(t *testing.T) {
-	s := newSyncSuite(t)
+func TestCalendarSyncWalls(t *testing.T) { forEachBackend(t, testCalendarSyncWalls) }
+
+func testCalendarSyncWalls(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
+	firmCalendar := s.firmCal
 	sealed, _ := s.matter("Sealed Guardianship", "sealed@example.test", nil)
 	s.admin.must(http.StatusOK, "PUT", "/api/v1/matters/"+sealed+"/wall", map[string]any{"user_ids": []string{s.adminID, s.attyID}})
 	attyLink := s.admin.must(http.StatusCreated, "POST", "/api/v1/calendar/links", map[string]any{"account_id": s.account, "owner_user_id": s.attyID}).json
@@ -394,15 +402,15 @@ func TestCalendarSyncWalls(t *testing.T) {
 	if r := s.remote(str(t, attyLink, "calendar_id"), id); r.Title != "Guardianship hearing" {
 		t.Fatalf("CAL-09 inside the wall %+v", r)
 	}
-	for _, c := range s.fake.Calls() {
-		if c.Calendar != str(t, attyLink, "calendar_id") && strings.Contains(c.Payload.Title+c.Payload.Description+c.Payload.Location, "Guardianship") {
+	for _, c := range s.b.calls() {
+		if c.Calendar != str(t, attyLink, "calendar_id") && strings.Contains(c.Title+c.Description+c.Location, "Guardianship") {
 			t.Fatalf("CAL-09 %s received the walled title", c.Calendar)
 		}
 	}
 	s.riley.must(http.StatusNotFound, "GET", "/api/v1/calendar-events/"+id, nil)
 	// Riley can't link an outside event to the walled matter.
 	day := time.Now().UTC().AddDate(0, 0, 5).Truncate(24 * time.Hour)
-	s.fake.OutsideAdd("riley@firm.example", calsync.Remote{Title: "Call", Start: day.Add(14 * time.Hour), End: day.Add(15 * time.Hour)}, "riley@firm.example")
+	s.b.outsideAdd("riley@firm.example", calsync.Remote{Title: "Call", Start: day.Add(14 * time.Hour), End: day.Add(15 * time.Hour)}, "riley@firm.example")
 	s.sync(s.riley, str(t, rileyLink, "id"))
 	ext := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar-events?origin=external", nil).json["data"].([]any)
 	if len(ext) != 1 {
@@ -415,9 +423,7 @@ func TestCalendarSyncWalls(t *testing.T) {
 	// A walled event deleted outside stays behind the wall in the deleted list.
 	gone := s.event(s.atty, map[string]any{"title": "Guardianship meeting", "kind": "client_meeting", "matter_id": sealed,
 		"starts_at": s.at(6, 17), "ends_at": s.at(6, 18)})
-	if err := s.fake.OutsideDelete(firmCalendar, s.remote(firmCalendar, gone).ID, "ada@firm.example"); err != nil {
-		t.Fatal(err)
-	}
+	s.b.outsideDelete(firmCalendar, s.remote(firmCalendar, gone).ID, "ada@firm.example")
 	s.sync(s.admin, s.firm)
 	if body := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/deleted-events", nil).body; strings.Contains(body, gone) || strings.Contains(body, "Guardianship") {
 		t.Fatalf("Riley sees the walled deleted event: %s", body)
@@ -453,15 +459,28 @@ func (l *syncLog) String() string {
 // CAL-12: no calendar table, other table, log, page or response holds the service
 // account key or the client secret; only the sealed settings store has them, sealed.
 func TestCalendarSyncCredentialsStaySealed(t *testing.T) {
+	forEachBackend(t, testCalendarSyncCredentialsStaySealed)
+}
+
+func testCalendarSyncCredentialsStaySealed(t *testing.T, b syncBackend) {
 	logs := &syncLog{}
 	was := log.Writer()
 	log.SetOutput(logs)
 	t.Cleanup(func() { log.SetOutput(was) })
-	s := newSyncSuite(t)
+	s := newSyncSuite(t, b)
+	otherAccount, otherMarker := b.other()
+	markers := append(b.markers(), otherMarker)
+	leaks := func(text string) bool {
+		for _, m := range markers {
+			if strings.Contains(text, m) {
+				return true
+			}
+		}
+		return false
+	}
 	var bodies []string
 	keep := func(r resp) { bodies = append(bodies, r.body) }
-	keep(s.admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", map[string]any{"provider": "microsoft", "tenant_id": "tenant-synthetic",
-		"client_id": "client-synthetic", "secret": msSecretMarker}))
+	keep(s.admin.must(http.StatusOK, "POST", "/api/v1/calendar/accounts", otherAccount))
 	keep(s.admin.must(http.StatusOK, "GET", "/api/v1/calendar/accounts", nil))
 	keep(s.admin.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil))
 	keep(s.admin.must(http.StatusOK, "POST", "/api/v1/calendar/links/"+s.firm+"/test", map[string]any{}))
@@ -470,14 +489,14 @@ func TestCalendarSyncCredentialsStaySealed(t *testing.T) {
 	keep(s.admin.must(http.StatusOK, "GET", "/calendar/connected", nil))
 	keep(s.admin.must(http.StatusOK, "GET", "/admin?tab=calendar", nil))
 	s.event(s.staff, map[string]any{"title": "Pushed", "kind": "other", "starts_at": s.at(3, 15), "ends_at": s.at(3, 16)})
-	s.fake.FailNext("insert", calfake.Errorf("Synthetic refusal"))
+	s.b.failNext("insert", "Synthetic refusal")
 	keep(s.staff.do("POST", "/api/v1/calendar-events", map[string]any{"title": "Refused", "kind": "other", "starts_at": s.at(3, 17), "ends_at": s.at(3, 18)}))
-	for _, b := range bodies {
-		if strings.Contains(b, googleKeyMarker) || strings.Contains(b, msSecretMarker) {
-			t.Fatalf("CAL-12 a response holds a credential: %s", b)
+	for _, body := range bodies {
+		if leaks(body) {
+			t.Fatalf("CAL-12 a response holds a credential: %s", body)
 		}
 	}
-	if strings.Contains(logs.String(), googleKeyMarker) || strings.Contains(logs.String(), msSecretMarker) {
+	if leaks(logs.String()) {
 		t.Fatal("CAL-12 the log holds a credential")
 	}
 	super := s.superuser()
@@ -498,7 +517,7 @@ func TestCalendarSyncCredentialsStaySealed(t *testing.T) {
 		t.Fatalf("schema core lists %d tables", len(tables))
 	}
 	for _, table := range tables {
-		for _, marker := range []string{googleKeyMarker, msSecretMarker} {
+		for _, marker := range markers {
 			var n int
 			if err := super.QueryRow(`SELECT COUNT(*) FROM core.`+table+` t WHERE t::text LIKE '%' || $1 || '%'`, marker).Scan(&n); err != nil {
 				t.Fatal(table, err)
@@ -523,8 +542,10 @@ func TestCalendarSyncCredentialsStaySealed(t *testing.T) {
 }
 
 // CAL-13: every calendar sync action works through its API endpoint and MCP tool.
-func TestCalendarSyncMCPTools(t *testing.T) {
-	s := newSyncSuite(t)
+func TestCalendarSyncMCPTools(t *testing.T) { forEachBackend(t, testCalendarSyncMCPTools) }
+
+func testCalendarSyncMCPTools(t *testing.T, b syncBackend) {
+	s := newSyncSuite(t, b)
 	matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
 	tool := func(c *client, name string, args map[string]any) map[string]any {
 		t.Helper()
@@ -538,10 +559,10 @@ func TestCalendarSyncMCPTools(t *testing.T) {
 	if out := tool(s.admin, "listCalendarLinks", map[string]any{}); !strings.Contains(mcpText(out), s.firm) {
 		t.Fatalf("listCalendarLinks %v", out)
 	}
-	if out := tool(s.admin, "listCalendarAccounts", map[string]any{}); strings.Contains(mcpText(out), googleKeyMarker) || !strings.Contains(mcpText(out), s.account) {
+	if out := tool(s.admin, "listCalendarAccounts", map[string]any{}); strings.Contains(mcpText(out), b.markers()[0]) || !strings.Contains(mcpText(out), s.account) {
 		t.Fatalf("listCalendarAccounts %v", out)
 	}
-	s.fake.OutsideAdd(firmCalendar, calsync.Remote{Title: "Office closed", Start: time.Now().UTC().AddDate(0, 0, 4), End: time.Now().UTC().AddDate(0, 0, 4).Add(time.Hour)}, "admin@firm.example")
+	s.b.outsideAdd(s.firmCal, calsync.Remote{Title: "Office closed", Start: time.Now().UTC().AddDate(0, 0, 4), End: time.Now().UTC().AddDate(0, 0, 4).Add(time.Hour)}, "admin@firm.example")
 	if out := tool(s.admin, "syncCalendarLink", map[string]any{"path": map[string]any{"link_id": s.firm}, "body": map[string]any{}}); !strings.Contains(mcpText(out), `"added":1`) {
 		t.Fatalf("syncCalendarLink %v", out)
 	}
