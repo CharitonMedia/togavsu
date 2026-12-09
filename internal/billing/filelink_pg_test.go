@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -599,5 +600,81 @@ func TestRealFilesVoidedInvoicePDFIgnoresLaterSourceEdits(t *testing.T) {
 		if strings.Contains(text, not) {
 			t.Fatalf("PDF printed %q from the edited source:\n%s", not, text)
 		}
+	}
+}
+
+// getInvoicePdf honors confirm_quarantine for an imported invoice's document of record, the
+// way a file version download honors confirm: no bytes without it, the pinned bytes with it,
+// and the browser redirect carries the confirmation to the file download.
+func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
+	r := realFilesFx(t)
+	a := newAPI(t, r.fx)
+	m, _ := r.matterPG("Imported estate")
+	r.logTime(r.attorney, m.ID, "2026-06-01", 2, nil)
+	inv := r.sent(m.ID)
+	original := []byte("%PDF-1.4 original invoice")
+	fv, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "original.pdf", MatterID: m.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Imported, inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID = true, fv.ID, *fv.CurrentVersionID
+	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, fv.ID, *fv.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/invoices/" + string(inv.ID) + "/pdf"
+	for _, q := range []string{"", "?confirm_quarantine=false", "?confirm_quarantine=1"} {
+		code, body, _ := a.do(r.attorney, "GET", path+q, nil, "Accept", "application/pdf")
+		if code == http.StatusOK || !strings.Contains(string(body), "quarantine_confirmation_required") {
+			t.Fatalf("%q streamed a quarantined document of record: %d %s", q, code, body)
+		}
+	}
+	code, body, _ := a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	if code != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("confirmed download: %d %q", code, body)
+	}
+	want := "/api/v1/files/" + string(fv.ID) + "/versions/" + string(*fv.CurrentVersionID) + "/download"
+	code, _, hdr := a.do(r.attorney, "GET", path, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want {
+		t.Fatalf("unconfirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	code, _, hdr = a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want+"?confirm=true" {
+		t.Fatalf("confirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	// Confirming opens nothing the caller can't read: staff can read this invoice, but its
+	// document of record sits behind a wall staff isn't on.
+	walled, _ := r.matterPG("Walled estate")
+	if err := r.ps.SetWall(r.ctx, r.admin, walled.ID, []domain.ID{r.attorney.UserID, r.admin.UserID}); err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "hidden.pdf", MatterID: walled.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, hidden.ID, *hidden.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID = hidden.ID, *hidden.CurrentVersionID
+	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Invoice(r.ctx, r.staff, inv.ID); err != nil {
+		t.Fatalf("staff can't read the invoice, so the file check is never reached: %v", err)
+	}
+	if _, err := r.files.Versions(r.ctx, r.staff, hidden.ID); err == nil {
+		t.Fatal("staff can read the walled file")
+	}
+	code, body, _ = a.do(r.staff, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	if code != http.StatusNotFound || bytes.Contains(body, original) {
+		t.Fatalf("staff read a walled document of record by confirming: %d %s", code, body)
+	}
+	if _, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.staff, inv.ID, true); err == nil {
+		t.Fatal("DocumentOfRecordPDF opened a walled file for staff")
+	}
+	if pdf, _, err := r.svc.DocumentOfRecordPDF(r.ctx, r.attorney, inv.ID, true); err != nil || !bytes.Equal(pdf, original) {
+		t.Fatalf("the attorney on the wall: %v %q", err, pdf)
 	}
 }

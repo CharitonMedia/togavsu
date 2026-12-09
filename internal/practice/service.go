@@ -86,6 +86,9 @@ func (s *Service) clock() time.Time {
 	return now().UTC()
 }
 
+// SetClockForTest sets the service's clock, for tests in other packages.
+func (s *Service) SetClockForTest(now func() time.Time) { s.now = now }
+
 func (s *Service) id() (domain.ID, error) {
 	if s.newID == nil {
 		return domain.NewID()

@@ -69,6 +69,22 @@ func (h *Handler) typeRoutes(post func(string, func(*http.Request, domain.Princi
 		return back, row.Name + " added.", nil
 	})
 	post("POST /billing/types/{list}", h.typesSave)
+	post("POST /billing/types/{list}/{id}/delete", func(r *http.Request, p domain.Principal) (string, string, error) {
+		const back = "/billing/types"
+		expense, err := typeSlug(r.PathValue("list"))
+		if err != nil {
+			return back, "", err
+		}
+		id := domain.ID(r.PathValue("id"))
+		row, err := h.Svc.Type(r.Context(), p, expense, id)
+		if err != nil {
+			return back, "", err
+		}
+		if err := h.Svc.DeleteType(r.Context(), p, expense, id); err != nil {
+			return back, "", err
+		}
+		return back, row.Name + " deleted.", nil
+	})
 }
 
 // typesSave saves one list's names, Active boxes and, for expense types while markup is
