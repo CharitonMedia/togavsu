@@ -797,7 +797,15 @@ func (m DockerMigrator) createOrFind(ctx context.Context, image, name string) (s
 	return "", ierr
 }
 
+// finishMigrationContainer removes the migrate one-shot. Docker deletes a container's
+// logs with it, so the output is saved to the log folder first, after a stop so its
+// last lines are in. That record of what the update did to the database then follows
+// log retention like the core's.
 func (m DockerMigrator) finishMigrationContainer(id string) (bool, error) {
+	stop, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	_ = m.Docker.Stop(stop, id)
+	cancel()
+	m.Docker.SaveLogs(context.Background(), id, logLabelMigrate)
 	if err := m.Docker.ConfirmAbsent(context.Background(), id); err != nil {
 		return true, err
 	}

@@ -2,12 +2,14 @@ package supervisor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -210,5 +212,81 @@ func TestAbortRollbackContextStartsAfterLogSave(t *testing.T) {
 	}
 	if earliest := rt.saved.Add(updateCleanupTimeout - 100*time.Millisecond); deadline.Before(earliest) {
 		t.Fatalf("rollback deadline %v is before %v; its time started before the log save", deadline, earliest)
+	}
+}
+
+// An ordinary update's migration saves the migrate one-shot's logs before Docker
+// removes the container, not only the restart path.
+func TestRunMigrationSavesMigrateLogs(t *testing.T) {
+	const out = "2026-12-09T10:00:00.000000000Z applying 0042\r\n2026-12-09T10:00:01.000000000Z migrated=true\r\n"
+	var mu sync.Mutex
+	var order []string
+	note := func(s string) { mu.Lock(); order = append(order, s); mu.Unlock() }
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1.44/images/create", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("{\"status\":\"Status: downloaded\"}\n"))
+	})
+	mux.HandleFunc("/v1.44/containers/create", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "mig"})
+	})
+	mux.HandleFunc("/v1.44/containers/mig/start", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("/v1.44/containers/mig/stop", func(w http.ResponseWriter, r *http.Request) { note("stop"); w.WriteHeader(http.StatusNotModified) })
+	mux.HandleFunc("/v1.44/containers/mig/wait", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]int{"StatusCode": 0})
+	})
+	gone := false
+	mux.HandleFunc("/v1.44/containers/mig/json", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if gone {
+			http.Error(w, "no such container", http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"Id":"mig","State":{"Status":"exited","Running":false},"Config":{"Tty":true}}`))
+	})
+	mux.HandleFunc("/v1.44/containers/mig/logs", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("timestamps") == "1" {
+			note("save")
+		}
+		_, _ = w.Write([]byte(out))
+	})
+	mux.HandleFunc("/v1.44/containers/mig", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodDelete {
+			http.NotFound(w, r)
+			return
+		}
+		note("remove")
+		mu.Lock()
+		gone = true
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	dir := filepath.Join(t.TempDir(), "logs")
+	st, err := (DockerMigrator{Docker: &DockerRuntime{Client: srv.Client(), BaseURL: srv.URL, LogDir: dir}}).RunMigration(context.Background(), testReleaseImage, "togavsu-migrate-once", nil)
+	if err != nil || !st.Ran || st.CleanupPending {
+		t.Fatalf("migration %+v: %v", st, err)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "*.log"))
+	if len(files) != 1 || !strings.HasPrefix(filepath.Base(files[0]), "migrate-") {
+		t.Fatalf("saved log files: %v", files)
+	}
+	if raw, err := os.ReadFile(files[0]); err != nil || string(raw) != out {
+		t.Fatalf("migrate log %q: %v", raw, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	save, remove := -1, -1
+	for i, o := range order {
+		if o == "save" && save < 0 {
+			save = i
+		}
+		if o == "remove" && remove < 0 {
+			remove = i
+		}
+	}
+	if save < 0 || remove < 0 || save > remove || order[0] != "stop" {
+		t.Fatalf("stop, save and remove order: %v", order)
 	}
 }
