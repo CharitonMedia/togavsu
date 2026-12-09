@@ -135,4 +135,4 @@ while IFS=$'\t' read -r id repo module_tag version ref digest package sha; do
   cmp -s "$work/core-packages/$package" "$file" || release_fail "$ORG/togavsu $tag $package differs from the $repo release asset"
   echo "verified $ref and $package"
 done < "$work/modules"
-echo "release $tag: all 15 images and 12 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"
+echo "release $tag: all 18 images and 15 packages verify on the core and module releases; the supervisor ships the release key; the install zip is complete"

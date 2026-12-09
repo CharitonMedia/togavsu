@@ -31,7 +31,7 @@ Ask these in one message before you start, and note the answers:
 5. How to handle the admin password and the backup passphrase:
    - A (recommended): the person types both into the setup page in their own browser, then makes an API token for you there.
    - B: the person tells you both, and you finish setup through the API.
-6. Which modules to install. The 12 free modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google, and Phone: Zoom. "All" is a fine answer.
+6. Which modules to install. The 15 free modules are Documents, Email, Client portal, LawPay and DocuSeal, QuickBooks, Discovery, Intake, Matter wiki, Workflows, Phone, Phone: Google, Phone: Zoom, Quick Notes, Today's Docket, and Mileage Log. "All" is a fine answer.
 7. Mail: SMTP host, port, user name, the From address, and an address for a test message. Togavsu encrypts mail with STARTTLS, usually on port 587; it doesn't support implicit TLS on port 465. It sends a user name and password only over STARTTLS. A server without STARTTLS works only as a relay that needs no sign-in. Ask for the SMTP password when you set it.
 8. AI: the provider (Anthropic, OpenAI, an OpenAI-compatible endpoint with its URL, or a local model with its URL) and which strong and fast models to use. Any one of them starts Doc Tender. Ask for the API key when you set it; a local model may not need one.
 
