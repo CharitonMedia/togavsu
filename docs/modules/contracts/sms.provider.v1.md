@@ -4,6 +4,15 @@ Send and receive text messages through a carrier. Provided by phone-zoom (Zoom P
 (Telnyx); consumed by texting. Many providers per firm: texting sends through the one its provider setting picks
 and takes inbound messages from every linked provider.
 
+## Setup
+
+Each provider declares `provides: sms.provider.v1` with `many: true` and the numbers, send and media operations,
+and requests `contracts:provide`. Texting declares `consumes: sms.provider.v1` and requests `contracts:call`.
+The admin approves both and links texting to each provider. Calls follow the broker rules in
+[the README](README.md). Texting lists its linked providers with
+`GET /api/v1/modules/contracts/sms.provider.v1/providers` and names the one its provider setting picks in
+`X-Togavsu-Contract-Provider` on every call.
+
 ## Operations the provider serves
 
 - **numbers** `{}` returns `{ "numbers": [ { "provider_number_id": "...", "e164": "+1...", "label": "...",
@@ -29,7 +38,9 @@ and takes inbound messages from every linked provider.
   "currency": string|null }`. `cost` is a decimal string as the provider reports it and `currency` is its ISO
   4217 code; both are null when the provider doesn't report a cost.
 
-Every linked texting consumer receives these events.
+Every linked texting consumer receives these events. Texting takes the provider from the delivery's verified
+`X-Togavsu-Sender`. The `provider` field in message.received is a copy for display; when it differs from the
+verified sender, texting drops the event.
 
 ## Exception to the shared rules
 

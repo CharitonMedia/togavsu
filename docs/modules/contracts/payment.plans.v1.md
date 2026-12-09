@@ -6,12 +6,39 @@ plans and autopay. None is built in this batch. One provider per firm. Without a
 don't show and the Billing tab says "Payment plans need LawPay or a payment module that supports plans."
 
 The processor holds the schedule and charges on its own dates, as LawPay does (section 5.3). The core records what
-the processor reports. Because the consumer is the core, it calls the provider's declared path for each operation
-directly, signed with the core's event HMAC scheme as a proxied call is, and the provider pushes its events to the
-core the same way it would to a consuming module. The core applies walls, roles and the payments:write scope
-before it calls, so no call carries a context token. The plan's authorization text, time, user, IP address and
-kind stay in the core and aren't sent. All amounts are integer cents. Dates are `YYYY-MM-DD` in the firm's time
-zone.
+the processor reports. The plan's authorization text, time, user, IP address and kind stay in the core and aren't
+sent. All amounts are integer cents. Dates are `YYYY-MM-DD` in the firm's time zone.
+
+## Setup
+
+The provider is the module named in the core's `payments.processor` setting (Payment processor) when that isn't
+`lawpay`. It must be enabled and declare `payment_processor` with the destinations it charges and
+`provides: payment.plans.v1` with all five operations below, and the admin must approve its `contracts:provide`
+and `payments:write` scopes. Its current bearer token must hold both scopes on every event push. Plans and
+autopay show only while all of that holds. The consumer is the core itself, so no module consumes this contract
+and there's no consumer-provider link: the admin's choice in `payments.processor` takes the link's place.
+
+## How the core calls the provider
+
+The core posts each operation's request envelope to the provider's declared path for that operation, signed the
+way the broker signs a forwarded call (see [the README](README.md)), with the provider's webhook secret:
+
+- `X-Togavsu-Timestamp` and `X-Togavsu-Signature: t=<unix>,v1=<hex>`.
+- `X-Togavsu-Sender: core` and `X-Togavsu-Sender-Signature: t=<unix>,v2=<hex>`, from the core's own signer
+  (`SignCoreWebhookHeaders`), never a module-supplied identity.
+- `X-Togavsu-Contract: payment.plans.v1`, `X-Togavsu-Contract-Operation` set to the operation name, and
+  `X-Togavsu-Contract-Consumer: core`.
+- No `X-Togavsu-Context-Token`. Before it calls, the core checks the staff user's role and matter walls, or the
+  client's own portal session, so the provider gets no viewer.
+
+`modules.contract_call_max_bytes` limits the request and the answer, and each call is audited as a contract call
+with consumer `core`, as the broker audits a forwarded one.
+
+The provider verifies both signatures with `modulekit.VerifyWebhookSender`, requires `X-Togavsu-Sender` and
+`X-Togavsu-Contract-Consumer` both to be exactly `core`, and requires the contract and operation headers to match
+the path it serves. Any other sender, including a module, gets HTTP 401 and no effect. It answers with the shared
+response envelope and HTTP 200, and replays the same result for the same `request_id`. When no answer reaches the
+core, the core calls again only with the same `request_id`.
 
 ## Operations the provider serves
 
@@ -44,6 +71,13 @@ zone.
 
 ## Events (provider to consumer)
 
+The provider pushes each event with `POST /api/v1/modules/contracts/payment.plans.v1/events` and its own bearer, in
+the broadcast envelope from [the README](README.md), with the event name in `event` and the fields below in
+`data`. The core accepts a push only from the module `payments.processor` names while the setup above holds,
+records it itself in the same request and forwards it to no module. It answers 204 once the event is recorded. A
+repeat `event_id` answers 204 and records nothing, so the provider retries any push that didn't get 204 with the
+same `event_id`.
+
 Both events carry the same fields. `kind` is `plan` for a plan installment, with `plan_id` and `recurring_id`
 set and the autopay fields null, or `autopay` for a scheduled invoice charge, with `autopay_id`, `invoice_id` and
 `scheduled_id` set and the plan fields null.
@@ -64,6 +98,7 @@ consumer marks the plan completed; the provider sends no separate event.
 
 No card number, bank account number, expiry, security code or reusable payment method crosses this contract. A
 payment method is `method_token`, a one-time token from the processor's hosted fields that the client or staff
-filled in on the core's page. It is the only token this contract carries, as an exception to the shared No
-secrets rule. The processor spends it on the call that receives it; neither side stores, logs or returns it,
-and no event carries it.
+filled in on the core's page. It is the only token this contract carries in a body, as an exception to the shared
+"No secrets in bodies" rule. The processor spends it on the call that receives it, and a replay of the same
+`request_id` returns the saved result without spending it again. Neither side stores, logs or returns it, and no
+event carries it.
