@@ -126,6 +126,7 @@ var expectedLabels = map[string]string{
 	"billing.default_client_message":           "Default invoice message",
 	"trust.evergreen_minimum_cents":            "Default evergreen minimum",
 	"trust.reconciliation_reminder_day":        "Reconciliation reminder day",
+	"trust.recon_match_days":                   "Days apart for automatic matches",
 	"trust.flag_email_extra":                   "Extra trust flag recipients",
 	"calendar.deadline_reminder_days":          "Deadline reminders",
 	"calendar.event_reminder_days":             "Event reminder",

@@ -1092,7 +1092,7 @@ class ContractTest(unittest.TestCase):
                 continue
             if not path.startswith(BILLING_PREFIXES):
                 continue
-            self.assertNotIn("accountant", operation["x-togavsu-access"]["roles"], f"{method} {path}")
+            self.assertEqual("accountant" in operation["x-togavsu-access"]["roles"], operation["operationId"] in ACCOUNTANT_BANK_WRITES, f"{method} {path}")
 
     def test_conflict_decisions_are_attorney_only(self):
         operation = self.spec["paths"]["/api/v1/conflict-checks/{conflict_check_id}/decisions"]["post"]
@@ -10607,3 +10607,9 @@ class PracticeAreaDirectoryContractTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# Batch 3 PRD 7.10: "The accountant role can import, match and read." Bank import and
+# matching are the only trust writes an accountant may make; the ledger stays closed to
+# them. Kept at the end of the file so the runtime fixtures' line numbers hold.
+ACCOUNTANT_BANK_WRITES = {"import_bank_statement", "previewBankStatement", "match_trust_entries", "unmatchTrustEntries"}

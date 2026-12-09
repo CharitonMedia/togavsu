@@ -129,7 +129,7 @@ A withdrawal or refund paid by check needs the check number. A check deposit can
 
 An entry that takes a balance below zero still posts. It raises a trust flag and emails the admins and the lead attorney.
 
-The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, and Trust notifications.
+The tabs above every trust page are Ledger, Balances, Replenishment, Flags, Reconciliation, Bank statements, and Trust notifications.
 
 Seven trust pages can be rearranged: the ledger, Balances, Replenishment, Flags, a single flag, Reconciliation, and a matter's trust page. Click **Customize** and use the buttons on each panel to move it or hide it. Each page keeps its own setups; the [Matter screen](/help/topics/practice-matter) topic covers how they work. Arranging a page never changes the ledger or its totals.
 
@@ -166,6 +166,26 @@ The list shows the date requested, matter, client, amount, minimum, message, and
 ## Trust reconciliation {#trust-reconciliation}
 <!-- template: trust/reconciliation.html | path: /trust/reconciliation | where: Money > Trust > Reconciliation | keywords: statement balance, monthly, difference -->
 Do this each month when the bank statement comes. Pick the account, then type the statement date and the statement balance. Click **Reconcile**. Togavsu saves the result and shows the difference at the top of the page. The History list below gets a new row with the ledger total and the sum of client balances. The difference is the statement balance minus the ledger total. The totals count every entry through the end of the statement date in the firm's time zone.
+
+## Bank statements {#trust-bank}
+<!-- template: trust/bank.html, trust/banklines.html, trust/bankimport.html | path: /trust/bank, /trust/bank/{trust_account_id}, /trust/bank/{trust_account_id}/import | where: Money > Trust > Bank statements | keywords: OFX, QFX, CSV, import, match, unmatch, bank line, card deposit, ACH -->
+Bank statements lists each trust account. Click an account to import its statement and match bank lines to ledger entries.
+
+To import, pick an OFX, QFX, or CSV file and click **Import**. Togavsu skips lines it already has, so importing the same file twice adds nothing. The first time you import a CSV for an account, Togavsu asks which column holds the date, the amount, and the description. Pick them and click **Import**. Togavsu saves your choices for that account and uses them next time.
+
+After each import, Togavsu matches a bank line to a ledger entry when the amounts are the same and the dates are close enough. **Days apart for automatic matches** on the Trust tab of the Administrative page sets how close, and starts at 5. A check also needs the same check number. When more than one entry fits, the line waits with each candidate and a **Match** button.
+
+Card and ACH deposits often reach the bank as one total for several payments. Togavsu suggests those matches. Click **Accept match** to take one.
+
+To match by hand, tick the bank lines and ledger entries that go together and click **Match**. The totals must be the same. Click **Unmatch** to undo a match. Matching never changes a ledger entry.
+
+A bank line with no ledger entry has a **Create ledger entry** link. It opens the new entry form on the ledger, filled in from the bank line. Post the entry and Togavsu matches it to the line.
+
+## Reconciliation worksheet {#trust-bank-worksheet}
+<!-- template: trust/worksheet.html | path: /trust/bank/{trust_account_id}/worksheet | where: Money > Trust > Bank statements > Worksheet | keywords: three-way, outstanding checks, deposits in transit, adjusted bank balance -->
+The worksheet compares the bank balance, the ledger, and the sum of client balances on one date. Type the end date, and the statement balance if no imported statement ends that day, and click **Show worksheet**.
+
+It lists outstanding checks, deposits in transit, and bank lines with no ledger entry, then the adjusted bank balance, the ledger balance, and each client's balance. Any difference shows at the bottom. The account is balanced when all three agree.
 
 ## Trust notifications {#trust-notifications}
 <!-- template: trust/notifications.html | path: /trust/notifications | where: Header > Bell > All notifications | keywords: unread, mark read -->

@@ -108,6 +108,12 @@ func defaultEventSummary(e Event) string {
 		return "Trust balance flag resolved"
 	case "trust.reconciled":
 		return "Trust account reconciled"
+	case "trust.statement_imported":
+		return "Bank statement imported"
+	case "trust.matched":
+		return "Bank lines matched to trust entries"
+	case "trust.unmatched":
+		return "Bank match undone"
 	case "trust.replenishment_requested":
 		return "Trust replenishment requested"
 	case "trust.replenishment_satisfied":

@@ -21,7 +21,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499). core.Migrate applies them after
+// Migrations returns the trust migrations (range 400-499, and 2290-2299 for bank import
+// and matching, PRD batch 3 section 7.9). core.Migrate applies them after
 // db.Embedded() and billing's, with owner core.
 // ponytail: ceiling: the migration ships from this package, so a tool that applies only
 // db.Embedded() gets no trust tables. Upgrade path: move the file into

@@ -90,7 +90,15 @@ type Definition struct {
 	More string
 	// Placeholder is shown in an empty field, such as the format used when it is empty.
 	Placeholder string
+	// Group heads a set of settings inside a tab on the admin page, such as Connected
+	// calendars on the Calendar tab. Empty is the tab's ungrouped settings.
+	Group string
 }
+
+// Settings groups inside a tab (CORE-46).
+const (
+	GroupBankReconciliation = "Bank import and reconciliation"
+)
 
 // Change is the audit record for one update or reset. Secret values are redacted.
 // Role, Source, TokenID, and ModuleID are the caller's provenance, not a fixed system actor.

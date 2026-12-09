@@ -1,0 +1,98 @@
+{{template "subnav" .}}
+{{$b := .Bank}}
+<p><a href="/trust/bank">Bank statements</a> · <a href="/trust/bank/{{$b.Account.ID}}/worksheet">Worksheet</a></p>
+<section class="card">
+<h2>{{$b.AccountLabel}}</h2>
+<p class="hint">A bank line matches a ledger entry on its own when exactly one entry has the same amount within {{$b.Days}} days. When more than one fits, pick it below. Matching never changes the ledger.</p>
+</section>
+
+<section class="card" id="suggestions">
+<h2>Suggested matches</h2>
+<p class="hint">One bank deposit that equals several card or ACH deposits, as when a processor settles a day's payments together.</p>
+{{range $b.Suggestions}}
+<div class="suggestion">
+  <p>Bank line {{.Line.PostedOn}}, {{.Line.Description}}, {{money .AmountCents}}, equals these {{len .Entries}} ledger deposits:</p>
+  <ul>{{range .Entries}}<li>{{.BookOn}} {{.MatterLabel}}, {{.ClientName}}, {{.Method}}, {{.Signed}}</li>{{end}}</ul>
+  {{if $b.CanMatch}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="idempotency_key" value="{{$b.Key}}-{{.ID}}">
+    {{range .BankLineIDs}}<input type="hidden" name="bank_line_id" value="{{.}}">{{end}}
+    {{range .LedgerIDs}}<input type="hidden" name="ledger_id" value="{{.}}">{{end}}
+    <button type="submit">Accept match</button>
+  </form>{{end}}
+</div>
+{{else}}<p class="muted">No suggested matches.</p>{{end}}
+</section>
+
+<section class="card" id="unmatched-lines">
+<h2>Unmatched bank lines</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Bank date</th><th>Description</th><th>Check number</th><th class="num">Amount</th><th>Ledger entries that fit</th>{{if $b.CanMatch}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range $b.Lines}}{{$line := .}}
+<tr id="line-{{.ID}}"><td>{{.PostedOn}}</td><td>{{.Description}}</td><td>{{.CheckNumber}}</td><td class="num {{if lt .AmountCents 0}}debit{{end}}">{{money .AmountCents}}</td>
+<td>{{range .Cands}}
+  <div>{{.BookOn}} {{.MatterLabel}}, {{.ClientName}}, {{.Description}}{{if .CheckNumber}}, check {{.CheckNumber}}{{end}}
+  {{if $b.CanMatch}}<form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="inline">
+    <input type="hidden" name="csrf" value="{{$.CSRF}}">
+    <input type="hidden" name="idempotency_key" value="{{$b.Key}}-{{$line.ID}}-{{.ID}}">
+    <input type="hidden" name="bank_line_id" value="{{$line.ID}}">
+    <input type="hidden" name="ledger_id" value="{{.ID}}">
+    <button type="submit">Match</button>
+  </form>{{end}}</div>
+{{else}}<span class="muted">None</span>{{end}}</td>
+{{if $b.CanMatch}}<td>{{if not .Cands}}<a href="{{.NewEntry}}">Create ledger entry</a>{{end}}</td>{{end}}</tr>
+{{else}}<tr><td colspan="6">Every imported bank line is matched.</td></tr>{{end}}
+</tbody>
+</table></div>
+</section>
+
+{{if $b.CanMatch}}
+<section class="card" id="match-by-hand">
+<h2>Match by hand</h2>
+<p class="hint">Tick bank lines and ledger entries whose totals are equal, then match them.</p>
+<form method="post" action="/trust/bank/{{$b.Account.ID}}/match" class="grid">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}-hand">
+  <fieldset><legend>Bank lines</legend>
+  {{range $b.Lines}}<label><input type="checkbox" name="bank_line_id" value="{{.ID}}"> {{.PostedOn}} {{.Description}} {{money .AmountCents}}</label>{{else}}<p class="muted">No unmatched bank lines.</p>{{end}}
+  </fieldset>
+  <fieldset><legend>Ledger entries</legend>
+  {{range $b.Entries}}<label><input type="checkbox" name="ledger_id" value="{{.ID}}"> {{.BookOn}} {{.MatterLabel}}, {{.ClientName}}, {{.Description}} {{.Signed}}</label>{{else}}<p class="muted">No unmatched ledger entries.</p>{{end}}
+  </fieldset>
+  <button type="submit">Match</button>
+</form>
+</section>
+{{end}}
+
+<section class="card" id="matched">
+<h2>Matched</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Bank lines</th><th>Ledger entries</th><th class="num">Amount</th><th>How</th>{{if $b.CanMatch}}<th></th>{{end}}</tr></thead>
+<tbody>
+{{range $b.Matched}}
+<tr><td>{{range .Lines}}<div>{{.PostedOn}} {{.Description}} {{money .AmountCents}}</div>{{else}}<span class="muted">None</span>{{end}}</td>
+<td>{{range .Entries}}<div>{{.BookOn}} {{.MatterLabel}}, {{.Description}} {{.Signed}}</div>{{end}}</td>
+<td class="num">{{money .AmountCents}}</td><td>{{if .Automatic}}Automatic{{else}}By hand{{end}}</td>
+{{if $b.CanMatch}}<td><form method="post" action="/trust/bank/{{$b.Account.ID}}/matches/{{.ID}}/unmatch" class="inline">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <input type="hidden" name="idempotency_key" value="{{$b.Key}}-{{.ID}}">
+  <button type="submit">Unmatch</button>
+</form></td>{{end}}</tr>
+{{else}}<tr><td colspan="5">Nothing matched yet.</td></tr>{{end}}
+</tbody>
+</table></div>
+</section>
+
+<section class="card" id="imports">
+<h2>Imported statements</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Imported</th><th>File</th><th>Format</th><th class="num">Lines</th><th class="num">New</th><th class="num">Skipped</th><th>Statement end</th><th class="num">Statement balance</th></tr></thead>
+<tbody>
+{{range $b.Imports}}
+<tr><td>{{date .CreatedAt $.Zone}}</td><td>{{.FileName}}</td><td>{{.Format}}</td><td class="num">{{.LineCount}}</td><td class="num">{{.ImportedCount}}</td><td class="num">{{.SkippedCount}}</td>
+<td>{{.StatementEndOn}}</td><td class="num">{{if .StatementBalanceCents}}{{money (derefc .StatementBalanceCents)}}{{end}}</td></tr>
+{{else}}<tr><td colspan="8">No statements imported yet.</td></tr>{{end}}
+</tbody>
+</table></div>
+</section>

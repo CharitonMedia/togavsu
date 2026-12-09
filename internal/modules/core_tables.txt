@@ -1,6 +1,9 @@
 ai_call_log
 api_tokens
 audit_log
+bank_csv_mappings
+bank_statement_imports
+bank_statement_lines
 billing_aging
 billing_core_rows_backfill
 billing_projection_versions
@@ -108,6 +111,7 @@ trust_flat_fee_applications
 trust_idempotency
 trust_ledger
 trust_ledger_details
+trust_matches
 trust_reconciliations
 trust_replenishment_requests
 trusted_signing_keys

@@ -266,6 +266,16 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | trust-reconciliation | `POST` | `/api/v1/trust-reconciliations` | `createTrustReconciliation` | required:createTrustReconciliation | admin, attorney, staff | trust:write |
 | trust-reconciliation | `GET` | `/api/v1/trust-reconciliations/{reconciliation_id}` | `getTrustReconciliation` | required:getTrustReconciliation | admin, attorney, staff, accountant | trust:read |
 | trust-reconciliation, bulk | `POST` | `/api/v1/trust-reconciliations:bulk` | `bulkTrustReconciliation` | required:bulkTrustReconciliation | admin, attorney, staff | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/statements` | `listBankStatements` | required:listBankStatements | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/accounts/{trust_account_id}/statements` | `import_bank_statement` | required:import_bank_statement | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `POST` | `/api/v1/trust/accounts/{trust_account_id}/statements:preview` | `previewBankStatement` | required:previewBankStatement | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/bank-lines` | `list_bank_lines` | required:list_bank_lines | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/unmatched-entries` | `listUnmatchedTrustEntries` | required:listUnmatchedTrustEntries | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `GET` | `/api/v1/trust/accounts/{trust_account_id}/worksheet` | `get_reconciliation_worksheet` | required:get_reconciliation_worksheet | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/matches` | `match_trust_entries` | required:match_trust_entries | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/matches/{match_id}` | `getTrustMatch` | required:getTrustMatch | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/matches/{match_id}/unmatch` | `unmatchTrustEntries` | required:unmatchTrustEntries | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/match-suggestions` | `listTrustMatchSuggestions` | required:listTrustMatchSuggestions | admin, attorney, staff, accountant | trust:read |
 | calendar | `GET` | `/api/v1/calendar-events` | `listCalendarEvent` | required:listCalendarEvent | admin, attorney, staff | calendar:read |
 | calendar | `POST` | `/api/v1/calendar-events` | `createCalendarEvent` | required:createCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `GET` | `/api/v1/calendar-events/{calendar_event_id}` | `getCalendarEvent` | required:getCalendarEvent | admin, attorney, staff | calendar:read |
@@ -506,4 +516,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 500.
+Operations: 510.
