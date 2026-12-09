@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/settings"
@@ -16,6 +17,10 @@ type posting struct {
 	in     PostInput
 	signed domain.Cents
 	matter domain.Matter
+	// check and effective are the cleaned details. A blank effective date becomes the
+	// entry's day in the firm's time zone when it posts. in keeps what the caller sent,
+	// so an Idempotency-Key replay on a later day still matches.
+	check, effective string
 }
 
 // Post appends one deposit, withdrawal, transfer to operating, refund or adjustment.
@@ -163,6 +168,8 @@ func (s *Service) Reverse(ctx context.Context, who domain.Principal, id domain.I
 				return PostResult{}, err
 			}
 			e.ReversesEntryID = &orig.ID
+			// A reversal undoes the same check, so it carries the original's number.
+			e.CheckNumber = orig.CheckNumber
 			e.EntryType, e.Direction, e.AmountCents = TypeReversal, direction(int64(back)), int64(back)
 			e.AdjustmentDirection = ""
 			return s.commitEntry(ctx, who, e, matter)
@@ -235,7 +242,32 @@ func (s *Service) prepare(ctx context.Context, who domain.Principal, in PostInpu
 	if !s.isClient(in.MatterID, in.ClientID) {
 		return p, domain.Invalid("client_id", "the client must be a client party on the matter")
 	}
+	// After the access check, so a caller without the right or outside the wall gets
+	// forbidden or not_found, not a hint about the entry.
+	if p.check, p.effective, err = checkDetails(in); err != nil {
+		return p, err
+	}
 	return p, nil
+}
+
+// checkDetails validates the check number and effective date (TRC-01, PRD batch 3
+// section 7.3). A withdrawal or refund paid by check needs its check number; any other
+// entry paid by check may carry one; an entry not paid by check can't.
+func checkDetails(in PostInput) (check, effective string, err error) {
+	check = trimmed(in.CheckNumber)
+	switch {
+	case check != "" && in.Method != "check":
+		return "", "", domain.Invalid("check_number", "A check number goes only on an entry paid by check. Pick check as the method or clear the check number.")
+	case check == "" && in.Method == "check" && (in.EntryType == TypeWithdrawal || in.EntryType == TypeRefund):
+		return "", "", domain.Invalid("check_number", "Type the check number. A withdrawal or refund paid by check needs one.")
+	}
+	effective = trimmed(in.EffectiveOn)
+	if effective != "" {
+		if _, err := time.Parse(time.DateOnly, effective); err != nil {
+			return "", "", domain.Invalid("effective_on", "Enter the date on the check or deposit slip as YYYY-MM-DD, such as 2026-12-09.")
+		}
+	}
+	return check, effective, nil
 }
 
 func (s *Service) isClient(matter, client domain.ID) bool {
@@ -271,6 +303,7 @@ func (s *Service) post(ctx context.Context, who domain.Principal, p posting) (Po
 	if err != nil {
 		return PostResult{}, err
 	}
+	e.CheckNumber, e.EffectiveOn = p.check, p.effective
 	return s.commitEntry(ctx, who, e, p.matter)
 }
 
@@ -284,6 +317,9 @@ func (s *Service) commitEntry(ctx context.Context, who domain.Principal, e Entry
 	}
 	if !acct.Active {
 		return PostResult{}, domain.Invalid("trust_account_id", "This trust account is inactive. Pick an active one.")
+	}
+	if e.EffectiveOn == "" {
+		e.EffectiveOn = dateIn(e.CreatedAt, s.zone(ctx))
 	}
 	if err := s.insertEntry(ctx, e); err != nil {
 		return PostResult{}, err

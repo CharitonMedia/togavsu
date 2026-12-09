@@ -324,9 +324,16 @@ func (s *Service) refundedPending(ctx context.Context, paymentID domain.ID) (dom
 
 func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 	if pay.Destination == DestTrust {
+		// A trust refund paid by check needs the refund check's number; the refund's
+		// reference number is that number (PRD batch 3 section 7.3).
+		var check string
+		if pay.Method == "check" {
+			check = row.ReferenceNumber
+		}
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "refund", MatterID: pay.MatterID, ClientID: pay.ContactID, AccountID: pay.TrustAccountID,
 			AmountCents: row.AmountCents, Method: pay.Method, Description: "Refund " + row.Reason, PaymentID: pay.ID,
+			CheckNumber: check,
 		})
 		if err != nil {
 			return err
