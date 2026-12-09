@@ -5942,7 +5942,7 @@
         "attorney",
         "staff"
       ],
-      "module_delegation": "delegated_viewer",
+      "module_delegation": "delegated_viewer_or_service_principal",
       "limit": {
         "type": "integer",
         "minimum": 1,
@@ -6011,7 +6011,7 @@
         "attorney",
         "staff"
       ],
-      "module_delegation": "delegated_viewer",
+      "module_delegation": "delegated_viewer_or_service_principal",
       "transfer": {
         "shape": "path_query_body",
         "path": "Object of path parameters.",

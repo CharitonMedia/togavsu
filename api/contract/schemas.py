@@ -3858,6 +3858,11 @@ SCHEMAS = _register(
             },
             ["name", "matter_types", "stages", "active", "default_folders"],
         ),
+        "PracticeAreaDirectoryEntry": _obj(
+            {"id": _uuid(), "name": {"type": "string"}, "active": {"type": "boolean"}},
+            ["id", "name", "active"],
+            "Only these fields are returned to module service tokens and core-signed public steps. Viewer reads keep PracticeArea.",
+        ),
         "PracticeAreaWrite": _obj(
             {
                 "name": {"type": "string", "minLength": 1},

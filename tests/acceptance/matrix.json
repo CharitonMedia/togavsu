@@ -4152,6 +4152,28 @@
         "expected_exit_code": 0
       },
       {
+        "phase": 5,
+        "kind": "integration",
+        "title": "Modules can read practice areas for public intake",
+        "arrange": "Synthetic Postgres has active and inactive practice areas. A signed module has approved settings:read and lists listPracticeArea and getPracticeArea in public_operations; it has a service token and a core-signed public step, without a viewer.",
+        "action": "With each credential, call listPracticeArea with active=true and getPracticeArea for each returned id through the API and MCP; load the public intake picker from those reads.",
+        "expect": [
+          "Both credentials read the active areas, and the active=true list excludes inactive areas.",
+          "Each directory row contains only id, name and active, with no audit metadata, creator identities, matter types, stages, default folders or included extension data; no display-order field is added.",
+          "The picker shows practice-area names and carries the selected core id as practice_area_id for createMatter.",
+          "Existing delegated-viewer reads keep their current field set."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P5-practice-area-directory",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
         "phase": 1,
         "kind": "integration",
         "title": "Registry holds every named default",
@@ -11697,6 +11719,67 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F5-consult-fees",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Directory reads require approved settings scope",
+        "arrange": "A signed module lacks approved settings:read but lists both directory operations in public_operations. Synthetic Postgres has an active practice area.",
+        "action": "Call listPracticeArea and getPracticeArea through API and MCP with the module service token and with its core-signed public step, including a known area id.",
+        "expect": [
+          "Both reads are refused with scope_denied for both credentials, with no practice-area data returned.",
+          "A public_operations entry cannot substitute for approved settings:read."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F6-practice-area-scope",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Public directory reads require each listed operation",
+        "arrange": "Signed modules have approved settings:read. One omits both directory operations from public_operations; two others list only listPracticeArea or only getPracticeArea.",
+        "action": "With each module's core-signed public step, call each omitted read through API and MCP using a known practice-area id for getPracticeArea.",
+        "expect": [
+          "Each unlisted read is refused with scope_denied, with no directory data returned.",
+          "Listing one directory operation does not authorize the other."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F7-practice-area-public-operations",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Directory access grants no practice-area writes",
+        "arrange": "A signed module has approved settings:read and settings:write and lists both reads and every practice-area write in public_operations. A practice area exists.",
+        "action": "Attempt every practice-area write through API and MCP using the service token and a core-signed public step; also try a settings read previously refused to service callers, such as listSettings.",
+        "expect": [
+          "Every practice-area write is refused with scope_denied for both credentials and no practice-area record is created or changed.",
+          "Approved settings:write and a listed public operation cannot grant a practice-area service write.",
+          "Other settings reads keep their current permissions and delegation; listSettings is still refused to these callers."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F8-practice-area-writes",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0

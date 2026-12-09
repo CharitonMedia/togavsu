@@ -1820,7 +1820,24 @@ def _admin_lists(api: Contract) -> None:
         "getCustomFieldDefinition",
     ):
         method, path = api.operation_ids[operation_id].split(" ", 1)
-        api.spec["paths"][path][method]["x-togavsu-access"]["module_delegation"] = ("delegated_viewer_or_service_principal" if operation_id in ("getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition") else "delegated_viewer")
+        api.spec["paths"][path][method]["x-togavsu-access"]["module_delegation"] = ("delegated_viewer_or_service_principal" if operation_id in ("listPracticeArea", "getPracticeArea", "getCounty", "listPartyRole", "getPartyRole", "listCustomFieldDefinition", "getCustomFieldDefinition") else "delegated_viewer")
+    for operation_id in ("listPracticeArea", "getPracticeArea"):
+        method, path = api.operation_ids[operation_id].split(" ", 1)
+        operation = api.spec["paths"][path][method]
+        operation["description"] += (
+            " Modules need approved settings:read and may use a delegated viewer or their own service token."
+            " A core-signed public step must also list this operation in public_operations; listing one read does not grant the other."
+            " Service and public-step reads return only id, name and active per area, without audit metadata, creator identities,"
+            " matter types, stages, default folders or included extension data, even when include is requested."
+            " Viewer responses keep their existing fields and include behavior. Use active=true for the public picker"
+            " and pass the selected core id as practice_area_id to createMatter."
+            " Practice-area writes and other settings reads keep their existing access rules."
+        )
+        response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        row = response["properties"]["data"]["items"] if operation_id == "listPracticeArea" else response
+        viewer = dict(row)
+        row.clear()
+        row["oneOf"] = [viewer, {"$ref": "#/components/schemas/PracticeAreaDirectoryEntry"}]
     api.add(
         "post",
         "/api/v1/custom-field-definitions/{definition_id}/retire",
