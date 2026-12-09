@@ -116,7 +116,7 @@ curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_strong_model -d '{"v
 curl $C "${A[@]}" -X PATCH $BASE/api/v1/settings/ai.primary_fast_model -d '{"value":"<model>"}'
 ```
 
-Every provider refuses an empty `api_key`, `local` included. Doc Tender doesn't start on `local` alone; SKILL.md step 8 says what to do then.
+Hosted providers refuse an empty `api_key`. `local` takes `{"base_url": ...}` with no key, and with `ai.primary_provider` set to `local` that address alone starts Doc Tender.
 
 ## Modules
 

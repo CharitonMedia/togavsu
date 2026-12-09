@@ -1,7 +1,16 @@
 <form method="get" action="/practice/notes">
   <label>Search <input name="q" value="{{.Query}}"></label>
   <label>Matter id <input name="matter" value="{{.NoteMatter}}"></label>
+  {{if .NoteAuthors}}{{$author := .NoteAuthor}}
+  <label>Author
+    <select name="author">
+      <option value="">Anyone</option>
+      {{range .NoteAuthors}}<option value="{{.ID}}"{{if eq (print .ID) $author}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </label>
+  {{else}}
   <label>Author user id <input name="author" value="{{.NoteAuthor}}"></label>
+  {{end}}
   <label>Tag <input name="tag" value="{{.NoteTag}}"></label>
   <label>From <input name="from" value="{{.NoteFrom}}" type="date"></label>
   <label>To <input name="to" value="{{.NoteTo}}" type="date"></label>

@@ -304,6 +304,26 @@ func TestAIProviderKeys(t *testing.T) {
 	if r := x.admin.do("PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": key, "base_url": "ftp://models.example"}); r.code != http.StatusBadRequest {
 		t.Fatalf("non-http base_url: %d", r.code)
 	}
+	// A hosted provider still needs a key; the local endpoint runs with none.
+	if r := x.admin.do("PUT", "/api/v1/ai/providers/openai_compatible/key", map[string]any{"base_url": "https://models.example"}); r.code != http.StatusBadRequest {
+		t.Fatalf("compatible endpoint with no key: %d", r.code)
+	}
+	if r := x.admin.do("PUT", "/api/v1/ai/providers/local/key", map[string]any{}); r.code != http.StatusBadRequest {
+		t.Fatalf("local with nothing to set: %d", r.code)
+	}
+	local := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"base_url": "http://models.example:8080/v1"})
+	if local.json["configured"] != true || local.json["last4"] != nil {
+		t.Fatalf("local endpoint with no key: %s", local.body)
+	}
+	x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": "synthetic-local-key-LMNO"})
+	kept := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"base_url": "http://models.example:8081/v1"})
+	if kept.json["last4"] != "LMNO" {
+		t.Fatalf("base_url alone dropped the local key: %s", kept.body)
+	}
+	cleared := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/local/key", map[string]any{"api_key": ""})
+	if cleared.json["configured"] != true || cleared.json["last4"] != nil {
+		t.Fatalf("clearing the local key: %s", cleared.body)
+	}
 	set := x.admin.must(http.StatusOK, "PUT", "/api/v1/ai/providers/openai/key", map[string]any{"api_key": key})
 	if set.json["configured"] != true || set.json["last4"] != "WXYZ" || strings.Contains(set.body, key) {
 		t.Fatalf("set key: %s", set.body)
