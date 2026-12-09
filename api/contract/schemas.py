@@ -4214,7 +4214,7 @@ QUERY = {
     "tab": _query(
         "tab",
         {"type": "string"},
-        "Lists only the settings on this tab, such as agents_and_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way.",
+        "Lists only the settings on this tab, such as agents_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way.",
     ),
     "archived": _query("archived", {"type": "boolean"}, "Filter by the archived flag. Default lists omit archived rows."),
     "kind": _query("kind", {"type": "string"}, "Kind filter. The operation description lists the values."),

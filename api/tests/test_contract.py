@@ -1012,7 +1012,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(rows["api.page_size"]["default"], 50)
         self.assertEqual(rows["api.page_size"]["minimum"], 1)
         self.assertEqual(rows["api.page_size"]["maximum"], 10000)
-        self.assertEqual(rows["api.page_size"]["tab"], "agents_and_api")
+        self.assertEqual(rows["api.page_size"]["tab"], "agents_api")
         self.assertEqual(rows["api.max_page_size"]["default"], 200)
         self.assertEqual(rows["api.max_page_size"]["maximum"], 10000)
         self.assertEqual(rows["activity.page_size"]["maximum"], 500)
@@ -1161,7 +1161,7 @@ class ContractTest(unittest.TestCase):
         rows = {item["key"]: item for item in self.spec["x-togavsu-settings"]}
         # Go's settings registry has the backup passphrase as a secret on the Backups tab.
         passphrase = rows["backups.passphrase"]
-        self.assertEqual((passphrase["type"], passphrase["tab"], passphrase["secret"]), ("string", "backups_and_logs", True))
+        self.assertEqual((passphrase["type"], passphrase["tab"], passphrase["secret"]), ("string", "backups", True))
         for key, expected in PRD_SETTING_DEFAULTS.items():
             self.assertIn(key, rows, key)
             self.assertEqual(rows[key]["default"], expected, key)

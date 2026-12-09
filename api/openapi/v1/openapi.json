@@ -60974,7 +60974,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "Lists only the settings on this tab, such as agents_and_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way."
+            "description": "Lists only the settings on this tab, such as agents_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way."
           }
         ],
         "responses": {
@@ -96442,7 +96442,7 @@
     {
       "key": "backups.nightly_time",
       "type": "string",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": "01:00",
       "secret": false,
       "locked": false,
@@ -96451,7 +96451,7 @@
     {
       "key": "backups.local_retention_days",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -96462,7 +96462,7 @@
     {
       "key": "backups.test_restore_day",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 1,
       "secret": false,
       "locked": false,
@@ -96473,7 +96473,7 @@
     {
       "key": "backups.log_retention_days",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 400,
       "secret": false,
       "locked": false,
@@ -96484,7 +96484,7 @@
     {
       "key": "backups.passphrase",
       "type": "string",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": "",
       "secret": true,
       "locked": false,
@@ -96493,7 +96493,7 @@
     {
       "key": "api.webhook_attempts",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 8,
       "secret": false,
       "locked": false,
@@ -96504,7 +96504,7 @@
     {
       "key": "api.webhook_window_hours",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 24,
       "secret": false,
       "locked": false,
@@ -96515,7 +96515,7 @@
     {
       "key": "llms.show_firm_name",
       "type": "boolean",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": true,
       "secret": false,
       "locked": false,
@@ -96524,7 +96524,7 @@
     {
       "key": "llms.firm_paragraph",
       "type": "string",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": "",
       "secret": false,
       "locked": false,
@@ -96533,7 +96533,7 @@
     {
       "key": "api.page_size",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 50,
       "secret": false,
       "locked": false,
@@ -96544,7 +96544,7 @@
     {
       "key": "api.max_page_size",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 200,
       "secret": false,
       "locked": false,
@@ -96555,7 +96555,7 @@
     {
       "key": "api.idempotency_retention_hours",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 24,
       "secret": false,
       "locked": false,
@@ -96565,7 +96565,7 @@
     {
       "key": "api.bulk_batch_max",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 500,
       "secret": false,
       "locked": false,

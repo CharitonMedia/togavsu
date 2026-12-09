@@ -601,7 +601,7 @@
         "self.assertEqual(rows[\"api.page_size\"][\"default\"], 50)",
         "self.assertEqual(rows[\"api.page_size\"][\"minimum\"], 1)",
         "self.assertEqual(rows[\"api.page_size\"][\"maximum\"], 10000)",
-        "self.assertEqual(rows[\"api.page_size\"][\"tab\"], \"agents_and_api\")",
+        "self.assertEqual(rows[\"api.page_size\"][\"tab\"], \"agents_api\")",
         "self.assertEqual(rows[\"api.max_page_size\"][\"default\"], 200)",
         "self.assertEqual(rows[\"api.max_page_size\"][\"maximum\"], 10000)",
         "self.assertEqual(rows[\"activity.page_size\"][\"maximum\"], 500)",
