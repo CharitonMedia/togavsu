@@ -10,7 +10,7 @@ try {
  for(const staff of [true,false]) {
   const context=await browser.createBrowserContext();
   const page=await context.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
-  if(staff)await page.setCookie({name:plan.cookie,value:plan.session,url:plan.base});
+  if(staff)for(const c of plan.cookies)await page.setCookie({name:c.name,value:c.value,url:plan.base});
   await page.goto(plan.base+(staff?'/modules/final-portal/quick/capture':'/p/final-portal/start'));
   const frame=staff?page.frames().find(f=>f.url().includes('/m/final-portal/phone')):page.mainFrame();
   assert.ok(frame);

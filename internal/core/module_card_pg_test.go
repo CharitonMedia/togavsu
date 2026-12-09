@@ -133,13 +133,15 @@ quick_create:
 		if mods == "" {
 			t.Skip("TOGAVSU_UI_QC_NODE_MODULES is not set; Chromium and puppeteer-core required")
 		}
-		plan := map[string]any{"base": x.srv.URL, "session": x.staff.kit().Session(), "cookie": "togavsu_session"}
-		// Use the cookie's actual product name rather than assuming it in the browser.
+		plan := map[string]any{"base": x.srv.URL}
+		// Give the browser every cookie the staff client holds. Keeping only the last
+		// one dropped the session whenever another cookie followed it in the jar.
 		u, _ := url.Parse(x.srv.URL)
+		var cookies []map[string]string
 		for _, cookie := range x.staff.kit().HTTP.Jar.Cookies(u) {
-			plan["cookie"] = cookie.Name
-			plan["session"] = cookie.Value
+			cookies = append(cookies, map[string]string{"name": cookie.Name, "value": cookie.Value})
 		}
+		plan["cookies"] = cookies
 		raw, _ := json.Marshal(plan)
 		file := filepath.Join(t.TempDir(), "plan.json")
 		if err := os.WriteFile(file, raw, 0600); err != nil {
