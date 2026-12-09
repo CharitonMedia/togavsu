@@ -62,7 +62,18 @@ func (s *Service) PickedMatter(ctx context.Context, p domain.Principal, id domai
 
 // Attorneys lists active attorneys by name for the attorney picker. ok is false when
 // the user reader cannot list users, and the page falls back to a user id field.
-func (s *Service) Attorneys(ctx context.Context, p domain.Principal) (out []AttorneyChoice, ok bool, err error) {
+func (s *Service) Attorneys(ctx context.Context, p domain.Principal) ([]AttorneyChoice, bool, error) {
+	return s.roster(ctx, p, domain.RoleAttorney)
+}
+
+// Colleagues lists active admins, attorneys and staff by name, for the deadline
+// responsible and event attendee pickers. ok is false as for Attorneys.
+func (s *Service) Colleagues(ctx context.Context, p domain.Principal) ([]AttorneyChoice, bool, error) {
+	return s.roster(ctx, p, domain.RoleAdmin, domain.RoleAttorney, domain.RoleStaff)
+}
+
+// roster lists active users holding any of roles, sorted by name.
+func (s *Service) roster(ctx context.Context, p domain.Principal, roles ...domain.Role) (out []AttorneyChoice, ok bool, err error) {
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
 		return nil, false, err
 	}
@@ -80,12 +91,15 @@ func (s *Service) Attorneys(ctx context.Context, p domain.Principal) (out []Atto
 			if !u.Active {
 				continue
 			}
-			roles, err := domain.ParseRoles(u.Roles)
+			held, err := domain.ParseRoles(u.Roles)
 			if err != nil {
 				continue
 			}
-			if (domain.Principal{Roles: roles}).HasRole(domain.RoleAttorney) {
-				out = append(out, AttorneyChoice{ID: u.ID, Name: u.Name})
+			for _, role := range roles {
+				if (domain.Principal{Roles: held}).HasRole(role) {
+					out = append(out, AttorneyChoice{ID: u.ID, Name: u.Name})
+					break
+				}
 			}
 		}
 		if page.NextCursor == "" || page.NextCursor == f.Cursor {

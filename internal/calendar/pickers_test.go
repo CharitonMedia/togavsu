@@ -176,3 +176,52 @@ func TestAvailableDatesAttorneyPicker(t *testing.T) {
 		t.Fatalf("selected attorney missing: %s", html)
 	}
 }
+
+// The deadline Responsible field and the event attendee field pick active admins,
+// attorneys and staff by name when users can be listed, and fall back to user ids
+// when they can't. The attendee picker posts one value per person.
+func TestDeadlineAndAttendeePickers(t *testing.T) {
+	f := newFixture(t)
+	srv := f.server()
+	if _, html := get(t, srv.URL, f.staff, "/calendar/deadlines"); !strings.Contains(html, "Responsible user id") {
+		t.Fatal("no deadline fallback without a user lister")
+	}
+	if _, html := get(t, srv.URL, f.staff, "/calendar"); !strings.Contains(html, "user ids, separated by commas") {
+		t.Fatal("no attendee fallback without a user lister")
+	}
+
+	f.withRoster()
+	list, ok, err := f.svc.Colleagues(f.ctx, f.staff)
+	if err != nil || !ok {
+		t.Fatalf("colleagues: %v %v", ok, err)
+	}
+	var names []string
+	for _, c := range list {
+		names = append(names, c.Name)
+	}
+	if strings.Join(names, ",") != "Ada Attorney,Avery Admin,Otto Other,Sam Staff" {
+		t.Fatalf("colleagues: %v", names)
+	}
+
+	srv = f.server()
+	_, html := get(t, srv.URL, f.staff, "/calendar/deadlines")
+	if strings.Contains(html, "Responsible user id") || !strings.Contains(html, `<option value="">Me</option>`) ||
+		!strings.Contains(html, `<option value="`+string(f.attorney.UserID)+`">Ada Attorney</option>`) || strings.Contains(html, "Cal Client") {
+		t.Fatalf("deadline picker: %s", html)
+	}
+	_, html = get(t, srv.URL, f.staff, "/calendar")
+	if strings.Contains(html, "user ids, separated by commas") || !strings.Contains(html, `<option value="`+string(f.other.UserID)+`">Otto Other</option>`) ||
+		strings.Contains(html, `<option value="`+string(f.staff.UserID)+`">`) {
+		t.Fatalf("attendee picker: %s", html)
+	}
+	status, loc := postForm(t, srv.URL, f.staff, "/calendar/events", url.Values{"title": {"Picked meeting"}, "kind": {"client_meeting"},
+		"starts_at": {"2026-11-12T10:00"}, "ends_at": {"2026-11-12T11:00"}, "attend_me": {"on"},
+		"attendee_user_ids": {string(f.attorney.UserID), string(f.other.UserID)}})
+	if status != http.StatusSeeOther || !strings.HasPrefix(loc, "/calendar/events/") {
+		t.Fatalf("picked event: %d %s", status, loc)
+	}
+	e, err := f.svc.GetEvent(f.ctx, f.staff, domain.ID(strings.TrimPrefix(loc, "/calendar/events/")))
+	if err != nil || len(e.Attendees) != 3 || e.Attendees[1] != f.attorney.UserID || e.Attendees[2] != f.other.UserID {
+		t.Fatalf("picked attendees: %+v %v", e.Attendees, err)
+	}
+}

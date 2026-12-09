@@ -9,7 +9,12 @@ import (
 
 // grantCapture records refund_authorization credentials DeliverGrant receives.
 type grantCapture struct {
-	creds []string
+	creds    []string
+	settings map[string]string
+}
+
+func (g *grantCapture) ProcessorSetting(ctx context.Context, module, key string) (string, error) {
+	return g.settings[key], nil
 }
 
 func (g *grantCapture) Processor(ctx context.Context, module string) (map[string]bool, []string, bool, error) {
