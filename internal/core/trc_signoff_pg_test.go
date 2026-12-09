@@ -73,6 +73,13 @@ func TestTRC09SignoffReportPDF(t *testing.T) {
 	if strings.Contains(r.body, "5550004") {
 		t.Fatal("the report shows the full account number")
 	}
+	// No bank account number in the sign-off row or the saved file's record.
+	for _, q := range []string{`SELECT count(*) FROM trust_reconciliation_signoffs WHERE row_to_json(trust_reconciliation_signoffs)::text LIKE '%5550004%'`,
+		`SELECT count(*) FROM files WHERE row_to_json(files)::text LIKE '%5550004%'`} {
+		if n := f.count(q); n != 0 {
+			t.Fatalf("full account number stored: %s", q)
+		}
+	}
 	// Kept on the core's files as a trust record, hidden from the files screens and API.
 	if n := f.count(`SELECT count(*) FROM files WHERE financial_class = 'trust_record'`); n != 1 {
 		t.Fatalf("trust record files = %d", n)

@@ -25,7 +25,8 @@ type signoffScreen struct {
 	Live      *Signoff
 	CanSign   bool
 	CanReopen bool
-	// Unbalanced is the live worksheet result for an unsigned reconciliation.
+	// Balanced is today's worksheet result for an unsigned reconciliation, and
+	// UnbalancedAllowed is trust.recon_allow_unbalanced_signoff.
 	Balanced, UnbalancedAllowed bool
 	Sections                    []reportLink
 	Key                         string
