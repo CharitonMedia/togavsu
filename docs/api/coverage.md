@@ -89,6 +89,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels | `GET` | `/api/v1/contact-tags/{tag_id}` | `getContactTag` | required:getContactTag | admin, attorney, staff | contacts:read |
 | contact-channels | `PATCH` | `/api/v1/contact-tags/{tag_id}` | `updateContactTag` | required:updateContactTag | admin, attorney, staff | contacts:write |
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
+| contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
 | contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters` | `createMatter` | required:createMatter | admin, attorney, staff | matters:write |
@@ -302,6 +303,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | files, conversions | `GET` | `/api/v1/files/{file_id}/links` | `listFileLinks` | required:listFileLinks | admin, attorney, staff, accountant, client | files:read |
 | files | `POST` | `/api/v1/files/{file_id}/links` | `createFileLink` | required:createFileLink | admin, attorney, staff, client | files:write |
 | file-versions, quarantine | `GET` | `/api/v1/files/{file_id}/versions/{version_id}/download` | `downloadFileVersion` | required:downloadFileVersion | admin, attorney, staff, accountant, client | files:read |
+| file-share-links | `GET` | `/api/v1/files/{file_id}/share-link` | `getFileShareLink` | required:getFileShareLink | admin, attorney, staff | files:read, files:share |
+| file-share-links | `GET` | `/share/f/{share_token}` | `downloadFileShareLink` | required:downloadFileShareLink | public | none |
 | file-versions | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/restore` | `restoreFileVersion` | required:restoreFileVersion | admin, attorney, staff | files:write |
 | quarantine | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/quarantine` | `quarantineFileVersion` | required:quarantineFileVersion | admin, attorney, staff | files:write |
 | file-renditions | `GET` | `/api/v1/files/{file_id}/renditions` | `listFileRenditions` | required:listFileRenditions | admin, attorney, staff, accountant, client | files:read |
@@ -357,6 +360,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | doc-tender | `PUT` | `/api/v1/doc-tender/naming` | `putDocTenderNaming` | required:putDocTenderNaming | admin | doc_tender:write |
 | search | `GET` | `/api/v1/search` | `search` | required:search | admin, attorney, staff | search:use |
 | nav, client-portal | `GET` | `/api/v1/nav/client-context` | `getClientNavContext` | required:getClientNavContext | client | profile:read |
+| client-portal, modules | `GET` | `/api/v1/portal/links` | `getPortalLink` | required:getPortalLink | admin, attorney, staff | invoices:read |
 | nav | `GET` | `/api/v1/nav/context` | `getNavContext` | required:getNavContext | admin, attorney, staff, accountant | profile:read |
 | notifications | `GET` | `/api/v1/notifications` | `listNotification` | required:listNotification | admin, attorney, staff, accountant, client | notifications:read |
 | notifications | `POST` | `/api/v1/notifications` | `createNotification` | required:createNotification | admin, attorney, staff | notifications:write |
@@ -506,4 +510,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 500.
+Operations: 504.

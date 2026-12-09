@@ -926,7 +926,7 @@ func (s *Service) SendInvoice(ctx context.Context, p domain.Principal, id domain
 			firm := s.setting(t.ctx, "firm.name")
 			msg = &Message{
 				To: to, Subject: invoiceMailSubject(inv, firm),
-				Text:        invoiceMailText(inv, firm),
+				Text:        invoiceMailText(inv, firm, s.portalLink(t.ctx, inv.ID)),
 				Attachments: []Attachment{{Name: "invoice-" + inv.Number + ".pdf", ContentType: "application/pdf", Data: pdf}},
 			}
 			inv.SentTo = to
@@ -1013,16 +1013,28 @@ func invoiceMailSubject(inv Invoice, firm string) string {
 	return strings.TrimSpace(firm+" invoice "+inv.Number) + " for $" + money(inv.TotalCents)
 }
 
-func invoiceMailText(inv Invoice, firm string) string {
+func invoiceMailText(inv Invoice, firm, link string) string {
 	var b strings.Builder
 	if inv.ClientMessage != "" {
 		b.WriteString(inv.ClientMessage + "\n\n")
 	}
 	fmt.Fprintf(&b, "Invoice %s, dated %s, is attached.\nThe balance due is $%s, payable by %s.\n", inv.Number, inv.IssuedOn, money(inv.BalanceDueCents), inv.DueOn)
+	if link != "" {
+		// CORE-42: the same address GET /api/v1/portal/links returns for this invoice.
+		fmt.Fprintf(&b, "\nYou can see this invoice in your client portal after you sign in:\n%s\n", link)
+	}
 	if firm != "" {
 		b.WriteString("\n" + firm + "\n")
 	}
 	return b.String()
+}
+
+// portalLink is the invoice's client portal address, or "" when the core has none.
+func (s *Service) portalLink(ctx context.Context, id domain.ID) string {
+	if s.PortalLink == nil {
+		return ""
+	}
+	return s.PortalLink(ctx, id)
 }
 
 // UpdateInvoice patches the message, notes, dispute and issue date.

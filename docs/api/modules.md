@@ -178,15 +178,27 @@ On `PATCH /api/v1/me/contact`:
 - An omitted or null `phone` leaves it alone. A non-empty value must be E.164.
 - All supplied fields commit or roll back together.
 
+### Portal links
+
+`GET /api/v1/portal/links?kind=invoice|plan|payment_method&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. The caller must be able to read the record, so walls apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off.
+
 ## Contact phone actions
 
 Manifest `contact_phone_items` adds actions to a contact's phone rows and needs `contacts:read`. `GET /api/v1/modules/contact-phone-items?phone_id=` (`listContactPhoneItems`) returns the viewer's actions, paged. Contact screens and the sandboxed action frames run the same access check.
+
+## Phone lookup
+
+`GET /api/v1/contacts/lookup-phone?e164=` (`lookupContactPhone`, CORE-43) needs `contacts:read` and works with a viewer or the module's own token. It returns every contact whose current phone number is that E.164 number, with the contact's name, the phone's id, and the contact's open and on-hold matters by number and name. Stored numbers typed with spaces, dashes or brackets match too. Encode the plus as `%2B`. Walls apply: a walled matter the caller is outside of is left out, so a module's own token can get a contact with no matter. The kit has `modulekit.PhoneLookupPath`, `modulekit.PhoneLookupContact` and `coretest.Core.LookupPhone`.
 
 ## Files
 
 A module that publishes a file may set its `origin`.
 
 When a module asks for a zip archive, the core checks each of its `entries` as the viewer before the first byte goes out.
+
+### File share links
+
+`GET /api/v1/files/{file_id}/share-link` (`getFileShareLink`, CORE-44) needs `files:read` and `files:share`, and the caller must be able to read the file, so walls and attorney-only rules apply. It returns `{url, expires_at}`. The address, `https://{firm host}/share/f/{secret}`, needs no sign-in and serves the file's current version once; a second open, or an open after `files.share_link_minutes` (60 by default), answers 410. A file trashed, quarantined or walled away from the maker since answers 410 too. The core keeps only a hash of the secret and audits the link without it. The address appears only in the response that made it: hand it to the provider and never store, log or show it. The kit has `modulekit.GetFileShareLink` and `modulekit.FileShareScope`.
 
 ### Publishing as a person
 
@@ -206,6 +218,10 @@ Every non-targeted `file.*` event that names a file, including `file.updated`, `
 - A missing file service or file row fails closed. Other visibility errors stop the event from being queued.
 
 Targeted publication grants and books-reader filtering keep their own rules. Of the five first-party modules, only Documents subscribes to ordinary file events (`file.updated` and `file.trashed`), so this check withholds them for files its service principal can't read. LawPay and DocuSeal's `file.background_authorized` is a targeted grant and skips it. Purging a file that a module still links to returns `conflict` naming those modules. A purge never removes version or audit metadata.
+
+### Core update 3 events
+
+`invoices.sent` (beside `invoice.sent`), `invoices.due_soon` (once a day for each open invoice due today or in the next 14 days), `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted` (beside `calendar_event.*`), and the `payments.*` plan and autopay events go out on the same bus with the read scope of the record they name (`invoices:read`, `calendar:read`, `payments:read`) and the same wall rules. `invoices.*` and `payments.*` add `invoice_id`, `plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they apply; an invoice's `amount_cents` is its balance due. None carries card or bank details. An event sent under a second name has its own id.
 
 ## Payments and records
 

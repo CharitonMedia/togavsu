@@ -432,20 +432,28 @@ func (h *Handler) list(r *http.Request, p domain.Principal) (map[string]any, err
 // serve streams a verified download. A failed check after the headers are out
 // aborts the connection, so the client sees a broken transfer, never a clean one.
 func serve(w http.ResponseWriter, r *http.Request, d *Download) {
+	stream(w, r, d, r.URL.Query().Get("disposition") == "inline")
+}
+
+// ServeShared streams a share link's download (CORE-44) with the same protection as a
+// signed-in download: a plain preview type opens in the browser, and anything else
+// downloads as an attachment in a sandbox, so an uploaded HTML or SVG file never runs
+// as the firm's origin. The bytes are verified against the version's SHA-256 as they
+// go, and a failed check aborts the connection.
+func ServeShared(w http.ResponseWriter, r *http.Request, d *Download) {
+	stream(w, r, d, true)
+}
+
+// SharedHeaders answers a HEAD request on a share link with the headers ServeShared
+// would send and no body. d carries the version's details only.
+func SharedHeaders(w http.ResponseWriter, d Download) {
+	downloadHeaders(w, &d, true)
+	w.WriteHeader(http.StatusOK)
+}
+
+func stream(w http.ResponseWriter, r *http.Request, d *Download, inline bool) {
 	defer d.Close()
-	disp := "attachment"
-	if r.URL.Query().Get("disposition") == "inline" && previewable(d.MediaType) {
-		disp = "inline"
-	} else {
-		// Anything that is not a plain preview type downloads in a sandbox, so an
-		// uploaded HTML or SVG file never runs as this origin.
-		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	}
-	w.Header().Set("Content-Type", d.MediaType)
-	w.Header().Set("Content-Length", fmt.Sprint(d.Size))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": d.Name}))
-	w.Header().Set("X-Content-SHA256", d.SHA256)
-	w.Header().Set("X-Content-Type-Options", "nosniff")
+	downloadHeaders(w, d, inline)
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
@@ -453,6 +461,28 @@ func serve(w http.ResponseWriter, r *http.Request, d *Download) {
 	if _, err := io.Copy(w, d.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// downloadHeaders sets a download's headers. inline asks for in-browser display, which
+// only a plain preview type gets; anything else is an attachment in a sandbox.
+func downloadHeaders(w http.ResponseWriter, d *Download, inline bool) {
+	disp := "attachment"
+	if inline && previewable(d.MediaType) {
+		disp = "inline"
+	} else {
+		// Anything that is not a plain preview type downloads in a sandbox, so an
+		// uploaded HTML or SVG file never runs as this origin.
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
+	media := d.MediaType
+	if media == "" {
+		media = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", media)
+	w.Header().Set("Content-Length", fmt.Sprint(d.Size))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": d.Name}))
+	w.Header().Set("X-Content-SHA256", d.SHA256)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
 // previewable is what opens in the browser (PRD 8.19): PDFs, raster images, audio,
