@@ -41,6 +41,17 @@ class InventoryTests(unittest.TestCase):
                     "s3_and_dropbox_encryption_always_on",
                 })
 
+    def test_consultation_fee_switch_is_a_payments_setting(self):
+        switch = next(item for item in setting_defaults() if item["key"] == "lawpay.consult_fee_enabled")
+        self.assertEqual(switch["tab"], "Payments")
+        self.assertEqual(switch["value"], "on")
+        criterion = next(item for item in build_matrix() if item["id"] == "AC-029")
+        for kind, suffixes in (("positive", ("P2", "P3")), ("failure", ("F2", "F3"))):
+            ids = {case["id"] for case in criterion[kind]}
+            for suffix in suffixes:
+                self.assertIn(f"AC-029-{suffix}-lawpay.consult_fee_enabled", ids)
+        self.assertIn("intake-consult-fees", criterion["implementing_domains"])
+
     def test_time_increment_choices_are_not_a_separate_setting(self):
         choices = next(item for item in DEFAULTS if item["key"] == "time_increment_choices")
         self.assertFalse(choices["setting"])
