@@ -102,6 +102,26 @@ Money > Payments lists payments you can see. Each row shows the date received, m
 
 A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
+## Payment plans {#billing-plans}
+<!-- path: /billing/plans/{id} | where: Matter screen > Billing > Payment plans | keywords: payment plan, installments, down payment, recurring, past due, authorize, phone enrollment, cancel plan -->
+A payment plan lets a client pay a balance in equal installments that LawPay charges on a schedule. Plans need built-in LawPay, or a payment module that supports plans. Without one, the matter's Billing tab says so and has no button.
+
+On the matter's Billing tab, click **New payment plan**. Pick who pays, the total, the down payment, how many installments, how often (every week, every two weeks, or every month) and the first installment date. Pick trust or operating; operating shows only when **Plans can pay operating** is on and the plan has invoices to pay. Click **Show the schedule** to see every charge before you save. The installments are equal, and any leftover cents go on the down payment. Click **Send the plan** to save it.
+
+Togavsu emails the payer a link to the plan page in the client portal. While the plan is offered, you can click **Change the plan** or **Withdraw the plan** on its page.
+
+The client reads the plan and the authorization text, enters a card or bank account in LawPay's secure fields, and ticks the box to authorize. LawPay charges the down payment and sets up the recurring charges. If LawPay doesn't return a recurring charge id, the plan becomes **Setup failed** and the missed-charge email goes out.
+
+When **Staff can enroll by phone** is on, staff can click **Enroll by phone** on the plan page and enter the client's card or bank account while the client listens to the authorization text.
+
+Togavsu checks LawPay for charged installments on the **Plan check interval** and whenever LawPay sends a notice. Each installment is recorded once, by its LawPay transaction id. A trust plan records a trust deposit. An operating plan records a payment applied to the plan's invoices, oldest first.
+
+When an installment fails, the plan becomes **Past due**. The people picked in **Who hears about failed installments** get a notice and an email, and the client gets an email with a link to change the card or bank account. Togavsu never retries a charge. Staff can click **Take this payment** on a failed installment to charge it once by phone.
+
+Click **Cancel the plan** to stop the remaining charges. Closing a matter with a running plan shows a warning first, because LawPay keeps charging until the plan is cancelled.
+
+An agent with `payments:write` can offer a plan through the API or MCP. Only the client on the portal page, or staff on the phone page, can authorize one.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.

@@ -249,5 +249,15 @@ Togavsu doesn't retry a No-Go on its own. When something goes wrong:
 
 The conflict audit seal is separate from the trust ledger seal. Once sealed, a conflict audit record can only gain new login attempts, and no conflict audit record can be deleted.
 
+### Payment plans
+The Payment plans and autopay group on this tab holds the plan settings:
+- **Plans can pay operating** lets a plan pay invoices through operating. It's off by default, so every plan is a trust deposit.
+- **Staff can enroll by phone** lets staff take a client's authorization on a call. It's on by default.
+- **Plan authorization text** is what the client agrees to. Each plan keeps a copy of the words the client saw.
+- **Plan check interval** is how often Togavsu asks LawPay which installments it charged. The default is 60 minutes.
+- **Who hears about failed installments** picks the lead attorney, the admins, or both. The client always gets an email.
+
+See [Payment plans](/help/topics/billing-plans) for the flow.
+
 ### Modules and agents read the LawPay public key from the API
 The Hosted Fields public key is available through `GET /api/v1/payments/hosted-fields`, with `payments:read`, and in the core's card window for approved modules. The window checks the module and its staff context or public step. The other pay pages don't carry the key. The LawPay secret key stays sealed. A client, or a module acting for a client, can make that client's payments the way the portal does and nothing more. While a token acts for a client, payment or trust write access still won't let it record any other payment or trust entry.
