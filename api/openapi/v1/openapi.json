@@ -61769,7 +61769,7 @@
       "put": {
         "operationId": "putAiProviderKey",
         "summary": "Set an AI provider key",
-        "description": "Stores the key encrypted. The response doesn't echo it.",
+        "description": "Stores the key encrypted. The response doesn't echo it. The local provider can run with no key.",
         "tags": [
           "AI"
         ],
@@ -88482,16 +88482,13 @@
         "additionalProperties": false,
         "properties": {
           "api_key": {
-            "type": "string",
-            "minLength": 1
+            "type": "string"
           },
           "base_url": {
             "type": "string"
           }
         },
-        "required": [
-          "api_key"
-        ]
+        "description": "Hosted providers need api_key. The local provider may send base_url alone, which keeps any stored key, or an empty api_key, which clears it."
       },
       "ProviderCheck": {
         "type": "object",

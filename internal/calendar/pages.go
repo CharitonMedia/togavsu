@@ -85,6 +85,10 @@ type calendarData struct {
 	Weeks                              [][]dayCell
 	Days                               []dayCell
 	Kinds                              []string
+	// Attendee picker: colleagues other than the viewer. HasRoster is false when users
+	// cannot be listed, and the form takes user ids.
+	Colleagues []AttorneyChoice
+	HasRoster  bool
 }
 
 func (h *Handler) pageRoutes(m *http.ServeMux) {
@@ -381,6 +385,14 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		data.Days = cells
 	}
+	if list, ok, err := h.Svc.Colleagues(ctx, p); err == nil && ok {
+		data.HasRoster = true
+		for _, c := range list {
+			if c.ID != p.UserID {
+				data.Colleagues = append(data.Colleagues, c)
+			}
+		}
+	}
 	v := view{Title: "Calendar", Data: data}
 	h.chrome(r, p, &v)
 	if err := h.arrange(r, p, &v, PageCalendar); err != nil {
@@ -434,7 +446,11 @@ func (h *Handler) createEventPost(w http.ResponseWriter, r *http.Request) {
 		h.pageErr(w, r, err)
 		return
 	}
-	att := splitIDs(r.FormValue("attendee_user_ids"))
+	// The picker posts one value per attendee; the older field posts ids with commas.
+	var att []domain.ID
+	for _, v := range r.Form["attendee_user_ids"] {
+		att = append(att, splitIDs(v)...)
+	}
 	if r.FormValue("attend_me") == "on" {
 		att = append([]domain.ID{p.UserID}, att...)
 	}
@@ -487,6 +503,9 @@ type deadlinesData struct {
 	From, To, Status, MatterID, ResponsibleUserID string
 	IncludeOverdue                                bool
 	Rows                                          []deadlineRow
+	// Responsible picker; HasRoster is false when users cannot be listed.
+	Colleagues []AttorneyChoice
+	HasRoster  bool
 }
 
 // deadlinesPage is where the upcoming deadlines widget opens. It reads the same
@@ -505,6 +524,9 @@ func (h *Handler) deadlinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data := deadlinesData{From: f.From, To: f.To, Status: f.Status, MatterID: string(f.MatterID),
 		ResponsibleUserID: string(f.ResponsibleUserID), IncludeOverdue: f.IncludeOverdue}
+	if list, ok, err := h.Svc.Colleagues(r.Context(), p); err == nil && ok {
+		data.Colleagues, data.HasRoster = list, true
+	}
 	names := h.rows(r)
 	for _, d := range rows {
 		data.Rows = append(data.Rows, names.deadline(d))

@@ -3764,7 +3764,11 @@ SCHEMAS = _register(
             ["provider", "configured"],
             "Provider status. The API key is never returned.",
         ),
-        "AiKey": _obj({"api_key": {"type": "string", "minLength": 1}, "base_url": {"type": "string"}}, ["api_key"]),
+        "AiKey": _obj(
+            {"api_key": {"type": "string"}, "base_url": {"type": "string"}},
+            [],
+            "Hosted providers need api_key. The local provider may send base_url alone, which keeps any stored key, or an empty api_key, which clears it.",
+        ),
         "ProviderCheck": _obj({"ok": {"type": "boolean"}, "detail": {"type": "string"}}, ["ok"]),
         "AiCallRequest": _obj(
             {"task": {"type": "string", "minLength": 1}, "input": {"type": "object", "additionalProperties": True}, "matter_id": _null(_uuid())},
