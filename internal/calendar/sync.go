@@ -66,6 +66,15 @@ func redact(row Event) Event {
 	return row
 }
 
+// summaryOf is the activity line for a write to row. The activity feed reaches every
+// staff user, so an event from a user's own outside calendar is only Busy there.
+func summaryOf(row Event) string {
+	if row.BusyOnly {
+		return BusyTitle
+	}
+	return row.Title
+}
+
 // viewFor is row as p may see it.
 func viewFor(p domain.Principal, row Event) Event {
 	if busyOnlyFor(p, row) {
@@ -168,7 +177,7 @@ func (s *Service) RestoreEvent(ctx context.Context, p domain.Principal, row Even
 			return nil
 		},
 		func(ctx context.Context) error { return s.d.Store.DeleteEvent(ctx, row.ID) },
-		"calendar_event", row.ID, row.MatterID, "calendar_event.restored", row.Title,
+		"calendar_event", row.ID, row.MatterID, "calendar_event.restored", summaryOf(row),
 		append(eventChanges(Event{}, row), change{"deleted", "true", "false"}))
 	if err != nil {
 		if w != nil {

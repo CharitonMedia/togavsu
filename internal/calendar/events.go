@@ -316,7 +316,7 @@ func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain
 			return step.write(ctx)
 		},
 		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, before) },
-		"calendar_event", next.ID, next.MatterID, "calendar_event.updated", next.Title, eventChanges(prev, next)))
+		"calendar_event", next.ID, next.MatterID, "calendar_event.updated", summaryOf(next), eventChanges(prev, next)))
 	if err != nil {
 		return Event{}, err
 	}
@@ -364,7 +364,7 @@ func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain
 			return nil
 		},
 		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, before) },
-		"calendar_event", prev.ID, prev.MatterID, "calendar_event.deleted", prev.Title, changes)
+		"calendar_event", prev.ID, prev.MatterID, "calendar_event.deleted", summaryOf(prev), changes)
 }
 
 // ListEvents returns visible events overlapping the filter window, by start.

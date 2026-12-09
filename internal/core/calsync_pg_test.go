@@ -338,6 +338,11 @@ func TestCalendarSyncOutsideOnlyEvents(t *testing.T) {
 		}
 	}
 	s.staff.must(http.StatusForbidden, "PATCH", "/api/v1/calendar-events/"+id, map[string]any{"title": "Peek"})
+	// Riley edits her own event; the firm's activity feed still shows only Busy.
+	s.riley.must(http.StatusOK, "PATCH", "/api/v1/calendar-events/"+id, map[string]any{"location": "Main Street, suite 2"})
+	if feed := s.staff.must(http.StatusOK, "GET", "/api/v1/events", nil).body; strings.Contains(feed, "Dentist") || strings.Contains(feed, "Main Street") {
+		t.Fatalf("the activity feed shows Riley's own event: %s", feed)
+	}
 	busy := s.admin.must(http.StatusOK, "GET", "/api/v1/calendar-events?view=busy&user_id="+s.rileyID+window, nil)
 	if blocks := busy.json["data"].([]any); len(blocks) != 1 || strings.Contains(busy.body, "Dentist") {
 		t.Fatalf("CORE-45 busy blocks %s", busy.body)
