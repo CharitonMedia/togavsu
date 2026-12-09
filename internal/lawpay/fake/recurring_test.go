@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -337,3 +338,149 @@ func TestZoneControlsToday(t *testing.T) {
 
 // The fake satisfies the gateway interface the core uses.
 var _ adapters.LawPay = (*LawPay)(nil)
+
+// unclearCase is one call for the unclear-outcome tests. applied reports whether the write
+// took effect at 8am; reads leave it nil.
+type unclearCase struct {
+	name    string
+	call    func(f *LawPay, rcID, chID, key string) error
+	applied func(f *LawPay, rcID string, before int) bool
+}
+
+func unclearCases() []unclearCase {
+	newIDs := func(f *LawPay, _ string, before int) bool { return len(f.RecurringIDs()) > before }
+	cancelled := func(f *LawPay, rcID string, _ int) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.recs[rcID].r.Status == adapters.RecurringCancelled
+	}
+	return []unclearCase{
+		{"Charge", func(f *LawPay, _, _, key string) error {
+			_, err := f.Charge(ctx, adapters.ChargeRequest{AccountID: "trust", TokenID: CardToken, AmountCents: 10000, IdempotencyKey: key,
+				Recurring: &adapters.RecurringElement{AmountCents: 10000, Schedule: monthly("2026-12-10"), MaxOccurrences: 11, MaxAmountCents: 110000}})
+			return err
+		}, newIDs},
+		{"CreateRecurring", func(f *LawPay, _, _, key string) error {
+			_, err := f.CreateRecurring(ctx, adapters.RecurringRequest{AccountID: "trust", TokenID: CardToken, AmountCents: 100, Schedule: monthly("2026-12-10"), MaxOccurrences: 2, IdempotencyKey: key})
+			return err
+		}, newIDs},
+		{"GetRecurring", func(f *LawPay, rc, _, _ string) error { _, err := f.GetRecurring(ctx, rc); return err }, nil},
+		{"ListOccurrences", func(f *LawPay, rc, _, _ string) error { _, err := f.ListOccurrences(ctx, rc); return err }, nil},
+		{"UpdateRecurringMethod", func(f *LawPay, rc, _, key string) error {
+			_, err := f.UpdateRecurringMethod(ctx, rc, "tok_test_card_2", key)
+			return err
+		}, func(f *LawPay, rc string, _ int) bool { return f.RecurringToken(rc) == "tok_test_card_2" }},
+		{"UpdateRecurringSchedule", func(f *LawPay, rc, _, key string) error {
+			_, err := f.UpdateRecurringSchedule(ctx, rc, adapters.Schedule{Start: "2026-12-20", IntervalUnit: adapters.IntervalDay, IntervalDelay: 3}, key)
+			return err
+		}, func(f *LawPay, rc string, _ int) bool {
+			r, _ := f.GetRecurring(ctx, rc)
+			return r.Schedule.IntervalUnit == adapters.IntervalDay
+		}},
+		{"CancelRecurring", func(f *LawPay, rc, _, key string) error { _, err := f.CancelRecurring(ctx, rc, key); return err }, cancelled},
+		{"ScheduleFromCharge", func(f *LawPay, _, ch, key string) error {
+			_, err := f.ScheduleFromCharge(ctx, adapters.ScheduleRequest{ChargeID: ch, AmountCents: 75000, Schedule: monthly("2026-12-20"), MaxOccurrences: 1, IdempotencyKey: key})
+			return err
+		}, newIDs},
+		{"GetScheduled", func(f *LawPay, rc, _, _ string) error { _, err := f.GetScheduled(ctx, rc); return err }, nil},
+		{"CancelScheduled", func(f *LawPay, rc, _, key string) error { _, err := f.CancelScheduled(ctx, rc, key); return err }, cancelled},
+	}
+}
+
+// unclearSetup makes a fake with one recurring charge and one plain charge to schedule from.
+func unclearSetup(t *testing.T) (f *LawPay, rcID, chID string) {
+	t.Helper()
+	f = newFake()
+	r, err := f.CreateRecurring(ctx, adapters.RecurringRequest{AccountID: "trust", TokenID: CardToken, AmountCents: 100, Schedule: monthly("2026-12-10"), MaxOccurrences: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch, err := f.Charge(ctx, adapters.ChargeRequest{AccountID: "trust", TokenID: CardToken, AmountCents: 500})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return f, r.ID, ch.ID
+}
+
+// PLN-03, PLN-06, PLN-13: every call has an unclear outcome. "network" means 8am never saw
+// the call: the caller gets ErrNetwork and nothing changes. The error names no token.
+func TestEveryCallUnclearOutcomeNetworkPLN03PLN06PLN13(t *testing.T) {
+	for _, tc := range unclearCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			f, rc, ch := unclearSetup(t)
+			before, calls := len(f.RecurringIDs()), f.Calls()
+			f.Script("network")
+			err := tc.call(f, rc, ch, "k-net")
+			if !errors.Is(err, ErrNetwork) {
+				t.Fatalf("want ErrNetwork, got %v", err)
+			}
+			if strings.Contains(err.Error(), CardToken) {
+				t.Fatalf("error names the token: %v", err)
+			}
+			if f.Calls() != calls+1 || len(f.next) != 0 {
+				t.Fatalf("calls %d script %v", f.Calls()-calls, f.next)
+			}
+			if tc.applied != nil && tc.applied(f, rc, before) {
+				t.Fatal("a call 8am never saw took effect")
+			}
+			// The same call goes through once the network is back.
+			if err := tc.call(f, rc, ch, "k-net"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.applied != nil && !tc.applied(f, rc, before) {
+				t.Fatal("the repeat did not take effect")
+			}
+		})
+	}
+}
+
+// PLN-03, PLN-06: the other unclear outcome. "lost" makes 8am carry out the write and then
+// drops its answer, as with plan authorization's payment_outcome_unknown (PRD 5.5). The
+// write took effect; a repeat with the same idempotency key gets the first answer and makes
+// nothing new.
+func TestEveryWriteUnclearOutcomeLostAnswerPLN03PLN06(t *testing.T) {
+	for _, tc := range unclearCases() {
+		if tc.applied == nil {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			f, rc, ch := unclearSetup(t)
+			before, charges := len(f.RecurringIDs()), f.ChargeCalls
+			f.Script("lost")
+			if err := tc.call(f, rc, ch, "k-lost"); !errors.Is(err, ErrNetwork) {
+				t.Fatalf("want ErrNetwork, got %v", err)
+			}
+			if len(f.next) != 0 {
+				t.Fatalf("script left %v", f.next)
+			}
+			if !tc.applied(f, rc, before) {
+				t.Fatal("the write did not take effect at 8am")
+			}
+			ids := len(f.RecurringIDs())
+			if err := tc.call(f, rc, ch, "k-lost"); err != nil {
+				t.Fatalf("replay: %v", err)
+			}
+			if len(f.RecurringIDs()) != ids {
+				t.Fatalf("the replay made a new charge: %v", f.RecurringIDs())
+			}
+			if tc.name != "Charge" && f.ChargeCalls != charges {
+				t.Fatalf("%d charge calls", f.ChargeCalls-charges)
+			}
+		})
+	}
+}
+
+// Reads take no "lost": it stays queued for the next write.
+func TestLostIsOnlyForWrites(t *testing.T) {
+	f, rc, _ := unclearSetup(t)
+	f.Script("lost")
+	if _, err := f.GetRecurring(ctx, rc); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.next) != 1 {
+		t.Fatal(f.next)
+	}
+	if _, err := f.CancelRecurring(ctx, rc, ""); !errors.Is(err, ErrNetwork) {
+		t.Fatal(err)
+	}
+}

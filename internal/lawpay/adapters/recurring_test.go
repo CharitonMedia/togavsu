@@ -2,6 +2,7 @@ package adapters
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -369,5 +371,93 @@ func TestRecurringAnswersCarryNoSecretOrTokenPLN13(t *testing.T) {
 	_, err := gErr.CreateRecurring(ctx, RecurringRequest{AccountID: "a", TokenID: testToken, AmountCents: 1, Schedule: monthly})
 	if err == nil || strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), testSecret) {
 		t.Fatalf("error %v", err)
+	}
+}
+
+// everyCall runs each of the ten calls once with a known id, token and key.
+func everyCall() map[string]func(*LawPayHTTP) error {
+	ctx := context.Background()
+	return map[string]func(*LawPayHTTP) error{
+		"Charge": func(g *LawPayHTTP) error {
+			_, err := g.Charge(ctx, ChargeRequest{AccountID: "a", TokenID: testToken, AmountCents: 1, IdempotencyKey: "k",
+				Recurring: &RecurringElement{AmountCents: 1, Schedule: monthly, MaxOccurrences: 11, MaxAmountCents: 110000}})
+			return err
+		},
+		"CreateRecurring": func(g *LawPayHTTP) error {
+			_, err := g.CreateRecurring(ctx, RecurringRequest{AccountID: "a", TokenID: testToken, AmountCents: 1, Schedule: monthly, IdempotencyKey: "k"})
+			return err
+		},
+		"GetRecurring":    func(g *LawPayHTTP) error { _, err := g.GetRecurring(ctx, "rc_1"); return err },
+		"ListOccurrences": func(g *LawPayHTTP) error { _, err := g.ListOccurrences(ctx, "rc_1"); return err },
+		"UpdateRecurringMethod": func(g *LawPayHTTP) error {
+			_, err := g.UpdateRecurringMethod(ctx, "rc_1", testToken, "k")
+			return err
+		},
+		"UpdateRecurringSchedule": func(g *LawPayHTTP) error {
+			_, err := g.UpdateRecurringSchedule(ctx, "rc_1", monthly, "k")
+			return err
+		},
+		"CancelRecurring": func(g *LawPayHTTP) error { _, err := g.CancelRecurring(ctx, "rc_1", "k"); return err },
+		"ScheduleFromCharge": func(g *LawPayHTTP) error {
+			_, err := g.ScheduleFromCharge(ctx, ScheduleRequest{ChargeID: "ch_1", AmountCents: 1, Schedule: monthly, MaxOccurrences: 1, IdempotencyKey: "k"})
+			return err
+		},
+		"GetScheduled":    func(g *LawPayHTTP) error { _, err := g.GetScheduled(ctx, "sc_1"); return err },
+		"CancelScheduled": func(g *LawPayHTTP) error { _, err := g.CancelScheduled(ctx, "sc_1", "k"); return err },
+	}
+}
+
+// PLN-13: an unclear outcome on every call. The transport fails either before the request
+// leaves or after 8am has it and the answer is lost. Either way the caller gets the transport
+// error, never a LawPayError or a result, and the error holds no secret key or token. The
+// adapter never sends the call a second time.
+func TestEveryCallUnclearOutcomePLN13(t *testing.T) {
+	for name, call := range everyCall() {
+		for _, mode := range []string{"before", "lost"} {
+			t.Run(name+"/"+mode, func(t *testing.T) {
+				var reached atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					reached.Add(1)
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, recurringJSON)
+				}))
+				t.Cleanup(srv.Close)
+				base, _ := url.Parse(srv.URL)
+				var sent int
+				client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Host != base.Host {
+						return nil, fmt.Errorf("outside host refused: %s", r.URL.Host)
+					}
+					sent++
+					if mode == "lost" {
+						resp, err := http.DefaultTransport.RoundTrip(r)
+						if err != nil {
+							return nil, err
+						}
+						resp.Body.Close()
+					}
+					return nil, errors.New("synthetic connection reset")
+				})}
+				g := NewLawPayHTTP(srv.URL+"/v1", testSecret, client)
+				g.Zone, g.Now = chicago(t), func() time.Time { return fixedNow }
+				err := call(g)
+				var le *LawPayError
+				if err == nil || errors.As(err, &le) || !strings.Contains(err.Error(), "synthetic connection reset") {
+					t.Fatalf("got %#v", err)
+				}
+				for _, secret := range []string{testSecret, testToken, base64.StdEncoding.EncodeToString([]byte(testSecret + ":"))} {
+					if strings.Contains(err.Error(), secret) {
+						t.Fatalf("error holds %q: %v", secret, err)
+					}
+				}
+				var wantReached int32
+				if mode == "lost" {
+					wantReached = 1
+				}
+				if sent != 1 || reached.Load() != wantReached {
+					t.Fatalf("sent %d reached %d", sent, reached.Load())
+				}
+			})
+		}
 	}
 }

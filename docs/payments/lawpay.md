@@ -116,6 +116,8 @@ PRD 5.3: LawPay holds the schedule and charges on its own dates, and Togavsu rec
 
 A schedule is `{start, interval_unit, interval_delay}`: `start` is a date such as `2026-12-10`, `interval_unit` is `DAY`, `WEEK` or `MONTH`, and weekly, every two weeks and monthly are `WEEK` 1, `WEEK` 2 and `MONTH` 1. 8am won't start a schedule on the day it's made, so the adapter refuses a start of today or earlier in the firm's time zone (`LawPayHTTP.Zone`, UTC when unset) before it calls 8am, with a validation error on `schedule.start`. `adapters.CheckStart` and `adapters.CheckSchedule` run the same check for forms.
 
+When the connection fails, the call returns the transport error as it is, never a `LawPayError` or a result, and the adapter doesn't send it again. The outcome is unclear: 8am may or may not have carried out a write. The error holds no secret key or token. Callers never send a charge again; they read the charge or recurring charge to find out.
+
 Recurring charge statuses are `ACTIVE`, `COMPLETED` and `CANCELED`. Occurrence statuses are `PENDING`, `PAID`, `FAILED` and `IGNORED`. Answers never carry the token or card digits: the adapter reads only the method type.
 
 Where 8am's reference leaves a name open, the adapter makes these choices, each kept in `recurring.go`: a scheduled charge is read and cancelled as a recurring charge (8am answers `ScheduleFromCharge` with a recurring charge object), the charge answer names its recurring charge in `recurring_charge_id`, and an occurrence list may come bare or wrapped as `{"data": [...]}`.
@@ -130,5 +132,6 @@ The demo build answers every one of these calls with `adapters.ErrNotSupported` 
 - Occurrence switches: `OccurrenceOutcomes(id, ...)` queues `fake.Paid`, `fake.Decline` or `fake.Pending` for one schedule's next occurrences, `DefaultOutcome` sets the rest (paid unless changed), and `SettleOccurrence` decides a pending or failed one later. A paid occurrence makes a completed transaction readable with `Transaction`.
 - `RecurringToken(id)` shows the token a schedule now charges, and `RecurringIDs` lists every schedule.
 - `Script` takes `no_recurring_id` (the charge completes with no recurring charge), `network`, `invalid`, `not_found` and, for `CreateRecurring`, `decline`.
+- Two unclear outcomes. `network` means 8am never saw the call: the caller gets `fake.ErrNetwork` and nothing changes. `lost` is for writes (the charge, `CreateRecurring`, both updates, both cancels and `ScheduleFromCharge`): 8am carries out the write, then the answer is lost and the caller gets `fake.ErrNetwork`. A repeat with the same idempotency key gets the first answer. Reads leave `lost` queued for the next write.
 - A repeated idempotency key with the same request returns the first answer and makes nothing new; with a different request it's a 409 `idempotency_conflict`.
 - `RecurringCalls` counts each call by method name.
