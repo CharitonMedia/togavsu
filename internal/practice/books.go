@@ -114,7 +114,7 @@ func (s *Service) BooksContact(ctx context.Context, id domain.ID) (BooksContact,
 	if err != nil {
 		return BooksContact{}, missing(err, "contact")
 	}
-	today := s.clock().Format("2006-01-02")
+	today := s.today(ctx)
 	out := BooksContact{
 		ID: row.ID, Kind: row.Kind, GivenName: row.GivenName, FamilyName: row.FamilyName,
 		Archived: row.Archived,

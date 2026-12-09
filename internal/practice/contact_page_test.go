@@ -836,7 +836,7 @@ func TestEditEmailVersionsTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	today := f.svc.today()
+	today := f.svc.today(ctx)
 	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/emails/"+string(old.ID),
 		url.Values{"email": {"lia@new.example"}, "label": {"home"}, "primary": {"1"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {
@@ -902,7 +902,7 @@ func TestEditAddressVersionsTheRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	today := f.svc.today()
+	today := f.svc.today(ctx)
 	code, location, body := postPage(t, f.svc, f.staff, "/practice/contacts/"+string(row.ID)+"/addresses/"+string(old.ID),
 		url.Values{"address_label": {"home"}, "line1": {"9 Oak St"}, "city": {"Kirksville"}, "region": {"MO"}, "postal_code": {"63501"}, "primary": {"1"}})
 	if code != http.StatusSeeOther || strings.Contains(location, "error=") {

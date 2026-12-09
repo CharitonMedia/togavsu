@@ -189,7 +189,7 @@ func (s *Service) ChangePhone(ctx context.Context, p domain.Principal, id domain
 		return prev, nil
 	}
 	if from == "" {
-		from = s.clock().Format("2006-01-02")
+		from = s.today(ctx)
 	}
 	if !validDate(from) {
 		return domain.ContactPhone{}, domain.Invalid("effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14")

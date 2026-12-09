@@ -470,7 +470,7 @@ func (h *Handler) contactPhonePost(w http.ResponseWriter, r *http.Request) {
 	} else {
 		var e164 string
 		if e164, err = NormalizePhone(f.Get("phone")); err == nil {
-			_, err = h.Svc.AddPhone(ctx, p, id, strings.TrimSpace(f.Get("label")), e164, h.Svc.today(), f.Get("primary") != "")
+			_, err = h.Svc.AddPhone(ctx, p, id, strings.TrimSpace(f.Get("label")), e164, h.Svc.today(ctx), f.Get("primary") != "")
 		}
 	}
 	h.contactBack(w, r, id, "info", "", err)
@@ -494,7 +494,7 @@ func (h *Handler) ownedPhone(r *http.Request, p domain.Principal, contact, id do
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("phone")
 	}
-	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+	if err == nil && !current(row.EffectiveTo, h.Svc.today(r.Context())) {
 		err = domain.Invalid("phone", "this phone was already removed")
 	}
 	return err
@@ -514,7 +514,7 @@ func (h *Handler) contactEmailPost(w http.ResponseWriter, r *http.Request) {
 			_, err = h.Svc.EditEmail(ctx, p, emailID, f.Get("email"), f.Get("label"), f.Get("primary") != "")
 		}
 	} else {
-		_, err = h.Svc.AddEmail(ctx, p, id, strings.TrimSpace(f.Get("label")), f.Get("email"), h.Svc.today(), f.Get("primary") != "")
+		_, err = h.Svc.AddEmail(ctx, p, id, strings.TrimSpace(f.Get("label")), f.Get("email"), h.Svc.today(ctx), f.Get("primary") != "")
 	}
 	h.contactBack(w, r, id, "info", "", err)
 }
@@ -537,7 +537,7 @@ func (h *Handler) ownedEmail(r *http.Request, p domain.Principal, contact, id do
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("email")
 	}
-	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+	if err == nil && !current(row.EffectiveTo, h.Svc.today(r.Context())) {
 		err = domain.Invalid("email", "this email was already removed")
 	}
 	return err
@@ -559,7 +559,7 @@ func (h *Handler) contactAddressPost(w http.ResponseWriter, r *http.Request) {
 	} else if !addressGiven(addr) {
 		err = domain.Invalid("line1", "enter a street, city, or ZIP")
 	} else {
-		addr.ContactID, addr.EffectiveFrom, addr.Country = id, h.Svc.today(), "US"
+		addr.ContactID, addr.EffectiveFrom, addr.Country = id, h.Svc.today(ctx), "US"
 		_, err = h.Svc.AddAddress(ctx, p, addr)
 	}
 	h.contactBack(w, r, id, "info", "", err)
@@ -583,7 +583,7 @@ func (h *Handler) ownedAddress(r *http.Request, p domain.Principal, contact, id 
 	if err == nil && row.ContactID != contact {
 		err = domain.NotFound("address")
 	}
-	if err == nil && !current(row.EffectiveTo, h.Svc.today()) {
+	if err == nil && !current(row.EffectiveTo, h.Svc.today(r.Context())) {
 		err = domain.Invalid("address", "this address was already removed")
 	}
 	return err
