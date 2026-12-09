@@ -91,6 +91,11 @@ func (h *Handler) Routes() http.Handler {
 		api("PATCH "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 			h.patchType(w, r, p, t.expense, t.param)
 		})
+		api("DELETE "+t.path+"/{"+t.param+"}", func(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+			h.write(w, r, p, nil, func() (int, any, error) {
+				return http.StatusNoContent, nil, h.Svc.DeleteType(r.Context(), p, t.expense, domain.ID(r.PathValue(t.param)))
+			})
+		})
 	}
 	api("GET /api/v1/time-entries", h.listTime)
 	api("POST /api/v1/time-entries", h.createTime)

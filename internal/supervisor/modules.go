@@ -200,6 +200,7 @@ func (d *DockerRuntime) RemoveModule(ctx context.Context, name string) error {
 		return err
 	}
 	for _, c := range found {
+		d.SaveLogs(ctx, c.ID, c.Name)
 		if err := d.Remove(ctx, c.ID); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
