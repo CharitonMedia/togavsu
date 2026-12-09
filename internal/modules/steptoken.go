@@ -58,6 +58,11 @@ func IssueStepToken(secret []byte, moduleID string, ttl time.Duration, now time.
 		ExpiresAt: now.UTC().Add(ttl).Unix(),
 		Nonce:     hex.EncodeToString(nonce[:]),
 	}
+	return signStepToken(secret, st)
+}
+
+// signStepToken signs new claims or claims from a verified workflow cookie.
+func signStepToken(secret []byte, st StepToken) (string, error) {
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return "", err

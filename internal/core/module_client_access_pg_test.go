@@ -5,9 +5,12 @@ import (
 	"crypto/ed25519"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
@@ -17,7 +20,10 @@ import (
 // Real core, signed installs, synthetic Postgres, API and MCP. No coretest stand-in.
 // AC-029 P6, P7 and F9 through F14.
 func TestModuleClientInvitations(t *testing.T) {
-	x := newExt(t)
+	baseTime := time.Now().UTC()
+	var clockOffset atomic.Int64
+	now := func() time.Time { return baseTime.Add(time.Duration(clockOffset.Load())) }
+	x := newExt(t, func(c *Config) { c.Now = now })
 	x.trustKey("Synthetic intake key", x.priv.Public().(ed25519.PublicKey))
 	install := func(id string, grantScope, publicGrant bool) *client {
 		t.Helper()
@@ -56,8 +62,12 @@ func TestModuleClientInvitations(t *testing.T) {
 		r := anon.must(http.StatusOK, "GET", "/p/"+id+"/intake", nil)
 		// The workflow persists across page loads in this browser.
 		again := anon.must(http.StatusOK, "GET", "/p/"+id+"/intake", nil)
-		if r.body != again.body {
-			t.Fatal("public page lost its workflow")
+		workflow, err := x.app.Modules.PublicWorkflow(r.body, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if next, err := x.app.Modules.PublicWorkflow(again.body, id); err != nil || next != workflow {
+			t.Fatalf("public page lost its workflow: %q %v", next, err)
 		}
 		bot := newClient(t, x.srv.URL)
 		bot.bearer = r.body
@@ -122,11 +132,11 @@ func TestModuleClientInvitations(t *testing.T) {
 		}
 		return state
 	}
-	refuse := func(bot *client, mcp bool, id, code string, status int) {
+	refuse := func(bot *client, mcp bool, id, code string, status int, headers ...string) {
 		t.Helper()
 		before := security()
 		mailBefore := len(x.smtp.messages())
-		r := call(bot, mcp, map[string]any{"contact_id": id, "email": "override@example.com"})
+		r := call(bot, mcp, map[string]any{"contact_id": id, "email": "override@example.com"}, headers...)
 		if r.code != status || r.json["code"] != code {
 			t.Fatalf("refusal want %d %s: %d %s", status, code, r.code, r.body)
 		}
@@ -207,7 +217,12 @@ func TestModuleClientInvitations(t *testing.T) {
 		refuse(step("other-intake"), mcp, eligible, "not_found", 404)
 		refuse(noScope, mcp, eligible, "scope_denied", 403)
 		refuse(step("no-invite-scope"), mcp, eligible, "scope_denied", 403)
-		refuse(step("unlisted-intake"), mcp, makeContact(step("unlisted-intake"), "unlisted@example.com"), "scope_denied", 403)
+		unlistedPublic := step("unlisted-intake")
+		unlistedContact := makeContact(unlistedPublic, fmt.Sprintf("unlisted-%t@example.com", mcp))
+		refuse(unlistedPublic, mcp, unlistedContact, "scope_denied", 403)
+		t.Run(fmt.Sprintf("unlisted public step header MCP=%t", mcp), func(t *testing.T) {
+			refuse(unlisted, mcp, unlistedContact, "scope_denied", 403, modules.PublicStepHeader, unlistedPublic.bearer)
+		})
 		// A service token does not need a public_operations entry.
 		own := makeContact(step("unlisted-intake"), fmt.Sprintf("own-%t@example.com", mcp))
 		if r := call(unlisted, mcp, map[string]any{"contact_id": own}); r.code != 200 {
@@ -369,6 +384,83 @@ func TestModuleClientInvitations(t *testing.T) {
 	if r := call(public, true, map[string]any{"contact_id": failed}); r.code != 200 || r.json["created"] != true || r.json["mail_status"] != "failed" || len(x.smtp.to("failed-invite@example.com")) != 0 {
 		t.Fatalf("mail failed: %s", r.body)
 	}
+
+	x.smtp.setReject(false)
+	t.Run("page credentials renew within the same workflow", func(t *testing.T) {
+		anon := newClient(t, x.srv.URL)
+		pagePath := "/p/portal-intake/intake"
+		first := anon.must(http.StatusOK, "GET", pagePath, nil).body
+		workflow, err := x.app.Modules.PublicWorkflow(first, "portal-intake")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bot := newClient(t, x.srv.URL)
+		bot.bearer = first
+		contacts := []string{
+			makeContact(bot, "renewed-api@example.com"),
+			makeContact(bot, "renewed-mcp@example.com"),
+		}
+		// Each visit is within the current cookie's lifetime, but the second
+		// visit is well past the original credential's 30-minute expiry.
+		for _, minute := range []int{29, 58} {
+			clockOffset.Store(int64(time.Duration(minute) * time.Minute))
+			page := anon.must(http.StatusOK, "GET", pagePath, nil)
+			claims, err := modules.VerifyStepToken(x.app.Modules.PublicStepKey(), page.body, now())
+			if err != nil || claims.ModuleID != "portal-intake" || claims.Nonce != workflow || claims.ExpiresAt != now().Add(30*time.Minute).Unix() {
+				t.Fatalf("page at minute %d did not renew its credential in the same workflow: %+v %v", minute, claims, err)
+			}
+			bot.bearer = page.body
+			clockOffset.Store(int64(time.Duration(minute+2) * time.Minute))
+			// A browser call still works after the preceding page's token expired.
+			bot.must(http.StatusCreated, "POST", "/api/v1/contacts", map[string]any{
+				"kind": "person", "given_name": "Later", "family_name": "Page",
+			})
+		}
+		if _, err := x.app.Modules.PublicWorkflow(first, "portal-intake"); err == nil {
+			t.Fatal("original page credential is still valid after 60 minutes")
+		}
+		for i, mcp := range []bool{false, true} {
+			if r := call(bot, mcp, map[string]any{"contact_id": contacts[i]}); r.code != 200 || r.json["created"] != true || r.json["mail_status"] != "sent" {
+				t.Fatalf("invite early contact after 60 minutes MCP=%t: %d %s", mcp, r.code, r.body)
+			}
+		}
+		// An absent, invalid, expired or different module's cookie starts a
+		// separate workflow. It cannot carry the earlier contact's provenance.
+		wrongModule, err := modules.IssueStepToken(x.app.Modules.PublicStepKey(), "other-intake", 30*time.Minute, now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct{ name, token string }{
+			{"absent", ""}, {"invalid", "x" + bot.bearer}, {"expired", first}, {"wrong module", wrongModule},
+		} {
+			t.Run(tc.name+" cookie", func(t *testing.T) {
+				browser := newClient(t, x.srv.URL)
+				pageURL, err := url.Parse(x.srv.URL + pagePath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.token != "" {
+					browser.http.Jar.SetCookies(pageURL, []*http.Cookie{{Name: "togavsu_public_workflow", Value: tc.token, Path: "/p/portal-intake"}})
+				}
+				page := browser.must(http.StatusOK, "GET", pagePath, nil)
+				next, err := x.app.Modules.PublicWorkflow(page.body, "portal-intake")
+				if err != nil || next == workflow || next == "" {
+					t.Fatalf("invalid cookie preserved workflow: %q %v", next, err)
+				}
+				if tc.token == wrongModule {
+					other, err := x.app.Modules.PublicWorkflow(wrongModule, "other-intake")
+					if err != nil || next == other {
+						t.Fatal("another module's workflow was re-signed for this module")
+					}
+				}
+				visitor := newClient(t, x.srv.URL)
+				visitor.bearer = page.body
+				for _, mcp := range []bool{false, true} {
+					refuse(visitor, mcp, contacts[0], "not_found", 404)
+				}
+			})
+		}
+	})
 }
 
 func invitationPassword(t *testing.T, mail string) string {
