@@ -4,12 +4,13 @@
 	# The explicit HTTP routes below own readiness and redirects. Automatic
 	# redirect routes would precede those catch-all rules.
 	auto_https disable_redirects
-	# Runtime proxy errors can include the request URI. Redact setup credentials.
+	# Runtime proxy errors can include the request URI. Redact setup credentials
+	# and the secret in a file share link's path (CORE-44).
 	log {
 		format filter {
 			wrap json
 			fields {
-				request>uri regexp \?.* ""
+				request>uri regexp ^/share/f/[^?]*|\?.* ""
 				request>headers>Referer delete
 			}
 		}
