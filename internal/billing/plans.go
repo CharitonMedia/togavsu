@@ -59,6 +59,10 @@ const (
 	EventPlanOccurrenceFailed = "payments.plan_occurrence_failed"
 	EventPlanCompleted        = "payments.plan_completed"
 	EventPlanCancelled        = "payments.plan_cancelled"
+	// Plan changes that aren't CORE-41 module events.
+	EventPlanUpdated       = "payment_plan.updated"
+	EventPlanWithdrawn     = "payment_plan.withdrawn"
+	EventPlanMethodChanged = "payment_plan.method_changed"
 	// RecordPlan and RecordPlanOccurrence are the record types of those events.
 	RecordPlan           = "payment_plan"
 	RecordPlanOccurrence = "payment_plan_occurrence"

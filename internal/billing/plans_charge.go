@@ -315,6 +315,9 @@ func (s *Service) UpdatePlanMethod(ctx context.Context, p domain.Principal, id d
 	}
 	err = s.write(context.WithoutCancel(ctx), planActor(p), func(t *txn) error {
 		t.audit(RecordPlan, plan.ID, "payment_method", "", "changed by the client", "")
+		if err := t.event(EventPlanMethodChanged, RecordPlan, plan.ID, plan.MatterID, "Payment plan card or bank account changed", false); err != nil {
+			return err
+		}
 		return t.updatePlan(plan)
 	})
 	if err != nil {

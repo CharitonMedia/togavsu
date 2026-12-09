@@ -232,6 +232,9 @@ func (s *Service) UpdatePlan(ctx context.Context, p domain.Principal, id domain.
 		if err := t.putPlanInvoices(next); err != nil {
 			return err
 		}
+		if err := t.event(EventPlanUpdated, RecordPlan, id, next.MatterID, "Payment plan of "+money(next.TotalCents)+" changed and sent again", false); err != nil {
+			return err
+		}
 		return t.diff(RecordPlan, id, before, next, "")
 	})
 	if err != nil {
@@ -259,6 +262,9 @@ func (s *Service) WithdrawPlan(ctx context.Context, p domain.Principal, id domai
 	next.Status = PlanWithdrawn
 	err = s.write(ctx, p, func(t *txn) error {
 		if err := t.updatePlan(next); err != nil {
+			return err
+		}
+		if err := t.event(EventPlanWithdrawn, RecordPlan, id, next.MatterID, "Payment plan of "+money(next.TotalCents)+" withdrawn", false); err != nil {
 			return err
 		}
 		return t.diff(RecordPlan, id, before, next, "withdrawn")
