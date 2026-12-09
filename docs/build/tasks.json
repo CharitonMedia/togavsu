@@ -2710,6 +2710,923 @@
         "API contract tests"
       ],
       "prompt": "Implement the create-only module portal invitation in docs/decisions/2026-12-09-module-client-portal-invite.md under Patrick Nolan's Dec 8, 2026 instruction. Mark only grantClientAccess delegated_viewer_or_service_principal in api/contract/routes.py. Require approved client_access:write for a module's own service token without a viewer and for a core-signed public step; the public step must also list grantClientAccess in public_operations. Only grant a contact with no portal account that the same module's intake created within that public step's workflow. Require core-recorded creation provenance for service-token calls too, and match the current workflow on public-step calls; do not trust caller-supplied ids or module assertions as provenance. Add or propagate verified workflow context and record contact creation as needed in the owned core, module and practice files; limit those edits to this rule and preserve role, scope and matter-wall checks. Schema migrations: use versions 2150-2199 only, the intake-portal-invite block this task adds to internal/db/ranges.go after admin-settings' 2100-2149; change no other range and renumber nothing else. Put the new contact provenance migration in internal/db/migrations; leave existing migrations unchanged. The seven test fixtures listed in its owned paths may change only to apply migrations in version order; no other change to them. The contact-creation handler is internal/practice/routes.go and its service is internal/practice/contacts.go. Carry core-verified workflow context through internal/modules/public.go, internal/modules/steptoken.go, internal/core/http.go, internal/core/mcp.go and internal/domain/principal.go; record immutable module/workflow provenance in internal/domain/records.go at creation, preserving it on later contact updates. Keep that provenance durable through internal/practice/durable.go and the contacts SQL projection in internal/practice/project.go. Limit shared domain and persistence edits to this provenance. Add creation and preservation tests in internal/practice/module_attribution_test.go, persistence/reload tests in internal/practice/durable_pg_test.go, and migration allocation/schema tests in internal/db/schema_test.go; update its embedded-migration expectations for the new migration without weakening existing assertions. Core creates the client-only account, generates the temporary password and requires a first-sign-in password change. Core system mail sends the invitation to the contact's primary email on file, ignoring a module request-body email override. The module never sees or sets a password or a sign-in link through responses, MCP, events or audit data. Keep the existing grant response fields and report sent, failed or skipped mail_status honestly. Return scope_denied for missing approved scope or an omitted public operation, not_found for a missing or hidden contact or wrong module/workflow provenance, conflict for an eligible contact with any existing portal account (active or inactive) or an email already in use, and validation for missing or invalid required input including no primary email. Refusals create no account, change no account, password or session, and send no invitation. Guard concurrent grants so only one account is created and no retry or losing grant resets it. Staff and delegated staff calls keep today's grant/refresh behavior and other client-access behavior; no other client-access operation gains service/public delegation. Document the runtime validation code for grantClientAccess instead of the contract's older validation_failed name. Regenerate OpenAPI, MCP, coverage, scenario and stage1 inventory artifacts and document the scope, public_operations entry, provenance rule, errors and credential-free result in docs/modules/MODULE-KIT.md. Update pkg/modulekit/coretest only if its stand-in needs this behavior; it is not product acceptance evidence. Add API contract tests, identity/practice service tests where enforcement changes, and real synthetic Postgres API and MCP tests in internal/core/module_client_access_pg_test.go. Cover both allowed credentials, core mail recipient and credential secrecy, each refusal, another workflow of the same module, another module, staff-created contacts, active and inactive existing accounts, repeated and concurrent grants, missing email, mail failure/status, staff refresh regression and refusal of other client-access operations. Satisfy the portal-invite cases next to the PR 165 cases in AC-029; do not change the control acceptance cases or mark product acceptance passed. Built by hand and held so the controller never starts it. Add no timeouts. Stop and report a failure after three fix passes. Run required checks, gofmt, both vet modes and the repository Go suite, including real Postgres tests and the CI race checks, using local module copies where required."
+    },
+    {
+      "id": "b3-contracts",
+      "wave": "b3-contracts",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "docs/modules/contracts/"
+      ],
+      "prd_sections": [
+        "9"
+      ],
+      "batch3_sections": [
+        "4.2",
+        "5.8",
+        "8",
+        "11"
+      ],
+      "acceptance_ids": [
+        "CU3-01"
+      ],
+      "required_checks": [
+        "Setup checks"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-contracts. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Write CORE-40 (PRD 4.2): the contracts sms.provider.v1, sms.send.v1 and payment.plans.v1 in docs/modules/contracts/, one file each, with a README that lists them, following the batch 2 contract rules in the togavsu-phone repository's docs/contracts/README.md word for word (read it from the public repository, read-only). sms.provider.v1 and sms.send.v1 carry what PRD sections 8 to 11 ask of a texting provider and of the texting module; payment.plans.v1 carries the operations create_plan, update_method, cancel_plan, schedule_invoice and cancel_scheduled and the events plan.occurrence_paid and plan.occurrence_failed, with the fields PRD 5.9 stores (5.8). Module repositories copy these files unchanged and fail their CI when a copy differs, so name every field, type, error and scope once and leave nothing open. No card number, bank account number or token appears in any contract field. Done when the three contracts and the README are complete and agree with the PRD, which is the core half of CU3-01; the copies in the module repositories are checked at integration. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-cu3",
+      "wave": "b3-cu3",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/CORE-UPDATE-3.md",
+        "docs/modules/MODULE-KIT.md",
+        "internal/billing/",
+        "internal/calendar/",
+        "internal/core/",
+        "internal/files/",
+        "internal/help/guide/05-admin.md",
+        "internal/identity/scopes.go",
+        "internal/modules/",
+        "internal/practice/",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "pkg/modulekit/",
+        "web/templates/admin/admin_panels.html"
+      ],
+      "prd_sections": [
+        "7",
+        "8.19",
+        "9"
+      ],
+      "batch3_sections": [
+        "4.1",
+        "4.2"
+      ],
+      "acceptance_ids": [
+        "CU3-02",
+        "CU3-03",
+        "CU3-04",
+        "CU3-05"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-cu3. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build core update 3, CORE-41 to CORE-44 (PRD 4.1 and 4.2). CORE-41: register every new event type on the existing module event bus with the existing scopes, carrying ids and amounts only and following the wall rules for module event delivery; emit invoices.sent, the daily invoices.due_soon (each open invoice due in the next 14 days) and calendar.event_created, calendar.event_updated and calendar.event_deleted here, and register the payments.plan_* and payments.autopay_* types so the plans and autopay lanes only emit them. CORE-42: GET /api/v1/portal/links returning the same portal address the core's invoice email uses, which needs a sign-in and never signs anyone in. CORE-43: GET /api/v1/contacts/lookup-phone with contacts:read, every contact holding the E.164 number and each one's open and on-hold matters, walls applied. CORE-44: the files:share scope and GET /api/v1/files/{id}/share-link with the setting files.share_link_minutes (default 60), an address that serves one file's current version and is never stored, logged or shown outside the response that made it. Add the matching helpers and fixtures to pkg/modulekit and pkg/modulekit/coretest so the module lanes can build against them, keep both and cmd/togavsu-module working for every module repository, and write docs/modules/CORE-UPDATE-3.md for module authors in the style of docs/modules/CORE-UPDATE-2F.md. CORE-45 belongs to b3-cal-core, and each feature lane adds its own CORE-46 setting group; files.share_link_minutes is yours. Done when CU3-02 to CU3-05 pass in automated tests. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. Schema migrations: use versions 2200-2219 only, the b3-cu3 block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-pln-lawpay",
+      "wave": "b3-pln-lawpay",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "docs/payments/lawpay.md",
+        "internal/lawpay/"
+      ],
+      "prd_sections": [
+        "8.23"
+      ],
+      "batch3_sections": [
+        "5.3"
+      ],
+      "acceptance_ids": [
+        "PLN-03",
+        "PLN-06",
+        "PLN-13"
+      ],
+      "required_checks": [
+        "Core tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-pln-lawpay. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Add the 8am (LawPay) calls of PRD 5.3 to the core's LawPay adapter, internal/lawpay/adapters/lawpay.go, with the same Basic auth, idempotency keys and error mapping as its charge call: the charge with 8am's recurring element, CreateRecurring, GetRecurring, ListOccurrences, UpdateRecurringMethod, UpdateRecurringSchedule, CancelRecurring, ScheduleFromCharge, GetScheduled and CancelScheduled. Extend the fake in internal/lawpay/fake with 8am's documented request and response shapes for each call, a controllable clock, switches that make an occurrence succeed, decline or stay pending, and 8am's refusal of a recurring start on the day it is made. Keep the demo adapter working. Describe the new calls in docs/payments/lawpay.md. Only internal/lawpay and docs/payments/lawpay.md are yours; the b3-pln-plans and b3-pln-autopay lanes call these. Never retry a charge. Done when each call has unit tests against the fake for success, decline, pending, 8am errors and an unclear outcome, and the adapter and fake parts of PLN-03, PLN-06 and PLN-13 hold: the recurring request carries max_occurrences and max_amount, a new method shows on the recurring charge in the fake, and no token or key is logged, returned or put in an error. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-pln-plans",
+      "wave": "b3-pln-plans",
+      "phase": 9,
+      "depends_on": [
+        "b3-contracts",
+        "b3-cu3",
+        "b3-pln-lawpay"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/billing/",
+        "internal/core/",
+        "internal/help/guide/03-money.md",
+        "internal/help/guide/05-admin.md",
+        "internal/modules/",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "internal/trust/",
+        "pkg/modulekit/coretest/",
+        "web/templates/admin/admin_panels.html",
+        "web/templates/billing/",
+        "web/templates/shell/",
+        "docs/payments/payment-plans.md"
+      ],
+      "excluded_paths": [
+        "internal/trust/bankstatement/*"
+      ],
+      "prd_sections": [
+        "8.3",
+        "8.7",
+        "8.15",
+        "8.23"
+      ],
+      "batch3_sections": [
+        "4.2",
+        "5.1",
+        "5.2",
+        "5.3",
+        "5.4",
+        "5.5",
+        "5.6",
+        "5.8",
+        "5.9",
+        "5.10",
+        "5.11",
+        "5.12"
+      ],
+      "acceptance_ids": [
+        "PLN-01",
+        "PLN-02",
+        "PLN-03",
+        "PLN-04",
+        "PLN-05",
+        "PLN-06",
+        "PLN-07",
+        "PLN-08",
+        "PLN-09",
+        "PLN-13",
+        "PLN-14"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-pln-plans. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build payment plans (PRD 5.1 to 5.6 and 5.8 to 5.10) on b3-pln-lawpay's adapter calls: the payment_plans, payment_plan_invoices and payment_plan_occurrences tables of 5.9; New payment plan on a matter's Billing tab with equal installments and leftover cents added to the down payment, shown before saving; the offered email through system mail with the CORE-42 portal link; editing and withdrawing while offered; the core portal pages /portal/plans/{id} and /portal/plans/{id}/method with Hosted Fields, the frozen authorization text and the authorize steps of 5.5, setup_failed and the missed-charge email when no recurring charge id comes back; staff phone enrollment; recording occurrences by poll and by /hooks/lawpay nudges, keyed by the LawPay transaction id, as a trust deposit or as an operating payment applied to the plan's invoices; past due, failure notices, the new card or bank account, staff taking a past due installment, cancel and the closing-matter warning; the payments.plan_* events of CORE-41; the plan endpoints and MCP tools of 5.10 (an agent can offer a plan and can never authorize one); 5.8's rule for another processor through payment.plans.v1 in docs/modules/contracts/; coretest fixtures of the plan endpoints for the client-portal lane (5.11 and 13.1); and the plan settings in CORE-46's Payment plans and autopay group on the Payments tab: payments.plan_allow_operating, payments.plan_allow_staff_enrollment, payments.plan_authorization_text, payments.plan_poll_minutes and payments.plan_failure_notify. Describe the built flow in docs/payments/payment-plans.md. Invoice autopay (5.7) is the b3-pln-autopay lane's, building at the same time; don't build it. Never retry a charge. Done when PLN-01 to PLN-09, and the plan parts of PLN-13 and PLN-14, pass in automated tests against the LawPay fake. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. Schema migrations: use versions 2220-2239 only, the b3-pln-plans block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-pln-autopay",
+      "wave": "b3-pln-autopay",
+      "phase": 9,
+      "depends_on": [
+        "b3-contracts",
+        "b3-cu3",
+        "b3-pln-lawpay"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/billing/",
+        "internal/core/",
+        "internal/help/guide/03-money.md",
+        "internal/help/guide/05-admin.md",
+        "internal/modules/",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "internal/trust/",
+        "pkg/modulekit/coretest/",
+        "web/templates/admin/admin_panels.html",
+        "web/templates/billing/",
+        "web/templates/shell/",
+        "docs/payments/autopay.md"
+      ],
+      "excluded_paths": [
+        "internal/trust/bankstatement/*"
+      ],
+      "prd_sections": [
+        "8.3",
+        "8.7",
+        "8.15",
+        "8.23"
+      ],
+      "batch3_sections": [
+        "4.2",
+        "5.1",
+        "5.2",
+        "5.3",
+        "5.6",
+        "5.7",
+        "5.8",
+        "5.9",
+        "5.10",
+        "5.11",
+        "5.12"
+      ],
+      "acceptance_ids": [
+        "PLN-10",
+        "PLN-11",
+        "PLN-12",
+        "PLN-13",
+        "PLN-14"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-pln-autopay. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build invoice autopay (PRD 5.7, with 5.6's recording rules and 5.8 to 5.10) on b3-pln-lawpay's adapter calls: the invoice_autopay and invoice_autopay_charges tables of 5.9; the autopay checkbox, the cap and the frozen authorization text on the core pay page, stored with that charge's id as the source; on invoices.sent, ScheduleFromCharge when the balance is at or under the cap and the over-limit email when it is over; cancelling or rescheduling the scheduled charge when the invoice is paid, voided or its balance changes; recording each paid charge once, keyed by the LawPay transaction id, as a trust deposit on the matter, with payments.autopay_apply_to_invoice applying it to its invoice as an audited system action; failure emails; turning autopay off cancels every pending scheduled charge; the payments.autopay_* events of CORE-41; the autopay endpoints and MCP tools of 5.10; coretest fixtures of the autopay endpoints for the client-portal lane (5.11 and 13.1); and the autopay settings in CORE-46's Payment plans and autopay group on the Payments tab: payments.autopay_enabled, payments.autopay_default_cap_cents, payments.autopay_authorization_text and payments.autopay_apply_to_invoice. Describe the built flow in docs/payments/autopay.md. Payment plans are the b3-pln-plans lane's, building at the same time; don't build them. Never retry a charge. Done when PLN-10 to PLN-12, and the autopay parts of PLN-13 and PLN-14, pass in automated tests against the LawPay fake. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. Schema migrations: use versions 2240-2259 only, the b3-pln-autopay block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-cal-core",
+      "wave": "b3-cal",
+      "phase": 9,
+      "depends_on": [
+        "b3-cu3"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/calendar/",
+        "internal/calsync/",
+        "internal/core/",
+        "internal/help/guide/04-calendar-files.md",
+        "internal/help/guide/05-admin.md",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "pkg/modulekit/calendar.go",
+        "pkg/modulekit/coretest/calendar.go",
+        "web/templates/admin/",
+        "web/templates/calendar/"
+      ],
+      "excluded_paths": [
+        "internal/calsync/google/*",
+        "internal/calsync/msgraph/*"
+      ],
+      "prd_sections": [
+        "8.5",
+        "8.7",
+        "8.16"
+      ],
+      "batch3_sections": [
+        "4.2",
+        "6.1",
+        "6.2",
+        "6.3",
+        "6.4",
+        "6.5",
+        "6.6",
+        "6.7",
+        "6.8"
+      ],
+      "acceptance_ids": [
+        "CAL-04",
+        "CAL-07",
+        "CAL-08",
+        "CAL-09",
+        "CAL-10",
+        "CAL-11",
+        "CAL-12",
+        "CAL-13"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-cal-core. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build the provider-neutral calendar sync in a new package, internal/calsync (PRD 6.1 to 6.7), except its google/ and msgraph/ packages, which the b3-cal-google and b3-cal-msgraph lanes write at the same time. Define the provider interface that b3-cal-wire adapts their clients to, and test the engine against a test double of it inside internal/calsync. Build the calendar_accounts, calendar_links and calendar_event_copies tables and the new calendar_events columns of 6.6; the write order and rollback rules of 6.2; calendar.sync_writes_paused, with events marked not sent and sent in the order they changed once it is turned off; the scheduled pull (calendar.sync_poll_minutes) and the optional push (calendar.sync_push); what goes where under calendar.sync_detail and the walls (6.4); changes made outside, the protected kinds of calendar.sync_protected_kinds and restore from history (6.5); the recurring window of calendar.sync_window_days; external events, linking an external event to a matter, and CORE-45 busy blocks in pkg/modulekit/calendar.go answers and the core's available dates, without titles; CORE-46's Connected calendars group on the admin Calendar tab, the user's own calendar under calendar.sync_users_choose, and the Test button; and the endpoints and MCP tools of 6.7, with every push, pull and failure in the audit log without event notes. Credentials go only into the core's sealed secret store. Done when the engine parts of CAL-04, CAL-07 to CAL-13 pass in automated tests against the test double; the Google and Microsoft runs are b3-cal-wire's. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. Schema migrations: use versions 2260-2279 only, the b3-cal-core block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-cal-google",
+      "wave": "b3-cal",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/calsync/google/"
+      ],
+      "prd_sections": [
+        "8.5"
+      ],
+      "batch3_sections": [
+        "6.2",
+        "6.3",
+        "6.4",
+        "6.5",
+        "6.8"
+      ],
+      "acceptance_ids": [
+        "CAL-01",
+        "CAL-02",
+        "CAL-03",
+        "CAL-05",
+        "CAL-11",
+        "CAL-12"
+      ],
+      "required_checks": [
+        "Core tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-cal-google. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Write the Google Calendar API v3 client in internal/calsync/google with the Go standard library: service account JWT sign-in from a key the admin enters at runtime, with optional domain-wide delegation to a user's email; event insert, patch and delete, where 404 and 410 on delete count as success; listing with syncToken for incremental changes and the full resync Google asks for when a token expires; recurring series read as single events inside a time window; the private extended property that holds the Togavsu event id; watch channels for push and their stop; and reading one event and writing and deleting a test event for the Test button. Add a fake Google Calendar server in the same package, built from Google's published API reference, that serves only test hosts, with switches for failed writes, events deleted or changed outside and expired sync tokens. Import no other Togavsu package, so b3-cal-wire can adapt this client to internal/calsync without an import cycle; b3-cal-core writes the rest of internal/calsync at the same time. Done when unit tests against the fake cover each call's success and failure paths and the client parts of CAL-01, CAL-02, CAL-03, CAL-05, CAL-11 and CAL-12 hold: provider errors come back in plain words, and no key or token appears in an error, log or returned value. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-cal-msgraph",
+      "wave": "b3-cal",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/calsync/msgraph/"
+      ],
+      "prd_sections": [
+        "8.5"
+      ],
+      "batch3_sections": [
+        "6.2",
+        "6.3",
+        "6.4",
+        "6.5",
+        "6.8"
+      ],
+      "acceptance_ids": [
+        "CAL-06",
+        "CAL-11",
+        "CAL-12"
+      ],
+      "required_checks": [
+        "Core tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-cal-msgraph. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Write the Microsoft Graph v1.0 calendar client in internal/calsync/msgraph with the Go standard library: the client credentials token from the tenant id, client id and client secret the admin enters at runtime (application permission Calendars.ReadWrite); event create, update and delete on a user's calendar, where 404 on delete counts as success; the calendar view delta query with delta links for incremental changes, with recurring series as single occurrences inside a time window; the single-value extended property that holds the Togavsu event id; subscriptions for push, with the validation handshake, renewal and delete; and reading one event and writing and deleting a test event for the Test button. Add a fake Graph server in the same package, built from Microsoft's published Graph reference, that serves only test hosts, with switches for failed writes, events deleted or changed outside and expired delta links. Import no other Togavsu package, so b3-cal-wire can adapt this client to internal/calsync without an import cycle; b3-cal-core writes the rest of internal/calsync at the same time. Done when unit tests against the fake cover each call's success and failure paths and the client parts of CAL-06, CAL-11 and CAL-12 hold: provider errors come back in plain words, and no secret or token appears in an error, log or returned value. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-cal-wire",
+      "wave": "b3-cal-wire",
+      "phase": 9,
+      "depends_on": [
+        "b3-cal-core",
+        "b3-cal-google",
+        "b3-cal-msgraph"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "internal/calendar/",
+        "internal/calsync/",
+        "internal/core/",
+        "internal/help/guide/04-calendar-files.md",
+        "internal/help/guide/05-admin.md",
+        "pkg/modulekit/calendar.go",
+        "pkg/modulekit/coretest/calendar.go",
+        "web/templates/admin/",
+        "web/templates/calendar/"
+      ],
+      "prd_sections": [
+        "8.5",
+        "8.7",
+        "8.16"
+      ],
+      "batch3_sections": [
+        "4.2",
+        "6.1",
+        "6.2",
+        "6.3",
+        "6.4",
+        "6.5",
+        "6.6",
+        "6.7",
+        "6.8"
+      ],
+      "acceptance_ids": [
+        "CAL-01",
+        "CAL-02",
+        "CAL-03",
+        "CAL-04",
+        "CAL-05",
+        "CAL-06",
+        "CAL-07",
+        "CAL-08",
+        "CAL-09",
+        "CAL-10",
+        "CAL-11",
+        "CAL-12",
+        "CAL-13"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-cal-wire. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Adapt the internal/calsync/google and internal/calsync/msgraph clients to the internal/calsync provider interface and wire them into the running core: an account on the admin Calendar tab picks its provider, the Test button runs the real client, the pull and the optional push run for each provider, and Google watch notifications and Graph subscription notifications arrive at core routes that check their channel token or client state, store nothing from the request body and only start a pull. Fix what the end-to-end runs find in internal/calsync, its two clients and the calendar package. Done when CAL-01 to CAL-13 pass in automated tests end to end on the composed core, against the Google fake and, for CAL-06 and every Microsoft path, against the Graph fake. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-trc-ledger",
+      "wave": "b3-trc",
+      "phase": 9,
+      "depends_on": [
+        "b3-cu3"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "internal/billing/trustlink.go",
+        "internal/core/",
+        "internal/domain/records.go",
+        "internal/help/guide/03-money.md",
+        "internal/ledgerseal/ledgerseal.go",
+        "internal/modules/core_tables.txt",
+        "internal/modules/processor_recording.go",
+        "internal/testkit/db.go",
+        "internal/trust/",
+        "pkg/modulekit/coretest/",
+        "web/templates/trust/"
+      ],
+      "excluded_paths": [
+        "internal/trust/bankstatement/*"
+      ],
+      "prd_sections": [
+        "8.4"
+      ],
+      "batch3_sections": [
+        "7.1",
+        "7.2",
+        "7.9",
+        "7.10",
+        "7.11",
+        "7.3"
+      ],
+      "acceptance_ids": [
+        "TRC-01",
+        "TRC-12"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-trc-ledger. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build PRD 7.3: the append-only trust_ledger_details table (ledger_id unique, check_number, effective_on), added to ledgerseal.Tables and written in the same transaction as each new trust ledger entry. A new withdrawal or refund with method check requires a check number, as in Unified; a deposit by check may carry one; effective_on is the date on the deposit slip or check, default today in the firm's time zone. Add both fields to every trust entry path: the trust entry forms and pages, the trust API and its OpenAPI entries, the MCP tools, the module processor recording path and every other core writer of a trust ledger entry, so none writes a ledger row without its details row in the same transaction. The sealed trust_ledger table and its existing rows and seals stay unchanged, and entries made before this update keep no details row. internal/trust/bankstatement belongs to the b3-trc-parse lane, building at the same time. Done when TRC-01 passes in automated tests (refused without a check number, the details row written in the same transaction, and the application role can't update or delete it) and the trust entry parts of TRC-12 hold through the API and MCP. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Schema migrations: use versions 2280-2289 only, the b3-trc-ledger block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-trc-parse",
+      "wave": "b3-trc",
+      "phase": 9,
+      "depends_on": [],
+      "owned_paths": [
+        "internal/trust/bankstatement/"
+      ],
+      "prd_sections": [
+        "8.4"
+      ],
+      "batch3_sections": [
+        "7.4"
+      ],
+      "acceptance_ids": [
+        "TRC-02",
+        "TRC-03"
+      ],
+      "required_checks": [
+        "Core tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-trc-parse. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Write the bank statement parsers in a new package, internal/trust/bankstatement (PRD 7.4), with the Go standard library: OFX in its SGML and XML forms, QFX and QBO files, each transaction keyed by its FITID, with the statement's ledger balance and end date; and CSV files read through a column mapping (date, amount or separate debit and credit columns, description, check number and bank reference), with a helper that offers the header row for mapping and a line id that is a hash of the account, date, amount, description and the line's position among identical lines that day. Return the parsed lines with the file's SHA-256, name and line count; store nothing and keep no file. Refuse malformed files with plain messages. Import no other Togavsu package; b3-trc-match wires the parsers into import. Done when unit tests over synthetic OFX, QFX, QBO and CSV fixtures, malformed files included, prove the parser parts of TRC-02 and TRC-03. Fixtures are synthetic and hold no real bank record. This assignment adds no schema migration. Never edit the PRDs, docs/build/ other than nothing, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-trc-match",
+      "wave": "b3-trc-match",
+      "phase": 9,
+      "depends_on": [
+        "b3-trc-ledger",
+        "b3-trc-parse"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/core/",
+        "internal/help/guide/03-money.md",
+        "internal/ledgerseal/ledgerseal.go",
+        "internal/modules/core_tables.txt",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "internal/trust/",
+        "web/templates/admin/admin_panels.html",
+        "web/templates/trust/"
+      ],
+      "prd_sections": [
+        "8.4",
+        "8.7"
+      ],
+      "batch3_sections": [
+        "7.1",
+        "7.2",
+        "7.9",
+        "7.10",
+        "7.11",
+        "7.4",
+        "7.5",
+        "7.6"
+      ],
+      "acceptance_ids": [
+        "TRC-02",
+        "TRC-03",
+        "TRC-04",
+        "TRC-05",
+        "TRC-06",
+        "TRC-10",
+        "TRC-12"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-trc-match. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build bank import, matching and the worksheet (PRD 7.4 to 7.6) on b3-trc-ledger's details and b3-trc-parse's parsers: the bank_statement_imports, bank_statement_lines and bank_csv_mappings tables and the append-only trust_matches table of 7.9, added to ledgerseal.Tables; Bank statements with Import on the Trust page for each trust account, skipping lines already imported and saving the CSV mapping per account; automatic one-to-one matching within trust.recon_match_days (default 5), with candidates shown when more than one entry fits; suggested many-to-one matches for settled card and ACH deposits, accepted with one click; matching and unmatching by hand; Create ledger entry for bank-only lines through the existing new-entry form; the worksheet of 7.6 for an account and a statement end date; the trust.recon_match_days setting in CORE-46's Bank import and reconciliation group on the Trust tab; and the endpoints and MCP tools of 7.10 for import, bank lines, matches, suggestions and the worksheet, with 7.10's wall rule (not_found, and nothing stored). Ledger rows are never changed. Sign-off, reopen and the report are the b3-trc-signoff lane's. Done when TRC-02 to TRC-06, and the import, matching and worksheet parts of TRC-10 and TRC-12, pass in automated tests. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Schema migrations: use versions 2290-2299 only, the b3-trc-match block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-trc-signoff",
+      "wave": "b3-trc-signoff",
+      "phase": 9,
+      "depends_on": [
+        "b3-trc-match"
+      ],
+      "owned_paths": [
+        "api/contract/routes.py",
+        "api/contract/schemas.py",
+        "api/contract/scopes.py",
+        "api/contract/seeds.py",
+        "api/contract/settings.py",
+        "api/openapi/v1/mcp-tools.json",
+        "api/openapi/v1/openapi.json",
+        "api/tests/test_contract.py",
+        "docs/api/coverage.md",
+        "docs/api/mcp.md",
+        "docs/api/method-acceptance.json",
+        "docs/api/modules.md",
+        "docs/api/scenario-manifest.json",
+        "docs/api/stage1-inventory.json",
+        "docs/build/desk-fixes/settings-labels.md",
+        "internal/core/",
+        "internal/help/guide/03-money.md",
+        "internal/ledgerseal/ledgerseal.go",
+        "internal/modules/core_tables.txt",
+        "internal/settings/definitions.go",
+        "internal/settings/labels_test.go",
+        "internal/settings/prd_test.go",
+        "internal/settings/registry.go",
+        "internal/trust/",
+        "web/templates/admin/admin_panels.html",
+        "web/templates/trust/"
+      ],
+      "excluded_paths": [
+        "internal/trust/bankstatement/*"
+      ],
+      "prd_sections": [
+        "8.4",
+        "8.7"
+      ],
+      "batch3_sections": [
+        "7.1",
+        "7.2",
+        "7.9",
+        "7.10",
+        "7.11",
+        "7.6",
+        "7.7",
+        "7.8"
+      ],
+      "acceptance_ids": [
+        "TRC-07",
+        "TRC-08",
+        "TRC-09",
+        "TRC-10",
+        "TRC-11",
+        "TRC-12"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests"
+      ],
+      "stage_report": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-trc-signoff. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Build sign-off, reopen and the report (PRD 7.7 and 7.8): who can sign (trust.recon_signoff_roles, default attorney and admin); signing an unbalanced reconciliation under trust.recon_allow_unbalanced_signoff (default on, with a required written explanation that prints on the report); signing writes the trust_reconciliations row through the existing Reconcile service and an append-only trust_reconciliation_signoffs row with a frozen snapshot of every figure and match group, added to ledgerseal.Tables, after which matches in the period can't change; an admin reopen with a reason writes a new version and keeps the signed version and its report; the PDF report saved on the core's files as a trust record through the existing PDF rendering, with CSV export of each section; the existing reconciliation reminder stopping once last month is signed; both settings in CORE-46's Bank import and reconciliation group on the Trust tab; and the sign-off, reopen and report endpoints and the sign_reconciliation MCP tool of 7.10, with its wall rule. Done when TRC-07 to TRC-11, and the sign-off and report parts of TRC-10 and TRC-12, pass in automated tests. Other batch 3 lanes edit the same shared files at the same time (the OpenAPI spec and MCP tool list, api/contract, docs/api, the settings registry, the routers in internal/core and the help guide). Add your own entries beside theirs, never reorder, rename or rewrite another lane's entries, and leave merge conflicts to the integration lead. Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Schema migrations: use versions 2300-2309 only, the b3-trc-signoff block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
+    },
+    {
+      "id": "b3-integration",
+      "wave": "b3-integration",
+      "phase": 9,
+      "depends_on": [
+        "b3-contracts",
+        "b3-cu3",
+        "b3-pln-lawpay",
+        "b3-pln-plans",
+        "b3-pln-autopay",
+        "b3-cal-core",
+        "b3-cal-google",
+        "b3-cal-msgraph",
+        "b3-cal-wire",
+        "b3-trc-ledger",
+        "b3-trc-parse",
+        "b3-trc-match",
+        "b3-trc-signoff"
+      ],
+      "owned_paths": [
+        ".github/workflows/product-ci.yml",
+        "PONYTAIL-DEBT.md",
+        "api/",
+        "cmd/",
+        "compose.yaml",
+        "deploy/",
+        "docs/api/",
+        "docs/build/desk-fixes/settings-labels.md",
+        "docs/build/reports/b3-integration.json",
+        "docs/modules/CONTRIBUTOR-GAPS.md",
+        "docs/modules/CORE-UPDATE-3.md",
+        "docs/modules/MODULE-KIT.md",
+        "docs/payments/",
+        "docs/release/",
+        "internal/",
+        "pkg/",
+        "scripts/ci/",
+        "tests/",
+        "web/"
+      ],
+      "excluded_paths": [
+        "internal/db/ranges.go"
+      ],
+      "prd_sections": [
+        "7",
+        "8",
+        "9",
+        "11",
+        "12"
+      ],
+      "batch3_sections": [
+        "4",
+        "5",
+        "6",
+        "7",
+        "13",
+        "14"
+      ],
+      "acceptance_ids": [
+        "CU3-01",
+        "CU3-02",
+        "CU3-03",
+        "CU3-04",
+        "CU3-05",
+        "PLN-01",
+        "PLN-02",
+        "PLN-03",
+        "PLN-04",
+        "PLN-05",
+        "PLN-06",
+        "PLN-07",
+        "PLN-08",
+        "PLN-09",
+        "PLN-10",
+        "PLN-11",
+        "PLN-12",
+        "PLN-13",
+        "PLN-14",
+        "CAL-01",
+        "CAL-02",
+        "CAL-03",
+        "CAL-04",
+        "CAL-05",
+        "CAL-06",
+        "CAL-07",
+        "CAL-08",
+        "CAL-09",
+        "CAL-10",
+        "CAL-11",
+        "CAL-12",
+        "CAL-13",
+        "TRC-01",
+        "TRC-02",
+        "TRC-03",
+        "TRC-04",
+        "TRC-05",
+        "TRC-06",
+        "TRC-07",
+        "TRC-08",
+        "TRC-09",
+        "TRC-10",
+        "TRC-11",
+        "TRC-12",
+        "B3-ALL-01",
+        "B3-ALL-02",
+        "B3-ALL-03",
+        "B3-ALL-04",
+        "B3-ALL-05",
+        "B3-ALL-06",
+        "B3-INT-01",
+        "B3-INT-02",
+        "B3-INT-03",
+        "B3-INT-04"
+      ],
+      "required_checks": [
+        "Core tests",
+        "Core settings checks",
+        "API contract tests",
+        "QA harness tests",
+        "Supervisor tests",
+        "Backup integration",
+        "Supervisor image"
+      ],
+      "stage_report": true,
+      "report_path": "docs/build/reports/b3-integration.json",
+      "phase_acceptance": {
+        "core-update-3": [
+          "CU3-01",
+          "CU3-02",
+          "CU3-03",
+          "CU3-04",
+          "CU3-05"
+        ],
+        "payment-plans": [
+          "PLN-01",
+          "PLN-02",
+          "PLN-03",
+          "PLN-04",
+          "PLN-05",
+          "PLN-06",
+          "PLN-07",
+          "PLN-08",
+          "PLN-09",
+          "PLN-10",
+          "PLN-11",
+          "PLN-12",
+          "PLN-13",
+          "PLN-14"
+        ],
+        "calendar-sync": [
+          "CAL-01",
+          "CAL-02",
+          "CAL-03",
+          "CAL-04",
+          "CAL-05",
+          "CAL-06",
+          "CAL-07",
+          "CAL-08",
+          "CAL-09",
+          "CAL-10",
+          "CAL-11",
+          "CAL-12",
+          "CAL-13"
+        ],
+        "trust-reconciliation": [
+          "TRC-01",
+          "TRC-02",
+          "TRC-03",
+          "TRC-04",
+          "TRC-05",
+          "TRC-06",
+          "TRC-07",
+          "TRC-08",
+          "TRC-09",
+          "TRC-10",
+          "TRC-11",
+          "TRC-12"
+        ],
+        "batch3-shared": [
+          "B3-ALL-01",
+          "B3-ALL-02",
+          "B3-ALL-03",
+          "B3-ALL-04",
+          "B3-ALL-05",
+          "B3-ALL-06"
+        ],
+        "batch3-cross-feature": [
+          "B3-INT-01",
+          "B3-INT-02",
+          "B3-INT-03",
+          "B3-INT-04"
+        ]
+      },
+      "full_acceptance": true,
+      "prompt": "Open your PR body with a \"## Stage report\" section in plain words: what merged, the criteria that passed and any still pending, failures and fixes, the simplification result and the PONYTAIL-DEBT.md item count. When the PR merges, the controller posts that section on the tracking issue and emails it to Patrick. This is a batch 3 task. togavsu-features-batch3-prd.md at the repo root is the approved batch 3 scope: read all of it, build the parts your batch3_sections name, and follow it over every other source on what it states (its section 3). Your branch is claude/togavsu-b3-integration. Claude Code builds this lane on Patrick's Max plan and neither Codex nor Cursor is used (PRD 13.2); use sub-agents wherever the work splits. The integration lead dispatches this assignment; it is held in controller-plan.json, so the controller never starts it on its own. Integrate batch 3 (PRD 13.1 step 3 and section 14). Compose every merged batch 3 core lane into the running core, run every CU3, PLN, CAL and TRC criterion on the integrated revision, and fix what integration finds. Install every module from batches 1, 2 and 3 together on the updated core with the real modules in place of fixtures (build each from its public repository at its main branch in the test, read-only) and run B3-ALL-01 to B3-ALL-06 and B3-INT-01 to B3-INT-04. Write the guide pages for each core feature in internal/help/guide so they appear in help and search, and run a fresh-install check. Before you finish, commit docs/build/reports/b3-integration.json, written from the tests you ran: task_id \"b3-integration\", status \"pass\" only if every criterion passed, tested_revision (the full SHA you tested; after it only that report may change), tests (each with name, command and exit_code), passed_acceptance_ids and pending_acceptance_ids covering exactly your criteria, and phase_cases, one per case with id, status, command, exit_code and acceptance_ids: \"core-update-3\" covering CU3-01 to CU3-05, including that each module repository's contract copy matches docs/modules/contracts/; \"payment-plans\" covering PLN-01 to PLN-14; \"calendar-sync\" covering CAL-01 to CAL-13; \"trust-reconciliation\" covering TRC-01 to TRC-12; \"batch3-shared\" covering B3-ALL-01 to B3-ALL-06; \"batch3-cross-feature\" covering B3-INT-01 to B3-INT-04. Never record a failed or unrun test as passed. Publish nothing: signing and releasing wait for Patrick's word (PRD 2 and 13.5). Every new action is an /api/v1 endpoint in the OpenAPI spec and docs/api and an MCP tool where the PRD names one, refused without its scope, with walls, roles and attorney-only rules decided in the service layer, and tested against real Postgres with the synthetic firm of PRD 13.3, failure paths included. Every tunable is a setting in the core settings registry with the label, help text and default the PRD names. Outside services are fakes built from the published API reference that serve only test hosts: no test, CI job or default reaches LawPay, Google, Microsoft or a bank, and you never create a key or secret. No table, log, page, event or response holds a card number, bank account number, token, key or secret. Schema migrations: use versions 2310-2319 only, the b3-integration block already in internal/db/ranges.go; never edit ranges.go and renumber nothing. Every migration is expand-only. Never edit the PRDs, docs/build/ other than docs/build/desk-fixes/settings-labels.md and docs/build/reports/b3-integration.json, .github/, internal/db/ranges.go, controller files or review gates; never write to a module repository; never edit go.mod or go.sum (use the Go standard library, and propose any dependency in your PR for the integration lead). Add no time limit or timeout Patrick hasn't approved. If the same problem survives three fix passes, stop and report it plainly instead of trying again."
     }
   ],
   "max_repairs": 3

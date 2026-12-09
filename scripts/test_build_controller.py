@@ -3476,6 +3476,8 @@ class LaneBackendTests(unittest.TestCase):
             "release acceptance index": {"docs/build/acceptance-release.json": "[]\n"},
             "release decision record": {"docs/decisions/2026-12-04-alpha-release-pipeline.md": "scope\n"},
             "marketplace safety decision record": {"docs/decisions/2026-12-06-marketplace-safety.md": "scope\n"},
+            "batch 3 PRD": {"togavsu-features-batch3-prd.md": "scope\n"},
+            "batch 3 acceptance index": {"docs/build/acceptance-batch3.json": "[]\n"},
             "module spec": {"docs/modules/email/SPEC.md": "scope\n"},
         }
         for label, files in cases.items():

@@ -26,6 +26,9 @@ The required Codex checkpoint reads the trusted base instructions and candidate 
 
 The integration lead updates the branch against current main, resolves integration issues and merges only when all required checks pass and findings are resolved. The strict branch gate requires retesting after main changes. Never force-push, directly push main, or bypass protection.
 
+## Batch 3
+Batch 3 (togavsu-features-batch3-prd.md, section 13.2) is built by Claude Code on Patrick's Max plan, and neither Codex nor Cursor is used. The integration lead dispatches the core lanes, the b3- assignments in tasks.json, through the Lane agent workflow with the claude worker; they are held in controller-plan.json so the controller never starts one on its own. Module repositories without a lane workflow are built by Claude Code sessions the integration lead runs. The Opus review (the Codex checkpoint) gates every core PR, and the integration lead reviews module PRs. When the same issue survives three fix passes, work on it stops and it goes to Patrick. The build sets no time limit or timeout Patrick hasn't approved.
+
 ## Phase completion
 Run combined acceptance cases on the integrated SHA at each of the original seven phase boundaries. Report PRs, SHAs, acceptance IDs, exact commands/results, UI QC, simplification net line count and debt ledger count in docs/build/reports/phase-N.md and on the tracking issue notifying the integration lead. Tag phase-N only after all assigned criteria pass. Routine milestones do not wait for Patrick.
 
