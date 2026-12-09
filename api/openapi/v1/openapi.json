@@ -405,7 +405,7 @@
       "post": {
         "operationId": "postMcp",
         "summary": "MCP transport",
-        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. A failed operation comes back as a tool result with isError true and the core's error body in structuredContent. The security list on this operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; the running core refuses both.",
+        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. notifications/initialized gets HTTP 202 with no body. A failed operation comes back as a tool result with isError true and the core's error body in structuredContent. A request that isn't JSON-RPC 2.0 gets error -32600, an unknown method -32601, and bad tool arguments -32602: an unknown tool, a missing path argument, or an idempotency_key or header the operation doesn't take. The security list on this operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; the running core refuses both.",
         "tags": [
           "Platform"
         ],
@@ -15768,7 +15768,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -15924,7 +15924,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -16090,7 +16090,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -46114,7 +46114,7 @@
       "post": {
         "operationId": "completeFileUpload",
         "summary": "Stage a completed upload",
-        "description": "Checks the SHA-256 and stores the encrypted bytes with status staged. If the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 conflict and the upload resets to byte 0; send the bytes again. No file, version, or Doc Tender job exists yet. publishFile, addFileVersion, or bulkFile publishes the staged upload in a later transaction, and that publish reports a matching hash already on the matter. The x-togavsu-events list names file_upload.staged for this call; the running core doesn't emit it.",
+        "description": "Checks the SHA-256 and stores the encrypted bytes with status staged. If the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 conflict and the upload resets to byte 0; send the bytes again. No file, version, or Doc Tender job exists yet. publishFile, addFileVersion, or bulkFile publishes the staged upload in a later transaction, and that publish reports a matching hash already on the matter. This call emits no event.",
         "tags": [
           "Files"
         ],
@@ -46211,12 +46211,10 @@
           ],
           "module_delegation": "delegated_viewer_or_noninteractive",
           "noninteractive_workflow": "background_file_publication",
-          "events_on": "commit",
+          "event_exemption": "Stages an upload's bytes and emits no event. The file events come when publishFile, addFileVersion, or bulkFile commits.",
           "events_on_failure": "none"
         },
-        "x-togavsu-events": [
-          "file_upload.staged"
-        ],
+        "x-togavsu-events": [],
         "x-togavsu-writes": true,
         "x-togavsu-mcp": {
           "parity": "required",
@@ -59392,7 +59390,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -59557,7 +59555,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -59688,7 +59686,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -59845,7 +59843,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -60915,6 +60913,15 @@
               "default": 50
             },
             "description": "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, and can't go past the active cap. An admin change applies on the next request."
+          },
+          {
+            "name": "tab",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Lists only the settings on this tab, such as agents_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way."
           }
         ],
         "responses": {
@@ -65598,7 +65605,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           }
@@ -65694,7 +65701,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -65829,7 +65836,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -65960,7 +65967,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -66073,7 +66080,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -66186,7 +66193,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -66317,7 +66324,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -66468,7 +66475,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           }
@@ -66586,7 +66593,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -66716,7 +66723,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -67350,7 +67357,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -67505,7 +67512,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -67675,7 +67682,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -67806,7 +67813,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -67946,7 +67953,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -68708,7 +68715,7 @@
       "post": {
         "operationId": "callModuleContract",
         "summary": "Call a linked module contract operation",
-        "description": "The consumer module's bearer, with contracts:call, posts a body; the core proxies it to the linked provider's declared path, HMAC-signed like events, with the caller's context token when there is one. On a contract with several providers, X-Togavsu-Contract-Provider picks a linked provider by module id; without it, the earliest link wins. Neither module learns the other's address. An unlinked contract returns contract_unlinked. For processor.payment.v1, authorize takes ProcessorPaymentWrite and recover takes ProcessorPaymentRecover, and both return ProcessorPaymentResult (200 final, 202 pending). Both need the consumer bearer's payments:write and a current payments:write approval on both modules. The core stores a pending receipt before it asks the provider, so a replay recovers without authorizing twice, and a changed authorize body for an existing intent is a conflict. intent_id carries the idempotency on this contract: Idempotency-Key is still length-checked, but HTTP responses aren't cached, and every repeat rechecks scopes and links and reads the current recovered result. Authorize and recover write no core matter, contact, or payment; only an approved receipt lets intake continue. The core-handled record operation takes ProcessorPaymentRecord and returns Payment (200). It binds the approved receipt once to a matter and contact this consumer created after the intent, using only the stored amount, operating destination, provider, and reference. It needs the consumer bearer's contracts:call and payments:write, approvals on both modules, and the link, and makes no viewer or provider call. A retry returns the same payment; changed targets are a conflict; an unknown intent, or another module's, is not_found; and pending, declined, or trust receipts are refused. Money fields can't be sent. The binding, payment, audit row, and events commit together. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes.",
+        "description": "The consumer module's bearer, with contracts:call, posts a body; the core proxies it to the linked provider's declared path, HMAC-signed like events, with the caller's context token when there is one. On a contract with several providers, X-Togavsu-Contract-Provider picks a linked provider by module id; without it, the earliest link wins. Neither module learns the other's address. An unlinked contract returns contract_unlinked. For processor.payment.v1, authorize takes ProcessorPaymentWrite and recover takes ProcessorPaymentRecover, and both return ProcessorPaymentResult (200 final, 202 pending). Both need the consumer bearer's payments:write and a current payments:write approval on both modules. The core stores a pending receipt before it asks the provider, so a replay recovers without authorizing twice, and a changed authorize body for an existing intent is a conflict. intent_id carries the idempotency on this contract: Idempotency-Key is still length-checked, but HTTP responses aren't cached, and every repeat rechecks scopes and links and reads the current recovered result. Authorize and recover write no core matter, contact, or payment; only an approved receipt lets intake continue. The core-handled record operation takes ProcessorPaymentRecord and returns Payment (200). It binds the approved receipt once to a matter and contact this consumer created after the intent, using only the stored amount, operating destination, provider, and reference. It needs the consumer bearer's contracts:call and payments:write, approvals on both modules, and the link, and makes no viewer or provider call. A retry returns the same payment; changed targets are a conflict; an unknown intent, or another module's, is not_found; and pending, declined, or trust receipts are refused. Money fields can't be sent. The binding, payment, audit row, and events commit together. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes.",
         "tags": [
           "Modules"
         ],
@@ -68887,7 +68894,7 @@
       "post": {
         "operationId": "pushModuleContractEvent",
         "summary": "Push a contract event to linked consumers",
-        "description": "The provider module's bearer, with contracts:provide, queues a contract event for the named linked consumers, delivered like core events. The envelope is contract, event, event_id (UUID), occurred_at (RFC 3339), and data (object). contract must match the route, and event must be nonempty and outside every core event namespace (file.*, matter.*, contact.*, calendar.*, payment.*, and the rest). Every enabled consumer that declares the contract, holds approved contracts:call, and is linked to this provider gets the fields unchanged. Each recipient and event_id pair is delivered once, from a queue kept apart from core events, with signed retries; a core event with the same id still delivers. Duplicate top-level keys return 400. On a replay, the audit counts only newly queued recipients. The older targeted envelope (id, contract, consumer_id, occurred_at, action, payload) still works: its action uses the contract prefix, or document.generated for documents.generate.v1, stays outside core event namespaces, and goes only to the named linked consumer. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes.",
+        "description": "The provider module's bearer, with contracts:provide, queues a contract event for the named linked consumers, delivered like core events. The envelope is contract, event, event_id (UUID), occurred_at (RFC 3339), and data (object). contract must match the route, and event must be nonempty and outside every core event namespace (file.*, matter.*, contact.*, calendar.*, payment.*, and the rest). Every enabled consumer that declares the contract, holds approved contracts:call, and is linked to this provider gets the fields unchanged. Each recipient and event_id pair is delivered once, from a queue kept apart from core events, with signed retries; a core event with the same id still delivers. Duplicate top-level keys return 400. On a replay, the audit counts only newly queued recipients. The older targeted envelope (id, contract, consumer_id, occurred_at, action, payload) still works: its action uses the contract prefix, or document.generated for documents.generate.v1, stays outside core event namespaces, and goes only to the named linked consumer. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes.",
         "tags": [
           "Modules"
         ],
@@ -70656,7 +70663,7 @@
             "schema": {
               "type": "string",
               "minLength": 1,
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             },
             "description": "Path parameter module_id."
           },
@@ -72254,7 +72261,7 @@
       "post": {
         "operationId": "deliverModuleEvent",
         "summary": "Deliver a signed event to a subscribed module.",
-        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. An attorney-only conflict record is not serialized. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest events include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The running core issues no file.version_created grant, though the OpenAPI document describes one for a malware scanner. Retries follow api.webhook_attempts and api.webhook_window_hours. The core makes no separate attorney-only check on delivery; conflict.checked has no read scope, so no module gets it.",
+        "description": "Before it serializes a WebhookEvent body, the core checks that the module is installed, subscribed to the event type, approved for that event's read scope, and allowed through the matter wall. An attorney-only conflict record is not serialized. A module that fails any check gets no POST, no record id, and no summary. The core POSTs the event only after those checks, and only to an installed module whose manifest events include the event type. An event with no read scope, such as conflict.checked, goes to no module. X-Togavsu-Signature is t=<unix>,v1=<hex>, the HMAC-SHA256 of the decimal timestamp, a dot, and the raw body, keyed with the module's nonempty webhook secret. X-Togavsu-Timestamp repeats the signed timestamp. Verify within five minutes and compare in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC and checks its unsigned X-Togavsu-Timestamp when present; that form has no replay protection. Drop duplicate event ids in both forms. A plain SHA-256 of the body isn't accepted. X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. X-Togavsu-Timestamp holds decimal Unix seconds. Retries run on api.webhook_attempts over api.webhook_window_hours, 8 attempts over 24 hours by default. A processor or refund grant arrives in the body's processor_authorization or refund_authorization field, with the opaque credential in X-Togavsu-Task-Authorization. The running core never sends the task_authorization field that the WebhookEvent schema lists, and that schema has no refund_authorization field. The module presents that credential on the later calls the grant names, with no iframe and no viewer context, and the core verifies it. A claim object the caller sends isn't a grant. An expired grant, a revoked grant, or a grant whose signature doesn't check is forbidden. A revoked module bearer is unauthenticated. A different module id is forbidden, and another matter, file, or version is not_found. Calling an operation the grant doesn't name is forbidden; writing an ungranted field returns field_locked. An attorney-only field stays not_found. Each operation still needs its approved scopes. A grant gives no admin or firm-wide access. file.background_authorized delivers background_file_authorization to the installed module that holds files:write. That grant covers one matter the service principal can reach, the publication sequence, and an expiry. payment.processor_authorized delivers processor_authorization the same way, to the registered processor only. That grant binds the initialization, payment, matter, contact, amount, and destination, and createPayment and updatePaymentStatus may use it with no iframe and no signed-in viewer. An unregistered processor gets no grant. A missing, expired, or revoked grant is forbidden and writes no payment. payment.refund_authorized delivers refund_authorization to the payment's source module the same way, for updatePaymentRefundStatus. The running core issues no file.version_created grant, though the OpenAPI document describes one for a malware scanner. Retries follow api.webhook_attempts and api.webhook_window_hours. The core makes no separate attorney-only check on delivery; conflict.checked has no read scope, so no module gets it.",
         "x-togavsu-task-delivery": {
           "event_type": "file.version_created",
           "delivered_on": "moduleEvent",
@@ -72670,10 +72677,10 @@
             "name": "X-Togavsu-Sender",
             "in": "header",
             "required": true,
-            "description": "X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. ",
+            "description": "X-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. ",
             "schema": {
               "type": "string",
-              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+              "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
             }
           },
           {
@@ -74829,7 +74836,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
                 "description": "Set when a module owns the marker. Absent on a firm marker."
               },
               {
@@ -74939,13 +74946,13 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Signed module that owns this marker."
           },
           "namespace": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Same value as module_id. Firm markers aren't stored on this route."
           },
           "target": {
@@ -77231,7 +77238,7 @@
               "processor_module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "contact_id": {
                 "type": "string",
@@ -77298,7 +77305,7 @@
               "processor_module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "contact_id": {
                 "type": "string",
@@ -77376,7 +77383,7 @@
           "processor_module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
           },
           "contact_id": {
             "type": "string",
@@ -80332,7 +80339,7 @@
           "owner_module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "The installed module that owns this upload."
           }
         },
@@ -80603,7 +80610,7 @@
               "module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "assignment": {
                 "const": "matter"
@@ -80677,7 +80684,7 @@
               "module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "assignment": {
                 "const": "unassigned"
@@ -82852,7 +82859,7 @@
               {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               {
                 "type": "null"
@@ -82922,7 +82929,7 @@
               "module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
                 "description": "The installed module this token is bound to."
               },
               "scopes": {
@@ -85170,7 +85177,7 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Owner namespace. Always the module slug, not a path."
           },
           "title": {
@@ -85511,7 +85518,7 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "The registered module this delivery is for."
           },
           "event_id": {
@@ -85751,7 +85758,7 @@
           "record_id",
           "summary"
         ],
-        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nX-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender matches ^[a-z0-9][a-z0-9-]{0,63}$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
+        "description": "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nX-Togavsu-Sender names who sent the request: the pushing provider for a contract event, the calling consumer for a contract call, or core for core events, grants, and system mail. The core takes a queued sender from module_deliveries.created_by (an empty value on an older row means core), never from the payload or current links, and retries keep that sender after unlinking. X-Togavsu-Sender-Signature is t=<unix>,v2=<hex>: lowercase hex HMAC-SHA256 over the exact bytes v2.<unix>.<sender>.<raw body>, keyed by the recipient module's webhook secret. The literal v2. marks the signature version. The sender is core or a module id matching ^[a-z][a-z0-9-]{0,40}[a-z0-9]$, and every timestamp is the same canonical decimal Unix seconds. X-Togavsu-Signature keeps its t=,v1= format alongside it. modulekit.VerifyWebhookSender needs both timestamped signatures to check out, returns the authenticated sender, and refuses a missing binding, a repeated header, or tampering. Compare MACs in constant time, accept a five-minute window in either direction, and store event ids to drop duplicates. VerifyWebhookHeaders works as before, with no sender binding. The sender proves where a request came from. Reading core records still needs approved scopes. "
       },
       "Backup": {
         "type": "object",
@@ -85775,10 +85782,10 @@
           "status": {
             "type": "string",
             "enum": [
-              "running",
               "completed",
-              "failed"
-            ]
+              "deleting"
+            ],
+            "description": "The supervisor records a backup only after its archive and checksum are written, so a listed backup is completed. deleting means a delete started and didn't finish, most often because a destination copy couldn't be removed; delete it again to finish."
           },
           "checksum": {
             "type": "string",
@@ -86868,7 +86875,7 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
           },
           "user_id": {
             "type": "string",
@@ -86910,7 +86917,7 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Installed module that declares device_connect."
           },
           "name": {
@@ -87709,7 +87716,7 @@
           "id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
           },
           "name": {
@@ -91453,7 +91460,7 @@
               "processor_module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "contact_id": {
                 "type": "string",
@@ -91520,7 +91527,7 @@
               "processor_module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$"
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$"
               },
               "contact_id": {
                 "type": "string",
@@ -92408,7 +92415,7 @@
               "module_id": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+                "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
                 "description": "The installed module this token is bound to."
               },
               "scopes": {
@@ -92775,7 +92782,7 @@
           "module_id": {
             "type": "string",
             "minLength": 1,
-            "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+            "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
             "description": "Installed module that declares device_connect."
           },
           "name": {
@@ -93887,15 +93894,6 @@
       "missing_owner": "fail_closed",
       "owner_form": "tagged"
     },
-    "file_upload.staged": {
-      "family": "file_upload",
-      "binding": "owner",
-      "admin_bypass": false,
-      "deleted_source": "predelete",
-      "asserted_recipient": "ignored",
-      "missing_owner": "fail_closed",
-      "owner_form": "tagged"
-    },
     "notification.created": {
       "family": "notification",
       "binding": "recipient",
@@ -94274,9 +94272,6 @@
       "files:read"
     ],
     "file_upload.created": [
-      "files:write"
-    ],
-    "file_upload.staged": [
       "files:write"
     ],
     "folder.created": [
@@ -97279,7 +97274,6 @@
     "file.updated",
     "file.version_created",
     "file_upload.created",
-    "file_upload.staged",
     "folder.created",
     "folder.deleted",
     "folder.updated",

@@ -205,7 +205,7 @@ Storage keys never appear in the API. Every download checks the SHA-256; a misma
 
 ### Uploads and publishing
 
-`completeFileUpload` stores the bytes and marks the upload `staged`. It creates no file, no version, and no Doc Tender job. When the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 `conflict` and the upload resets to byte 0; send the bytes again. The OpenAPI document lists a `file_upload.staged` event for this call; the running core doesn't emit one.
+`completeFileUpload` stores the bytes and marks the upload `staged`. It creates no file, no version, and no Doc Tender job. When the upload declared a SHA-256 and the bytes hash to something else, the call returns 409 `conflict` and the upload resets to byte 0; send the bytes again. It emits no event.
 
 `publishFile`, `addFileVersion`, `restoreFileVersion`, `convertFile`, `runEditor`, and `bulkFile` publish versions, each in one transaction. Importers use `bulkFile`. After the commit, each new version emits one `file.version_created`. A failed or rolled-back publish leaves the upload staged and emits nothing.
 

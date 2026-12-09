@@ -1456,7 +1456,7 @@ class ContractTest(unittest.TestCase):
             "name": "Matter Clock",
             "version": "0.1.0",
             "image": {"reference": "ghcr.io/example/matter-clock", "digest": "sha256:abc"},
-            "permissions": ["matters:read", {"scope": "files:write", "required": False}],
+            "permissions": [{"scope": "matters:read"}, {"scope": "files:write", "required": False}],
             "widgets": [
                 {
                     "id": "hours",
@@ -1689,7 +1689,7 @@ class ContractTest(unittest.TestCase):
         for hostile_id in hostile_ids:
             self.assertFalse(module_id_slug(hostile_id), hostile_id)
             self.assertIsNone(normalize_module_target(hostile_id, "hours"), hostile_id)
-            hostile_manifest = copy.deepcopy(manifest)
+            hostile_manifest = copy.deepcopy(core_manifest)
             hostile_manifest["id"] = hostile_id
             with self.assertRaises(Exception, msg=hostile_id):
                 validator.validate({**core_manifest, "id": hostile_id})
@@ -1791,7 +1791,7 @@ class ContractTest(unittest.TestCase):
         validator.validate(omitted)
         empty_data = {**omitted, "data": {}}
         validator.validate(empty_data)
-        no_ui = {key: value for key, value in manifest.items() if key not in ("help", "tabs")}
+        no_ui = {key: value for key, value in core_manifest.items() if key not in ("help", "tabs", "client_home")}
         validator.validate({key: value for key, value in core_manifest.items() if key not in ("help", "tabs", "widgets", "client_home", "sidebar")})
         tab = core_manifest["tabs"][0]
         widget = core_manifest["widgets"][0]
@@ -1851,13 +1851,18 @@ class ContractTest(unittest.TestCase):
             operation = _operation(self.spec, page["operation"])
             self.assertEqual(operation["x-togavsu-access"]["roles"], page["roles"], route)
             self.assertEqual(operation["x-togavsu-access"]["scopes"], page["scopes"], route)
-        guides = manifest_contributions(manifest, {"role": "staff"})
+        guides = manifest_contributions(core_manifest, {"role": "staff"})
         self.assertEqual(guides["result"], "allowed")
         self.assertEqual(guides["namespace"], "matter-clock")
         self.assertEqual(guides["heading"], "Matter Clock")
-        self.assertEqual([page["id"] for page in guides["pages"]], ["hours-guide", "matter-guide"])
-        self.assertEqual([tab["path"] for tab in guides["tabs"]], ["/m/matter-clock/hours", "/m/matter-clock/history"])
-        rendered = guides["pages"][1]["markdown"]
+        self.assertEqual([page["id"] for page in guides["pages"]], ["hours-guide"])
+        self.assertEqual(guides["pages"][0]["covers"], ["hours", "hours-home"])
+        self.assertEqual([tab["path"] for tab in guides["tabs"]], ["/m/matter-clock/hours", "/m/matter-clock/history", "/m/matter-clock/portal"])
+        self.assertEqual([tab["placement"] for tab in guides["tabs"]], ["home", "matter", "client"])
+        self.assertIn("hours widget", guides["pages"][0]["markdown"])
+        scripted = copy.deepcopy(core_manifest)
+        scripted["help"]["pages"][0]["body"] = "The matter tab. <script>alert(1)</script>"
+        rendered = manifest_contributions(scripted, {"role": "staff"})["pages"][0]["markdown"]
         self.assertIn("matter tab", rendered)
         self.assertNotIn("<script", rendered.lower())
         self.assertNotIn("onmouseover", rendered.lower())
@@ -1883,14 +1888,24 @@ class ContractTest(unittest.TestCase):
                 self.assertIn("x", safe, hostile)
         self.assertIn(">x</a>", rendered_markdown('<a href="https://example.com/help" onclick="alert(1)">x</a>'))
         self.assertIn('href="https://example.com/help"', rendered_markdown('<a href="https://example.com/help" onclick="alert(1)">x</a>'))
-        self.assertEqual(manifest_contributions(manifest, {"role": "client"})["result"], "not_found")
-        self.assertEqual(manifest_contributions(manifest, {"role": "client"})["pages"], [])
-        dangling = copy.deepcopy(manifest)
-        dangling["tabs"][0]["guide"] = "missing-guide"
+        self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["result"], "not_found")
+        self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["pages"], [])
+        dangling = copy.deepcopy(core_manifest)
+        dangling["help"]["pages"][0]["covers"] = ["missing-widget"]
         self.assertEqual(manifest_contributions(dangling)["result"], "validation_failed")
-        wrong_target = copy.deepcopy(manifest)
-        wrong_target["tabs"][1]["target"] = "https://evil.example/tab"
-        self.assertEqual(manifest_contributions(wrong_target)["result"], "validation_failed")
+        for label, edit in (
+            ("absolute-url", {"path": "https://evil.example/tab"}),
+            ("protocol-relative", {"path": "//evil.example/tab"}),
+            ("traversal", {"path": "/../other-module/tab"}),
+            ("old-placement", {"placement": "home-screen"}),
+            ("old-target", {"path": None, "target": "hours"}),
+        ):
+            wrong_target = copy.deepcopy(core_manifest)
+            wrong_target["tabs"][1].update(edit)
+            self.assertEqual(manifest_contributions(wrong_target)["result"], "validation_failed", label)
+        old_help = copy.deepcopy(core_manifest)
+        old_help["help"]["pages"][0]["covers"] = [{"kind": "widget", "id": "hours"}]
+        self.assertEqual(manifest_contributions(old_help)["result"], "validation_failed")
         omitted_ui = manifest_contributions(no_ui, {"role": "staff"})
         self.assertEqual(omitted_ui["result"], "allowed")
         self.assertEqual(omitted_ui["pages"], [])
@@ -1902,26 +1917,29 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(sidebar_panel("matter-clock", [manifest["sidebar_panel"], {**manifest["sidebar_panel"], "id": "second"}])["result"], "validation_failed")
         with self.assertRaises(Exception):
             validator.validate({**core_manifest, "sidebar_panel": manifest["sidebar_panel"]})
-        fields = manifest_custom_fields(manifest, "matter-clock")
+        fields = manifest_custom_fields(core_manifest, "matter-clock")
         self.assertEqual(fields["result"], "allowed")
         self.assertEqual(fields["module_id"], "matter-clock")
-        self.assertEqual([field["key"] for field in fields["fields"]], ["matter-clock.goal_hours", "matter-clock.stage"])
-        self.assertEqual(fields["fields"][1]["options"], ["intake", "active"])
-        bare = {key: value for key, value in manifest.items() if key != "data"}
+        self.assertEqual([field["key"] for field in fields["fields"]], ["matter-clock.goal_hours"])
+        self.assertEqual((fields["fields"][0]["record"], fields["fields"][0]["type"]), ("matter", "number"))
+        bare = {key: value for key, value in core_manifest.items() if key != "data"}
         self.assertEqual(manifest_custom_fields(bare)["fields"], [])
         self.assertEqual(manifest_custom_fields({**bare, "data": {}})["fields"], [])
-        forged = manifest_custom_fields(manifest, "other-module")
+        forged = manifest_custom_fields(core_manifest, "other-module")
         self.assertEqual(forged["result"], "validation_failed")
         self.assertEqual(forged["fields"], [])
-        foreign_key = copy.deepcopy(manifest)
-        foreign_key["data"]["custom_fields"][0]["key"] = "other-module.goal_hours"
-        self.assertEqual(manifest_custom_fields(foreign_key)["result"], "validation_failed")
-        duplicate_key = copy.deepcopy(manifest)
+        for label, edit in (
+            ("foreign-key", {"key": "other-module.goal_hours"}),
+            ("bad-record", {"record": "not_a_record"}),
+            ("blank-label", {"label": " "}),
+            ("old-record-type", {"record": None, "record_type": "matter"}),
+        ):
+            broken = copy.deepcopy(core_manifest)
+            broken["data"]["custom_fields"][0].update(edit)
+            self.assertEqual(manifest_custom_fields(broken)["result"], "validation_failed", label)
+        duplicate_key = copy.deepcopy(core_manifest)
         duplicate_key["data"]["custom_fields"].append(dict(duplicate_key["data"]["custom_fields"][0]))
         self.assertEqual(manifest_custom_fields(duplicate_key)["result"], "validation_failed")
-        bad_pick = copy.deepcopy(manifest)
-        bad_pick["data"]["custom_fields"][1]["options"] = ["intake", "intake"]
-        self.assertEqual(manifest_custom_fields(bad_pick)["result"], "validation_failed")
         field = core_manifest["data"]["custom_fields"][0]
         for label, broken_field in (
             ("bad-record", {**field, "record": "not_a_record"}),
@@ -1948,7 +1966,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(required_decline["outcome"], "cancelled")
         self.assertEqual(required_decline["token_scopes"], [])
         waiting = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -1957,7 +1975,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(waiting["version"], "0.1.0")
         self.assertEqual(waiting["token_scopes"], ["matters:read"])
         remove_and_add = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -1968,7 +1986,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(remove_and_add["active_scopes"], ["matters:read", "files:write"])
         self.assertNotIn("trust:read", remove_and_add["token_scopes"])
         revoked = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [{"scope": "files:write", "decision": "decline"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -1979,20 +1997,22 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("files:write", revoked["token_scopes"])
         self.assertNotIn("trust:read", revoked["token_scopes"])
         self.assertEqual(decide_module_permissions(manifest, [{"scope": "matters:read", "decision": "approve"}], signature_verified=False)["result"], "unsigned_module")
-        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["matters:read", "matters:read"]}, [], signature_verified=True)["result"], "validation_failed")
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": [{"scope": "matters:read"}, {"scope": "matters:read"}]}, [], signature_verified=True)["result"], "validation_failed")
         self.assertEqual(
             decide_module_permissions(
-                {**manifest, "permissions": ["matters:read", {"scope": "matters:read", "required": False}]},
+                {**manifest, "permissions": [{"scope": "matters:read"}, {"scope": "matters:read", "required": False}]},
                 [],
                 signature_verified=True,
             )["result"],
             "validation_failed",
         )
-        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["settings:write"]}, [], signature_verified=True)["result"], "validation_failed")
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": [{"scope": "settings:write"}]}, [], signature_verified=True)["result"], "validation_failed")
+        # The core manifest takes permission objects only; a bare scope string is the old shape.
+        self.assertEqual(decide_module_permissions({**manifest, "permissions": ["matters:read"]}, [], signature_verified=True)["result"], "validation_failed")
         published = ["matter-clock.targets"]
         view_scope = "views:matter-clock.targets:read"
         unchanged = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", {"scope": "files:write", "required": False}]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "files:write", "required": False}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write"]},
@@ -2001,7 +2021,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(unchanged["version"], "0.2.0")
         self.assertEqual(unchanged["token_scopes"], ["matters:read", "files:write"])
         only_new = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read", "trust:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": "trust:read"}]},
             [{"scope": "trust:read", "decision": "approve"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -2010,7 +2030,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(only_new["token_scopes"], ["matters:read", "trust:read"])
         self.assertNotIn("notes:read", only_new["token_scopes"])
         removed = decide_module_permissions(
-            {**manifest, "version": "0.2.0", "permissions": ["matters:read"]},
+            {**manifest, "version": "0.2.0", "permissions": [{"scope": "matters:read"}]},
             [{"scope": "files:write", "decision": "decline"}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read", "files:write", "notes:read"]},
@@ -2020,12 +2040,12 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("notes:read", removed["token_scopes"])
         for bad_scope in ("views:matter-clock.*:read", "views:matter-clock.targets:write", "views:matter-clock.missing:read", "users:write"):
             self.assertEqual(
-                decide_module_permissions({**manifest, "permissions": ["matters:read", bad_scope]}, [], signature_verified=True, published_views=published)["result"],
+                decide_module_permissions({**manifest, "permissions": [{"scope": "matters:read"}, {"scope": bad_scope}]}, [], signature_verified=True, published_views=published)["result"],
                 "validation_failed",
                 bad_scope,
             )
         granted = decide_module_permissions(
-            {"id": "intake", "version": "0.2.0", "permissions": ["matters:read", {"scope": view_scope, "required": False}]},
+            {"id": "intake", "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": view_scope, "required": False}]},
             [{"scope": view_scope, "decision": "approve", "required": True}],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -2060,7 +2080,7 @@ class ContractTest(unittest.TestCase):
             "not_found",
         )
         held = decide_module_permissions(
-            {"id": "intake", "version": "0.2.0", "permissions": ["matters:read", view_scope]},
+            {"id": "intake", "version": "0.2.0", "permissions": [{"scope": "matters:read"}, {"scope": view_scope}]},
             [],
             signature_verified=True,
             previous={"version": "0.1.0", "approved_scopes": ["matters:read"]},
@@ -2168,13 +2188,13 @@ class ContractTest(unittest.TestCase):
         self.assertNotEqual(firm["x-togavsu-access"].get("module_delegation"), "delegated_viewer")
         self.assertEqual(module_help_registration(firm, {"actor": "module", "module_id": "matter-clock", "path_module_id": "matter-clock", "scopes": ["help:write"]}), "forbidden")
         installed = decide_module_permissions(
-            {"id": "matter-clock", "version": "0.1.0", "permissions": ["help:write"]},
+            {"id": "matter-clock", "version": "0.1.0", "permissions": [{"scope": "help:write"}]},
             [{"scope": "help:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(installed["token_scopes"], ["help:write"])
         omitted = decide_module_permissions(
-            {"id": "matter-clock", "version": "0.1.0", "permissions": ["matters:read"]},
+            {"id": "matter-clock", "version": "0.1.0", "permissions": [{"scope": "matters:read"}]},
             [{"scope": "matters:read", "decision": "approve"}],
             signature_verified=True,
         )
@@ -5671,7 +5691,6 @@ class ContractTest(unittest.TestCase):
             ("ical_feed.created", "calendar:read"),
             ("ical_feed.revoked", "calendar:read"),
             ("file_upload.created", "files:write"),
-            ("file_upload.staged", "files:write"),
         ):
             sample = event_for(event_type, self_id, asserted=other_id)
             own = webhook_envelope(subscriber(event_type, self_id, "staff", [scope]), sample)
@@ -5901,11 +5920,10 @@ class ContractTest(unittest.TestCase):
     def test_module_owned_upload_events_use_the_tagged_owner(self):
         owners = self.spec["x-togavsu-event-owners"]
         self.assertEqual(owners["file_upload.created"]["owner_form"], "tagged")
-        self.assertEqual(owners["file_upload.staged"]["owner_form"], "tagged")
+        self.assertNotIn("file_upload.staged", owners)
         upload = _operation(self.spec, "getFileUpload")
         self.assertEqual(upload["x-togavsu-access"]["scopes"], ["files:write"])
         self.assertEqual(event_read_scopes("file_upload.created"), ["files:write"])
-        self.assertEqual(event_read_scopes("file_upload.staged"), ["files:write"])
         self.assertEqual(next(tool["scopes"] for tool in render_mcp(self.spec)["tools"] if tool["name"] == "getFileUpload"), ["files:write"])
         write_gets = [
             operation["operationId"]
@@ -5917,10 +5935,10 @@ class ContractTest(unittest.TestCase):
             self.assertEqual(event_read_scopes(event_type), ["files:write"], event_type)
         secret = "018f1a00-7b3c-7d4e-8a11-aaaaaaaaaaa9"
         matter = "018f1a00-7b3c-7d4e-8a11-333333333333"
-        summary = "module staged the upload"
+        summary = "module created the upload"
         event = {
             "id": "018f1a00-7b3c-7d4e-8a11-eeeeeeeeeee9",
-            "type": "file_upload.staged",
+            "type": "file_upload.created",
             "occurred_at": "2026-11-07T18:00:00Z",
             "actor_kind": "module",
             "record_type": "file_upload",
@@ -5935,7 +5953,7 @@ class ContractTest(unittest.TestCase):
             "registered": True,
             "module_id": "drop-folder",
             "approved_scopes": ["files:write"],
-            "subscriptions": ["file_upload.staged"],
+            "subscriptions": ["file_upload.created"],
             "on_wall": True,
             "matter_id": matter,
             "matter_membership": {matter: True},
@@ -5957,7 +5975,7 @@ class ContractTest(unittest.TestCase):
             self.assertNotIn(secret, str(denied), label)
             self.assertNotIn(summary, str(denied), label)
         history = _operation(self.spec, "listWebhookDeliveries")
-        row = {**event, "required_scopes": ["files:read"], "action": "file_upload.staged"}
+        row = {**event, "required_scopes": ["files:read"], "action": "file_upload.created"}
         own_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:write"], "matter_membership": {matter: True}, "on_wall": True}, [row])
         read_only_page = inherited_history_rows(history, {"module_id": "drop-folder", "role": "staff", "scopes": ["webhooks:read", "files:read"], "matter_membership": {matter: True}, "on_wall": True}, [row])
         self.assertEqual(read_only_page["rows"], [])
@@ -6451,20 +6469,20 @@ class ContractTest(unittest.TestCase):
         self.assertNotIn("module_principal", firm["x-togavsu-access"])
         self.assertNotIn("markers:write", firm["x-togavsu-access"]["scopes"])
         denied_settings = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["settings:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "settings:write"}]},
             [{"scope": "settings:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(denied_settings["result"], "validation_failed")
         installed = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["markers:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "markers:write"}]},
             [{"scope": "markers:write", "decision": "approve"}],
             signature_verified=True,
         )
         self.assertEqual(installed["result"], "installed")
         self.assertEqual(installed["token_scopes"], ["markers:write"])
         unsigned = decide_module_permissions(
-            {"id": "intake", "version": "0.1.0", "permissions": ["markers:write"]},
+            {"id": "intake", "version": "0.1.0", "permissions": [{"scope": "markers:write"}]},
             [{"scope": "markers:write", "decision": "approve"}],
             signature_verified=False,
         )
@@ -7150,6 +7168,7 @@ class ContractTest(unittest.TestCase):
             exempt,
             [
                 "putFileChunk",
+                "completeFileUpload",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",
                 "deleteModuleSecret",

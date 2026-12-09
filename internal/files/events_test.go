@@ -45,7 +45,6 @@ var pendingEvents = map[string][]string{
 	"createFileLink":        {"file.linked"},
 	"quarantineFileVersion": {"file.quarantine_changed"},
 	"createFileUpload":      {"file_upload.created"},
-	"completeFileUpload":    {"file_upload.staged"},
 	"createFolder":          {"folder.created"},
 	"updateFolder":          {"folder.updated"},
 	"deleteFolder":          {"folder.deleted"},

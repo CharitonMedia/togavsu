@@ -3784,82 +3784,82 @@ def _unique_ids(items: list) -> set[str] | None:
 
 
 def manifest_contributions(manifest: dict, caller: dict | None = None) -> dict:
-    """Resolve help pages and tabs against this module's own contributions. Clients receive no guide."""
+    """Resolve help pages and tabs against this module's own contributions. Clients receive no guide.
+
+    Reads the core manifest shape: tabs carry placement home, matter, or client and a module path
+    such as /hours; help pages carry body; covers lists the ids of this manifest's widgets and tabs.
+    """
     module_id = manifest.get("id") if module_id_slug(manifest.get("id")) else ""
     empty = {"result": "validation_failed", "namespace": module_id, "heading": None, "pages": [], "tabs": []}
     if not module_id:
         return empty
     widgets = manifest.get("widgets") or []
     tabs = manifest.get("tabs") or []
-    screen = manifest.get("matter_screen") or {}
-    panels = screen.get("panels") or [] if isinstance(screen, dict) else []
-    actions = screen.get("actions") or [] if isinstance(screen, dict) else []
+    if not isinstance(widgets, list) or not isinstance(tabs, list):
+        return empty
     widget_ids = _unique_ids(widgets)
     tab_ids = _unique_ids(tabs)
-    screen_ids = _unique_ids([*panels, *actions])
-    if widget_ids is None or tab_ids is None or screen_ids is None:
+    if widget_ids is None or tab_ids is None:
         return empty
     opened_tabs = []
     for tab in tabs:
-        if tab.get("placement") not in ("home-screen", "matter-screen"):
+        if tab.get("placement") not in ("home", "matter", "client"):
             return empty
-        path = normalize_module_target(module_id, tab.get("target"))
+        local = tab.get("path")
+        if not isinstance(local, str) or not local.startswith("/") or local.startswith("//"):
+            return empty
+        path = normalize_module_target(module_id, local[1:])
         if not path:
             return empty
-        opened_tabs.append({"id": tab["id"], "placement": tab["placement"], "path": path, "guide": tab.get("guide")})
+        opened_tabs.append({"id": tab["id"], "placement": tab["placement"], "path": path})
     heading = manifest.get("name") if isinstance(manifest.get("name"), str) and manifest.get("name") else module_id
     help_doc = manifest.get("help")
     pages = []
-    page_ids: set[str] = set()
     if help_doc is not None:
-        if not isinstance(help_doc, dict) or not help_doc.get("pages"):
+        if not isinstance(help_doc, dict) or not isinstance(help_doc.get("pages") or [], list):
             return empty
         if isinstance(help_doc.get("heading"), str) and help_doc["heading"].strip():
             heading = help_doc["heading"]
-        found = _unique_ids(help_doc["pages"])
-        if found is None:
+        listed = help_doc.get("pages") or []
+        if _unique_ids(listed) is None:
             return empty
-        page_ids = found
-        for page in help_doc["pages"]:
-            if not page.get("title") or not isinstance(page.get("markdown"), str) or not page["markdown"].strip():
+        for page in listed:
+            title = page.get("title")
+            body = page.get("body", "")
+            if not isinstance(title, str) or not title.strip() or not isinstance(body, str):
                 return empty
             covers = page.get("covers") or []
-            if not covers:
+            if not isinstance(covers, list):
                 return empty
             for cover in covers:
-                kind = cover.get("kind") if isinstance(cover, dict) else None
-                ident = cover.get("id") if isinstance(cover, dict) else None
-                if kind == "widget" and ident in widget_ids:
-                    continue
-                if kind == "tab" and ident in tab_ids:
-                    continue
-                if kind == "screen" and ident in screen_ids:
-                    continue
-                return empty
+                if not isinstance(cover, str) or (cover not in widget_ids and cover not in tab_ids):
+                    return empty
             pages.append(
                 {
                     "id": page["id"],
-                    "title": page["title"],
-                    "markdown": rendered_markdown(page["markdown"]),
+                    "title": title,
+                    "markdown": rendered_markdown(body),
                     "keywords": list(page.get("keywords") or []),
-                    "covers": covers,
+                    "covers": list(covers),
                     "namespace": module_id,
                 }
             )
-    for tab in opened_tabs:
-        if tab["guide"] is not None and tab["guide"] not in page_ids:
-            return empty
     if caller and caller.get("role") == "client":
         return {"result": "not_found", "namespace": module_id, "heading": heading, "pages": [], "tabs": []}
     return {"result": "allowed", "namespace": module_id, "heading": heading, "pages": pages, "tabs": opened_tabs}
 
 
-_CUSTOM_FIELD_TYPES = frozenset({"text", "long_text", "number", "money", "date", "boolean", "pick_list", "contact"})
-_CUSTOM_FIELD_RECORDS = frozenset({"matter", "contact", "time_entry", "expense"})
+_CUSTOM_FIELD_KEY = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 
 def manifest_custom_fields(manifest: dict, claimed_module_id: str | None = None) -> dict:
-    """Custom fields belong to the signed manifest id. A caller-supplied module id cannot reassign them."""
+    """Custom fields belong to the signed manifest id. A caller-supplied module id cannot reassign them.
+
+    Reads the core manifest shape: record, a local key, label, and type. The stored key is
+    <module id>.<key>, so a manifest can't name another module's field.
+    """
+    from contract.schemas import MODULE_DATA_RECORDS
+
     owner = manifest.get("id") if module_id_slug(manifest.get("id")) else ""
     empty = {"result": "validation_failed", "module_id": owner, "fields": []}
     if not owner:
@@ -3874,44 +3874,30 @@ def manifest_custom_fields(manifest: dict, claimed_module_id: str | None = None)
     declared = data.get("custom_fields") or []
     if not isinstance(declared, list):
         return empty
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     fields = []
     for field in declared:
         if not isinstance(field, dict):
             return empty
-        if field.get("record_type") not in _CUSTOM_FIELD_RECORDS or field.get("field_type") not in _CUSTOM_FIELD_TYPES:
+        record, key, label = field.get("record"), field.get("key"), field.get("label")
+        if record not in MODULE_DATA_RECORDS:
             return empty
-        key = field.get("key")
-        if not isinstance(key, str) or not key.startswith(owner + "."):
+        if not isinstance(key, str) or not _CUSTOM_FIELD_KEY.fullmatch(key):
             return empty
-        local = key[len(owner) + 1 :]
-        if not local or local != local.lower() or not local[0].isalpha() or not all(char.isalnum() or char == "_" for char in local):
+        if not isinstance(label, str) or not label.strip():
             return empty
-        if key in seen:
+        if field.get("type") is not None and not isinstance(field.get("type"), str):
             return empty
-        seen.add(key)
-        options = field.get("options")
-        if field["field_type"] == "pick_list":
-            if not isinstance(options, list) or not options or len(options) != len(set(options)):
-                return empty
-            if any(not isinstance(option, str) or not option.strip() for option in options):
-                return empty
-        elif options not in (None, []):
+        if (record, key) in seen:
             return empty
-        areas = field.get("practice_area_ids") or []
-        if not isinstance(areas, list):
-            return empty
+        seen.add((record, key))
         fields.append(
             {
                 "module_id": owner,
-                "record_type": field["record_type"],
-                "key": key,
-                "label": field.get("label"),
-                "field_type": field["field_type"],
-                "required": bool(field.get("required", False)),
-                "sort_order": field.get("sort_order", 0),
-                "options": list(options or []),
-                "practice_area_ids": list(areas),
+                "record": record,
+                "key": f"{owner}.{key}",
+                "label": label,
+                "type": field.get("type"),
             }
         )
     return {"result": "allowed", "module_id": owner, "fields": fields}
@@ -3942,7 +3928,8 @@ def _scope_is_granted(scope: str, *, delegable: set[str], registered_views: set[
 
 
 def normalize_manifest_permissions(permissions, *, signature_verified: bool, published_views: list[str] | None = None, manifest: dict | None = None) -> dict:
-    """Strings are required-true shorthand. Normalization runs only after the signature verifies."""
+    """Each permission is an object with scope and an optional required flag, true by default, as in the
+    core manifest. A bare scope string is refused. Normalization runs only after the signature verifies."""
     if not signature_verified:
         return {"result": "unsigned_module", "permissions": []}
     from contract.model import DELEGABLE_SCOPES
@@ -3951,9 +3938,7 @@ def normalize_manifest_permissions(permissions, *, signature_verified: bool, pub
     normalized = []
     seen: dict[str, bool] = {}
     for item in permissions or []:
-        if isinstance(item, str):
-            scope, required = item, True
-        elif isinstance(item, dict) and isinstance(item.get("scope"), str) and "required" not in item:
+        if isinstance(item, dict) and isinstance(item.get("scope"), str) and "required" not in item:
             scope, required = item["scope"], True
         elif isinstance(item, dict) and isinstance(item.get("scope"), str) and isinstance(item.get("required"), bool):
             scope, required = item["scope"], item["required"]

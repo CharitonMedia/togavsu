@@ -3138,7 +3138,10 @@ SCHEMAS = _register(
         "Backup": _meta(
             {
                 "id": _BACKUP_ID,
-                "status": _enum(["running", "completed", "failed"]),
+                "status": _enum(
+                    ["completed", "deleting"],
+                    "The supervisor records a backup only after its archive and checksum are written, so a listed backup is completed. deleting means a delete started and didn't finish, most often because a destination copy couldn't be removed; delete it again to finish.",
+                ),
                 "checksum": {"type": "string", "description": "SHA-256 of the encrypted archive, as the downloaded file and every destination copy must match."},
                 "bytes": {"type": "integer", "minimum": 0},
                 "kind": _enum(["nightly", "pre_update", "manual", "safety", "imported"]),
@@ -4172,6 +4175,11 @@ QUERY = {
     ),
     "format": _query("format", _enum(["json", "csv"]), "json is the default. csv returns text/csv."),
     "q": _query("q", {"type": "string"}, "Case-insensitive substring."),
+    "tab": _query(
+        "tab",
+        {"type": "string"},
+        "Lists only the settings on this tab, such as agents_api or doc_tender. Each row's tab field holds the same ids. An unknown tab returns an empty list. A module caller gets its one row either way.",
+    ),
     "archived": _query("archived", {"type": "boolean"}, "Filter by the archived flag. Default lists omit archived rows."),
     "kind": _query("kind", {"type": "string"}, "Kind filter. The operation description lists the values."),
     "tag": _query("tag", {"type": "string"}, "Tag filter."),
