@@ -102,6 +102,18 @@ Money > Payments lists payments you can see. Each row shows the date received, m
 
 A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
+## Invoice autopay {#billing-autopay}
+<!-- path: /billing/autopay | where: Money > Payments > Invoice autopay | keywords: autopay, automatic payment, scheduled charge, autopay limit, turn off autopay, over the limit -->
+A client turns on autopay when they make a trust deposit in the portal. The pay page has a box to pay the matter's future invoices from the same card or bank account, up to a limit per invoice. The client sets the limit and sees the words they agree to. Togavsu keeps a copy of those words, the time, the address they paid from, and the LawPay charge. It never keeps the card or bank number.
+
+Each time an invoice on that matter is sent, Togavsu checks the balance against the limit:
+- At or under the limit, LawPay schedules one charge for the balance on the due date, or tomorrow if the due date has passed. The invoice shows **Autopay on** and the date.
+- Over the limit, nothing is scheduled. The client and the matter's lead attorney get an email saying the invoice is over the autopay limit.
+
+If the invoice is paid, voided or written off before its date, the charge is cancelled. If its balance changes, the charge moves to the new balance. A paid charge is a trust deposit on the matter, recorded once. Apply it to the invoice from trust as usual, unless **Apply autopay to the invoice** is on. A failed charge stays failed. The client and the lead attorney get an email, the invoice stays open, and Togavsu doesn't try again.
+
+Money > Payments > **Invoice autopay** lists each client's autopay with its limit. Open one to see what the client agreed to and every charge. **Turn off autopay** cancels every charge still scheduled for it. The client can turn it off from the portal too. To change the card, the client pays any amount with the box ticked again, and that payment becomes the new source. Agents use `list_invoice_autopay` and `stop_invoice_autopay`. Only the client can turn autopay on.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.
