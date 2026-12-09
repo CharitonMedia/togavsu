@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,6 +39,44 @@ func TestCORE23ClientProcessorPayment(t *testing.T) {
 	other, otherContact := x.matter("Other Estate", "other.core23@client.example", nil)
 	cliKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Casey Client", "core23.client@client.example", domain.ID(contactID), domain.RoleClient)
 	cli := wrapClient(cliKit)
+
+	// Client context must not become a staff fee waiver on REST or MCP.
+	x.rt.Handle("final-portal", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(finalPortalManifest))); problem != "" {
+		t.Fatal(problem)
+	}
+	x.approveOnTab("final-portal")
+	viewer, err := x.app.Modules.IssueContext(ctx, x.principal(cli), "final-portal", domain.ID(matter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	portal := newClient(t, x.srv.URL)
+	portal.bearer = x.rt.Last("final-portal").Secrets["togavsu_api_token"]
+	before := x.count(`SELECT count(*) FROM billing_records WHERE kind='processor_initialization'`)
+	for _, fee := range []string{"standard_consultation", "emergency_consultation"} {
+		body := map[string]any{"processor_module_id": "pay-proc", "contact_id": contactID, "matter_id": matter, "amount_cents": 1, "destination": "operating", "fee_type": fee, "is_pro_bono": true}
+		for _, actor := range []struct {
+			c      *client
+			viewer string
+		}{{cli, ""}, {portal, viewer.Token}} {
+			var headers []string
+			if actor.viewer != "" {
+				headers = []string{modules.ContextHeader, actor.viewer}
+			}
+			r := actor.c.do("POST", "/api/v1/payments/processor-initializations", body, headers...)
+			if r.code != http.StatusForbidden || !strings.Contains(r.body, "Only firm staff can mark a payment pro bono.") {
+				t.Fatalf("client pro bono REST: %d %s", r.code, r.body)
+			}
+			r = mcpCall(actor.c, "initiateProcessorPayment", map[string]any{"body": body, "context_token": actor.viewer})
+			result, ok := r.json["result"].(map[string]any)
+			if r.code != http.StatusOK || !ok || result["isError"] != true || !strings.Contains(r.body, "Only firm staff can mark a payment pro bono.") {
+				t.Fatalf("client pro bono MCP: %d %s", r.code, r.body)
+			}
+		}
+	}
+	if x.count(`SELECT count(*) FROM billing_records WHERE kind='processor_initialization'`) != before || x.count(`SELECT count(*) FROM core.payments`) != 0 {
+		t.Fatal("refused pro bono request wrote an authorization or payment")
+	}
 
 	// P0: client session stays read-only on trust writes.
 	if r := cli.do("POST", "/api/v1/trust-ledger", map[string]any{

@@ -16,7 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/modules"
+	"github.com/CharitonMedia/togavsu/internal/testkit"
 )
 
 // The SDK stand-in refuses an opaque origin and mounts real nested fields. The
@@ -69,6 +71,24 @@ quick_create:
 			t.Fatal(page.body)
 		}
 	}
+	// Request amounts and waiver flags never change the fee displayed by core.
+	for _, credential := range []string{"&context=" + url.QueryEscape(ct.Token), "&step=" + url.QueryEscape(step)} {
+		page := newClient(t, x.srv.URL).must(200, "GET", path+credential+"&is_pro_bono=true&amount_cents=1", nil)
+		if !strings.Contains(page.body, "Consultation fee: $150.00") {
+			t.Fatal(page.body)
+		}
+	}
+	clientMatter, clientContact := x.matter("Card client", "card.client@client.example", nil)
+	clientKit, _ := testkit.EnrollUser(t, x.app.Identity, x.srv.URL, x.admin.kit(), "Card Client", "card.client@client.example", domain.ID(clientContact), domain.RoleClient)
+	clientContext, err := x.app.Modules.IssueContext(context.Background(), x.principal(wrapClient(clientKit)), "final-portal", domain.ID(clientMatter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := newClient(t, x.srv.URL).must(403, "GET", path+"&context="+url.QueryEscape(clientContext.Token)+"&is_pro_bono=true&amount_cents=1", nil)
+	if !strings.Contains(page.body, "Only staff can take a card here.") {
+		t.Fatal(page.body)
+	}
+
 	for _, credential := range []string{"", "&context=forged", "&step=forged"} {
 		page := newClient(t, x.srv.URL).must(403, "GET", path+credential, nil)
 		if !strings.Contains(page.body, "This page expired. Close this window and start again.") {

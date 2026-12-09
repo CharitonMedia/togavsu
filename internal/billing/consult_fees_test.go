@@ -3,7 +3,9 @@ package billing
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -139,11 +141,11 @@ func TestConsultChargesRequireEnabledFee(t *testing.T) {
 	}
 }
 
-// Pro bono is chosen before authorization. The processor keeps that choice and
+// Firm staff choose pro bono before authorization. The processor keeps that choice and
 // the entered amount, including when the firm is not charging consultation fees.
 func TestProcessorProBonoConsultKeepsEnteredAmount(t *testing.T) {
 	for _, feeType := range []string{"standard_consultation", "emergency_consultation"} {
-		for _, actor := range []string{"staff", "client"} {
+		for _, actor := range []string{"admin", "attorney", "staff", "client", "accountant"} {
 			for _, state := range []string{"configured", "off", "unset"} {
 				t.Run(feeType+"/"+actor+"/"+state, func(t *testing.T) {
 					f := newFx(t)
@@ -159,7 +161,7 @@ func TestProcessorProBonoConsultKeepsEnteredAmount(t *testing.T) {
 						values["lawpay.emergency_fee_cents"] = ""
 					}
 					setConsultSettings(t, f, values)
-					p := f.staff
+					p := map[string]domain.Principal{"admin": f.admin, "attorney": f.attorney, "staff": f.staff, "accountant": f.accountant}[actor]
 					if actor == "client" {
 						p = f.clientUser(contact)
 					}
@@ -169,6 +171,12 @@ func TestProcessorProBonoConsultKeepsEnteredAmount(t *testing.T) {
 						"processor_module_id": "alternate-pay", "contact_id": contact, "matter_id": matter.ID,
 						"amount_cents": 10000, "destination": DestOperating, "fee_type": feeType, "is_pro_bono": true,
 					})
+					if actor == "client" || actor == "accountant" {
+						if status != http.StatusForbidden || !strings.Contains(string(body), "Only firm staff can mark a payment pro bono.") || len(capture.creds) != 0 || countKind(t, f, kindProcessorInit) != 0 || countKind(t, f, kindPayment) != 0 {
+							t.Fatalf("pro bono refusal: %d %s, grants=%d", status, body, len(capture.creds))
+						}
+						return
+					}
 					if status != http.StatusCreated {
 						t.Fatalf("initialization: %d %s", status, body)
 					}
@@ -195,5 +203,39 @@ func TestProcessorProBonoConsultKeepsEnteredAmount(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestProcessorClientCannotChangeProBonoAfterAuthorization(t *testing.T) {
+	for _, staleGrant := range []bool{false, true} {
+		t.Run(fmt.Sprint(staleGrant), func(t *testing.T) {
+			f := newFx(t)
+			matter, contact := f.matter("Client consultation", "hourly", 0, 0)
+			capture := &grantCapture{}
+			f.svc.SetProcessors(capture)
+			setConsultSettings(t, f, map[string]string{"payments.processor": "alternate-pay", "lawpay.consult_fee_cents": "17500"})
+			auth, err := f.svc.InitiateProcessorPayment(f.ctx, f.clientUser(contact), ProcessorInput{ProcessorModuleID: "alternate-pay", ContactID: contact, MatterID: matter.ID, AmountCents: 1, Destination: DestOperating, FeeType: "standard_consultation"})
+			if err != nil || auth.AmountCents != 17500 {
+				t.Fatalf("authorization: %+v, %v", auth, err)
+			}
+			if staleGrant {
+				// Simulate an authorization stored before the client pro bono bypass was fixed.
+				auth.IsProBono, auth.AmountCents = true, 1
+				if err := f.st.Put(f.ctx, kindProcessorInit, string(auth.ID), auth); err != nil {
+					t.Fatal(err)
+				}
+			}
+			module := domain.Principal{Source: domain.SourceModule, ModuleID: "alternate-pay"}
+			in := PaymentInput{ContactID: contact, MatterID: matter.ID, AmountCents: auth.AmountCents, Destination: DestOperating, Method: "card", Status: PayCompleted, IsProBono: true}
+			pay, err := f.svc.CreateProcessorPayment(f.ctx, module, capture.creds[0], in)
+			if staleGrant {
+				var problem *domain.APIError
+				if !errors.As(err, &problem) || problem.Code != domain.CodeForbidden || countKind(t, f, kindPayment) != 0 {
+					t.Fatalf("stale client grant: %+v, %v", pay, err)
+				}
+			} else if err != nil || pay.IsProBono || pay.AmountCents != 17500 {
+				t.Fatalf("completion must keep server fee and authorized flag: %+v, %v", pay, err)
+			}
+		})
 	}
 }

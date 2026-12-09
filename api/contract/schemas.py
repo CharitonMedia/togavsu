@@ -1143,7 +1143,7 @@ SCHEMAS = _register(
             "A payment. Amount, destination, and trust account don't change after create. A correction is a reversal. Refunds update refunded_cents and refund_state only. Opening-import amount-paid posts set imported true.",
         ),
         "PaymentWrite": {
-            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. A processor initialization marked is_pro_bono keeps the entered amount. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
+            "description": "Records a payment. The consult-fees setting sets the standard or emergency operating consultation amount only for a LawPay charge through core and when a processor payment starts. Only firm staff (admin, attorney or staff) may mark a processor initialization is_pro_bono; it keeps the entered amount. Client requests with is_pro_bono are refused. Other consultation charges are refused when fees are off or unset. Manual and bulk entries keep the entered amount. Processor completion keeps the amount authorized at the start. destination trust requires trust_account_id of an active authorized firm account. destination operating omits trust_account_id. internal_transfer is reserved for apply-trust.",
             "oneOf": [
                 _obj(
                     {
@@ -1236,7 +1236,7 @@ SCHEMAS = _register(
             "Correct a settled payment with reversePayment, which needs trust:withdraw when the payment posted to trust.",
         ),
         "ProcessorInitializationWrite": {
-            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless is_pro_bono, which keeps the entered amount. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
+            "description": "Asks the core to authorize one registered processor. destination trust requires trust_account_id. destination operating omits it. Operating consultation payments use the current fee at initialization, unless firm staff (admin, attorney or staff) choose is_pro_bono, which keeps the entered amount. Client requests with is_pro_bono are refused. Off or unset fees refuse other consultation authorizations. The grant is delivered to the module and isn't in this request.",
             "oneOf": [
                 _obj(
                     {

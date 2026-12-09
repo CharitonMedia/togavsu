@@ -19,6 +19,7 @@ func TestModuleCardMessageValidation(t *testing.T) {
 		{"wrong window", good, "null", id, purpose, false, false},
 		{"wrong request", good, "null", "fedcba9876543210", purpose, true, false},
 		{"wrong purpose", good, "null", id, "emergency_consultation", true, false},
+		{"pro bono flag", `{"type":"togavsu:card.collect","request_id":"0123456789abcdef","purpose":"standard_consultation","is_pro_bono":true}`, "null", id, purpose, true, false},
 		{"unknown field", `{"type":"togavsu:card.collect","request_id":"0123456789abcdef","purpose":"standard_consultation","amount":1}`, "null", id, purpose, true, false},
 		{"trailing", good + `{}`, "null", id, purpose, true, false},
 		{"invalid", `null`, "null", id, purpose, true, false},
@@ -42,7 +43,7 @@ func TestModuleCardScriptChecksRealMessages(t *testing.T) {
  const document={getElementById:id=>elements[id],createElement:()=>({}),head:{appendChild(script){scripts.push(script);script.onload();}}};
  vm.runInNewContext(process.argv[1],{window,document});
  const d={type:'togavsu:card.collect',request_id:'0123456789abcdef',purpose:'standard_consultation'};
- for(const e of [{source:opener,origin:'https://firm.test',data:d},{source:{},origin:'null',data:d},{source:opener,origin:'null',data:{...d,request_id:'different'}},{source:opener,origin:'null',data:{...d,amount:1}}])listener(e);
+ for(const e of [{source:opener,origin:'https://firm.test',data:d},{source:{},origin:'null',data:d},{source:opener,origin:'null',data:{...d,request_id:'different'}},{source:opener,origin:'null',data:{...d,amount:1}},{source:opener,origin:'null',data:{...d,is_pro_bono:true}}])listener(e);
  assert.equal(configs,0);assert.equal(scripts.length,0);
  listener({source:opener,origin:'null',data:d,ports:[port]});assert.equal(configs,1);assert.equal(tokenized,0);
  listener({source:opener,origin:'null',data:d,ports:[port]});assert.equal(configs,1);

@@ -177,3 +177,86 @@ func TestAttachedIntakeReceiptUsesMatterWallOnPostgres(t *testing.T) {
 	read(unattached, 200, attorney)
 	read(referenceOnly, 200, staff)
 }
+
+func TestClientProBonoCannotChangeLawPayOrAttachOnPostgres(t *testing.T) {
+	c := coretest.New(t)
+	c.LawPay.Configure()
+	const module = "pro-bono-intake"
+	c.Handle(module, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	install2d(t, c, module, []string{"payments:read", "payments:write"}, "")
+	bot := c.ModuleClient(module)
+	viewer := c.ContextFor(coretest.ClientRole, module, c.Open)
+	for _, fee := range []struct {
+		name   string
+		amount float64
+	}{{"standard_consultation", 17500}, {"emergency_consultation", 50000}} {
+		charge := map[string]any{"token_id": "synthetic-card-token", "fee_type": fee.name, "matter_id": c.Open, "contact_id": c.ClientContact, "amount_cents": 1, "is_pro_bono": true}
+		before := len(c.LawPay.Charges())
+		for _, actor := range []struct {
+			client  *coretest.Client
+			context string
+		}{{c.Client.Client, ""}, {bot, viewer}} {
+			var headers []string
+			if actor.context != "" {
+				headers = []string{coretest.ContextHeader, actor.context}
+			}
+			r := actor.client.Do("POST", "/api/v1/operating/pay", charge, headers...)
+			if r.Code != http.StatusBadRequest {
+				t.Fatalf("LawPay flag: %d %s", r.Code, r.Body)
+			}
+			toolResult2d(t, actor.client, "chargeOperatingFee", map[string]any{"body": charge, "context_token": actor.context}, true)
+			manual := map[string]any{"contact_id": c.ClientContact, "matter_id": c.Open, "amount_cents": 1, "destination": "operating", "method": "card", "fee_type": fee.name, "is_pro_bono": true}
+			r = actor.client.Do("POST", "/api/v1/payments", manual, headers...)
+			if r.Code != http.StatusForbidden {
+				t.Fatalf("generic client payment: %d %s", r.Code, r.Body)
+			}
+			toolResult2d(t, actor.client, "createPayment", map[string]any{"body": manual, "context_token": actor.context}, true)
+		}
+		if len(c.LawPay.Charges()) != before || c.Count(`SELECT count(*) FROM core.payments`) != before {
+			t.Fatal("client flag wrote a payment or called the gateway")
+		}
+		delete(charge, "is_pro_bono")
+		// Both a client session and a portal module use the full fee, despite amount_cents=1.
+		for _, actor := range []struct {
+			client  *coretest.Client
+			context string
+		}{{c.Client.Client, ""}, {bot, viewer}} {
+			var headers []string
+			if actor.context != "" {
+				headers = []string{coretest.ContextHeader, actor.context}
+			}
+			r := actor.client.Do("POST", "/api/v1/operating/pay", charge, headers...)
+			if r.Code != http.StatusOK || r.JSON["amount_cents"] != fee.amount {
+				t.Fatalf("server fee: %d %s", r.Code, r.Body)
+			}
+		}
+	}
+	// Attachment only accepts the identities; it cannot alter a charged amount or pro bono flag.
+	receipt := bot.Must(http.StatusOK, "POST", "/api/v1/operating/pay", map[string]any{"token_id": "synthetic-card-token", "fee_type": "standard_consultation", "intake_reference": "pro-bono-check"})
+	id := str(t, receipt.JSON, "payment_id")
+	attach := map[string]any{"matter_id": c.Open, "contact_id": c.ClientContact, "is_pro_bono": true}
+	for _, actor := range []struct {
+		client  *coretest.Client
+		context string
+	}{{c.Client.Client, ""}, {bot, viewer}, {bot, c.ContextFor(coretest.Staff, module, c.Open)}} {
+		var headers []string
+		if actor.context != "" {
+			headers = []string{coretest.ContextHeader, actor.context}
+		}
+		r := actor.client.Do("POST", "/api/v1/operating/payments/"+id+"/attach", attach, append(headers, "Idempotency-Key", "reject-pro-bono")...)
+		if r.Code != http.StatusBadRequest {
+			t.Fatalf("attach flag: %d %s", r.Code, r.Body)
+		}
+		toolResult2d(t, actor.client, "attachOperatingIntakePayment", map[string]any{"path": map[string]string{"payment_id": id}, "body": attach, "context_token": actor.context, "idempotency_key": "reject-pro-bono-mcp"}, true)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE id=$1`, id) != 0 {
+		t.Fatal("invalid attachment recorded a payment")
+	}
+	delete(attach, "is_pro_bono")
+	if r := bot.Do("POST", "/api/v1/operating/payments/"+id+"/attach", attach, "Idempotency-Key", "attach-normal"); r.Code != http.StatusOK {
+		t.Fatal(r.Body)
+	}
+	if c.Count(`SELECT count(*) FROM core.payments WHERE id=$1 AND amount_cents=17500`, id) != 1 {
+		t.Fatal("attachment changed the authorized fee")
+	}
+}

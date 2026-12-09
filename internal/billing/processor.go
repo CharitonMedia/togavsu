@@ -83,6 +83,15 @@ var moduleIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 // processorFields are the payment fields a processor sets on its granted calls.
 var processorFields = []string{"status", "method", "reference_number"}
 
+// proBonoAccess checks the person choosing the fee waiver, before a client grant
+// is converted to the system principal used to record an authorized payment.
+func proBonoAccess(p domain.Principal, proBono bool) error {
+	if proBono && !p.HasRole(domain.RoleAdmin) && !p.HasRole(domain.RoleAttorney) && !p.HasRole(domain.RoleStaff) {
+		return domain.Forbidden("Only firm staff can mark a payment pro bono. Ask the firm to record it.")
+	}
+	return nil
+}
+
 // InitiateProcessorPayment authorizes one registered processor module for one payment on a
 // matter the staff caller can see. It reserves the payment id, stores the initialization and
 // queues payment.processor_authorized with the grant to that module only. It writes no
@@ -97,6 +106,9 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	}
 	if p.Source == domain.SourceModule && p.ModuleID == in.ProcessorModuleID {
 		return ProcessorInit{}, domain.Forbidden("a processor cannot authorize itself")
+	}
+	if err := proBonoAccess(p, in.IsProBono); err != nil {
+		return ProcessorInit{}, err
 	}
 	client := ClientOnly(p)
 	if !in.IsProBono && in.Destination == DestOperating && (client || in.FeeType == "standard_consultation" || in.FeeType == "emergency_consultation") {
@@ -350,6 +362,9 @@ func (s *Service) processorGrant(ctx context.Context, p domain.Principal, creden
 		return ProcessorInit{}, domain.Principal{}, denied
 	}
 	dp := domain.Principal{UserID: user.ID, Roles: roles, Source: domain.SourceModule, ModuleID: row.ProcessorModuleID, TokenID: p.TokenID}
+	if err := proBonoAccess(dp, row.IsProBono); err != nil {
+		return ProcessorInit{}, domain.Principal{}, err
+	}
 	// A client may authorize a processor for their own matter (CORE-23) but stays
 	// read-only in domain.Decide. The bound createPayment / updatePaymentStatus runs
 	// as a grant-scoped system principal acting for that client, so payment and trust
