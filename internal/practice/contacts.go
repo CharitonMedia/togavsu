@@ -140,10 +140,10 @@ func (s *Service) AddPhone(ctx context.Context, p domain.Principal, contact doma
 	}
 	e164, err := domain.ParseE164(phone)
 	if err != nil {
-		return domain.ContactPhone{}, domain.Invalid("phone", "phone must be E.164")
+		return domain.ContactPhone{}, domain.Invalid("phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100")
 	}
 	if !validDate(from) {
-		return domain.ContactPhone{}, domain.Invalid("effective_from", "use YYYY-MM-DD")
+		return domain.ContactPhone{}, domain.Invalid("effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14")
 	}
 	meta, err := s.meta(p)
 	if err != nil {
@@ -183,16 +183,16 @@ func (s *Service) ChangePhone(ctx context.Context, p domain.Principal, id domain
 	}
 	e164, err := domain.ParseE164(phone)
 	if err != nil {
-		return domain.ContactPhone{}, domain.Invalid("phone", "phone must be E.164")
+		return domain.ContactPhone{}, domain.Invalid("phone", "enter the phone number with its country code and no spaces or dashes, like +16605550100")
 	}
 	if e164 == prev.PhoneE164 {
 		return prev, nil
 	}
 	if from == "" {
-		from = s.clock().Format("2006-01-02")
+		from = s.today(ctx)
 	}
 	if !validDate(from) {
-		return domain.ContactPhone{}, domain.Invalid("effective_from", "use YYYY-MM-DD")
+		return domain.ContactPhone{}, domain.Invalid("effective_from", "enter the start date as YYYY-MM-DD, like 2026-03-14")
 	}
 	oldTo := prev.EffectiveTo
 	wasPrimary := prev.Primary
@@ -324,7 +324,7 @@ func (s *Service) AddContactTag(ctx context.Context, p domain.Principal, contact
 	}
 	tag = strings.TrimSpace(tag)
 	if tag == "" {
-		return domain.ContactTag{}, domain.Invalid("tag", "tag is required")
+		return domain.ContactTag{}, domain.Invalid("tag", "enter a tag")
 	}
 	meta, err := s.meta(p)
 	if err != nil {

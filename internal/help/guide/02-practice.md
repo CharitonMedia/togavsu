@@ -73,7 +73,7 @@ The Contact info panel lists emails, phones, and addresses. Click **Add email**,
 
 The Matters panel lists the matters where the contact is the client, then the ones where the contact has another role. To add the contact to a matter, open **Link to matter**, search for the matter by name or number, pick a role, and click **Link**. The list suggests your newest open matters. For an older one, type its full number or name. You won't see a matter you're walled off from.
 
-The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees Attorneys and admins only in its place.
+The SSN or EIN shows only as On file or Not on file, and only to attorneys and admins. They can click **Set** or **Replace** to type a new one. Everyone else sees a line saying only attorneys and admins can see or set it.
 
 Edit history lists every change, with when, who, and the old and new values.
 

@@ -13,7 +13,8 @@ import (
 )
 
 // Screens for one time entry, expenses, bulk entry and draft-invoice editing (PRD 5, 8.3,
-// 8.14, 8.15). Every read and write goes through the Service, which applies roles and walls.
+// 8.15), each with its Edit history card. Every read and write goes through the Service,
+// which applies roles and walls.
 
 // bulkIndexes returns the row numbers a bulk-entry form posted (fields named items.N.field),
 // in order. The template decides how many blank rows it offers; blank rows are skipped.
@@ -37,7 +38,7 @@ func bulkIndexes(r *http.Request) []int {
 	return out
 }
 
-// historyRow is one row of an Edit history card (PRD 8.14): when, who and their role, the
+// historyRow is one row of an Edit history card: when, who and their role, the
 // field, the old and new values, the kind and any note.
 type historyRow struct {
 	When, Who, Role, Field, Old, New, Kind, Note string

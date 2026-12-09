@@ -129,7 +129,7 @@ func (s *Service) MatchMail(ctx context.Context, p domain.Principal, in MailMatc
 	}
 
 	addrIndex := map[string][]MailMatchContact{}
-	today := s.clock().Format("2006-01-02")
+	today := s.today(ctx)
 	for _, c := range s.db.Contacts() {
 		if c.Archived {
 			continue

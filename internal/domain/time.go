@@ -65,3 +65,12 @@ func InZone(t time.Time, zone string) (time.Time, error) {
 	}
 	return t.In(loc), nil
 }
+
+// FirmDate is t's date (YYYY-MM-DD) in the firm's time zone, or its UTC date when the
+// zone is empty or doesn't load.
+func FirmDate(t time.Time, zone string) string {
+	if in, err := InZone(t, zone); err == nil {
+		return in.Format("2006-01-02")
+	}
+	return t.UTC().Format("2006-01-02")
+}

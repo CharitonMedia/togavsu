@@ -9,7 +9,7 @@ import (
 )
 
 // CustomFields is where time entry and expense custom field values live: the practice
-// service's custom fields (PRD 8.14), which hold the definitions of every record type.
+// service's custom fields, which hold the definitions of every record type.
 // Billing authorizes the record first; *practice.Service satisfies it.
 type CustomFields interface {
 	SetRecordCustom(ctx context.Context, p domain.Principal, t practice.CustomTarget, values []practice.CustomInput) error
