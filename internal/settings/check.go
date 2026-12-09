@@ -42,8 +42,9 @@ func CheckModule(root string) error {
 			if err != nil {
 				return err
 			}
-			// msgraphfake is a test fake of Microsoft's servers that only tests import.
-			if rel == filepath.Join("internal", "calsync", "msgraph", "msgraphfake") {
+			// msgraphfake and googlefake are test fakes of Microsoft's and Google's
+			// servers that only tests import.
+			if rel == filepath.Join("internal", "calsync", "msgraph", "msgraphfake") || rel == filepath.Join("internal", "calsync", "google", "googlefake") {
 				return filepath.SkipDir
 			}
 			if rel == "marketplace" || rel == filepath.Join("cmd", "supervisor") || rel == filepath.Join("internal", "supervisor") || rel == filepath.Join("tests", "update", "loadgen") || rel == filepath.Join("tests", "e2e", "modpack") {
@@ -856,12 +857,23 @@ func fixedSite(path, fn string) bool {
 		// seconds, Graph's 10,080 minute subscription limit and 128 character
 		// clientState, date widths, and the window's day offsets from
 		// calendar.sync_window_days. None is a firm setting.
+		// In the sync adapter: an all-day event ends the next day, a subscription is
+		// renewed an hour before Graph's limit, and a notice post's first entry sets the
+		// client state the rest must match.
 		switch fn {
 		case "New", "accessToken", "personalAddress", "regionalSuffix", "retryAfter", "Delta", "WindowAround",
 			"Is", "tokenFailure", "parseGraphDate", "EventSubscriptionLimit", "CreateSubscription",
-			"NewClientState", "ReadNotifications", "TestConnection":
+			"NewClientState", "ReadNotifications", "TestConnection", "input", "subscriptionLife", "ReadPush":
 			return true
 		}
+	case strings.HasSuffix(slash, "internal/calsync/google/provider.go"):
+		// An all-day event with no end date, or one not after its start, ends the next
+		// day. A calendar rule, not a firm setting.
+		return fn == "remote" || fn == "event"
+	case strings.HasSuffix(slash, "internal/calsync/engine.go"):
+		// An all-day event's bounds are calendar days in the firm's zone; one with no
+		// length ends the next day.
+		return fn == "times"
 	case strings.HasSuffix(slash, "internal/practice/service.go"):
 		// AES-256-GCM key width and the position of @ in an email address.
 		switch fn {
