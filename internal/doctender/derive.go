@@ -17,7 +17,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/files"
 )
 
-// Derived documents (the staff portal's report and transcript PDFs). A recording's
+// Derived documents: report and transcript PDFs. A recording's
 // transcript, and a video's write-up, become PDFs of their own: new file records in
 // the recording's matter and folder, linked to it, named after it. They are never
 // processed into more derived files.

@@ -284,7 +284,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 	d.Editor = ed
 	router := &doctender.Router{Settings: reg, BaseURLs: cfg.ProviderURLs}
 	deps := doctender.Deps{
-		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store}, Walls: walls,
+		Pool: pool, Files: fsvc, Settings: reg, Models: router, Matters: doctender.PracticeMatters{Store: store, Svc: svc}, Walls: walls,
 		Mail: mail, Audit: aud, Notify: reviewNotices{pool: pool, walls: walls, now: now}, Docs: doctender.WordcraftCLI{Path: cfg.WordcraftCLI},
 		System: systemPrincipal(), Worker: cfg.Worker, Now: now,
 	}
