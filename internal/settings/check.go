@@ -42,6 +42,10 @@ func CheckModule(root string) error {
 			if err != nil {
 				return err
 			}
+			// msgraphfake is a test fake of Microsoft's servers that only tests import.
+			if rel == filepath.Join("internal", "calsync", "msgraph", "msgraphfake") {
+				return filepath.SkipDir
+			}
 			if rel == "marketplace" || rel == filepath.Join("cmd", "supervisor") || rel == filepath.Join("internal", "supervisor") || rel == filepath.Join("tests", "update", "loadgen") || rel == filepath.Join("tests", "e2e", "modpack") {
 				return filepath.SkipDir
 			}
@@ -845,6 +849,17 @@ func fixedSite(path, fn string) bool {
 			"CreateSecretIfAbsent", "PutSecret", "GetSecret", "PutSecretIfAbsent", "secretURL", "secretAPIError",
 			"isConflict", "authorize", "put", "client", "disabledIfUnknown", "lastValue", "keyPosted",
 			"unknownPosted", "addressPosted", "repeatingPosted", "applyUnknownClear":
+			return true
+		}
+	case strings.Contains(slash, "/internal/calsync/msgraph/"):
+		// Microsoft's own protocol values: AADSTS codes, expires_in and Retry-After
+		// seconds, Graph's 10,080 minute subscription limit and 128 character
+		// clientState, date widths, and the window's day offsets from
+		// calendar.sync_window_days. None is a firm setting.
+		switch fn {
+		case "New", "accessToken", "personalAddress", "regionalSuffix", "retryAfter", "Delta", "WindowAround",
+			"Is", "tokenFailure", "parseGraphDate", "EventSubscriptionLimit", "CreateSubscription",
+			"NewClientState", "ReadNotifications", "TestConnection":
 			return true
 		}
 	case strings.HasSuffix(slash, "internal/practice/service.go"):
