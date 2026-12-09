@@ -15,7 +15,7 @@ Batch 3 PRD sections 5.1 to 5.6 and 5.8 to 5.10. A payment plan splits a balance
 | Staff pages and portal pages | `internal/core/plans_pages.go` |
 | Matter Billing tab and closing warning | `internal/practice/matterpage.go`, `matters.go`, `web/templates/practice/matter.html` |
 | Settings | `internal/settings/definitions.go`, group Payment plans and autopay on the Payments tab |
-| Tests (PLN-01 to PLN-09, PLN-13, PLN-14) | `internal/core/plans_pg_test.go`, `internal/billing/plans_test.go` |
+| Tests (PLN-01 to PLN-09, PLN-13, PLN-14) | `internal/core/plans_pg_test.go`; module suite fixtures in `pkg/modulekit/coretest/plans.go` |
 
 ## Settings
 
