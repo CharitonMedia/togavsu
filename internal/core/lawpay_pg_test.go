@@ -27,7 +27,7 @@ func pmsCore(t *testing.T) (*fin, *fake.LawPay) {
 		c.NoBackground = true
 		c.LawPayGateway = func(string, string) adapters.LawPay { return g }
 	})
-	for k, v := range map[string]string{"lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
+	for k, v := range map[string]string{"lawpay.consult_fee_enabled": "true", "lawpay.consult_fee_cents": "17500", "lawpay.emergency_fee_cents": "50000", "lawpay.webhook_token": "synthetic-hook", "lawpay.secret_key": "synthetic-secret", "lawpay.public_key": "synthetic-public", "lawpay.operating_account": "synthetic-op", "lawpay.trust_account": "synthetic-trust", "lawpay.core_trust_account": f.account} {
 		f.admin.must(200, "PATCH", "/api/v1/settings/"+k, map[string]any{"value": v})
 	}
 	return f, g
@@ -204,7 +204,7 @@ func TestPMSCoreNoGoRefundEmailPurgeLockAndSeal(t *testing.T) {
 				t.Fatal(err)
 			}
 			if scenario == "card" || scenario == "no_portal_account" || scenario == "refund_failure" || scenario == "refund_write_failure" || scenario == "email_failure" || scenario == "transaction_failure" || scenario == "seal_failure" {
-				f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact})
+				f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "expected_amount_cents": 17500, "matter_id": matter, "contact_id": contact})
 			} else if scenario != "no_payment" {
 				pay, err := f.app.Billing.CreatePayment(ctx, p, billing.PaymentInput{ContactID: domain.ID(contact), MatterID: domain.ID(matter), AmountCents: 100, Destination: billing.DestOperating, Method: "cash", Status: billing.PayCompleted, FeeType: "standard_consultation", IsProBono: scenario == "pro_bono"})
 				if err != nil {
@@ -541,7 +541,7 @@ func TestLawPayMissedChargeUsesSystemMail(t *testing.T) {
 	if _, err := su.Exec(`ALTER TABLE core.payments ADD CONSTRAINT synthetic_missing_charge CHECK (source <> 'lawpay') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	result := f.staff.must(500, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "matter_id": matter, "contact_id": contact})
+	result := f.staff.must(500, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": "emergency_consultation", "expected_amount_cents": 50000, "matter_id": matter, "contact_id": contact})
 	transaction := str(t, result.json, "lawpay_transaction_id")
 	for _, to := range []string{adminEmail, attyEmail, "admin2@example.test", "extra@example.test"} {
 		messages := f.smtp.to(to)
@@ -595,7 +595,7 @@ func TestLawPayPaymentsSettingsApplyOnNextRequest(t *testing.T) {
 		f.admin.must(200, "PATCH", "/api/v1/settings/"+key, map[string]any{"value": value})
 	}
 	for _, fee := range []string{"standard_consultation", "emergency_consultation"} {
-		f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": fee, "matter_id": matter, "contact_id": contact, "amount_cents": 1})
+		f.staff.must(200, "POST", "/api/v1/operating/pay", map[string]any{"token_id": fake.CardToken, "fee_type": fee, "expected_amount_cents": map[string]int{"standard_consultation": 19900, "emergency_consultation": 59900}[fee], "matter_id": matter, "contact_id": contact, "amount_cents": 1})
 	}
 	if len(g.Charges) != 2 || g.Charges[0].AccountID != "synthetic-op" || g.Charges[0].AmountCents != 19900 || g.Charges[1].AmountCents != 59900 {
 		t.Fatalf("fees %+v", g.Charges)
@@ -610,5 +610,52 @@ func TestLawPayPaymentsSettingsApplyOnNextRequest(t *testing.T) {
 		if !strings.Contains(page.body, "lawpay."+key) {
 			t.Fatal("Payments setting missing", key)
 		}
+	}
+}
+
+func TestOperatingExpectedPriceThroughMCP(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Confirmed consultation price", "confirmed-price@example.test", nil)
+	body := map[string]any{"token_id": fake.CardToken, "fee_type": "standard_consultation", "matter_id": matter, "contact_id": contact}
+	key := "confirmed-mcp"
+	call := func() resp {
+		return f.staff.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "chargeOperatingFee", "arguments": map[string]any{"body": body, "idempotency_key": key}}})
+	}
+	body["expected_amount_cents"] = 15000
+	refused := call()
+	result, ok := refused.json["result"].(map[string]any)
+	if !ok || result["isError"] != true {
+		t.Fatal(refused.body)
+	}
+	content, ok := result["structuredContent"].(map[string]any)
+	if !ok || content["code"] != "consult_fee_changed" {
+		t.Fatal(refused.body)
+	}
+	details, ok := content["details"].(map[string]any)
+	if !ok || details["amount_cents"] != float64(17500) || details["enabled"] != true {
+		t.Fatal(refused.body)
+	}
+	if g.ChargeCalls != 0 || f.count(`SELECT count(*) FROM core.payments`) != 0 || f.count(`SELECT count(*) FROM core_idempotency WHERE operation='chargeOperatingFee'`) != 0 {
+		t.Fatal("MCP mismatch called LawPay or recorded data")
+	}
+	body["expected_amount_cents"] = 17500
+	first := call()
+	if strings.Contains(first.body, `"isError":true`) || !strings.Contains(first.body, "payment_id") || g.ChargeCalls != 1 {
+		t.Fatal(first.body)
+	}
+	f.admin.must(200, "PATCH", "/api/v1/settings/lawpay.consult_fee_cents", map[string]any{"value": 19100})
+	if replay := call(); replay.body != first.body || g.ChargeCalls != 1 {
+		t.Fatal(replay.body)
+	}
+	body["fee_type"] = "emergency_consultation"
+	if changed := call(); !strings.Contains(changed.body, "idempotency_conflict") || g.ChargeCalls != 1 {
+		t.Fatal(changed.body)
+	}
+	key = "omitted-mcp"
+	body["fee_type"] = "standard_consultation"
+	delete(body, "expected_amount_cents")
+	omitted := call()
+	if strings.Contains(omitted.body, `"isError":true`) || !strings.Contains(omitted.body, `"amount_cents":19100`) || g.ChargeCalls != 2 {
+		t.Fatal(omitted.body)
 	}
 }

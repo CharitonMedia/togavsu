@@ -34,10 +34,11 @@ run() {
     -e TOGAVSU_EDITOR_DIST=/usr/share/togavsu/editor \
     -e DOCTENDER_REQUIRE_TESSERACT=1 \
     -e TOGAVSU_BROWSER_E2E=1 -e CHROME=/usr/bin/chromium -e PUPPETEER_CORE=/opt/e2e/node_modules/puppeteer-core \
+    -e TOGAVSU_UI_QC_NODE_MODULES=/opt/e2e/node_modules \
     -e TOGAVSU_QC_DIR=/qc -e DOCTENDER_CORPUS_DIR=/tmp/corpus \
     togavsu-core-test:local "$@"
 }
-cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens)$'
+cases='^(TestDocumentsLawCraftEditor|TestDocumentsDocTenderCorpus|TestDocumentsDocTenderTokensAndMCP|TestDocumentsScreens|TestModuleCardAccessAndBrowser)$'
 if ! run go test -count=1 -timeout 0 -v -run "$cases" ./internal/core/ >"$log" 2>&1 \
   || ! run go test -count=1 -timeout 0 -v ./internal/editor/ ./internal/doctender/ >>"$log" 2>&1; then
   cat "$log"
@@ -49,7 +50,7 @@ if grep -E -- '--- SKIP' "$log"; then
   echo "a core image case was skipped" >&2
   exit 1
 fi
-for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E; do
+for name in TestDocumentsLawCraftEditor TestDocumentsDocTenderCorpus TestDocumentsDocTenderTokensAndMCP TestDocumentsScreens TestBrowserEditPageE2E TestModuleCardAccessAndBrowser; do
   grep -q -- "--- PASS: $name " "$log" || { echo "$name did not pass" >&2; exit 1; }
 done
 test -s "$qc/qc.json" || { echo "visual QC wrote no qc.json" >&2; exit 1; }

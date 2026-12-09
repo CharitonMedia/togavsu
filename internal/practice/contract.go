@@ -521,7 +521,10 @@ func (h *Handler) areasJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, areaDoc(row))
+		if active := r.URL.Query().Get("active"); (active == "true" && !row.Active) || (active == "false" && row.Active) {
+			continue
+		}
+		items = append(items, areaReadDoc(p, row, r.Header.Get("X-Togavsu-Public-Step") != ""))
 	}
 	writeJSON(w, http.StatusOK, listEnvelope(items, len(items), ""))
 }
@@ -558,7 +561,7 @@ func (h *Handler) areaJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, areaDoc(row))
+	writeJSON(w, http.StatusOK, areaReadDoc(p, row, r.Header.Get("X-Togavsu-Public-Step") != ""))
 }
 
 func (h *Handler) updateAreaJSON(w http.ResponseWriter, r *http.Request) {

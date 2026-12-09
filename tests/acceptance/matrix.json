@@ -130,7 +130,8 @@
       "release-api-coverage",
       "release-final",
       "module-core",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "implementing_domains": [
       "api",
@@ -140,7 +141,8 @@
       "integrate-extensions",
       "release-api-coverage",
       "module-core",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "pending_dependencies": [
       "api",
@@ -151,6 +153,7 @@
       "release-api-coverage",
       "module-core",
       "intake-consult-fees",
+      "intake-portal-invite",
       "contracts",
       "platform",
       "identity",
@@ -296,7 +299,8 @@
       "release",
       "release-final",
       "module-core",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "implementing_domains": [
       "identity",
@@ -306,7 +310,8 @@
       "integrate-documents",
       "integrate-extensions",
       "module-core",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "pending_dependencies": [
       "identity",
@@ -317,6 +322,7 @@
       "integrate-extensions",
       "module-core",
       "intake-consult-fees",
+      "intake-portal-invite",
       "billing",
       "trust",
       "ui",
@@ -4107,7 +4113,8 @@
       "integrate-extensions",
       "release",
       "release-final",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "implementing_domains": [
       "contracts",
@@ -4116,7 +4123,8 @@
       "integrate-documents",
       "ui",
       "integrate-extensions",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "pending_dependencies": [
       "contracts",
@@ -4125,7 +4133,8 @@
       "integrate-documents",
       "ui",
       "integrate-extensions",
-      "intake-consult-fees"
+      "intake-consult-fees",
+      "intake-portal-invite"
     ],
     "note": "The harness inventory in tests/harness/defaults.py is the list of named defaults, including every Doc Tender category and the conditional labeling, categorizing, and check-model defaults. Phase 1 checks the registry. Phase 5 changes, audits, and resets each resettable default on its own. One working setting does not cover the rest. Fixed rules are not switches.",
     "legacy_failures": [],
@@ -4169,6 +4178,48 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-P5-practice-area-directory",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "integration",
+        "title": "Modules invite new intake clients through core mail",
+        "arrange": "Synthetic Postgres and a test mail receiver. A signed module has approved client_access:write and lists grantClientAccess in public_operations. Its intake creates separate new contacts with primary emails in core-verified public-step workflows; none has a portal account.",
+        "action": "Call grantClientAccess through API and MCP with the module service token and with the matching core-signed public step, without a viewer, using a fresh eligible contact for each call and a different request-body email. Inspect core mail and the created users, responses, events and audit data.",
+        "expect": [
+          "Each credential creates a client-only account for its eligible contact, with must_change_password true.",
+          "Core system mail sends each invitation to the contact's primary email on file; the request-body email is ignored.",
+          "Only core generates the temporary password and sign-in link; neither appears in a module response, event or audit record, and the module cannot set either value.",
+          "The grant result keeps user_id, created, email and mail_status; mail_status reports sent, failed or skipped honestly, including when mail fails or is not configured."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P6-client-portal-invite",
+        "criterion": "AC-029",
+        "polarity": "positive",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "integration",
+        "title": "Staff keep today's portal grant and refresh behavior",
+        "arrange": "Synthetic Postgres has a contact without an account and a contact with an existing client account. Admin, attorney, staff and delegated staff callers have today's required access.",
+        "action": "Grant and refresh access through API and MCP, including today's staff email override and temporary-password operations.",
+        "expect": [
+          "Staff and delegated staff keep today's account creation, password refresh, email handling and client-access behavior.",
+          "The create-only module rule does not change these staff calls."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-P7-client-portal-staff",
         "criterion": "AC-029",
         "polarity": "positive",
         "expected_exit_code": 0
@@ -11780,6 +11831,129 @@
         "status": "pending",
         "mocks_accepted": false,
         "id": "AC-029-F8-practice-area-writes",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Portal invites require approved client-access scope",
+        "arrange": "A signed module lacks approved client_access:write but lists grantClientAccess in public_operations. Its intake has created eligible new contacts in verified public-step workflows.",
+        "action": "Call grantClientAccess through API and MCP with the module service token and the matching core-signed public step.",
+        "expect": [
+          "Both credentials are refused with scope_denied; no account is created or changed and no invitation is sent.",
+          "Listing the operation cannot replace approved client_access:write."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F9-client-portal-scope",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Public portal invites require the listed operation",
+        "arrange": "A signed module has approved client_access:write but omits grantClientAccess from public_operations. Its intake created an eligible new contact in this public-step workflow.",
+        "action": "Call grantClientAccess through API and MCP with that core-signed public step, as bearer and as the signed step accompanying the module service token.",
+        "expect": [
+          "Each public-step call is refused with scope_denied, with no account change or invitation.",
+          "Approved client_access:write alone cannot authorize the public operation."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F10-client-portal-public-operation",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Module invites cannot reset an existing portal account",
+        "arrange": "Eligible contacts in the module's verified intake workflows have active and inactive portal accounts, passwords and sessions. Include an account just created by a successful module grant.",
+        "action": "Repeat grantClientAccess through API and MCP with the service token and matching public step; also race two grants for one eligible new contact.",
+        "expect": [
+          "Existing-account calls return conflict before changing any account, password, must_change_password flag or session and before sending mail.",
+          "Inactive accounts are not reactivated and invitations are not resent.",
+          "Concurrent grants create at most one account and one invitation; the losing grant returns conflict without resetting the winner's password."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F11-client-portal-existing-account",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Module invites stay within their intake workflow",
+        "arrange": "Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact and a matter-walled contact.",
+        "action": "Through API and MCP, use the service token for contacts not created by its intake in a verified public-step workflow, and use a core-signed public step for every contact outside its workflow; submit known ids and claimed module/workflow ids.",
+        "expect": [
+          "Calls outside the permitted provenance or matter access return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.",
+          "A public step cannot invite a contact from another workflow of the same module.",
+          "Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F12-client-portal-provenance",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Portal invites need a primary email and unused account email",
+        "arrange": "Eligible contacts in verified intake workflows have no primary email, or a primary email already used by another portal user. A module has approved client_access:write and lists grantClientAccess.",
+        "action": "Call grantClientAccess through API and MCP with each allowed credential, including a request-body email for the contact with none on file and requests missing required input.",
+        "expect": [
+          "Missing primary email and invalid required input return validation, even if the request supplies an email.",
+          "An email already in use returns conflict; no existing account is relinked or reset.",
+          "Refusals create no account, change no account, password or session, and send no invitation."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F13-client-portal-input",
+        "criterion": "AC-029",
+        "polarity": "failure",
+        "expected_exit_code": 0
+      },
+      {
+        "phase": 5,
+        "kind": "security",
+        "title": "Invite permission grants no other client-access operations",
+        "arrange": "A signed module has approved client_access:read and client_access:write and lists all client-access operations in public_operations. A client account exists.",
+        "action": "Try getClientAccess, resetClientAccessPassword, deactivateClientAccess and reactivateClientAccess through API and MCP using the service token and a core-signed public step without a staff viewer.",
+        "expect": [
+          "Every operation remains refused with scope_denied for these callers.",
+          "No account data or credential is returned, no account, password or session changes, and no mail is sent."
+        ],
+        "evidence": [
+          "Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused."
+        ],
+        "status": "pending",
+        "mocks_accepted": false,
+        "id": "AC-029-F14-client-portal-other-operations",
         "criterion": "AC-029",
         "polarity": "failure",
         "expected_exit_code": 0

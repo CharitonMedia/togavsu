@@ -11,8 +11,8 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | ID | Full phase | Recheck | Implementing domains | Cases | Status |
 | --- | --- | --- | --- | --- | --- |
 | AC-001 | 1 | 7 | contracts, platform, identity, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, alpha-first-run | 3 | pending |
-| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees | 5 | pending |
-| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees | 8 | pending |
+| AC-002 | 7 | none | api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite | 5 | pending |
+| AC-003 | 6 | 7 | identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite | 8 | pending |
 | AC-004 | 7 | none | identity, integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 9 | pending |
 | AC-005 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 4 | pending |
 | AC-006 | 3 | 7 | integrate-practice, trust, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees | 393 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite | 401 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -127,9 +127,9 @@ Every core feature is reachable through /api/v1 and through /mcp, and the OpenAP
 Phases in scope: 1, 7.
 Full behavior phase: 7.
 Recheck phases: none.
-Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core, intake-consult-fees.
-Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees.
-Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
+Responsible domains: api, qa, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Implementing domains: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite.
+Pending dependencies: api, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release-api-coverage, module-core, intake-consult-fees, intake-portal-invite, contracts, platform, identity, practice, billing, trust, calendar, files, editor, doc-tender, ui, modules, marketplace.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -206,9 +206,9 @@ A staff user can't see a walled matter anywhere: list, search, widget, report or
 Phases in scope: 1, 2, 3, 5, 6, 7.
 Full behavior phase: 6.
 Recheck phases: 7.
-Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core, intake-consult-fees.
-Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees.
-Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, billing, trust, ui, files, modules.
+Responsible domains: qa, identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, release, release-final, module-core, intake-consult-fees, intake-portal-invite.
+Implementing domains: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite.
+Pending dependencies: identity, practice, integrate-practice, integrate-finance, integrate-documents, integrate-extensions, module-core, intake-consult-fees, intake-portal-invite, billing, trust, ui, files, modules.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -2296,9 +2296,9 @@ Every default named in this PRD is a setting on its admin page tab with that def
 Phases in scope: 1, 5, 7.
 Full behavior phase: 5.
 Recheck phases: 7.
-Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, intake-consult-fees.
-Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees.
-Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees.
+Responsible domains: contracts, qa, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, release, release-final, intake-consult-fees, intake-portal-invite.
+Implementing domains: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite.
+Pending dependencies: contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees, intake-portal-invite.
 Legacy Doc Tender failures: none.
 Status: pending.
 
@@ -2327,6 +2327,30 @@ Arrange: Synthetic Postgres has active and inactive practice areas. A signed mod
 Action: With each credential, call listPracticeArea with active=true and getPracticeArea for each returned id through the API and MCP; load the public intake picker from those reads.
 
 Expect: Both credentials read the active areas, and the active=true list excludes inactive areas.; Each directory row contains only id, name and active, with no audit metadata, creator identities, matter types, stages, default folders or included extension data; no display-order field is added.; The picker shows practice-area names and carries the selected core id as practice_area_id for createMatter.; Existing delegated-viewer reads keep their current field set.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P6-client-portal-invite Modules invite new intake clients through core mail
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres and a test mail receiver. A signed module has approved client_access:write and lists grantClientAccess in public_operations. Its intake creates separate new contacts with primary emails in core-verified public-step workflows; none has a portal account.
+
+Action: Call grantClientAccess through API and MCP with the module service token and with the matching core-signed public step, without a viewer, using a fresh eligible contact for each call and a different request-body email. Inspect core mail and the created users, responses, events and audit data.
+
+Expect: Each credential creates a client-only account for its eligible contact, with must_change_password true.; Core system mail sends each invitation to the contact's primary email on file; the request-body email is ignored.; Only core generates the temporary password and sign-in link; neither appears in a module response, event or audit record, and the module cannot set either value.; The grant result keeps user_id, created, email and mail_status; mail_status reports sent, failed or skipped honestly, including when mail fails or is not configured.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P7-client-portal-staff Staff keep today's portal grant and refresh behavior
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres has a contact without an account and a contact with an existing client account. Admin, attorney, staff and delegated staff callers have today's required access.
+
+Action: Grant and refresh access through API and MCP, including today's staff email override and temporary-password operations.
+
+Expect: Staff and delegated staff keep today's account creation, password refresh, email handling and client-access behavior.; The create-only module rule does not change these staff calls.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -7009,6 +7033,78 @@ Arrange: A signed module has approved settings:read and settings:write and lists
 Action: Attempt every practice-area write through API and MCP using the service token and a core-signed public step; also try a settings read previously refused to service callers, such as listSettings.
 
 Expect: Every practice-area write is refused with scope_denied for both credentials and no practice-area record is created or changed.; Approved settings:write and a listed public operation cannot grant a practice-area service write.; Other settings reads keep their current permissions and delegation; listSettings is still refused to these callers.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F9-client-portal-scope Portal invites require approved client-access scope
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module lacks approved client_access:write but lists grantClientAccess in public_operations. Its intake has created eligible new contacts in verified public-step workflows.
+
+Action: Call grantClientAccess through API and MCP with the module service token and the matching core-signed public step.
+
+Expect: Both credentials are refused with scope_denied; no account is created or changed and no invitation is sent.; Listing the operation cannot replace approved client_access:write.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F10-client-portal-public-operation Public portal invites require the listed operation
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved client_access:write but omits grantClientAccess from public_operations. Its intake created an eligible new contact in this public-step workflow.
+
+Action: Call grantClientAccess through API and MCP with that core-signed public step, as bearer and as the signed step accompanying the module service token.
+
+Expect: Each public-step call is refused with scope_denied, with no account change or invitation.; Approved client_access:write alone cannot authorize the public operation.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F11-client-portal-existing-account Module invites cannot reset an existing portal account
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Eligible contacts in the module's verified intake workflows have active and inactive portal accounts, passwords and sessions. Include an account just created by a successful module grant.
+
+Action: Repeat grantClientAccess through API and MCP with the service token and matching public step; also race two grants for one eligible new contact.
+
+Expect: Existing-account calls return conflict before changing any account, password, must_change_password flag or session and before sending mail.; Inactive accounts are not reactivated and invitations are not resent.; Concurrent grants create at most one account and one invitation; the losing grant returns conflict without resetting the winner's password.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F12-client-portal-provenance Module invites stay within their intake workflow
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic contacts without portal accounts were created by another module, by staff outside the workflow, and by the same module in another public-step workflow. Include a missing contact and a matter-walled contact.
+
+Action: Through API and MCP, use the service token for contacts not created by its intake in a verified public-step workflow, and use a core-signed public step for every contact outside its workflow; submit known ids and claimed module/workflow ids.
+
+Expect: Calls outside the permitted provenance or matter access return not_found without exposing contact data, creating or changing an account, changing a password or session, or sending an invitation.; A public step cannot invite a contact from another workflow of the same module.; Core-recorded creation provenance is required even with a service token; submitted ids or module assertions cannot establish it.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F13-client-portal-input Portal invites need a primary email and unused account email
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Eligible contacts in verified intake workflows have no primary email, or a primary email already used by another portal user. A module has approved client_access:write and lists grantClientAccess.
+
+Action: Call grantClientAccess through API and MCP with each allowed credential, including a request-body email for the contact with none on file and requests missing required input.
+
+Expect: Missing primary email and invalid required input return validation, even if the request supplies an email.; An email already in use returns conflict; no existing account is relinked or reset.; Refusals create no account, change no account, password or session, and send no invitation.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F14-client-portal-other-operations Invite permission grants no other client-access operations
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved client_access:read and client_access:write and lists all client-access operations in public_operations. A client account exists.
+
+Action: Try getClientAccess, resetClientAccessPassword, deactivateClientAccess and reactivateClientAccess through API and MCP using the service token and a core-signed public step without a staff viewer.
+
+Expect: Every operation remains refused with scope_denied for these callers.; No account data or credential is returned, no account, password or session changes, and no mail is sent.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 

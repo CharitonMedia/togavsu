@@ -27,22 +27,23 @@ import (
 // Chrome is what the shell needs on every staff page: the sidebar, the header and the
 // title bar's ? link. Other domains' screens can render inside the same shell with it.
 type Chrome struct {
-	Title       string
-	Path        string
-	Nav         NavContext
-	Theme       Theme
-	UserName    string
-	Initials    string
-	Picture     string
-	RoleLabel   string
-	Unread      int
-	CSRF        string
-	HelpPath    string
-	SearchDelay int
-	MinChars    int
-	Scopes      []struct{ ID, Label string }
-	IdleSeconds int
-	CanTime     bool
+	ModuleQuickCreates []QuickCreate
+	Title              string
+	Path               string
+	Nav                NavContext
+	Theme              Theme
+	UserName           string
+	Initials           string
+	Picture            string
+	RoleLabel          string
+	Unread             int
+	CSRF               string
+	HelpPath           string
+	SearchDelay        int
+	MinChars           int
+	Scopes             []struct{ ID, Label string }
+	IdleSeconds        int
+	CanTime            bool
 	// CanCalendar, CanNewMatter and CanNewPerson gate the shell's Calendar tab and New
 	// menu links on the role check each linked screen's service makes, so a role never
 	// sees a link that answers 403. The routes still check.
@@ -203,6 +204,9 @@ func (h *Handler) ChromeFor(r *http.Request, p domain.Principal, title string) (
 		CanCalendar:  roleReads(p, domain.ResCalendar),
 		CanNewMatter: roleReads(p, domain.ResSettings) || roleReads(p, domain.ResMatter),
 		CanNewPerson: roleWrites(p, domain.ResContact),
+	}
+	if h.Svc.d.ModuleQuickCreates != nil {
+		c.ModuleQuickCreates = h.Svc.d.ModuleQuickCreates(ctx, p)
 	}
 	c.Active = activeEntry(nav, r.URL.Path)
 	if h.CSRF != nil {
