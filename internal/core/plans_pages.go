@@ -685,7 +685,7 @@ func (a *App) phonePlanPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.renderPlanCard(w, r, "Enroll by phone", planCardView{Action: back + "/phone", Plan: plan, Return: back, Button: "Set up the plan",
-		AuthText: "Read this to the client: " + a.Billing.PlanAuthorizationText(r.Context()),
+		AuthText:  "Read this to the client: " + a.Billing.PlanAuthorizationText(r.Context()),
 		Authorize: "The client authorized these charges by phone"})
 }
 
