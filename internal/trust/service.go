@@ -308,14 +308,46 @@ func validDate(s string) bool {
 
 // dayEnd is the first microsecond after the date d in loc, the firm's time zone.
 func dayEnd(d string, loc *time.Location) int64 {
-	t, _ := time.ParseInLocation("2006-01-02", d, zoneOr(loc))
-	return micro(t.AddDate(0, 0, 1))
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(localMidnight(t.AddDate(0, 0, 1), zoneOr(loc)))
 }
 
-// dayStart is midnight at the start of the date d in loc, the firm's time zone.
+// dayStart is the first moment of the date d in loc, the firm's time zone.
 func dayStart(d string, loc *time.Location) int64 {
-	t, _ := time.ParseInLocation("2006-01-02", d, zoneOr(loc))
-	return micro(t)
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(localMidnight(t, zoneOr(loc)))
+}
+
+// latestDayEnd is when the date d ends in the westernmost time zone, UTC-12: no zone's
+// day d runs later. A reconciliation's totals count the ledger before the end of its
+// statement date in the zone set when it was made, and the zone may have changed since,
+// so reading one checks every matter with a ledger row before this.
+func latestDayEnd(d string) int64 {
+	t, err := time.Parse("2006-01-02", d)
+	if err != nil {
+		return 0
+	}
+	return micro(t.AddDate(0, 0, 1).Add(12 * time.Hour))
+}
+
+// localMidnight is the first moment of day's date in loc. Where clocks skip midnight,
+// the day starts at the jump.
+func localMidnight(day time.Time, loc *time.Location) time.Time {
+	y, m, d := day.Date()
+	t := time.Date(y, m, d, 0, 0, 0, 0, loc)
+	if ty, tm, td := t.Date(); ty != y || tm != m || td != d {
+		// Go moved a skipped midnight back into the day before; the day starts when
+		// that zone period ends.
+		_, end := t.ZoneBounds()
+		t = end
+	}
+	return t
 }
 
 // zoneOr is loc, or UTC when loc is nil.
