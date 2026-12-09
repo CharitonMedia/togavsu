@@ -38,7 +38,7 @@ func (s *Service) GetMeContact(ctx context.Context, p domain.Principal) (MeConta
 	if err != nil {
 		return MeContact{}, err
 	}
-	return s.readMeContact(id), nil
+	return s.readMeContact(ctx, id), nil
 }
 
 // UpdateMeContact versions primary email, phone and mailing address for the linked contact.
@@ -52,7 +52,7 @@ func (s *Service) UpdateMeContact(ctx context.Context, p domain.Principal, in Me
 	if err != nil {
 		return MeContact{}, err
 	}
-	today := s.clock().Format("2006-01-02")
+	today := s.today(ctx)
 	var audits []change
 	changed := false
 
@@ -118,7 +118,7 @@ func (s *Service) UpdateMeContact(ctx context.Context, p domain.Principal, in Me
 		}
 	}
 	if !changed {
-		return s.readMeContact(id), nil
+		return s.readMeContact(ctx, id), nil
 	}
 	matter := s.firstClientMatter(ctx, id)
 	audits = append(audits, change{
@@ -132,7 +132,7 @@ func (s *Service) UpdateMeContact(ctx context.Context, p domain.Principal, in Me
 	if err := s.record(ctx, p, audits); err != nil {
 		return MeContact{}, err
 	}
-	return s.readMeContact(id), nil
+	return s.readMeContact(ctx, id), nil
 }
 
 func (s *Service) linkedClientContact(ctx context.Context, p domain.Principal) (domain.ID, error) {
@@ -149,8 +149,8 @@ func (s *Service) linkedClientContact(ctx context.Context, p domain.Principal) (
 	return user.ContactID, nil
 }
 
-func (s *Service) readMeContact(id domain.ID) MeContact {
-	today := s.clock().Format("2006-01-02")
+func (s *Service) readMeContact(ctx context.Context, id domain.ID) MeContact {
+	today := s.today(ctx)
 	out := MeContact{ContactID: id}
 	if e := currentPrimaryEmailRow(s.db.Emails(id), today); e != nil {
 		out.Email = e.Email
