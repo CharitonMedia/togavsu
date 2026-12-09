@@ -120,4 +120,4 @@ Recorded by the documents integration (phase 4).
 
 ## Core update 3 ceilings
 
-1. `internal/billing/bus.go` `InvoicesDueSoon` — the daily `invoices.due_soon` pass reads every invoice record and filters open ones due in the window in Go. Ceiling: linear in the number of invoices, once a day. Upgrade path: query `billing_records` by status and `due_on`. Trigger: the daily pass takes over a second.
+1. `internal/billing/bus.go` `InvoicesDueSoon`: the daily `invoices.due_soon` pass reads every invoice record and filters open ones due in the window in Go. Ceiling: linear in the number of invoices, once a day. Upgrade path: query `billing_records` by status and `due_on`. Trigger: the daily pass takes over a second.
