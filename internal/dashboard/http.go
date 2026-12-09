@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -41,6 +42,9 @@ type Handler struct {
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
 
 	tpl *template.Template
+	// zone is the firm's time zone for "when", read at each render. The setting is
+	// firm-wide, so every request stores the same value.
+	zone atomic.Pointer[time.Location]
 }
 
 // AuditRow is one audit log line on the System tab.
@@ -62,7 +66,7 @@ type AuditRow struct {
 // dashboard and admin). Every fs must hold *.html at its root.
 func NewHandler(svc *Service, hs *help.Service, principal func(*http.Request) (domain.Principal, error), csrf func(*http.Request) string, static fs.FS, templates ...fs.FS) (*Handler, error) {
 	h := &Handler{Svc: svc, Help: hs, Principal: principal, CSRF: csrf, Static: static}
-	t := template.New("ui").Funcs(funcs)
+	t := template.New("ui").Funcs(funcs).Funcs(template.FuncMap{"when": h.when})
 	for _, f := range templates {
 		var err error
 		if t, err = t.ParseFS(f, "*.html"); err != nil {

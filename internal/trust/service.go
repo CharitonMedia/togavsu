@@ -223,6 +223,14 @@ func (s *Service) publish(ctx context.Context, joined bool, events []Event) {
 	}
 }
 
+// zone is the firm's time zone (firm.time_zone). Blank or unreadable is UTC.
+func (s *Service) zone(ctx context.Context) *time.Location {
+	if loc, err := domain.LoadZone(s.setting(ctx, "firm.time_zone")); err == nil {
+		return loc
+	}
+	return time.UTC
+}
+
 func (s *Service) setting(ctx context.Context, key string) string {
 	v, err := s.settings.Get(ctx, key)
 	if err != nil {

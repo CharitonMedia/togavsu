@@ -23,6 +23,7 @@ type EditLock struct {
 const CodeEditLockHeld = "edit_lock_held"
 
 // LockHeld is the edit_lock_held error: who is editing and since when (PRD 8.20).
+// Since and RenewedAt are in the firm's time zone.
 type LockHeld struct {
 	Holder     domain.ID
 	HolderName string
@@ -35,7 +36,7 @@ func (e *LockHeld) Error() string {
 	if who == "" {
 		who = "Another user"
 	}
-	return fmt.Sprintf("%s has been editing this file since %s", who, e.Since.UTC().Format("Jan 2, 2006 15:04 UTC"))
+	return fmt.Sprintf("%s has been editing this file since %s", who, e.Since.Format("Jan 2, 2006 15:04 MST"))
 }
 
 // lockRow is one edit_locks row.
@@ -87,7 +88,8 @@ func readLockOn(ctx context.Context, db audit.Querier, fileID domain.ID, forUpda
 }
 
 func (s *Service) held(ctx context.Context, l lockRow) error {
-	return &LockHeld{Holder: l.UserID, HolderName: s.userName(ctx, l.UserID), Since: l.Since, RenewedAt: l.RenewedAt}
+	// Times are in the firm's zone so the error text reads in firm time.
+	return &LockHeld{Holder: l.UserID, HolderName: s.userName(ctx, l.UserID), Since: s.firmTime(ctx, l.Since), RenewedAt: s.firmTime(ctx, l.RenewedAt)}
 }
 
 // checkEditable is the access an edit lock needs: an editor role, a file the caller can

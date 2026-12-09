@@ -1460,7 +1460,7 @@ SCHEMAS = _register(
         ),
         "ClientTrustLedgerEntry": _obj(
             {
-                "date": _date("Calendar date of the ledger entry (UTC date of created_at)."),
+                "date": _date("Calendar date of the ledger entry: created_at's date in the firm's time zone, or UTC when none is set."),
                 "type": {"type": "string", "description": "Ledger entry_type as shown to the client."},
                 "amount_cents": _signed_cents("Ledger amount for this entry."),
                 "description": {"type": "string"},
