@@ -94,6 +94,10 @@ type Accounts struct {
 	WallSvc  WallService
 	Profiles ProfileStore
 	Now      func() time.Time
+	// EmailChange and ConfirmEmail are the core's verified email change, each with its
+	// event: one mails a token to the new address, the other applies it.
+	EmailChange  func(ctx context.Context, p domain.Principal, email string) (string, error)
+	ConfirmEmail func(ctx context.Context, p domain.Principal, token string) (string, error)
 
 	// mu serializes this process's users-row writes (admin edits, deactivation and the
 	// My profile name save), so two admins cannot each remove the other as the last
@@ -868,6 +872,33 @@ func (a *Accounts) ChangePassword(ctx context.Context, p domain.Principal, curre
 		return err
 	}
 	return nil
+}
+
+// RequestEmailChange mails a confirmation token to the new address. The account keeps
+// its email until ConfirmEmailChange.
+func (a *Accounts) RequestEmailChange(ctx context.Context, p domain.Principal, email string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	if a.EmailChange == nil {
+		return "", domain.NotFound("email change")
+	}
+	return a.EmailChange(ctx, p, strings.TrimSpace(email))
+}
+
+// ConfirmEmailChange applies the mailed token and returns the new email.
+func (a *Accounts) ConfirmEmailChange(ctx context.Context, p domain.Principal, token string) (string, error) {
+	if err := staff(p); err != nil {
+		return "", err
+	}
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return "", domain.Invalid("token", "paste the token from the email")
+	}
+	if a.ConfirmEmail == nil {
+		return "", domain.NotFound("email change")
+	}
+	return a.ConfirmEmail(ctx, p, token)
 }
 
 // StartTOTPReset proves the password and returns the new secret, shown once. The current

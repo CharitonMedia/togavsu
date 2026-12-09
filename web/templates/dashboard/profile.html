@@ -20,8 +20,17 @@
   <label for="pf-email">Email</label><input id="pf-email" value="{{.Me.User.Email}}" disabled>
   <label for="pf-phone">Phone</label><input id="pf-phone" name="phone" type="tel" value="{{.Me.Phone}}" maxlength="40">
   <span>Roles</span><span>{{.Roles}}</span>
-  <div><button type="submit">Save profile</button> <span class="muted">This page can't change your email or roles; ask an admin.</span></div>
+  <div><button type="submit">Save profile</button> <span class="muted">Only an admin can change your roles. Change your email below.</span></div>
 </form>
+
+<section class="card" id="email-change"><h2>Change email</h2>
+<form method="post" action="/me/email-change" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label for="ec-email">New email</label><input id="ec-email" name="email" type="email" required autocomplete="email">
+  <div><button type="submit">Send token</button> <span class="muted">Togavsu mails a token to the new address. Your email stays the same until you paste it below.</span></div></form>
+<form method="post" action="/me/email-change/confirm" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <label for="ec-token">Token from the email</label><input id="ec-token" name="token" required autocomplete="off">
+  <div><button type="submit">Confirm new email</button> <span class="muted">The token works once and expires after 15 minutes, or the lockout length an admin set.</span></div></form>
+</section>
 
 <section class="card" id="picture"><h2>Profile picture</h2>
 {{if .Me.HasPicture}}<p><img class="avatar large" src="{{$.Picture}}" alt="Your profile picture" width="96" height="96"></p>

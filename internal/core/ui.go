@@ -157,6 +157,7 @@ func MountUI(ctx context.Context, app *App, opt UIOptions) (*UI, error) {
 		Identity: app.Identity, Users: writer, List: func(ctx context.Context) ([]domain.User, error) { return ListUsers(ctx, app) },
 		Audit: app.Audit, WallSvc: app.Practice, Profiles: dashboard.PG{DB: app.Pool}, Now: now,
 	}
+	dh.Accounts.EmailChange, dh.Accounts.ConfirmEmail = app.emailChangeTx()
 	u.Accounts = dh.Accounts
 	dh.Migration = &migrationAdmin{app: app}
 	dh.PaymentProcessors = func(ctx context.Context) ([]dashboard.PaymentProcessorChoice, error) {

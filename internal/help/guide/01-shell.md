@@ -52,7 +52,7 @@ The Notifications grid sets which kinds reach you in the app and by email. Then 
 
 ## My profile {#profile}
 <!-- template: dashboard/profile.html | path: /me/profile | where: Header > User chip > My profile | keywords: name, initials, phone, picture, password, two-factor, recovery codes, api tokens -->
-Click your user chip in the header, then **My profile**. Change your name, initials, or phone and click **Save profile**. This page can't change your email or your roles; ask an admin.
+Click your user chip in the header, then **My profile**. Change your name, initials, or phone and click **Save profile**. To change your email, type the new address under **Change email** and click **Send token**. Togavsu mails a token to that address; paste it in **Token from the email** and click **Confirm new email**. Your email stays the same until you confirm. Only an admin can change your roles.
 
 Pick a PNG, JPEG, or WebP picture up to 256 KB and click **Upload picture**. The header shows it in place of your initials. **Remove picture** takes it off.
 

@@ -3,7 +3,7 @@
 docs/platform/pending.md lists automatic migration rollback, module data volumes in
 backups, and the dashboard restore screens as not built; the supervisor's admin notices
 stay in its mail outbox (PONYTAIL-DEBT.md). The guide is the firm's operations manual,
-so each of those must read as pending there too.
+so it must tell a reader plainly that each of those isn't there, without build notes.
 """
 
 import os
@@ -30,16 +30,20 @@ class InstallGuideTest(unittest.TestCase):
             "Upload a backup file, or pick one from the list or a destination",
             "Failures email the admins",
             "and emails the admins",
+            # Build-note wording a reader can't act on.
+            "is pending",
+            "are pending",
+            "(pending)",
         ):
             self.assertNotIn(claim, self.guide, claim)
 
-    def test_pending_items_are_marked_pending_in_both(self):
-        # Each item still pending in pending.md is named as pending in the guide.
+    def test_pending_items_are_stated_plainly_in_the_guide(self):
+        # Each item still pending in pending.md has a plain sentence in the guide.
         for in_pending, in_guide in (
-            ("Automatic migration rollback", "Automatic rollback of a failed migration is pending"),
-            ("Restoring module data volumes", "Module data volumes are not restored yet (pending)"),
+            ("Automatic migration rollback", "Togavsu can't roll back a failed migration on its own."),
+            ("Restoring module data volumes", "Module data volumes stay as they are, since no backup holds them."),
             ("The dashboard upload, destination picker, and the warning before a restore starts are not built",
-             "the dashboard warning, upload and destination picker for restore are pending"),
+             "Togavsu doesn't warn them for you. Restores run only through the API, since the dashboard has no restore screen."),
         ):
             self.assertIn(in_pending, self.pending, in_pending)
             self.assertIn(in_guide, self.guide, in_guide)

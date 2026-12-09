@@ -556,7 +556,7 @@ func (m resetMailer) SendPasswordReset(email, token string) error {
 		Text: "Someone asked to reset the password for this Togavsu account.\n\n" +
 			"Reset token: " + token + "\n\n" +
 			"To set a new password, send the token and the new password to POST /api/v1/auth/password-resets/confirm. " +
-			"The token works once and expires soon. If you didn't ask for this, ignore this message; your password stays the same.",
+			"The token works once and expires after 15 minutes, or the lockout length an admin set. If you didn't ask for this, ignore this message; your password stays the same.",
 	})
 	if err != nil {
 		// Logged without the token or the address. Returning the error would answer a
