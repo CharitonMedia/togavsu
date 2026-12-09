@@ -38,7 +38,7 @@ Requirement sentences are copied from `docs/build/acceptance.json` at build time
 | AC-026 | 3 | 7 | integrate-practice, billing, trust, integrate-finance, integrate-documents, integrate-extensions | 3 | pending |
 | AC-027 | 4 | 7 | integrate-practice, calendar, integrate-finance, integrate-documents, integrate-extensions | 5 | pending |
 | AC-028 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, ui, modules, integrate-extensions | 6 | pending |
-| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees | 389 | pending |
+| AC-029 | 5 | 7 | contracts, integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions, intake-consult-fees | 393 | pending |
 | AC-030 | 7 | none | contracts, integrate-practice, integrate-finance, integrate-documents, integrate-extensions | 7 | pending |
 | AC-031 | 6 | 7 | integrate-practice, integrate-finance, integrate-documents, modules, integrate-extensions | 4 | pending |
 | AC-032 | 7 | none | integrate-practice, integrate-finance, integrate-documents, ui, integrate-extensions | 6 | pending |
@@ -2315,6 +2315,18 @@ Arrange: A fresh firm has charging on, a $175 consultation fee and a $500 emerge
 Action: Charge a consultation through core LawPay and initialize a consultation processor payment; also make a trust deposit and record manual and bulk payments and complete an earlier authorization after changing the fees.
 
 Expect: New consultation charges and consultation processor payments use the changed server fee; other payments, including deposits, are unchanged.; Manual and bulk entries keep the entered amount; completion keeps the authorized amount.; Only an admin, attorney or staff member can choose pro bono.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-P5-practice-area-directory Modules can read practice areas for public intake
+
+Phase 5. Kind: integration. Status: pending. Expected exit code: 0.
+
+Arrange: Synthetic Postgres has active and inactive practice areas. A signed module has approved settings:read and lists listPracticeArea and getPracticeArea in public_operations; it has a service token and a core-signed public step, without a viewer.
+
+Action: With each credential, call listPracticeArea with active=true and getPracticeArea for each returned id through the API and MCP; load the public intake picker from those reads.
+
+Expect: Both credentials read the active areas, and the active=true list excludes inactive areas.; Each directory row contains only id, name and active, with no audit metadata, creator identities, matter types, stages, default folders or included extension data; no display-order field is added.; The picker shows practice-area names and carries the selected core id as practice_area_id for createMatter.; Existing delegated-viewer reads keep their current field set.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
@@ -6961,6 +6973,42 @@ Arrange: A client can pay on their own matter through its portal. The firm has c
 Action: Submit a one-cent consultation with is_pro_bono true through each payment API and MCP tool, the module card window and receipt attachment; try saving each fee as blank or zero through the admin settings form and API, then turn charging off and try consultation charges and manual payments.
 
 Expect: The client pro bono request is refused or uses the full server fee, with no discounted authorization or receipt.; Validation refuses blank or zero fees with a plain message and preserves the saved amounts; the admin turns the switch off to stop charging.; With the switch off, consultation charges are refused with consult_fee_off and a plain message before the gateway or processor runs; staff manual payments keep the entered amount.; Staff pro bono authorizations still preserve the entered amount and flag.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F6-practice-area-scope Directory reads require approved settings scope
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module lacks approved settings:read but lists both directory operations in public_operations. Synthetic Postgres has an active practice area.
+
+Action: Call listPracticeArea and getPracticeArea through API and MCP with the module service token and with its core-signed public step, including a known area id.
+
+Expect: Both reads are refused with scope_denied for both credentials, with no practice-area data returned.; A public_operations entry cannot substitute for approved settings:read.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F7-practice-area-public-operations Public directory reads require each listed operation
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: Signed modules have approved settings:read. One omits both directory operations from public_operations; two others list only listPracticeArea or only getPracticeArea.
+
+Action: With each module's core-signed public step, call each omitted read through API and MCP using a known practice-area id for getPracticeArea.
+
+Expect: Each unlisted read is refused with scope_denied, with no directory data returned.; Listing one directory operation does not authorize the other.
+
+Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
+
+#### AC-029-F8-practice-area-writes Directory access grants no practice-area writes
+
+Phase 5. Kind: security. Status: pending. Expected exit code: 0.
+
+Arrange: A signed module has approved settings:read and settings:write and lists both reads and every practice-area write in public_operations. A practice area exists.
+
+Action: Attempt every practice-area write through API and MCP using the service token and a core-signed public step; also try a settings read previously refused to service callers, such as listSettings.
+
+Expect: Every practice-area write is refused with scope_denied for both credentials and no practice-area record is created or changed.; Approved settings:write and a listed public operation cannot grant a practice-area service write.; Other settings reads keep their current permissions and delegation; listSettings is still refused to these callers.
 
 Evidence: Command, integer exit code, and the observation named above. A mock, a double, a skip, an oracle pass, or a structural stand-in hash is refused.
 
