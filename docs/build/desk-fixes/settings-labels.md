@@ -243,3 +243,13 @@ These names extend the same catalog requirement without changing keys or default
 | `lawpay.pay_session_minutes` | Pay session length |
 | `lawpay.webhook_token` | Webhook token |
 | `lawpay.missed_charge_email_extra` | Extra missed-charge recipients |
+
+## Payment plans and autopay group (Payments tab)
+
+| Key | Label |
+| --- | --- |
+| `payments.plan_allow_operating` | Plans can pay operating |
+| `payments.plan_allow_staff_enrollment` | Staff can enroll by phone |
+| `payments.plan_authorization_text` | Plan authorization text |
+| `payments.plan_poll_minutes` | Plan check interval |
+| `payments.plan_failure_notify` | Who hears about failed installments |

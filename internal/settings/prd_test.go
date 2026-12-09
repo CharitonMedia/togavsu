@@ -31,6 +31,12 @@ func TestPRDDefaults(t *testing.T) {
 		"lawpay.webhook_token":             "",
 		"lawpay.missed_charge_email_extra": "",
 
+		"payments.plan_allow_operating":        "false",
+		"payments.plan_allow_staff_enrollment": "true",
+		"payments.plan_authorization_text":     settings.PlanAuthorizationText,
+		"payments.plan_poll_minutes":           "60",
+		"payments.plan_failure_notify":         "responsible_attorney_and_admins",
+
 		"firm.matter_number_format":                            "YYYY-NNNN",
 		"security.totp_required.admin":                         "false",
 		"security.totp_required.attorney":                      "false",
