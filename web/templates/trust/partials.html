@@ -103,7 +103,7 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
   <label>Account
     <select name="trust_account_id" required>{{range .Accounts}}<option value="{{.ID}}">{{.Name}} ****{{.LastFour}}</option>{{end}}</select></label>
   <label>Matter
-    <select name="matter_id" required>{{.MatterOptions}}</select></label>
+    {{.Matters.Readable.Field "matter_id" "trust-entry-matter" "Select matter" true ""}}</label>
   <label>Type
     <select name="entry_type">
       <option value="deposit">Deposit</option>

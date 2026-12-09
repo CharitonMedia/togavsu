@@ -18,7 +18,7 @@
 <section class="time-panel" id="time-filters" aria-label="Filters">
 <form method="get" action="/billing/time" class="filters">
   <label>Staff <select name="user_id"><option value="">All staff</option>{{range .TimeView.Staff}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
-  <label>Matter <select name="matter_id"><option value="">All matters</option>{{.TimeView.MatterFilter}}</select></label>
+  <label>Matter {{.Matters.Readable.Field "matter_id" "time-filter-matter" "All matters" false $f.MatterID}}</label>
   <label>From <input type="date" name="from_date" value="{{$f.From}}"></label>
   <label>To <input type="date" name="to_date" value="{{$f.To}}"></label>
   <label>Billable <select name="billable"><option value="">All</option><option value="yes"{{if eq $f.Billable "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq $f.Billable "no"}} selected{{end}}>No</option></select></label>
@@ -82,7 +82,7 @@
   <div class="scroll"><table>
   <thead><tr><th>Matter</th><th>Date</th><th>Minutes</th><th>Activity</th><th>Description</th><th>Billable</th></tr></thead>
   <tbody>{{range $i := rows 5}}{{$p := printf "items.%d." $i}}<tr>
-  <td><select name="{{$p}}matter_id" aria-label="Row {{$i}} matter">{{$.MatterOptions}}</select></td>
+  <td><label><span class="sr">Row {{$i}} matter</span>{{$.Matters.Pickable.Field (print $p "matter_id") (printf "time-row-%d-matter" $i) "Select matter" false ""}}</label></td>
   <td><input type="date" name="{{$p}}worked_on" value="{{$.Today}}" aria-label="Row {{$i}} date"></td>
   <td><input type="number" name="{{$p}}minutes" min="1" size="5" aria-label="Row {{$i}} minutes"></td>
   <td><select name="{{$p}}activity_type_id" aria-label="Row {{$i}} activity">{{range $.Activities}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></td>

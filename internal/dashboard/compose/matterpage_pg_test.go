@@ -73,7 +73,7 @@ func TestMatterPageHeaderActionsPanelsAndPickers(t *testing.T) {
 	has(t, hist.body, "assigned_staff_id", "flat_fee_cents")
 
 	page := e.atty.must(http.StatusOK, "GET", path, nil).body
-	// Dates read as the staff portal shows them, in the firm's time zone.
+	// Dates read as the staff pages show them, in the firm's time zone.
 	when := start.In(chicago).Format("Jan 2, 2006 3:04 PM")
 	opened := regexp.MustCompile(`Opened <b>([^<]+)</b>`).FindStringSubmatch(page)
 	if opened == nil {

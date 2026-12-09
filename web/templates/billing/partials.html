@@ -90,7 +90,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 {{define "time_row_edit"}}<tr id="row-{{.ID}}" class="editing">
 <td><input type="date" name="worked_on" value="{{.WorkedOn}}" form="edit-{{.ID}}" required aria-label="Date"></td>
 <td>{{.Staff}}</td>
-<td><select name="matter_id" form="edit-{{.ID}}" required aria-label="Matter">{{.Options}}</select></td>
+<td><label><span class="sr">Matter</span>{{.Picks.Field "matter_id" (printf "edit-%s-matter" .ID) "Select matter" true (print .MatterID)}}</label></td>
 <td>{{.Client}}</td>
 <td>{{$a := .ActivityType}}<select name="activity_type_id" form="edit-{{.ID}}" required aria-label="Activity">{{range .Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></td>
 <td class="desc"><input name="description" value="{{.Description}}" form="edit-{{.ID}}" required aria-label="Description">{{if .Error}}<span class="error" role="alert">{{.Error}}</span>{{end}}</td>
@@ -104,7 +104,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 </tr>{{end}}
 
 {{define "log_fields"}}
-<label class="wide">Matter <select name="matter_id" required><option value="">Select matter</option>{{.Log.Options}}</select></label>
+<label class="wide">Matter {{.Matters.Pickable.Field "matter_id" "log-matter" "Select matter" true (print .Log.MatterID)}}</label>
 <label>Logged for <select name="user_id">{{range .Log.Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
 <label>Date <input type="date" name="worked_on" value="{{.Log.Date}}" required></label>
 <label>Duration (hours) <input type="number" name="hours" min="0.01" max="24" step="any" value="{{.Log.Hours}}" placeholder="1.5" required><span class="field-hint">{{.Log.Hint}}</span></label>
@@ -140,7 +140,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   {{template "csrf" $csrf}}
   <h3>Save time entry</h3>
   <p class="muted">Timed <span class="clock">{{.Clock}}</span>, which rounds to {{.Hours}} hr.</p>
-  <label>Matter <select name="matter_id" required><option value="">Select matter</option>{{.Options}}</select></label>
+  <label>Matter {{.Picks.Field "matter_id" (printf "review-%s-matter" .ID) "Select matter" true .Selected}}</label>
   <label>Logged for <select name="user_id">{{range .Users}}<option value="{{.ID}}"{{if .Selected}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
   <label>Date <input type="date" name="worked_on" value="{{.Date}}" required></label>
   <label>Activity {{$a := .Activity}}<select name="activity_type_id" required><option value="">Select an activity</option>{{range $.Activities}}<option value="{{.ID}}"{{if eq (print .ID) $a}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
@@ -158,7 +158,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
   <p class="timer-top"><span class="clock" data-clock data-seconds="{{.Seconds}}"{{if .Running}} data-running="1"{{end}}>{{.Clock}}</span>
   <span class="tag{{if .Running}} tag-running{{end}}">{{if .Running}}Running{{else}}Paused{{end}}</span></p>
   {{if $t.CanWrite}}
-  <label>Matter <select name="matter_id">{{if .NoMatter}}<option value="" selected>No matter yet</option>{{end}}{{.Options}}</select></label>
+  <label>Matter {{.Picks.Field "matter_id" (printf "timer-%s-matter" .ID) "No matter yet" (not .NoMatter) (print .MatterID)}}</label>
   <label>Description <textarea name="description" rows="2" placeholder="What did you do?">{{.Description}}</textarea></label>
   <p class="timer-actions">
   {{if .Running}}<button type="submit" formaction="/billing/timers/{{.ID}}/pause"{{if $pop}} hx-post="/billing/timers/{{.ID}}/pause"{{end}}>Pause</button>
@@ -175,7 +175,7 @@ its slide-in panel; /billing/timers and /billing/time/log show them as pages. */
 <form class="timer-add popout-form" method="post" action="/billing/timers"{{if $pop}} hx-post="/billing/timers"{{end}}>
   {{template "csrf" $csrf}}
   {{if $t.Full}}<p class="muted">You have {{$t.Max}} timers. Save or discard one to add another.</p>
-  {{else}}<label>Matter <select name="matter_id"><option value="">No matter yet</option>{{$t.AddOptions}}</select><span class="field-hint">You can pick the matter later, before you save.</span></label>
+  {{else}}<label>Matter {{$.Matters.Pickable.Field "matter_id" "timer-add-matter" "No matter yet" false ""}}<span class="field-hint">You can pick the matter later, before you save.</span></label>
   <label>Description <input name="description" placeholder="What are you working on?"></label>{{end}}
   <p><button type="submit"{{if $t.Full}} disabled{{end}}>Add timer ({{$t.Used}} of {{$t.Max}} used)</button></p>
 </form>
