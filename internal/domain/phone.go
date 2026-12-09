@@ -47,9 +47,9 @@ func NormalizePhone(s string) (string, bool) {
 	switch {
 	case plus:
 		out = "+" + out
-	case len(digits) == 10:
+	case len(digits) == NANPNationalDigits:
 		out = "+1" + out
-	case len(digits) == 11 && digits[0] == '1':
+	case len(digits) == NANPNationalDigits+1 && digits[0] == '1':
 		out = "+" + out
 	default:
 		return "", false

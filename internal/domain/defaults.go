@@ -21,6 +21,9 @@ const (
 	// CORE-41): each open invoice due today or in the next 14 days. It is part of the
 	// module event contract, so modules can pick their own reminder days inside it.
 	InvoicesDueSoonDays = 14
+	// NANPNationalDigits is a US or Canadian number without its country code. Phone
+	// lookup (CORE-43) reads a stored number of this length as +1 and the number.
+	NANPNationalDigits = 10
 )
 
 // Registry fallbacks. Practice uses these only when the settings registry is absent.
