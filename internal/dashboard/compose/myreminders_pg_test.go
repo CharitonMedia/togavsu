@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 )
@@ -57,5 +58,31 @@ func TestUIMySettingsFollowsFirmReminders(t *testing.T) {
 	e.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/calendar.event_reminder_days", map[string]any{"value": 6})
 	if ev, _ := days(); ev != "[6]" {
 		t.Fatalf("back to the firm: %s", ev)
+	}
+}
+
+// TestPGMigration2101DropsOldReminderDays: lists saved before users' own reminder days
+// counted, blank ones included, are dropped, so those users follow the firm; the rest
+// of My settings stays.
+func TestPGMigration2101DropsOldReminderDays(t *testing.T) {
+	e := newEnv(t)
+	e.staff.form("/me/settings", url.Values{"mode": {"dark"}, "text_size": {"firm"}, "event_reminders": {""}, "deadline_reminders": {"9"}})
+	b, err := os.ReadFile("../../core/migrations/2101_reminder_days_follow_firm.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, _, _ := strings.Cut(string(b), "-- +goose Down")
+	if _, err := e.app.Pool.Exec(up); err != nil {
+		t.Fatal(err)
+	}
+	ms := e.staff.must(http.StatusOK, "GET", "/api/v1/me/settings", nil)
+	if ev, dl := fmt.Sprint(ms.json["event_reminder_offsets_days"]), fmt.Sprint(ms.json["deadline_reminder_offsets_days"]); ev != "[1]" || dl != "[7 1]" {
+		t.Fatalf("after migration 2101: event %s, deadline %s, want the firm's [1] and [7 1]", ev, dl)
+	}
+	if ms.json["mode"] != "dark" {
+		t.Fatalf("after migration 2101: mode %v, want dark", ms.json["mode"])
+	}
+	if _, err := e.app.Pool.Exec(up); err != nil {
+		t.Fatalf("second run: %v", err)
 	}
 }
