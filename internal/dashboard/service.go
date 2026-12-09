@@ -174,6 +174,14 @@ func (s *Service) setting(ctx context.Context, key string) string {
 	return v
 }
 
+// firmZone is the firm's time zone (firm.time_zone). Blank or unreadable is UTC.
+func (s *Service) firmZone(ctx context.Context) *time.Location {
+	if loc, err := domain.LoadZone(s.setting(ctx, "firm.time_zone")); err == nil {
+		return loc
+	}
+	return time.UTC
+}
+
 // intSetting reads an integer setting; an unreadable value falls back to the
 // registry's default for that key.
 func (s *Service) intSetting(ctx context.Context, key string) int {

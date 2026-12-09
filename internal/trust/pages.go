@@ -32,7 +32,7 @@ var funcs = template.FuncMap{
 	"tabs":      func() []struct{ Path, Label string } { return trustTabs },
 	"on":        func(path, tab string) bool { return path == tab || strings.HasPrefix(path, tab+"/") },
 	"money":     func(c int64) string { return domain.Cents(c).String() },
-	"date":      func(t time.Time) string { return t.UTC().Format("2006-01-02") },
+	"date":      dateIn,
 	"label":     func(m map[string]string, k any) string { return m[fmt.Sprint(k)] },
 	"flagLabel": func(m map[string]string, id domain.ID) string { return m["flag:"+string(id)] },
 	"feeLabel": func(s string) string {
@@ -52,6 +52,11 @@ var funcs = template.FuncMap{
 		}
 		return string(*p)
 	},
+}
+
+// dateIn is t's date in loc, the firm's time zone. Nil is UTC.
+func dateIn(t time.Time, loc *time.Location) string {
+	return t.In(zoneOr(loc)).Format("2006-01-02")
 }
 
 // Matters lists matters for the page pickers. practice.Memory and Durable satisfy it.
@@ -89,9 +94,11 @@ type view struct {
 	Evergreen                  string
 	MatterBalance              int64
 	Today, Status              string
-	Labels                     map[string]string
-	ReportAccount              domain.ID
-	ReportCSV                  string
+	// Zone is the firm's time zone; dates show in it. Nil is UTC.
+	Zone          *time.Location
+	Labels        map[string]string
+	ReportAccount domain.ID
+	ReportCSV     string
 	// Layout is the viewer's arrangement of the screen's panels and its setup bar.
 	Layout pagelayout.Arrangement
 }
@@ -137,7 +144,8 @@ func (h *Handler) base(w http.ResponseWriter, r *http.Request, title string) (do
 		h.fail(w, r, err)
 		return p, nil, false
 	}
-	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: h.Svc.now().Format("2006-01-02"), Labels: map[string]string{}}
+	zone := h.Svc.zone(r.Context())
+	v := &view{Title: title, Path: r.URL.Path, Notice: r.URL.Query().Get("notice"), Error: r.URL.Query().Get("error"), Today: dateIn(h.Svc.now(), zone), Labels: map[string]string{}, Zone: zone}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}
@@ -612,7 +620,7 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice")}
+	v := &view{Title: "Notifications", Path: r.URL.Path, Notes: notes, Notice: r.URL.Query().Get("notice"), Zone: h.Svc.zone(r.Context())}
 	if c, err := r.Cookie(csrfCookie); err == nil {
 		v.CSRF = c.Value
 	}

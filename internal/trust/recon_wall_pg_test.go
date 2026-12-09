@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Opus checkpoint, P1 reconcile.go: a reconciliation's ledger and client totals count
@@ -102,5 +103,40 @@ func TestPGReconciliationUnderWall(t *testing.T) {
 	}
 	if code, body, _ := admin.do("GET", "/trust/reconciliation", nil); code != http.StatusOK || !strings.Contains(string(body), "5223.47") {
 		t.Fatalf("admin page %d %s", code, body)
+	}
+}
+
+// A reconciliation made with the firm zone set counts a walled deposit that's on its
+// statement date only in that zone. Clearing the zone later must not open it to callers
+// outside the wall.
+func TestPGReconciliationWallSurvivesZoneChange(t *testing.T) {
+	e := newEnv(t)
+	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "America/Chicago", e.admin); err != nil {
+		t.Fatal(err)
+	}
+	m2 := e.newMatter("2026-0002", "Walled Synthetic", "hourly", 0, e.clientID)
+	e.wall(m2.ID, e.other.UserID, e.admin.UserID)
+	e.svc.now = func() time.Time { return time.Date(2026, 3, 3, 15, 0, 0, 0, time.UTC) }
+	e.post(e.staff, e.in(TypeDeposit, 10000))
+	e.svc.now = func() time.Time { return time.Date(2026, 3, 4, 3, 30, 0, 0, time.UTC) } // Mar 3 in Chicago
+	walled := e.in(TypeDeposit, 512347)
+	walled.MatterID = m2.ID
+	e.post(e.other, walled)
+
+	srv := e.server(t)
+	staff, admin := e.as(t, srv, "staff"), e.as(t, srv, "admin")
+	code, body, _ := admin.do("POST", "/api/v1/trust-reconciliations", map[string]any{"trust_account_id": string(e.account), "statement_on": "2026-03-03", "statement_balance_cents": 522347})
+	var r Reconciliation
+	if code != http.StatusCreated || json.Unmarshal(body, &r) != nil || r.LedgerTotalCents != 522347 {
+		t.Fatalf("admin create %d %s", code, body)
+	}
+	if _, err := e.reg.Set(e.ctx, "firm.time_zone", "", e.admin); err != nil {
+		t.Fatal(err)
+	}
+	if code, body, _ := staff.do("GET", "/api/v1/trust-reconciliations/"+string(r.ID), nil); code != http.StatusNotFound {
+		t.Fatalf("staff read a reconciliation counting a walled deposit after the zone changed: %d %s", code, body)
+	}
+	if _, body, _ := staff.do("GET", "/api/v1/trust-reconciliations", nil); strings.Contains(string(body), "5223.47") || strings.Contains(string(body), "522347") {
+		t.Fatalf("list leaks the walled deposit: %s", body)
 	}
 }

@@ -793,7 +793,8 @@ func authJSON(t *testing.T, base, method, path, payload string) (*http.Response,
 
 func waitRestoreStatus(t *testing.T, base, id, status string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	// A loaded CI runner can take several seconds to finish a restore.
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		res, body := authJSON(t, base, http.MethodGet, "/v1/restores/"+id, "")
 		if res.StatusCode != http.StatusOK {

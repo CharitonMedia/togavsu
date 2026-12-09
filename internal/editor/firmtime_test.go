@@ -26,3 +26,18 @@ func TestFirmTimeShowsLockHolderInFirmZone(t *testing.T) {
 		t.Fatalf("bad zone: %s", got)
 	}
 }
+
+// The edit_lock_held message gives the lock time in the firm's zone.
+func TestLockHeldMessageInFirmZone(t *testing.T) {
+	since := time.Date(2026, 1, 15, 15, 4, 0, 0, time.UTC)
+	s := &Service{settings: zoneOnly("America/Chicago")}
+	err := s.held(context.Background(), lockRow{Since: since, RenewedAt: since})
+	want := "Another user has been editing this file since Jan 15, 2026 09:04 CST"
+	if err.Error() != want {
+		t.Fatalf("got %q, want %q", err.Error(), want)
+	}
+	s.settings = zoneOnly("")
+	if got := s.held(context.Background(), lockRow{Since: since}).Error(); got != "Another user has been editing this file since Jan 15, 2026 15:04 UTC" {
+		t.Fatalf("blank zone: %q", got)
+	}
+}

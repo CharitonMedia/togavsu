@@ -246,6 +246,10 @@ func (h *Handler) contactPage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	loc := h.firmZone(ctx)
+	for i := range history {
+		history[i].At = history[i].At.In(loc)
+	}
 	fields, err := h.Svc.CustomFields(ctx, p, RecordContact, id, domain.ID(""))
 	if err != nil {
 		writeErr(w, err)

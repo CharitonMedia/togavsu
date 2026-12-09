@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
@@ -40,7 +41,11 @@ type Handler struct {
 	// matter walls, as GET /api/v1/ai/calls does. Nil shows the tab's settings only.
 	AICalls func(r *http.Request, p domain.Principal) (any, error)
 
+	// tpl is the parsed set. It never runs: each render runs a clone whose "when" is bound
+	// to the request's firm time zone (zoned).
 	tpl *template.Template
+	// zoned holds one clone of tpl per time zone name. A clone never changes once stored.
+	zoned sync.Map
 }
 
 // AuditRow is one audit log line on the System tab.
@@ -62,7 +67,7 @@ type AuditRow struct {
 // dashboard and admin). Every fs must hold *.html at its root.
 func NewHandler(svc *Service, hs *help.Service, principal func(*http.Request) (domain.Principal, error), csrf func(*http.Request) string, static fs.FS, templates ...fs.FS) (*Handler, error) {
 	h := &Handler{Svc: svc, Help: hs, Principal: principal, CSRF: csrf, Static: static}
-	t := template.New("ui").Funcs(funcs)
+	t := template.New("ui").Funcs(funcs).Funcs(template.FuncMap{"when": whenIn(time.UTC)})
 	for _, f := range templates {
 		var err error
 		if t, err = t.ParseFS(f, "*.html"); err != nil {

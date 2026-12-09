@@ -456,7 +456,7 @@ func (h *Handler) Arrange(r *http.Request, p domain.Principal, pg pagelayout.Pag
 		return pagelayout.Arrangement{}, err
 	}
 	var buf bytes.Buffer
-	if err := h.tpl.ExecuteTemplate(&buf, "layout-setups", b); err != nil {
+	if err := h.execute(r, &buf, "layout-setups", b); err != nil {
 		return pagelayout.Arrangement{}, err
 	}
 	return pagelayout.Arrangement{Panels: placed, Editing: b.Editing, Base: b.Base, Back: back, Tools: template.HTML(buf.String())}, nil
