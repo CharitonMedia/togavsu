@@ -223,8 +223,8 @@ type Service struct {
 	// processors is the module runtime's payment processor seam (processor.go).
 	processors Processors
 	// plans is payment plans' wiring from the core (plans_service.go).
-	plans PlanDeps
-	lawpay     LawPayDeps
+	plans  PlanDeps
+	lawpay LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
 	// PortalLink is an invoice's client portal address for the invoice email, the same
