@@ -97,6 +97,9 @@ contract's own file repeats the exception and its limits.
 
 - **sms.provider.v1, No secrets in bodies:** each entry in send's `media` is a CORE-44 file share link, a signed
   URL.
+- **sms.provider.v1, No secrets in bodies:** `carrier_record` in send's result and in message.received and
+  message.status carries the carrier's own body bytes (`payload_base64`) and its signature and time headers
+  (`headers`), kept as evidence of the delivery. It never holds a credential.
 - **sms.provider.v1, Request envelope:** after a provider deletes a file following a successful media answer, a
   replay of that media call's `request_id` answers `expired` instead of the saved result.
 - **sms.send.v1, Response envelope:** the `quiet_hours` error carries `message_id` and `send_at` beside `code`
