@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/lawpay/adapters"
 )
@@ -35,16 +36,33 @@ type LawPay struct {
 	txs  map[string]adapters.Transaction
 	next []string // scripted outcomes for the next calls: decline, network, refund_fail, read_network
 
+	// Recurring and scheduled charges (recurring.go).
+	now      time.Time
+	zone     *time.Location
+	recs     map[string]*recurring
+	recOrder []string
+	tokens   map[string]string // charge id to the token it was paid with
+	idem     map[string]idemResult
+	outcome  string
+
 	// Calls made, by kind.
 	ChargeCalls, RefundCalls, ReadCalls int
 	Charges                             []adapters.ChargeRequest
+	RecurringCalls                      map[string]int // by method name, such as CreateRecurring
 }
 
-// NewLawPay returns an empty fake.
-func NewLawPay() *LawPay { return &LawPay{txs: map[string]adapters.Transaction{}} }
+// NewLawPay returns an empty fake. Its clock starts at the current time in UTC; SetNow,
+// Advance and SetZone control it.
+func NewLawPay() *LawPay {
+	return &LawPay{txs: map[string]adapters.Transaction{}, recs: map[string]*recurring{}, tokens: map[string]string{},
+		idem: map[string]idemResult{}, RecurringCalls: map[string]int{}, now: time.Now().UTC(), zone: time.UTC, outcome: Paid}
+}
 
 // Script queues outcomes for the next calls, in order: "decline" or "network" for a charge,
-// "refund_fail" or "network" for a refund, "read_network" or "read_404" for a read.
+// "refund_fail" or "network" for a refund, "read_network" or "read_404" for a read. A
+// charge with a recurring element also takes "no_recurring_id": the charge completes but
+// 8am returns no recurring charge. The recurring and scheduled calls take "network",
+// "invalid" (422), "not_found" (404) and, for CreateRecurring, "decline".
 func (f *LawPay) Script(outcomes ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -69,21 +87,40 @@ func (f *LawPay) id(prefix string) string {
 	return fmt.Sprintf("%s_%04d", prefix, f.seq)
 }
 
-// Charge completes a card payment unless a decline or network error was scripted.
+// Charge completes a card payment unless a decline or network error was scripted. With a
+// recurring element it also sets up a recurring charge on the same token, unless
+// "no_recurring_id" was scripted. A repeated IdempotencyKey with the same request returns
+// the first answer and charges nothing.
 func (f *LawPay) Charge(_ context.Context, r adapters.ChargeRequest) (adapters.Transaction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ChargeCalls++
 	f.Charges = append(f.Charges, r)
+	if res, ok, err := f.replay("Charge", r.IdempotencyKey, r); ok || err != nil {
+		tx, _ := res.(adapters.Transaction)
+		return tx, err
+	}
 	switch f.take("decline", "network") {
 	case "decline":
 		return adapters.Transaction{}, &adapters.LawPayError{Message: "The card was declined.", Code: "card_declined", HTTPStatus: http.StatusPaymentRequired}
 	case "network":
 		return adapters.Transaction{}, ErrNetwork
 	}
+	if r.Recurring != nil {
+		if err := f.checkSchedule(r.Recurring.Schedule); err != nil {
+			return adapters.Transaction{}, err
+		}
+	}
 	tx := adapters.Transaction{ID: f.id("ch"), Type: "CHARGE", AccountID: r.AccountID, Reference: r.Reference, AmountCents: r.AmountCents}
 	tx.MethodType, tx.Status = "card", "COMPLETED"
+	f.tokens[tx.ID] = r.TokenID
+	if r.Recurring != nil && f.take("no_recurring_id") == "" {
+		e := r.Recurring
+		tx.RecurringChargeID = f.newRecurring(adapters.Recurring{AccountID: r.AccountID, Description: e.Description, AmountCents: e.AmountCents,
+			MaxOccurrences: e.MaxOccurrences, MaxAmountCents: e.MaxAmountCents, Schedule: e.Schedule}, r.TokenID, false).ID
+	}
 	f.txs[tx.ID] = tx
+	f.remember("Charge", r.IdempotencyKey, r, tx)
 	return tx, nil
 }
 
@@ -130,5 +167,9 @@ func (f *LawPay) Transaction(_ context.Context, id string) (adapters.Transaction
 func (f *LawPay) Calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.ChargeCalls + f.RefundCalls + f.ReadCalls
+	n := f.ChargeCalls + f.RefundCalls + f.ReadCalls
+	for _, c := range f.RecurringCalls {
+		n += c
+	}
+	return n
 }
