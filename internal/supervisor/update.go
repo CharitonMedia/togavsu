@@ -334,17 +334,19 @@ type rollbackOutcome struct {
 // abort records the refused attempt with its reason and image in the update
 // history (GET /v1/updates).
 func (u *Updater) abort(ctx context.Context, backupID string, migrated bool, started *ContainerInfo, reason, image string) rollbackOutcome {
-	// The HTTP request may already be canceled. Cleanup and the rollback
-	// notice use a fresh bounded context so Stop and Remove still run.
+	var removeErr error
+	if started != nil {
+		removeErr = confirmAbsent(started.ID, logLabelCore, u.Runtime)
+	}
+	// The HTTP request may already be canceled. The rollback and its notices use
+	// a fresh bounded context, made after the removal so its time isn't spent.
 	cleanCtx, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
 	defer cancel()
 	out := rollbackOutcome{}
-	if started != nil {
-		if err := confirmAbsent(started.ID, u.Runtime); err != nil {
-			out.Mode = "cleanup_unreconciled"
-			out.Err = fmt.Errorf("%w: %v", ErrCleanupUnreconciled, err)
-			u.notify(cleanCtx, "Update needs attention: stopped core container not removed", "The new core container from the stopped update is still there. It isn't serving requests. Togavsu refuses another update until it's gone, and tries to remove it again the next time the supervisor starts and before the next update.")
-		}
+	if removeErr != nil {
+		out.Mode = "cleanup_unreconciled"
+		out.Err = fmt.Errorf("%w: %v", ErrCleanupUnreconciled, removeErr)
+		u.notify(cleanCtx, "Update needs attention: stopped core container not removed", "The new core container from the stopped update is still there. It isn't serving requests. Togavsu refuses another update until it's gone, and tries to remove it again the next time the supervisor starts and before the next update.")
 	}
 	if migrated && backupID != "" {
 		rolled := u.rollback(cleanCtx, backupID)
@@ -634,7 +636,7 @@ func (u *Updater) startCandidate(ctx context.Context, opID, image, name string, 
 		if serr := u.Runtime.Start(ctx, info.ID); serr != nil {
 			found, ferr := u.Runtime.Inspect(ctx, info.ID)
 			if ferr != nil || !found.Running {
-				if cerr := confirmAbsent(info.ID, u.Runtime); cerr != nil {
+				if cerr := confirmAbsent(info.ID, logLabelCore, u.Runtime); cerr != nil {
 					_ = u.note(opID, func(rec *updateIntent) {
 						rec.Status = "running"
 						rec.Cleanup = "replacement"
@@ -709,7 +711,7 @@ func (u *Updater) route(ctx context.Context, opID string, current, next Containe
 			_ = u.keepPending(opID, "route_file", "route_unpersisted")
 			return "route_unpersisted", err
 		}
-		if err := confirmAbsent(current.ID, u.Runtime); err != nil {
+		if err := confirmAbsent(current.ID, logLabelCore, u.Runtime); err != nil {
 			_ = u.note(opID, func(rec *updateIntent) {
 				rec.Status = "running"
 				rec.Cleanup = "previous"
@@ -730,7 +732,7 @@ func (u *Updater) route(ctx context.Context, opID string, current, next Containe
 			_ = u.keepPending(opID, "route_file", "route_unpersisted")
 			return "route_unpersisted", err
 		}
-		if err := confirmAbsent(next.ID, u.Runtime); err != nil {
+		if err := confirmAbsent(next.ID, logLabelCore, u.Runtime); err != nil {
 			_ = u.note(opID, func(rec *updateIntent) {
 				rec.Status = "running"
 				rec.Cleanup = "replacement"
@@ -798,7 +800,7 @@ func (u *Updater) confirmMigrationGone(opID string, st migrationStatus) error {
 	if u == nil || u.Runtime == nil {
 		return errors.New("migration was not observed")
 	}
-	return confirmAbsent(target, u.Runtime)
+	return confirmAbsent(target, logLabelMigrate, u.Runtime)
 }
 
 func (u *Updater) confirmCandidateGone(opID string, info ContainerInfo) error {
@@ -830,7 +832,7 @@ func (u *Updater) confirmCandidateGone(opID string, info ContainerInfo) error {
 		}
 		return errors.New("candidate was not observed")
 	}
-	return confirmAbsent(target, u.Runtime)
+	return confirmAbsent(target, logLabelCore, u.Runtime)
 }
 
 func (u *Updater) inspectFresh(id string) (ContainerInfo, error) {
@@ -906,7 +908,7 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			_ = u.Journal.Put(item)
 			return errors.New("migration name was not observed")
 		}
-		if err := confirmAbsent(id, u.Runtime); err != nil {
+		if err := confirmAbsent(id, logLabelMigrate, u.Runtime); err != nil {
 			item.Status = "running"
 			item.Cleanup = "migration"
 			item.Phase = "migration_intended"
@@ -946,7 +948,7 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 				return err
 			}
 			if item.CurrentID != "" {
-				if err := confirmAbsent(item.CurrentID, u.Runtime); err != nil {
+				if err := confirmAbsent(item.CurrentID, logLabelCore, u.Runtime); err != nil {
 					item.Cleanup = "previous"
 					_ = u.Journal.Put(item)
 					return err
@@ -969,7 +971,7 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 			if id == "" {
 				id = item.NextName
 			}
-			if err := confirmAbsent(id, u.Runtime); err != nil {
+			if err := confirmAbsent(id, logLabelCore, u.Runtime); err != nil {
 				item.Cleanup = "replacement"
 				_ = u.Journal.Put(item)
 				return err
@@ -995,13 +997,33 @@ func (u *Updater) reconcileUpdate(ctx context.Context, item updateIntent) error 
 	return u.Journal.Put(item)
 }
 
-func confirmAbsent(id string, rt Runtime) error {
+// logSaver is the Runtime that can save a container's logs before removing it.
+type logSaver interface {
+	SaveLogs(ctx context.Context, id, label string)
+}
+
+// Labels for the saved log file of a container confirmAbsent removes.
+const (
+	logLabelCore    = "core"
+	logLabelMigrate = "migrate"
+)
+
+// confirmAbsent stops, saves the logs of and removes a container, then checks
+// it's gone. The stop and the log save can take most of a minute together.
+func confirmAbsent(id, label string, rt Runtime) error {
 	if id == "" || rt == nil {
 		return errors.New("container was not observed")
 	}
+	stop, cancelStop := context.WithTimeout(context.Background(), updateCleanupTimeout)
+	_ = rt.Stop(stop, id)
+	cancelStop()
+	// Docker deletes a container's logs with it, so they're saved to the log folder
+	// after the stop, with its last lines, and before the remove.
+	if s, ok := rt.(logSaver); ok {
+		s.SaveLogs(context.Background(), id, label)
+	}
 	clean, cancel := context.WithTimeout(context.Background(), updateCleanupTimeout)
 	defer cancel()
-	_ = rt.Stop(clean, id)
 	_ = rt.Remove(clean, id)
 	_, err := rt.Inspect(clean, id)
 	if errors.Is(err, ErrNotFound) {

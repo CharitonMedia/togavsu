@@ -242,7 +242,7 @@ func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 	for k := range sheets {
 		sh := sheets[k]
 		out = append(out, unitSpec{Name: "sheet " + strconv.Itoa(k+one), Run: func(ctx context.Context, _ bool) (unitWork, error) {
-			// A sheet that reads is accepted, as in the staff portal; the counts are a note.
+			// A sheet that reads always passes; the row and column counts are only a note.
 			table := markdownTable(sh.Rows)
 			gotRows, gotCols := tableShape(table)
 			return unitWork{
@@ -613,8 +613,8 @@ func (s *Service) wordUnits(w *work) ([]unitSpec, *precheck, error) {
 		if err != nil {
 			return unitWork{Method: "wordcraft-cli"}, err
 		}
-		// A usable conversion is accepted, as in the staff portal. The word and page
-		// counts are kept as a note on the unit; they are never a pass or fail.
+		// A conversion that succeeds passes. The word and page counts are kept as a
+		// note on the unit; they never pass or fail it.
 		gotWords := len(strings.Fields(stripMarkdown(md)))
 		result := fmt.Sprintf("converted: words %d (converter says %d) pages %d", gotWords, words, pages)
 		if ownWords, ownPages, known := documentCounts(ext, w.data); known {
