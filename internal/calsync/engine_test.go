@@ -866,6 +866,8 @@ func TestPushChannels(t *testing.T) {
 	if err := f.sync.Pushed(f.ctx, l.ID, token); err != nil {
 		t.Fatal(err)
 	}
+	// The notice only starts the pull; wait for it.
+	f.sync.WaitPulls()
 	if rows, _ := f.cal.ListEvents(f.ctx, f.riley, calendar.EventFilter{Origin: calendar.OriginExternal}); len(rows) != 1 || rows[0].Title != "Office closed" {
 		t.Fatalf("firm outside event %+v", rows)
 	}

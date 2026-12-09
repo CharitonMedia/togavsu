@@ -177,14 +177,15 @@ func (e *Engine) local(ctx context.Context, lk linked, r Remote) (calendar.Event
 
 // applyRemote brings one outside change into Togavsu.
 func (e *Engine) applyRemote(ctx context.Context, lk linked, r Remote, win Window, res *PullResult) error {
-	if !r.Deleted && !win.Contains(r.Start, r.End) {
-		// A recurring series comes in only for its instances inside the window.
-		res.Outside++
-		return nil
-	}
 	row, c, have, err := e.local(ctx, lk, r)
 	if err != nil {
 		return err
+	}
+	if !have && c.ID.IsZero() && !r.Deleted && !win.Contains(r.Start, r.End) {
+		// An outside event, or a recurring series' instance, comes in only inside the
+		// window. A Togavsu event moved out of it still follows the move.
+		res.Outside++
+		return nil
 	}
 	switch {
 	case have && c.Pending == OpDelete:
@@ -229,9 +230,10 @@ func (e *Engine) outsideAdded(ctx context.Context, lk linked, r Remote, res *Pul
 	if title == "" {
 		title = UntitledEvent
 	}
+	start, end := e.times(ctx, r)
 	row := calendar.Event{CalendarEvent: domain.CalendarEvent{
 		Meta: domain.Meta{ID: id, CreatedAt: now, UpdatedAt: now, CreatedBy: by}, Title: title, Kind: calendar.KindOther,
-		StartsAt: domain.UnixMicroUTC(r.Start), EndsAt: domain.UnixMicroUTC(r.End), AllDay: r.AllDay, Location: r.Location,
+		StartsAt: domain.UnixMicroUTC(start), EndsAt: domain.UnixMicroUTC(end), AllDay: r.AllDay, Location: r.Location,
 	}, Origin: calendar.OriginExternal}
 	if !owner.IsZero() {
 		row.ExternalOwner, row.BusyOnly, row.Attendees = owner, true, []domain.ID{owner}
@@ -262,7 +264,8 @@ func (e *Engine) outsideChanged(ctx context.Context, lk linked, c Copy, row cale
 	// Togavsu changed it since it was last sent or read.
 	localChanged := !c.Source && (c.State != StateSent || row.UpdatedAt.After(c.LastPushed))
 	next := row
-	next.StartsAt, next.EndsAt, next.AllDay = domain.UnixMicroUTC(r.Start), domain.UnixMicroUTC(r.End), r.AllDay
+	start, end := e.times(ctx, r)
+	next.StartsAt, next.EndsAt, next.AllDay = domain.UnixMicroUTC(start), domain.UnixMicroUTC(end), r.AllDay
 	if !c.Busy {
 		if t := strings.TrimSpace(r.Title); t != "" {
 			next.Title = t
@@ -547,16 +550,38 @@ func (e *Engine) watches(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Pushed handles one push notice for a link: a token that matches the stored hash runs
-// a pull of that calendar. A wrong token is refused and changes nothing.
+// Pushed handles one push notice for a link: a token that matches the stored hash
+// starts a pull of that calendar in the background and returns, so the provider gets
+// its answer at once. A wrong token is refused and changes nothing. Nothing from the
+// notice is kept; the pull reads the changes from the provider.
 func (e *Engine) Pushed(ctx context.Context, link domain.ID, token string) error {
 	l, err := e.d.Store.Link(ctx, link)
 	if err != nil || l.WatchTokenHash == "" || token == "" ||
 		subtle.ConstantTimeCompare([]byte(hashToken(token)), []byte(l.WatchTokenHash)) != pgTrue {
 		return domain.NotFound("push channel")
 	}
-	_, err = e.SyncLink(ctx, link)
-	return err
+	e.startPull(link)
+	return nil
+}
+
+// startPull pulls link in the background, unless a pull of it already waits to start.
+// A failed pull is recorded on the link and in the audit log by SyncLink.
+func (e *Engine) startPull(link domain.ID) {
+	e.pendMu.Lock()
+	if e.pending[link] {
+		e.pendMu.Unlock()
+		return
+	}
+	e.pending[link] = true
+	e.pendMu.Unlock()
+	e.pulls.Add(pgTrue)
+	e.spawn(func() {
+		defer e.pulls.Done()
+		e.pendMu.Lock()
+		delete(e.pending, link)
+		e.pendMu.Unlock()
+		_, _ = e.SyncLink(context.Background(), link)
+	})
 }
 
 // ReadPush asks the link's provider to read a push notice's token and handshake text.

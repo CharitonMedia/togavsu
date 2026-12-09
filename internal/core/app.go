@@ -102,7 +102,8 @@ type Config struct {
 	HelpFiles help.Files
 	// CalendarProviders signs in to each outside calendar service by name
 	// (calsync.ProviderGoogle, calsync.ProviderMicrosoft) for two-way calendar sync.
-	// Tests give the in-memory fake; nil connects none.
+	// Nil uses the Google Calendar and Microsoft Graph clients at their own addresses;
+	// tests give fakes.
 	CalendarProviders map[string]calsync.Connector
 }
 

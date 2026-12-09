@@ -270,6 +270,19 @@ func (f *Fake) put(calendarID, id string, p calsync.Payload) calsync.Remote {
 	}
 	ev.r.Title, ev.r.Description, ev.r.Location = p.Title, p.Description, p.Location
 	ev.r.Start, ev.r.End, ev.r.AllDay, ev.r.TogavsuID, ev.r.Deleted = p.Start, p.End, p.AllDay, p.TogavsuID, false
+	if p.AllDay {
+		// Like Google and Graph, an all-day event holds dates: midnight UTC on the dates
+		// the firm's zone gives, the end exclusive.
+		loc := time.UTC
+		if l, err := time.LoadLocation(p.TimeZone); err == nil && p.TimeZone != "" {
+			loc = l
+		}
+		date := func(t time.Time) time.Time {
+			t = t.In(loc)
+			return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+		}
+		ev.r.Start, ev.r.End = date(p.Start), date(p.End)
+	}
 	f.stamp(ev, f.Account)
 	return ev.r
 }

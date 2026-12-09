@@ -63,6 +63,9 @@ type Payload struct {
 	// Busy shows the time as busy with nothing else (busy_only or a walled matter).
 	Busy      bool
 	TogavsuID string
+	// TimeZone is the firm's IANA zone. An all-day event's dates are its Start and End
+	// (exclusive) in this zone.
+	TimeZone string
 }
 
 // Remote is one event as an outside calendar holds it. An event of a recurring series
@@ -75,9 +78,11 @@ type Remote struct {
 	// Description is read for the record only; Togavsu never takes notes from outside.
 	Description string
 	Location    string
-	Start       time.Time
-	End         time.Time
-	AllDay      bool
+	// Start and End are instants; an all-day event comes as midnight UTC on its dates,
+	// with the end date exclusive, and the engine puts it in the firm's zone.
+	Start  time.Time
+	End    time.Time
+	AllDay bool
 	// Updated is the outside calendar's last change time for the event.
 	Updated time.Time
 	// ChangedBy is the email the provider names for the last change, or the organizer.
@@ -136,6 +141,13 @@ type Provider interface {
 	StopWatch(ctx context.Context, calendarID string, w Watch) error
 	// TestConnection signs in and reaches the calendar, without changing anything.
 	TestConnection(ctx context.Context, calendarID string) error
+}
+
+// Tester is the optional part of a Provider that runs the client's own connection
+// test for the Test button: it reads one event, writes one test event and deletes it,
+// and says what happened in plain words, on failure too when it can.
+type Tester interface {
+	Test(ctx context.Context, calendarID string) (string, error)
 }
 
 // PushReader is the optional part of a Provider that reads its own push notices. It

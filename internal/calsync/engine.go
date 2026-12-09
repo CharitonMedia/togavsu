@@ -76,6 +76,12 @@ type Engine struct {
 	// conns caches each account's signed-in provider; Forget drops one.
 	connMu sync.Mutex
 	conns  map[domain.ID]Provider
+	// A push notice starts a pull in the background: pending holds the links whose
+	// pull waits to start, so a burst of notices runs one pull, and pulls counts them.
+	pendMu  sync.Mutex
+	pending map[domain.ID]bool
+	pulls   sync.WaitGroup
+	spawn   func(func())
 }
 
 var _ calendar.Sync = (*Engine)(nil)
@@ -106,8 +112,19 @@ func New(d Deps) (*Engine, error) {
 	if d.Providers == nil {
 		d.Providers = map[string]Connector{}
 	}
-	return &Engine{d: d, conns: map[domain.ID]Provider{}}, nil
+	return &Engine{d: d, conns: map[domain.ID]Provider{}, pending: map[domain.ID]bool{}, spawn: func(f func()) { go f() }}, nil
 }
+
+// UseBackground runs the pulls push notices start on the core's background group, so
+// a stopping core waits for them.
+func (e *Engine) UseBackground(spawn func(func())) {
+	if spawn != nil {
+		e.spawn = spawn
+	}
+}
+
+// WaitPulls waits for the pulls push notices started.
+func (e *Engine) WaitPulls() { e.pulls.Wait() }
 
 // UseCalendar attaches the calendar service the engine writes pulled changes through.
 // The calendar service takes the engine as its Sync, so each needs the other.
@@ -349,7 +366,7 @@ func (e *Engine) insideWall(ctx context.Context, user, matter domain.ID) (bool, 
 // title_and_matter sends the title, matter number, time, location and the video link
 // (the location carries it), never notes or attendees; full adds the notes.
 func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) (Payload, error) {
-	p := Payload{Start: row.Start(), End: row.End(), AllDay: row.AllDay, TogavsuID: string(row.ID)}
+	p := Payload{Start: row.Start(), End: row.End(), AllDay: row.AllDay, TogavsuID: string(row.ID), TimeZone: e.zone(ctx).String()}
 	if detail == DetailBusy {
 		p.Title, p.Busy = calendar.BusyTitle, true
 		return p, nil
@@ -368,6 +385,32 @@ func (e *Engine) render(ctx context.Context, row calendar.Event, detail string) 
 	}
 	p.Description = strings.Join(lines, "\n\n")
 	return p, nil
+}
+
+// zone is the firm's time zone, which all-day dates are in.
+func (e *Engine) zone(ctx context.Context) *time.Location {
+	if e.cal == nil {
+		return time.UTC
+	}
+	return e.cal.Zone(ctx)
+}
+
+// times is an outside event's start and end as Togavsu stores them: an all-day event's
+// dates (sent as midnight UTC, end exclusive) become firm-local midnights.
+func (e *Engine) times(ctx context.Context, r Remote) (time.Time, time.Time) {
+	if !r.AllDay {
+		return r.Start, r.End
+	}
+	loc := e.zone(ctx)
+	day := func(t time.Time) time.Time {
+		t = t.UTC()
+		return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).UTC()
+	}
+	start, end := day(r.Start), day(r.End)
+	if !end.After(start) {
+		end = day(r.Start.UTC().AddDate(0, 0, 1))
+	}
+	return start, end
 }
 
 // --- push (calendar.Sync) ---

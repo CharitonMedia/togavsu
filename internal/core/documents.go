@@ -257,11 +257,12 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 			}
 			return calsync.MatterFacts{Number: view.Matter.Number, ResponsibleAttorney: view.Matter.ResponsibleAttorneyID}, nil
 		},
-		Providers: cfg.CalendarProviders, PublicURL: "https://" + domainName, Now: now,
+		Providers: calendarProviders(cfg.CalendarProviders), PublicURL: "https://" + domainName, Now: now,
 	})
 	if err != nil {
 		return err
 	}
+	engine.UseBackground(func(f func()) { spawn(&d.bg, f) })
 	cal, err := calendar.New(calendar.Deps{
 		Store: calendar.NewPostgres(pool), Policy: svc.Policy, Matters: calendar.PracticeMatters{Svc: svc}, Users: users,
 		Settings: reg, Audit: aud, Mailer: mail, Leads: dashboard.PG{DB: pool}, BaseURL: "https://" + domainName, Now: now, Sync: engine,
