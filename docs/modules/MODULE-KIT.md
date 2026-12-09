@@ -1289,3 +1289,47 @@ and `active`, including when `include` is requested. Viewer reads keep their
 usual fields and extension access. Practice-area writes stay refused to service
 and public-step callers, even with `settings:write` and a listed write. Other
 settings reads keep their existing rules.
+
+## Core update 3: events, portal links, phone lookup and file share links
+
+[CORE-UPDATE-3.md](CORE-UPDATE-3.md) lists every change. This is what a module uses.
+
+### Invoice, calendar and payment plan events
+
+Subscribe in the manifest's `events` list and hold `events:read` plus the record's read
+scope. The kit names each event:
+
+| Event | Scope | When |
+| --- | --- | --- |
+| `modulekit.EventInvoicesSent` (`invoices.sent`) | `invoices:read` | The core sends an invoice, by email or marked sent |
+| `modulekit.EventInvoicesDueSoon` (`invoices.due_soon`) | `invoices:read` | Once a day for each open invoice due today or in the next `modulekit.InvoicesDueSoonDays` (14) days |
+| `modulekit.EventCalendarCreated`, `EventCalendarUpdated`, `EventCalendarDeleted` (`calendar.event_*`) | `calendar:read` | The calendar service writes an event |
+| `modulekit.PaymentsEvents()` (`payments.plan_offered` and the rest) | `payments:read` | Payment plan and autopay changes |
+
+Read a delivery with `coretest.ReadDelivery` in tests, or `modulekit.VerifyWebhookSender`
+in the module, then `modulekit.ParseEvent(body)`. `modulekit.Event` has the usual
+`record_id` and `matter_id`, and `invoices.*` and `payments.*` add `invoice_id`,
+`plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they
+apply. An invoice event's `amount_cents` is the balance due when it was queued; read the
+invoice for its due date. No event carries card or bank details. An event about a walled
+matter never reaches a module, because its service principal sits outside every wall.
+
+`invoices.sent` and `calendar.event_*` go out beside the older `invoice.sent` and
+`calendar_event.*`, with ids of their own, so subscribe to one set or the other.
+`invoices.due_soon` keeps the same id all day, so a repeat is dropped like any repeated
+event id.
+
+In coretest, `c.PublishInvoicesDueSoon()` runs the daily pass now, and
+`c.EmitPaymentsEvent(action, recordType, recordID, matter)` writes a `payments.*` event
+the way the core's payment plan work does, so a suite can follow plan events before that
+work ships. `c.DeliverEvents()` posts them.
+
+### Client portal links
+
+`GET modulekit.PortalLinkPath(kind, id)` with the module's token (`invoices:read`)
+returns a `modulekit.PortalLink`. Kinds are `modulekit.PortalLinkInvoice`,
+`PortalLinkPlan` and `PortalLinkPaymentMethod`. The invoice address is the one the
+invoice email carries, `https://{firm host}/portal/client-portal/invoices?invoice_id={id}`,
+and needs the client portal module turned on. Send the address as it comes back and
+never build one. Every address needs the client to sign in; a signed-out browser lands on
+the sign-in page. In coretest, `c.PortalLink(module, kind, id)` makes the call.

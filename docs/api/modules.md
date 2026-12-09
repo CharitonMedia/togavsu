@@ -178,6 +178,10 @@ On `PATCH /api/v1/me/contact`:
 - An omitted or null `phone` leaves it alone. A non-empty value must be E.164.
 - All supplied fields commit or roll back together.
 
+### Portal links
+
+`GET /api/v1/portal/links?kind=invoice|plan|payment_method&id=` (`getPortalLink`, `invoices:read`, staff or a module) returns `{kind, id, url}`, the absolute client portal address for that record. An invoice's address is the one the core's invoice email carries, `/portal/client-portal/invoices?invoice_id={id}` on the firm's host, and needs the client portal module turned on. A plan gives `/portal/plans/{id}` and a payment method `/portal/plans/{id}/method`. The caller must be able to read the record, so walls apply. A module that texts or emails a client a link sends this address and never builds one. Every address needs the client to sign in, and a signed-out browser on a portal page goes to the sign-in page. 409 when the firm's host isn't set or, for an invoice, the client portal module is off.
+
 ## Contact phone actions
 
 Manifest `contact_phone_items` adds actions to a contact's phone rows and needs `contacts:read`. `GET /api/v1/modules/contact-phone-items?phone_id=` (`listContactPhoneItems`) returns the viewer's actions, paged. Contact screens and the sandboxed action frames run the same access check.
@@ -206,6 +210,10 @@ Every non-targeted `file.*` event that names a file, including `file.updated`, `
 - A missing file service or file row fails closed. Other visibility errors stop the event from being queued.
 
 Targeted publication grants and books-reader filtering keep their own rules. Of the five first-party modules, only Documents subscribes to ordinary file events (`file.updated` and `file.trashed`), so this check withholds them for files its service principal can't read. LawPay and DocuSeal's `file.background_authorized` is a targeted grant and skips it. Purging a file that a module still links to returns `conflict` naming those modules. A purge never removes version or audit metadata.
+
+### Core update 3 events
+
+`invoices.sent` (beside `invoice.sent`), `invoices.due_soon` (once a day for each open invoice due today or in the next 14 days), `calendar.event_created`, `calendar.event_updated` and `calendar.event_deleted` (beside `calendar_event.*`), and the `payments.*` plan and autopay events go out on the same bus with the read scope of the record they name (`invoices:read`, `calendar:read`, `payments:read`) and the same wall rules. `invoices.*` and `payments.*` add `invoice_id`, `plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they apply; an invoice's `amount_cents` is its balance due. None carries card or bank details. An event sent under a second name has its own id.
 
 ## Payments and records
 

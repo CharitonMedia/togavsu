@@ -16,6 +16,8 @@ The invoice page shows the lines, totals, payments, and balance due. **Download 
 
 A draft goes out in two steps, and both take an attorney or admin. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
 
+When the client portal module is on, the email also links to the invoice in the client's portal. The client has to sign in to see it; the link never signs anyone in. Modules that text or email clients use the same link.
+
 While it's a draft, **Edit draft** lets you add unbilled work on the matter, add a fee item or a line, remove lines, or set an adjustment. Click **Save draft**. Saving clears the approval; approve it again before you send it.
 
 The Collections panel handles the balance. Apply trust, Apply late interest, and Write off show only for an attorney or admin.

@@ -63,7 +63,7 @@ ponytail: since 2026-11-16 new assignments run Cursor's CLI in the lane job with
 2. `internal/practice/service.go` — `New` without a key seals SSN and EIN with a process-local AES-256-GCM key. Ceiling: only tests and `NewWithSettings` use it; the core calls `NewWithKey` with the installer field key, so sealed values survive restarts there. Upgrade path: remove the keyless constructors. Trigger: a production caller other than the core constructs `practice.Service`.
 3. `internal/practice/contact_hub.go` `MatterChoices` — the contact page and the new contact form suggest at most `api.max_page_size` (200 by default) open matters the user can write, newest opened first, and only to a user who may write contacts. Ceiling: an older matter is not in the suggestions; `MatchMatter` still finds it on submit when its full number or name is typed. Upgrade path: a search-as-you-type matter lookup behind the picker. Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
 
-Debt count: 69.
+Debt count: 70.
 
 ## Integration ceilings
 
@@ -117,3 +117,7 @@ Recorded by the documents integration (phase 4).
 3. `internal/core/extensions.go` `start` — event pump and webhook delivery run on an in-process five-second ticker, like the trust mail loop. Ceiling: one core process delivers. Upgrade: the Postgres job queue owns delivery. Trigger: the job queue ships (PRD section 6).
 4. `internal/modules/nav.go` `NavEntries` — a module's sidebar entries are its home tabs under Activity, and a manifest sidebar link shows only when it names a home tab's page. Ceiling: no per-module section choice. Upgrade: a `section` field in the manifest's sidebar links. Trigger: a module asks for a sidebar entry outside Activity.
 5. `internal/modules/public.go` `publicRate` — CORE-32 public page rate counters live in this process (`modules.public_page_rate_per_minute` is the ceiling). Ceiling: a second core process has its own counters, so the firm-wide per-IP rate is not shared. Upgrade path: shared Postgres hits (or the job queue's rate table). Trigger: more than one core process serves `/p/{id}/`.
+
+## Core update 3 ceilings
+
+1. `internal/billing/bus.go` `InvoicesDueSoon` — the daily `invoices.due_soon` pass reads every invoice record and filters open ones due in the window in Go. Ceiling: linear in the number of invoices, once a day. Upgrade path: query `billing_records` by status and `due_on`. Trigger: the daily pass takes over a second.
