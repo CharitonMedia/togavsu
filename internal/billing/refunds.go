@@ -120,11 +120,11 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 			ReferenceNumber: strings.TrimSpace(in.ReferenceNumber), Status: status,
 			Source: sourceOf(p, ""),
 		}
-		if moduleIDPattern.MatchString(pay.Source) {
+		if domain.ValidModuleID(pay.Source) {
 			row.Source = pay.Source
 		}
 		secret := make([]byte, sha256.Size)
-		if status == RefundPending && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
+		if status == RefundPending && domain.ValidModuleID(pay.Source) && s.processors != nil {
 			if _, err := rand.Read(secret); err != nil {
 				return err
 			}

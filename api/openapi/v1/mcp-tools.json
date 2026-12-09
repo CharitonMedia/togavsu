@@ -6816,6 +6816,33 @@
       }
     },
     {
+      "name": "deleteActivityType",
+      "method": "DELETE",
+      "path": "/api/v1/activity-types/{activity_type_id}",
+      "features": [
+        "activity-types"
+      ],
+      "scopes": [
+        "settings:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
+        ]
+      }
+    },
+    {
       "name": "listExpenseType",
       "method": "GET",
       "path": "/api/v1/expense-types",
@@ -6942,6 +6969,33 @@
           "query",
           "idempotency_key",
           "body"
+        ]
+      }
+    },
+    {
+      "name": "deleteExpenseType",
+      "method": "DELETE",
+      "path": "/api/v1/expense-types/{expense_type_id}",
+      "features": [
+        "expense-types"
+      ],
+      "scopes": [
+        "settings:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key"
         ]
       }
     },

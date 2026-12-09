@@ -120,7 +120,7 @@ func (s *Service) SendModuleMail(ctx context.Context, who domain.Principal, in M
 		for _, p := range s.practice.Parties(in.MatterID, "") {
 			parties[p.ContactID] = true
 		}
-		today := s.now().UTC().Format("2006-01-02")
+		today := domain.FirmDate(s.now(), s.setting(ctx, "firm.time_zone"))
 		for _, id := range in.ToContactIDs {
 			if !parties[id] {
 				dests = append(dests, dest{contactID: id, skipReason: "not a party on the matter"})

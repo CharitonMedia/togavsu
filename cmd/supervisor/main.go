@@ -154,6 +154,7 @@ func wire(cfg supervisor.Config) (*supervisor.Operations, *supervisor.LiveSettin
 		Network:       cfg.DockerNetwork,
 		ModuleNetwork: cfg.ModuleNetwork,
 		Env:           supervisor.CoreEnv(),
+		LogDir:        cfg.LogDir,
 		Volumes: supervisor.CoreVolumes{AppSecrets: cfg.AppSecretsVolume, AdminSecrets: cfg.AdminSecretsVolume,
 			BackupKey: cfg.BackupKeyVolume, Data: cfg.CoreDataVolume, MailOutbox: cfg.MailOutboxVolume},
 	}
