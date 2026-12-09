@@ -155,9 +155,9 @@ func (h *Handler) result(w http.ResponseWriter, r *http.Request, title string, d
 // --- the Connected calendars page ---
 
 type accountRow struct {
-	ID, Provider, Label, Status, LastError     string
+	ID, Provider, Label, Status, LastError    string
 	Email, TenantID, ClientID, DelegatedAdmin string
-	SecretSet                                  bool
+	SecretSet                                 bool
 }
 
 type linkRow struct {
