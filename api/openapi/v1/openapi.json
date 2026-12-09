@@ -95998,7 +95998,7 @@
       "locked": false,
       "minimum": 1,
       "maximum": 10000,
-      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters the contact matter picker suggests."
+      "help": "Most rows on one API page, for lists that use general paging. It's also the most matters any matter picker lists."
     },
     {
       "key": "api.idempotency_retention_hours",

@@ -610,17 +610,27 @@ type MatterChoice struct {
 
 // MatterChoices lists open matters p can read and write, for the matter picker's
 // suggestions. Only a user who may write contacts gets any, since only they can link one.
-// ponytail: ceiling: the suggestions stop at api.max_page_size readable open matters in
-// list order (newest opened first), so an older matter is not suggested; MatchMatter still
-// finds it when its number or name is typed in full. Upgrade path: a search-as-you-type
-// matter lookup endpoint behind the picker. Trigger: a firm reports a matter it cannot
-// find in the picker, or the contact page's p95 passes 300 ms with the cap in place.
+// ponytail: ceiling: the suggestions are PickerMatters' pickable list, so they stop at
+// api.max_page_size readable open matters in list order (newest opened first) and an older
+// matter is not suggested; MatchMatter still finds it when its number or name is typed in
+// full. Upgrade path: a search-as-you-type matter lookup endpoint behind the picker.
+// Trigger: a firm reports a matter it cannot find in the picker, or the contact page's p95
+// passes 300 ms with the cap in place.
 func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) ([]MatterChoice, error) {
 	if _, err := s.gate(ctx, p, domain.ResourceRef{Resource: domain.ResContact, Action: domain.ActionWrite}); err != nil {
 		return nil, nil
 	}
-	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
-	return s.writableMatters(ctx, p, MatterQuery{Bare: true, Max: max, Keep: pickableMatter})
+	lists, err := s.PickerMatters(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MatterChoice, 0, len(lists.Pickable.Choices))
+	for _, c := range lists.Pickable.Choices {
+		if s.gateMatter(ctx, p, c.ID, domain.ActionWrite) == nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 // MatchMatter finds the open matter p can read and write that the picker's text names: its

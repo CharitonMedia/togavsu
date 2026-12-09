@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +19,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/files"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 //go:embed migrations/*.sql
@@ -79,6 +79,12 @@ type MatterInfo struct {
 type Matters interface {
 	Matter(ctx context.Context, id domain.ID) (MatterInfo, error)
 	All(ctx context.Context) ([]MatterInfo, error)
+}
+
+// MatterLister lists the matters p can pick. When Deps.Matters also implements it, the
+// Assign matter form offers a picker by name.
+type MatterLister interface {
+	MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 // Deps wires the service.
@@ -175,21 +181,19 @@ func (s *Service) matterReadable(ctx context.Context, p domain.Principal, matter
 		Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter}).Allow
 }
 
-// ReadableMatters lists the matters p can read, for a matter picker. A walled matter p
-// isn't on is left out.
-func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) ([]MatterInfo, error) {
-	all, err := s.d.Matters.All(ctx)
+// PickableMatters lists the matters p may assign a file to, for the Assign matter picker:
+// practice's pickable list, walls checked there. ok is false when Deps.Matters can't list
+// them, and the form takes a typed matter id.
+func (s *Service) PickableMatters(ctx context.Context, p domain.Principal) (practice.MatterList, bool) {
+	lister, ok := s.d.Matters.(MatterLister)
+	if !ok {
+		return practice.MatterList{}, false
+	}
+	lists, err := lister.MatterLists(ctx, p)
 	if err != nil {
-		return nil, err
+		return practice.MatterList{}, false
 	}
-	out := make([]MatterInfo, 0, len(all))
-	for _, m := range all {
-		if s.matterReadable(ctx, p, m.ID) {
-			out = append(out, m)
-		}
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Number < out[j].Number })
-	return out, nil
+	return lists.Pickable, true
 }
 
 // matterWalled reports whether the matter has a wall at all. Mail to a list (admins,

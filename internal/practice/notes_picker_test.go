@@ -25,7 +25,7 @@ func TestNotesFilterPicksMatterByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := getHTML(t, svc, staff, "/practice/notes")
-	want := `<option value="` + string(open.ID) + `">` + open.Number + ` Visible estate</option>`
+	want := `<option value="` + string(open.ID) + `">` + open.Number + ` · Visible estate</option>`
 	if !strings.Contains(page, `<select name="matter"><option value="">All matters</option>`) || !strings.Contains(page, want) {
 		t.Fatalf("no matter picker:\n%s", page)
 	}

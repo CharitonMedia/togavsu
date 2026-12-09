@@ -1,0 +1,124 @@
+package practice
+
+import (
+	"context"
+	"html/template"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+)
+
+// MatterList is a matter picker's choices in list order. Full is true when the list
+// stopped at Cap (api.max_page_size) and more matters were left out.
+type MatterList struct {
+	Choices []MatterChoice
+	Full    bool
+	Cap     int
+}
+
+// MatterLists are the two lists a page's matter pickers draw from. Readable is every
+// matter p can read, for "All matters" filters. Pickable leaves out closed, archived and
+// no-go matters, for forms that create or assign.
+type MatterLists struct {
+	Readable, Pickable MatterList
+}
+
+// PickerMatters lists the matters p can read for matter pickers, in list order, each
+// list capped at api.max_page_size. Walls are read once for every matter, the way
+// CountMatters reads them.
+// ponytail: ceiling: a matter past the cap isn't listed; the form takes its typed id.
+// Upgrade path: a search-as-you-type matter lookup behind the pickers. Trigger: a firm
+// reports a matter it can't find in a picker.
+func (s *Service) PickerMatters(ctx context.Context, p domain.Principal) (MatterLists, error) {
+	ctx = withSettingsMemo(ctx)
+	if err := s.gateMatterList(ctx, p); err != nil {
+		return MatterLists{}, err
+	}
+	max := s.intSetting(ctx, "api.max_page_size", domain.APIMaxPageSize)
+	out := MatterLists{Readable: MatterList{Cap: max}, Pickable: MatterList{Cap: max}}
+	all := s.db.Matters()
+	idx := make([]int, len(all))
+	for i := range idx {
+		idx[i] = i
+	}
+	order := matterOrder
+	if ClientOnly(p) {
+		order = clientMatterOrder
+	}
+	sort.Slice(idx, func(i, j int) bool { return order(&all[idx[i]], &all[idx[j]]) })
+	visible := func(id domain.ID) bool { return s.visibleMatter(ctx, p, id) }
+	if b, ok := s.batchWallsFor(ctx, p); ok {
+		visible = func(id domain.ID) bool { return s.visibleIn(ctx, b, p, id) }
+	}
+	add := func(l *MatterList, m *domain.Matter) {
+		if len(l.Choices) == l.Cap {
+			l.Full = true
+			return
+		}
+		l.Choices = append(l.Choices, MatterChoice{ID: m.ID, Label: matterLabel(*m)})
+	}
+	for _, i := range idx {
+		if out.Readable.Full && out.Pickable.Full {
+			break
+		}
+		m := &all[i]
+		if !visible(m.ID) {
+			continue
+		}
+		add(&out.Readable, m)
+		if pickableMatter(*m) {
+			add(&out.Pickable, m)
+		}
+	}
+	return out, nil
+}
+
+// Field renders the picker for a form field named name, with id as its element id when
+// set. empty labels the blank choice, and selected is the matter id already chosen. A
+// full list renders as a matter id box with the list as suggestions, so a matter past
+// the cap can still be typed in; the posted value is a matter id either way.
+func (l MatterList) Field(name, id, empty string, required bool, selected string) template.HTML {
+	esc := template.HTMLEscapeString
+	var b strings.Builder
+	b.Grow(len(l.Choices)*96 + 256)
+	attrs := func() {
+		if id != "" {
+			b.WriteString(` id="` + esc(id) + `"`)
+		}
+		b.WriteString(` name="` + esc(name) + `"`)
+		if required {
+			b.WriteString(` required`)
+		}
+	}
+	if !l.Full {
+		b.WriteString(`<select`)
+		attrs()
+		b.WriteString(`><option value="">` + esc(empty) + `</option>`)
+		for _, c := range l.Choices {
+			b.WriteString(`<option value="` + esc(string(c.ID)) + `"`)
+			if string(c.ID) == selected {
+				b.WriteString(` selected`)
+			}
+			b.WriteString(`>` + esc(c.Label) + `</option>`)
+		}
+		b.WriteString(`</select>`)
+		return template.HTML(b.String())
+	}
+	list := id
+	if list == "" {
+		list = name
+	}
+	list += "-choices"
+	b.WriteString(`<input`)
+	attrs()
+	b.WriteString(` list="` + esc(list) + `" value="` + esc(selected) + `" placeholder="` + esc(empty) + `" autocomplete="off" size="38">`)
+	b.WriteString(`<datalist id="` + esc(list) + `">`)
+	for _, c := range l.Choices {
+		b.WriteString(`<option value="` + esc(string(c.ID)) + `">` + esc(c.Label) + `</option>`)
+	}
+	b.WriteString(`</datalist> <span class="muted">The list stops at the API maximum page size, ` + strconv.Itoa(l.Cap) +
+		`. For a matter that isn't listed, type its id: the last part of its page address.</span>`)
+	return template.HTML(b.String())
+}

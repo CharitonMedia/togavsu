@@ -22,7 +22,7 @@
     <label>Starts <input type="datetime-local" name="starts_at" required></label>
     <label>Ends <input type="datetime-local" name="ends_at" required></label>
     {{$matter := ""}}{{with .V.Data}}{{$matter = .MatterID}}{{end}}
-    {{if .V.HasMatters}}<label>Matter <select name="matter_id"><option value="">No matter</option>{{.V.MatterOptions $matter}}</select></label>
+    {{if .V.HasMatters}}<label>Matter {{.V.Matters.Pickable.Field "matter_id" "event-matter" "No matter" false $matter}}</label>
     {{else}}<label>Matter id <input name="matter_id" value="{{$matter}}" size="38"></label>{{end}}
     <label>Location <input name="location"></label>
     <label><input type="checkbox" name="attend_me" checked> I attend</label>
@@ -54,7 +54,7 @@
   <input type="hidden" name="view" value="{{.View}}">
   <input type="hidden" name="date" value="{{.Date}}">
   {{if .UserID}}<input type="hidden" name="user_id" value="{{.UserID}}">{{end}}
-  {{if $.V.HasMatters}}<label>Matter <select name="matter_id"><option value="">All matters</option>{{$.V.MatterOptions .MatterID}}</select></label>
+  {{if $.V.HasMatters}}<label>Matter {{$.V.Matters.Readable.Field "matter_id" "event-filter-matter" "All matters" false .MatterID}}</label>
   {{else}}<label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38"></label>{{end}}
   <label>Kind
     <select name="kind">

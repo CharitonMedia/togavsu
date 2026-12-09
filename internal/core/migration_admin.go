@@ -52,21 +52,17 @@ func (m *migrationAdmin) Panel(r *http.Request, p domain.Principal) (any, error)
 	return out, nil
 }
 
-// matters lists the matters p can see for the Opening invoices picker, walls checked by
+// matters lists the matters p can pick for the Opening invoices form, walls checked by
 // practice. ok is false when they can't be listed.
-func (m *migrationAdmin) matters(r *http.Request, p domain.Principal) ([]dashboard.MigrationMatter, bool) {
+func (m *migrationAdmin) matters(r *http.Request, p domain.Principal) (practice.MatterList, bool) {
 	if m.app == nil || m.app.Practice == nil {
-		return nil, false
+		return practice.MatterList{}, false
 	}
-	rows, _, err := m.app.Practice.ListMattersPage(r.Context(), p, practice.MatterQuery{Bare: true})
+	lists, err := m.app.Practice.PickerMatters(r.Context(), p)
 	if err != nil {
-		return nil, false
+		return practice.MatterList{}, false
 	}
-	out := make([]dashboard.MigrationMatter, 0, len(rows))
-	for _, v := range rows {
-		out = append(out, dashboard.MigrationMatter{ID: v.Matter.ID, Label: strings.TrimSpace(v.Matter.Number + " " + v.Matter.Name)})
-	}
-	return out, true
+	return lists.Pickable, true
 }
 
 func (m *migrationAdmin) Act(r *http.Request, p domain.Principal, action string) (string, error) {

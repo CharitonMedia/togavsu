@@ -201,32 +201,32 @@ type page struct {
 	Notes       []domain.Note
 	NoteNext    string
 	NoteMatter  string
-	// NoteMatterOptions is the notes filter's matter picker, built once. NoteMatterPick is
-	// false when matters can't be listed, and the filter takes a typed matter id instead.
-	NoteMatterOptions template.HTML
-	NoteMatterPick    bool
-	NoteAuthor        string
-	NoteTag           string
-	NoteFrom          string
-	NoteTo            string
-	Contacts          []domain.Contact
-	Contact           domain.Contact
-	PhoneRows         []PhoneRow
-	Activity          []ActivityGroup
-	Feed              ActivityView
-	Needs             []domain.Matter
-	CanFiles          bool
-	CanReopen         bool
-	MarkerChoices     []string
-	Areas             []domain.PracticeArea
-	MatterNotes       []domain.Note
-	Checks            []ConflictRun
-	ContactFields     []ShownField
-	AttorneyName      string
-	PartyRoles        []string
-	Panels            []ModulePanel
-	Screen            *MatterScreen
-	ContactScreen     ContactScreen
+	// NoteMatters is the notes filter's matter picker. NoteMatterPick is false when
+	// matters can't be listed, and the filter takes a typed matter id instead.
+	NoteMatters    MatterList
+	NoteMatterPick bool
+	NoteAuthor     string
+	NoteTag        string
+	NoteFrom       string
+	NoteTo         string
+	Contacts       []domain.Contact
+	Contact        domain.Contact
+	PhoneRows      []PhoneRow
+	Activity       []ActivityGroup
+	Feed           ActivityView
+	Needs          []domain.Matter
+	CanFiles       bool
+	CanReopen      bool
+	MarkerChoices  []string
+	Areas          []domain.PracticeArea
+	MatterNotes    []domain.Note
+	Checks         []ConflictRun
+	ContactFields  []ShownField
+	AttorneyName   string
+	PartyRoles     []string
+	Panels         []ModulePanel
+	Screen         *MatterScreen
+	ContactScreen  ContactScreen
 	// Error is a refusal to show under the title; Status, when set, is the HTTP status.
 	Error  string
 	Status int
@@ -498,32 +498,10 @@ func (h *Handler) notesPage(w http.ResponseWriter, r *http.Request) {
 		NoteMatter: q.Get("matter"), NoteAuthor: q.Get("author"), NoteTag: q.Get("tag"),
 		NoteFrom: q.Get("from"), NoteTo: q.Get("to"),
 	}
-	data.NoteMatterOptions, data.NoteMatterPick = h.matterOptions(r.Context(), p, domain.ID(q.Get("matter")))
+	if lists, err := h.Svc.PickerMatters(r.Context(), p); err == nil {
+		data.NoteMatters, data.NoteMatterPick = lists.Readable, true
+	}
 	h.render(w, r, "notes.html", data)
-}
-
-// matterOptions is a matter picker's options: every matter p can see, walls checked,
-// labeled by number and name, with selected marked. ok is false when matters can't be
-// listed, and the form falls back to a typed matter id.
-func (h *Handler) matterOptions(ctx context.Context, p domain.Principal, selected domain.ID) (template.HTML, bool) {
-	rows, _, err := h.Svc.ListMattersPage(ctx, p, MatterQuery{Bare: true})
-	if err != nil {
-		return "", false
-	}
-	var b strings.Builder
-	b.Grow(len(rows) * 96)
-	for _, v := range rows {
-		b.WriteString(`<option value="`)
-		b.WriteString(template.HTMLEscapeString(string(v.Matter.ID)))
-		if v.Matter.ID == selected {
-			b.WriteString(`" selected>`)
-		} else {
-			b.WriteString(`">`)
-		}
-		b.WriteString(template.HTMLEscapeString(strings.TrimSpace(v.Matter.Number + " " + v.Matter.Name)))
-		b.WriteString(`</option>`)
-	}
-	return template.HTML(b.String()), true
 }
 
 func (h *Handler) contactsPage(w http.ResponseWriter, r *http.Request) {

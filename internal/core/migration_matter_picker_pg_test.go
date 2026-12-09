@@ -7,16 +7,21 @@ import (
 	"testing"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
 // The Opening invoices form picks its matter by name and posts the matter id. A walled
-// matter the admin isn't on stays out of the list.
+// matter the admin isn't on and a closed matter stay out of the list. Doc Tender's Assign
+// matter picker and the calendar's pickers draw on the same practice lists.
 func TestMigrationOpeningInvoiceMatterPicker(t *testing.T) {
 	f := newFin(t)
+	ctx := context.Background()
 	open, _ := f.matter("Estate of Picker", "", nil)
 	walled, _ := f.matter("Estate of Hidden", "", nil)
+	closed, _ := f.matter("Estate of Done", "", nil)
+	f.admin.must(http.StatusOK, "POST", "/api/v1/matters/"+closed+"/close", map[string]any{"reason": "done", "acknowledge": true})
 	admin := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin, domain.RoleAttorney}, Source: domain.SourceUI}
-	if err := f.app.Practice.SetWall(context.Background(), admin, domain.ID(walled), []domain.ID{domain.ID(f.attyID)}); err != nil {
+	if err := f.app.Practice.SetWall(ctx, admin, domain.ID(walled), []domain.ID{domain.ID(f.attyID)}); err != nil {
 		t.Fatal(err)
 	}
 	page := f.admin.must(http.StatusOK, "GET", "/admin?tab=migration", nil).body
@@ -26,7 +31,23 @@ func TestMigrationOpeningInvoiceMatterPicker(t *testing.T) {
 	if !strings.Contains(page, `<option value="`+open+`">`) || !strings.Contains(page, "Estate of Picker</option>") {
 		t.Fatal("the open matter isn't in the picker")
 	}
-	if strings.Contains(page, walled) || strings.Contains(page, "Estate of Hidden") {
-		t.Fatal("the walled matter is in the admin's picker")
+	if strings.Contains(page, walled) || strings.Contains(page, "Estate of Hidden") || strings.Contains(page, "Estate of Done") {
+		t.Fatal("the walled or closed matter is in the admin's picker")
+	}
+	has := func(l practice.MatterList, id string) bool {
+		for _, c := range l.Choices {
+			if string(c.ID) == id {
+				return true
+			}
+		}
+		return false
+	}
+	dt, ok := f.app.DocTender.PickableMatters(ctx, admin)
+	if !ok || !has(dt, open) || has(dt, walled) || has(dt, closed) {
+		t.Fatalf("Doc Tender picker: %v %+v", ok, dt)
+	}
+	cal, ok, err := f.app.Calendar.MatterChoices(ctx, admin)
+	if err != nil || !ok || !has(cal.Pickable, open) || has(cal.Pickable, closed) || !has(cal.Readable, closed) || has(cal.Readable, walled) {
+		t.Fatalf("calendar pickers: %v %v %+v", ok, err, cal)
 	}
 }

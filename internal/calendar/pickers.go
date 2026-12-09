@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 	"github.com/CharitonMedia/togavsu/internal/repository"
 )
 
@@ -21,32 +22,24 @@ type AttorneyChoice struct {
 	Name string    `json:"name"`
 }
 
-// MatterLister lists the matters a caller can see. PracticeMatters satisfies it; when
+// MatterLister lists the matters a caller can pick. PracticeMatters satisfies it; when
 // Deps.Matters also implements it, calendar forms offer a matter picker by name.
 type MatterLister interface {
-	List(ctx context.Context, p domain.Principal) ([]MatterChoice, error)
+	MatterLists(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
-// MatterChoices lists matters for the calendar's matter pickers, rechecking each one
-// against the calendar gate so a walled matter never appears. ok is false when matters
-// can't be listed; the form then takes a typed matter id.
-func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) (out []MatterChoice, ok bool, err error) {
+// MatterChoices lists matters for the calendar's matter pickers. Practice checks the walls.
+// ok is false when matters can't be listed; the form then takes a typed matter id.
+func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) (out practice.MatterLists, ok bool, err error) {
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
-		return nil, false, err
+		return out, false, err
 	}
 	lister, ok := s.d.Matters.(MatterLister)
 	if !ok {
-		return nil, false, nil
+		return out, false, nil
 	}
-	rows, err := lister.List(ctx, p)
-	if err != nil {
-		return nil, false, err
-	}
-	out = make([]MatterChoice, 0, len(rows))
-	for _, m := range rows {
-		if s.visible(ctx, p, m.ID) {
-			out = append(out, m)
-		}
+	if out, err = lister.MatterLists(ctx, p); err != nil {
+		return out, false, err
 	}
 	return out, true, nil
 }
