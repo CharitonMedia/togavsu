@@ -335,9 +335,7 @@ def _platform(api: Contract) -> None:
             "202 with no body. A failed operation comes back as a tool result with isError true and the core's "
             "error body in structuredContent. A request that isn't JSON-RPC 2.0 gets error -32600, an unknown "
             "method -32601, and bad tool arguments -32602: an unknown tool, a missing path argument, or an "
-            "idempotency_key or header the operation doesn't take. The security list on this "
-            "operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; "
-            "the running core refuses both."
+            "idempotency_key or header the operation doesn't take."
         ),
         tag="Platform",
         features=["mcp"],
@@ -350,11 +348,11 @@ def _platform(api: Contract) -> None:
         extra_access={
             "client": "own",
             "tool_authorization": "underlying_http_operation",
-            "anonymous_when": "target_operation_security_empty",
+            "anonymous_methods": ["notifications/initialized"],
         },
     )
     mcp_transport = api.spec["paths"]["/mcp"]["post"]
-    mcp_transport["security"] = [{"sessionCookie": []}, {"bearerAuth": []}, {}]
+    mcp_transport["security"] = [{"sessionCookie": []}, {"bearerAuth": []}]
     mcp_transport["parameters"] = [{"$ref": "#/components/parameters/csrfToken"}]
     api.add(
         "get",

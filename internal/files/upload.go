@@ -116,7 +116,21 @@ func (s *Service) CreateUpload(ctx context.Context, p domain.Principal, in Uploa
 	if err := f.Close(); err != nil {
 		return Upload{}, err
 	}
-	if err := s.st.insertUpload(ctx, u); err != nil {
+	err = s.tx(ctx, func(ctx context.Context) error {
+		if err := s.st.insertUpload(ctx, u); err != nil {
+			return err
+		}
+		em, err := s.meta(actor(p, domain.SystemUserID))
+		if err != nil {
+			return err
+		}
+		return s.st.appendEvent(ctx, domain.Event{
+			Meta: em, ActorKind: actorKind(p), ActorID: p.EventActor(), ModuleID: p.ModuleID, Action: "file_upload.created",
+			RecordType: "file_upload", RecordID: u.ID, MatterID: u.MatterID, Summary: "Started an upload of " + u.FileName,
+			ClientVisible: clientOnly(p),
+		})
+	})
+	if err != nil {
 		_ = os.Remove(s.stagingPath(u.ID))
 		return Upload{}, err
 	}

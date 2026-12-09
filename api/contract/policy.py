@@ -2490,15 +2490,48 @@ def _mcp_operation_call(call: dict, arguments: dict, operation: dict) -> dict:
     return subject
 
 
+def _exact_bearer(call: dict) -> bool:
+    """Core takes only the case-sensitive "Bearer " prefix with a non-empty token (mcp.go mcpCaller)."""
+    scheme = call.get("authorization_scheme")
+    if scheme is not None and scheme != "Bearer":
+        return False
+    header = call.get("authorization")
+    if isinstance(header, str):
+        # A stated scheme never stands in for the header itself.
+        if not header.startswith("Bearer "):
+            return False
+        return bool(header[len("Bearer ") :].strip())
+    return scheme == "Bearer"
+
+
 def mcp_tool_dispatch(spec: dict, call: dict) -> dict:
-    """Authorize tools/call from the target operation's security before that tool runs."""
+    """Authorize one /mcp request the way core does before the method runs.
+
+    Only notifications/initialized skips the credential check. initialize, tools/list, and every
+    tools/call, public tools such as createSetup and login included, need a valid session cookie or
+    bearer token (internal/core/mcp.go mcpCaller). The Authorization header must start with the
+    exact "Bearer " prefix. The /mcp POST is a write, so a cookie-only caller needs its CSRF token
+    for every method, reads included. A tools/call then runs its operation's checks.
+    """
     denied = {"effects": False, "public": False}
     arguments = call.get("arguments") or {}
     if mcp_credential_rejection(arguments):
         return {"result": "forbidden", **denied}
     method = call.get("method") or "tools/call"
-    if method in {"initialize", "tools/list"}:
+    if method == "notifications/initialized":
         return {"result": "allowed", "effects": False, "public": True}
+    presented_bearer = bool(call.get("authorization"))
+    presented_cookie = bool(call.get("cookie"))
+    if presented_bearer and not _exact_bearer(call):
+        return {"result": "unauthenticated", **denied}
+    if not presented_bearer and not presented_cookie:
+        return {"result": "unauthenticated", **denied}
+    if not call.get("credential_valid"):
+        return {"result": "unauthenticated", **denied}
+    if presented_cookie and not presented_bearer and _cookie_csrf_denial(call, arguments):
+        return {"result": "csrf_required", **denied}
+    if method in {"initialize", "ping", "tools/list"}:
+        return {"result": "allowed", "effects": False, "public": False}
     operation = next((candidate for _method, _path, candidate in iter_operations(spec) if candidate["operationId"] == call.get("tool")), None)
     if operation is not None and operation["x-togavsu-mcp"].get("parity") == "alias":
         canonical_id = operation["x-togavsu-mcp"].get("canonical")
@@ -2506,21 +2539,10 @@ def mcp_tool_dispatch(spec: dict, call: dict) -> dict:
     if operation is None or operation["x-togavsu-mcp"].get("parity") != "required":
         return {"result": "not_found", **denied}
     public = operation.get("security") == []
-    presented_bearer = bool(call.get("authorization"))
-    presented_cookie = bool(call.get("cookie"))
-    scheme = call.get("authorization_scheme")
-    if presented_bearer and scheme not in (None, "Bearer", "bearer"):
-        return {"result": "unauthenticated", **denied, "public": public}
     if presented_bearer and presented_cookie:
         return {"result": "ambiguous_auth", **denied, "public": public}
-    if (presented_bearer or presented_cookie) and not call.get("credential_valid"):
-        return {"result": "unauthenticated", **denied, "public": public}
     if public:
         return {"result": "allowed", "effects": True, "public": True}
-    if not presented_bearer and not presented_cookie:
-        return {"result": "unauthenticated", **denied}
-    if presented_cookie and not presented_bearer and operation.get("x-togavsu-writes") and _cookie_csrf_denial(call, arguments):
-        return {"result": "csrf_required", **denied}
     decision = operation_authorization(spec, operation, _mcp_operation_call(call, arguments, operation))
     forwarded = {
         key: decision[key]
@@ -3610,26 +3632,64 @@ def normalize_module_target(module_id: str, target: str) -> str | None:
     return f"/m/{module_id}/{target}"
 
 
-def sidebar_entries(module_id: str, entries: list[dict], caller: dict) -> dict:
-    """Two entries open two pages. Render and the target both require the entry's roles and scopes."""
-    seen: set[str] = set()
+_MANIFEST_ITEM_ID = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
+_MANIFEST_PARAM = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
+
+
+def sidebar_entries(module_id: str, entries: list[dict], caller: dict, tabs: list[dict] | None = None) -> dict:
+    """Open a module's sidebar entries or matter items, read in the core manifest shape.
+
+    Each entry has an id, a title, and a module path such as /hours; a matter item also has kind
+    panel or action. Pass the manifest's tabs for sidebar entries, which follow core's NavEntries
+    (internal/modules/nav.go): a sidebar path must match a home tab, the last home tab with that
+    path wins, a second entry for the same tab is dropped, a repeated id is kept, and every home tab
+    no entry covers gets its own entry after the sidebar links. Matter items keep the first of a
+    repeated id, as core looks them up by id. The manifest sets no roles or scopes on these
+    entries; core shows them to staff portal users, so a client gets none.
+    """
+    empty = {"result": "validation_failed", "pages": []}
+    if not module_id_slug(module_id) or not isinstance(entries, list):
+        return empty
+    home: dict[str, str] | None = None
+    home_tabs: list[tuple[str, str]] = []
+    if tabs is not None:
+        if not isinstance(tabs, list):
+            return empty
+        home = {}
+        for tab in tabs:
+            if isinstance(tab, dict) and tab.get("placement") == "home" and isinstance(tab.get("path"), str) and isinstance(tab.get("id"), str):
+                home[tab["path"]] = tab["id"]
+                home_tabs.append((tab["id"], tab["path"]))
+    seen_ids: set[str] = set()
+    seen_tabs: set[str] = set()
     opened = []
     for entry in entries:
-        entry_id = entry.get("id")
-        if not entry_id or entry_id in seen:
-            return {"result": "validation_failed", "pages": []}
-        seen.add(entry_id)
-        path = normalize_module_target(module_id, entry.get("target"))
-        if not path:
-            return {"result": "validation_failed", "pages": []}
-        roles = set(entry.get("roles") or [])
-        scopes = set(entry.get("scopes") or [])
-        if caller.get("role") not in roles or not scopes <= set(caller.get("scopes") or []):
+        if not isinstance(entry, dict):
+            return empty
+        entry_id, title, path = entry.get("id"), entry.get("title"), entry.get("path")
+        if not isinstance(entry_id, str) or not _MANIFEST_ITEM_ID.fullmatch(entry_id):
+            return empty
+        if not isinstance(title, str) or not title.strip() or not core_module_path(path):
+            return empty
+        if "kind" in entry and entry["kind"] not in ("panel", "action"):
+            return empty
+        if home is not None:
+            if path not in home:
+                return empty
+            if home[path] in seen_tabs:
+                continue
+            seen_tabs.add(home[path])
+        elif entry_id in seen_ids:
             continue
-        opened.append({"id": entry_id, "path": path})
-    paths = [page["path"] for page in opened]
-    if len(paths) != len(set(paths)):
-        return {"result": "validation_failed", "pages": []}
+        seen_ids.add(entry_id)
+        opened.append({"id": entry_id, "path": f"/m/{module_id}{path}"})
+    for tab_id, tab_path in home_tabs:
+        if tab_id in seen_tabs or not core_module_path(tab_path):
+            continue
+        seen_tabs.add(tab_id)
+        opened.append({"id": tab_id, "path": f"/m/{module_id}{tab_path}"})
+    if caller.get("role") == "client":
+        return {"result": "allowed", "pages": []}
     return {"result": "allowed", "pages": opened}
 
 
@@ -3649,34 +3709,54 @@ def _matter_filter_hidden(filters: dict, caller: dict) -> bool:
     return not matter_visible(caller, {"matter_walled": True, "matter_id": matter_id}, single_record=True)
 
 
-def open_widget_target(module_id: str, target: dict, caller: dict) -> dict:
-    """Open a widget target. Core pages use the destination operation's role, scope, and wall."""
+def open_widget_target(manifest: dict, widget_id: str, caller: dict, filters: dict | None = None) -> dict:
+    """Open a widget's click-through, read in the core manifest shape.
+
+    The widget's target names one of this manifest's tabs or one core page path, with the query
+    parameters passed through. Only declared params pass. A widget with roles opens only for those
+    roles, and the dashboard is a staff page, so a client gets nothing. A known core page also
+    needs the destination operation's role, scope, and wall; any other page path checks access
+    itself when it opens.
+    """
     denied = {"result": "validation_failed", "path": None, "route": None, "operation": None, "filters": {}}
+    module_id = manifest.get("id") if isinstance(manifest, dict) and module_id_slug(manifest.get("id")) else ""
+    if not module_id:
+        return denied
+    widget = next((item for item in manifest.get("widgets") or [] if isinstance(item, dict) and item.get("id") == widget_id), None)
+    target = widget.get("target") if widget else None
     if not isinstance(target, dict):
         return denied
-    filters = target.get("filters") or {}
+    tab_id, page = target.get("tab") or "", target.get("page") or ""
+    params = target.get("params") or []
+    if bool(tab_id) == bool(page) or not isinstance(params, list):
+        return denied
+    if any(not isinstance(name, str) or not _MANIFEST_PARAM.fullmatch(name) for name in params):
+        return denied
+    filters = filters or {}
     if not isinstance(filters, dict):
         return denied
-    kind = target.get("kind")
-    if kind == "module":
-        path = normalize_module_target(module_id, target.get("path"))
-        if not path:
+    passed = {name: value for name, value in filters.items() if name in params}
+    roles = widget.get("roles") or []
+    if caller.get("role") == "client" or (roles and caller.get("role") not in roles):
+        return {**denied, "result": "forbidden"}
+    if tab_id:
+        tab = next((item for item in manifest.get("tabs") or [] if isinstance(item, dict) and item.get("id") == tab_id), None)
+        if tab is None or not core_module_path(tab.get("path")):
             return denied
-        if not _caller_can_open(caller, target.get("roles") or [], target.get("scopes") or []):
-            return {**denied, "result": "forbidden"}
-        if _matter_filter_hidden(filters, caller):
+        if _matter_filter_hidden(passed, caller):
             return {**denied, "result": "not_found"}
-        return {"result": "allowed", "path": path, "route": None, "operation": None, "filters": filters}
-    if kind == "core":
-        page = CORE_PAGE_TARGETS.get(target.get("route"))
-        if page is None:
-            return denied
-        if not _caller_can_open(caller, page["roles"], page["scopes"]):
-            return {**denied, "result": "forbidden"}
-        if page["matter_wall"] and _matter_filter_hidden(filters, caller):
-            return {**denied, "result": "not_found"}
-        return {"result": "allowed", "path": None, "route": target["route"], "operation": page["operation"], "filters": filters}
-    return denied
+        return {"result": "allowed", "path": f"/m/{module_id}{tab['path']}", "route": None, "operation": None, "filters": passed}
+    if not isinstance(page, str) or not page.startswith("/") or page.startswith("//") or not core_module_path(page):
+        return denied
+    route = page.split("?", 1)[0].split("#", 1)[0].strip("/")
+    known = CORE_PAGE_TARGETS.get(route)
+    if known is None:
+        return {"result": "allowed", "path": page, "route": None, "operation": None, "filters": passed}
+    if not _caller_can_open(caller, known["roles"], known["scopes"]):
+        return {**denied, "result": "forbidden"}
+    if known["matter_wall"] and _matter_filter_hidden(passed, caller):
+        return {**denied, "result": "not_found"}
+    return {"result": "allowed", "path": page, "route": route, "operation": known["operation"], "filters": passed}
 
 
 _MARKDOWN_TAGS = frozenset({"p", "br", "strong", "em", "code", "pre", "ul", "ol", "li", "blockquote", "h1", "h2", "h3", "a"})
@@ -4079,24 +4159,11 @@ def replace_matter_wall(operation: dict, call: dict) -> dict:
 
 
 def sidebar_panel(module_id: str, panel, caller: dict | None = None) -> dict:
-    """One module panel may sit under the sidebar top band. Its target stays module-local."""
+    """The PRD's panel under the sidebar top band. Core's manifest has no field for it yet, so
+    install refuses a manifest that sets one, and no panel opens."""
     if panel is None:
         return {"result": "allowed", "path": None}
-    if isinstance(panel, list):
-        if len(panel) != 1:
-            return {"result": "validation_failed", "path": None}
-        panel = panel[0]
-    if not isinstance(panel, dict) or panel.get("slot") != "top-band":
-        return {"result": "validation_failed", "path": None}
-    path = normalize_module_target(module_id, panel.get("target"))
-    if not path:
-        return {"result": "validation_failed", "path": None}
-    if caller is not None:
-        roles = set(panel.get("roles") or [])
-        scopes = set(panel.get("scopes") or [])
-        if caller.get("role") not in roles or not scopes <= set(caller.get("scopes") or []):
-            return {"result": "forbidden", "path": None}
-    return {"result": "allowed", "path": path}
+    return {"result": "validation_failed", "path": None}
 
 
 def external_effect_decision(operation: dict, call: dict) -> dict:

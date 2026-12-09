@@ -159,17 +159,22 @@ func TestExpenseMarkupSettingsMatchTheContract(t *testing.T) {
 	}
 }
 
-// TestSettingTabsMatchTheContract: each setting in the published contract carries the
-// registry's tab id, so a ?tab= filter written from the contract finds its rows.
+// TestSettingTabsMatchTheContract: every registry setting is in the published contract
+// with the registry's tab id, so a ?tab= filter written from the contract finds its rows,
+// and a secret setting is marked secret there too.
 func TestSettingTabsMatchTheContract(t *testing.T) {
 	contract := contractSettings(t)
 	for _, d := range settings.Definitions() {
 		c, ok := contract[d.Key]
 		if !ok {
+			t.Errorf("%s is in the settings registry but not in the published contract", d.Key)
 			continue
 		}
 		if c["tab"] != d.Tab {
 			t.Errorf("%s: registry tab %s, contract tab %v", d.Key, d.Tab, c["tab"])
+		}
+		if c["secret"] != d.Secret {
+			t.Errorf("%s: registry secret %v, contract secret %v", d.Key, d.Secret, c["secret"])
 		}
 	}
 }

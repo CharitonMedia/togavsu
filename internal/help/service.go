@@ -496,13 +496,12 @@ func (s *Service) DeleteItem(ctx context.Context, p domain.Principal, id domain.
 
 // --- Module guide pages ---
 
-var moduleSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 var pageSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,99}$`)
 
 // moduleWriter allows the module's own token (ModuleID equal to module), and admins
 // acting for the module runtime on install, update and uninstall.
 func moduleWriter(p domain.Principal, module string) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	if p.ModuleID != "" {
@@ -515,7 +514,7 @@ func moduleWriter(p domain.Principal, module string) error {
 }
 
 func moduleReader(p domain.Principal, module string) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	if p.ModuleID != "" {
@@ -650,7 +649,7 @@ func (s *Service) RemovePage(ctx context.Context, p domain.Principal, module, id
 // SetModuleEnabled hides (disable) or shows (enable) a module's pages. The module
 // runtime calls it as the system when an admin disables or enables the module.
 func (s *Service) SetModuleEnabled(ctx context.Context, module string, enabled bool) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	return s.d.Store.SetModuleEnabled(ctx, module, enabled, s.d.Now().UTC())
@@ -658,7 +657,7 @@ func (s *Service) SetModuleEnabled(ctx context.Context, module string, enabled b
 
 // RemoveModule deletes every page of an uninstalled module.
 func (s *Service) RemoveModule(ctx context.Context, module string) error {
-	if !moduleSlug.MatchString(module) {
+	if !domain.ValidModuleID(module) {
 		return domain.Invalid("module_id", "module id must be a slug")
 	}
 	return s.d.Store.ReplacePages(ctx, module, nil, s.d.Now().UTC())

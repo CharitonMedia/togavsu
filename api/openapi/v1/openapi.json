@@ -405,7 +405,7 @@
       "post": {
         "operationId": "postMcp",
         "summary": "MCP transport",
-        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. notifications/initialized gets HTTP 202 with no body. A failed operation comes back as a tool result with isError true and the core's error body in structuredContent. A request that isn't JSON-RPC 2.0 gets error -32600, an unknown method -32601, and bad tool arguments -32602: an unknown tool, a missing path argument, or an idempotency_key or header the operation doesn't take. The security list on this operation still allows an anonymous call, and x-togavsu-access says public tools need no credential; the running core refuses both.",
+        "description": "JSON-RPC 2.0 endpoint for agents. tools/call runs one OpenAPI operation: params.name is the operationId, and params.arguments carries path, query, body, idempotency_key, headers, and context_token. The call runs that operation's role, scope, and wall checks with the /mcp request's credentials before anything happens. Arguments can't set Authorization, Host, or roles. Every method except notifications/initialized needs the session cookie or a bearer token, initialize and tools/list included; a request with neither gets HTTP 401 unauthenticated and the method doesn't run. A cookie request sends X-CSRF-Token as an HTTP header on every call, read tools included; a copy in params.arguments doesn't count. A bearer request never sends it. notifications/initialized gets HTTP 202 with no body. A failed operation comes back as a tool result with isError true and the core's error body in structuredContent. A request that isn't JSON-RPC 2.0 gets error -32600, an unknown method -32601, and bad tool arguments -32602: an unknown tool, a missing path argument, or an idempotency_key or header the operation doesn't take.",
         "tags": [
           "Platform"
         ],
@@ -468,7 +468,9 @@
           "matter_wall": false,
           "client": "own",
           "tool_authorization": "underlying_http_operation",
-          "anonymous_when": "target_operation_security_empty"
+          "anonymous_methods": [
+            "notifications/initialized"
+          ]
         },
         "x-togavsu-events": [],
         "x-togavsu-writes": false,
@@ -482,8 +484,7 @@
           },
           {
             "bearerAuth": []
-          },
-          {}
+          }
         ],
         "requestBody": {
           "required": true,
@@ -83162,6 +83163,7 @@
           "backups.local_retention_days",
           "backups.test_restore_day",
           "backups.log_retention_days",
+          "backups.passphrase",
           "api.webhook_attempts",
           "api.webhook_window_hours",
           "llms.show_firm_name",
@@ -95932,6 +95934,15 @@
       "minimum": 1,
       "maximum": 36500,
       "help": "Days the supervisor keeps files in its log folder. Togavsu's services log to Docker, and Docker's own settings decide how long those logs last. Togavsu writes no files to the supervisor's log folder today. The first time the supervisor reads this setting, it saves the value the server was installed with."
+    },
+    {
+      "key": "backups.passphrase",
+      "type": "string",
+      "tab": "backups",
+      "default": "",
+      "secret": true,
+      "locked": false,
+      "help": "Passphrase that locks backup archives, set at first run. You need it to restore a backup. Once it's set, it can't be cleared. It's stored encrypted and never shown."
     },
     {
       "key": "api.webhook_attempts",

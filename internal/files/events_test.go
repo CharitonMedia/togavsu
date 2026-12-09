@@ -29,6 +29,7 @@ var emittedEvents = map[string][]string{
 	"downloadFileVersion":       {"file.downloaded"},
 	"downloadFileRendition":     {"file.downloaded"},
 	"createFileArchive":         {"file.downloaded"},
+	"createFileUpload":          {"file_upload.created"},
 }
 
 // offContractEvents is what a served operation writes that the contract does not name
@@ -44,7 +45,6 @@ var offContractEvents = map[string][]string{
 var pendingEvents = map[string][]string{
 	"createFileLink":        {"file.linked"},
 	"quarantineFileVersion": {"file.quarantine_changed"},
-	"createFileUpload":      {"file_upload.created"},
 	"createFolder":          {"folder.created"},
 	"updateFolder":          {"folder.updated"},
 	"deleteFolder":          {"folder.deleted"},

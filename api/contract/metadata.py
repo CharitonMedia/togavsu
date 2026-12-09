@@ -833,7 +833,7 @@ def finalize(spec: dict) -> None:
 # context: the key documents post-authorization behavior and does not by itself allow a call.
 _CONTEXT_QUALIFIERS = frozenset(
     {
-        "anonymous_when",
+        "anonymous_methods",
         "archive_cases",
         "assigns_matter",
         "audit",

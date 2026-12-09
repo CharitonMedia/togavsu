@@ -217,6 +217,10 @@ func (s *Service) feedAllows(ctx context.Context, p domain.Principal, row domain
 // Resolve the current flag on every read, including events written before a file
 // became attorney-only. A lookup failure must not expose a file's summary.
 func (s *Service) fileEventAllows(ctx context.Context, p domain.Principal, row domain.Event) bool {
+	// An upload isn't a file yet: only its owner sees its events.
+	if row.RecordType == "file_upload" {
+		return row.UploadOwner(p)
+	}
 	if row.RecordType != "file" || p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) {
 		return true
 	}
