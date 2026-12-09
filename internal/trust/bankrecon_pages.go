@@ -32,6 +32,8 @@ type bankView struct {
 	Suggestions []suggestionRow
 	Imports     []BankImport
 	Days        int
+	// SignedThrough is the latest signed statement date; its matches can't change.
+	SignedThrough string
 	// Import pages.
 	Result   *ImportResult
 	Preview  *ImportPreview
@@ -42,6 +44,7 @@ type bankView struct {
 	Worksheet   *Worksheet
 	End         string
 	BalanceText string
+	Sign        *worksheetSign
 }
 
 type bankAccountRow struct {
@@ -63,6 +66,8 @@ type matchRow struct {
 	Match
 	Lines   []BankLine
 	Entries []ReconEntry
+	// Locked is set when the group is in a signed period.
+	Locked bool
 }
 
 type suggestionRow struct {
@@ -86,6 +91,7 @@ func (h *Handler) bankPageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/match", h.matchPost)
 	mux.HandleFunc("POST /trust/bank/{trust_account_id}/matches/{match_id}/unmatch", h.unmatchPost)
 	mux.HandleFunc("GET /trust/bank/{trust_account_id}/worksheet", h.worksheetPage)
+	h.signoffPageRoutes(mux)
 }
 
 func accountLabel(a Account) string {
@@ -163,7 +169,7 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bv := v.Bank
-	bv.Account, bv.AccountLabel, bv.Days = b.account, accountLabel(b.account), days
+	bv.Account, bv.AccountLabel, bv.Days, bv.SignedThrough = b.account, accountLabel(b.account), days, b.signedThrough
 	named := func(e ReconEntry) ReconEntry {
 		e.MatterLabel, e.ClientName = h.Svc.matterLabel(ctx, e.MatterID), h.Svc.clientName(ctx, e.ClientID)
 		return e
@@ -203,7 +209,7 @@ func (h *Handler) bankLinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].ID > groups[j].ID })
 	for _, m := range groups {
-		row := matchRow{Match: *m}
+		row := matchRow{Match: *m, Locked: b.matchLocked(m.BankLineIDs, m.LedgerIDs) != nil}
 		for _, id := range m.BankLineIDs {
 			if l, ok := b.line(id); ok {
 				row.Lines = append(row.Lines, l)
@@ -480,6 +486,7 @@ func (h *Handler) worksheetPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	bv.Worksheet = &ws
+	bv.Sign = h.worksheetSignCard(r, p, account, ws)
 	h.render(w, r, "worksheet.html", v)
 }
 

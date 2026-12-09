@@ -198,12 +198,13 @@ by id. The bodies are the screens' own markup, unchanged in what they read or po
 
 {{define "panel-recon-history"}}
 <div class="table-wrap"><table>
-<thead><tr><th>Statement date</th><th>Account</th><th class="num">Statement</th><th class="num">Ledger total</th><th class="num">Client balances</th><th class="num">Difference</th></tr></thead>
+<thead><tr><th>Statement date</th><th>Account</th><th class="num">Statement</th><th class="num">Ledger total</th><th class="num">Client balances</th><th class="num">Difference</th><th>Sign-off</th></tr></thead>
 <tbody>
 {{range .Recons}}
 <tr><td>{{.StatementOn}}</td><td>{{label $.Labels .TrustAccountID}}</td><td class="num">{{money .StatementBalanceCents}}</td><td class="num">{{money .LedgerTotalCents}}</td>
-<td class="num">{{money .ClientBalancesSumCents}}</td><td class="num {{if ne .StatementDifferenceCents 0}}debit{{end}}">{{money .StatementDifferenceCents}}</td></tr>
-{{else}}<tr><td colspan="6">No reconciliations yet.</td></tr>{{end}}
+<td class="num">{{money .ClientBalancesSumCents}}</td><td class="num {{if ne .StatementDifferenceCents 0}}debit{{end}}">{{money .StatementDifferenceCents}}</td>
+<td><a href="/trust/reconciliations/{{.ID}}">{{index $.SignStates .ID}}</a></td></tr>
+{{else}}<tr><td colspan="7">No reconciliations yet.</td></tr>{{end}}
 </tbody>
 </table></div>
 {{end}}

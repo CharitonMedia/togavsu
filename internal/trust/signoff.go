@@ -50,25 +50,25 @@ var ReportSections = []string{SectionSummary, SectionInTransit, SectionOutstandi
 
 // Signoff is one signed version of a reconciliation with its frozen figures.
 type Signoff struct {
-	ID               domain.ID `json:"id"`
-	ReconciliationID domain.ID `json:"reconciliation_id"`
-	TrustAccountID   domain.ID `json:"trust_account_id"`
-	StatementOn      string    `json:"statement_on"`
-	Version          int       `json:"version"`
-	SignedAt         time.Time `json:"signed_at"`
-	SignedBy         domain.ID `json:"signed_by"`
-	SignerName       string    `json:"signer_name"`
-	Balanced         bool      `json:"balanced"`
-	Explanation      string    `json:"explanation"`
-	ReportFileID     domain.ID `json:"report_file_id"`
-	ReportVersionID  domain.ID `json:"report_version_id"`
-	Reopened         bool      `json:"reopened"`
+	ID               domain.ID  `json:"id"`
+	ReconciliationID domain.ID  `json:"reconciliation_id"`
+	TrustAccountID   domain.ID  `json:"trust_account_id"`
+	StatementOn      string     `json:"statement_on"`
+	Version          int        `json:"version"`
+	SignedAt         time.Time  `json:"signed_at"`
+	SignedBy         domain.ID  `json:"signed_by"`
+	SignerName       string     `json:"signer_name"`
+	Balanced         bool       `json:"balanced"`
+	Explanation      string     `json:"explanation"`
+	ReportFileID     domain.ID  `json:"report_file_id"`
+	ReportVersionID  domain.ID  `json:"report_version_id"`
+	Reopened         bool       `json:"reopened"`
 	ReopenedAt       *time.Time `json:"reopened_at"`
 	ReopenedBy       *domain.ID `json:"reopened_by"`
 	ReopenedByName   string     `json:"reopened_by_name,omitempty"`
 	ReopenReason     string     `json:"reopen_reason,omitempty"`
 	// NextReconciliationID is the unsigned row the reopen wrote for the next version.
-	NextReconciliationID *domain.ID `json:"next_reconciliation_id"`
+	NextReconciliationID *domain.ID    `json:"next_reconciliation_id"`
 	Worksheet            Worksheet     `json:"worksheet"`
 	MatchGroups          []SignedMatch `json:"match_groups"`
 }
