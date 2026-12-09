@@ -3515,7 +3515,7 @@ SCHEMAS = _register(
                 "title": {"type": "string", "minLength": 1},
                 "body": {"type": "string", "description": "Markdown body. The core sanitizes it when it renders the page."},
                 "keywords": _arr({"type": "string"}, "Search keywords."),
-                "covers": _arr({"type": "string"}, "Ids of the widgets and tabs this page covers."),
+                "covers": _arr({"type": "string"}, "What this page covers. Each entry starts with the module id and a dot, such as matter-clock.hours, or with /modules/ and the module id. If any entry breaks this rule, core doesn't publish the guide and records the refusal as the module's last error."),
             },
             ["id", "title"],
             "One guide page.",
@@ -3533,7 +3533,7 @@ SCHEMAS = _register(
                 "id": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,62}$"},
                 "title": {"type": "string", "minLength": 1},
                 "placement": _enum(["home", "matter", "client"]),
-                "path": {"type": "string", "pattern": "^/", "description": "Module path such as /tab."},
+                "path": {"type": "string", "pattern": "^/", "description": "Path the module serves the tab at under /m/{module_id}, such as /tab. It starts with one slash and can't contain \"..\"."},
                 "params": _arr({"type": "string", "pattern": "^[a-z_][a-z0-9_]{0,62}$"}, "Query parameters the core passes through."),
                 "nav": {"type": "boolean", "default": True, "description": "False keeps a client tab out of portal navigation."},
             },
@@ -3671,7 +3671,7 @@ SCHEMAS = _register(
         ),
         "ModuleManifest": _obj(
             {
-                "id": _module_id("Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
+                "id": _module_id("Module slug, 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit. It's the same pattern as the {module_id} path parameter. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."),
                 "name": {"type": "string", "minLength": 1},
                 "version": {"type": "string", "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$"},
                 "author": {"type": "string", "minLength": 1},

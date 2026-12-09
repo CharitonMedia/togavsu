@@ -87166,7 +87166,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Ids of the widgets and tabs this page covers."
+            "description": "What this page covers. Each entry starts with the module id and a dot, such as matter-clock.hours, or with /modules/ and the module id. If any entry breaks this rule, core doesn't publish the guide and records the refusal as the module's last error."
           }
         },
         "required": [
@@ -87215,7 +87215,7 @@
           "path": {
             "type": "string",
             "pattern": "^/",
-            "description": "Module path such as /tab."
+            "description": "Path the module serves the tab at under /m/{module_id}, such as /tab. It starts with one slash and can't contain \"..\"."
           },
           "params": {
             "type": "array",
@@ -87717,7 +87717,7 @@
             "type": "string",
             "minLength": 1,
             "pattern": "^[a-z][a-z0-9-]{0,40}[a-z0-9]$",
-            "description": "Module slug. The running core accepts 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit; this document gives it the {module_id} path parameter's pattern instead, 1 to 64 characters that may start with a digit. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
+            "description": "Module slug, 2 to 42 characters: a lowercase letter, then lowercase letters, digits, or hyphens, ending in a letter or digit. It's the same pattern as the {module_id} path parameter. These core source and identity labels are reserved: core, upload, client_upload, editor, billing, drop_folder, ui, api_token, module, service, system, api, manual, timer, import."
           },
           "name": {
             "type": "string",
@@ -94811,7 +94811,7 @@
     {
       "key": "billing.time_increment_minutes",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 6,
       "secret": false,
       "locked": false,
@@ -94826,7 +94826,7 @@
     {
       "key": "billing.default_hourly_rate_cents",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 0,
       "secret": false,
       "locked": false,
@@ -94836,7 +94836,7 @@
     {
       "key": "billing.expense_markup_enabled",
       "type": "boolean",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": false,
       "secret": false,
       "locked": false,
@@ -94845,7 +94845,7 @@
     {
       "key": "billing.expense_markup_percent",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 0,
       "secret": false,
       "locked": false,
@@ -94856,7 +94856,7 @@
     {
       "key": "billing.expense_markup_show_on_invoice",
       "type": "boolean",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": false,
       "secret": false,
       "locked": false,
@@ -94865,7 +94865,7 @@
     {
       "key": "billing.timers_active_max",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 3,
       "secret": false,
       "locked": false,
@@ -94876,7 +94876,7 @@
     {
       "key": "billing.invoice_number_format",
       "type": "string",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": "{NNNN}",
       "secret": false,
       "locked": false,
@@ -94885,7 +94885,7 @@
     {
       "key": "billing.invoice_number_start",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 0,
       "secret": false,
       "locked": false,
@@ -94895,7 +94895,7 @@
     {
       "key": "billing.payment_terms_days",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -94905,7 +94905,7 @@
     {
       "key": "billing.grace_period_days",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 15,
       "secret": false,
       "locked": false,
@@ -94915,7 +94915,7 @@
     {
       "key": "billing.late_interest_enabled",
       "type": "boolean",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": false,
       "secret": false,
       "locked": false,
@@ -94924,7 +94924,7 @@
     {
       "key": "billing.late_interest_annual_percent",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 0,
       "secret": false,
       "locked": false,
@@ -94935,7 +94935,7 @@
     {
       "key": "billing.default_client_message",
       "type": "string",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": "",
       "secret": false,
       "locked": false,
@@ -94944,7 +94944,7 @@
     {
       "key": "payments.processor_pending_grant_days",
       "type": "integer",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -94955,7 +94955,7 @@
     {
       "key": "billing.processor_authorization_lifetime",
       "type": "string",
-      "tab": "time_and_billing",
+      "tab": "time_billing",
       "default": "30m0s",
       "secret": false,
       "locked": false,
@@ -95051,7 +95051,7 @@
     {
       "key": "files.max_upload_bytes",
       "type": "integer",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": 2147483648,
       "secret": false,
       "locked": false,
@@ -95061,7 +95061,7 @@
     {
       "key": "files.upload_chunk_bytes",
       "type": "integer",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": 8388608,
       "secret": false,
       "locked": false,
@@ -95071,7 +95071,7 @@
     {
       "key": "files.drop_steady_seconds",
       "type": "integer",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -95082,7 +95082,7 @@
     {
       "key": "files.default_folders",
       "type": "json",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": [
         "Correspondence",
         "Pleadings",
@@ -95099,7 +95099,7 @@
     {
       "key": "files.backup_scope",
       "type": "string",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": "all",
       "secret": false,
       "locked": false,
@@ -95108,7 +95108,7 @@
     {
       "key": "files.default_backend",
       "type": "string",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": "local_disk",
       "secret": false,
       "locked": false,
@@ -95123,7 +95123,7 @@
     {
       "key": "files.encrypt_local_disk",
       "type": "boolean",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": true,
       "secret": false,
       "locked": false,
@@ -95132,7 +95132,7 @@
     {
       "key": "files.encrypt_network",
       "type": "boolean",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": true,
       "secret": false,
       "locked": false,
@@ -95141,7 +95141,7 @@
     {
       "key": "files.encrypt_s3",
       "type": "boolean",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": true,
       "secret": false,
       "locked": true,
@@ -95150,7 +95150,7 @@
     {
       "key": "files.encrypt_dropbox",
       "type": "boolean",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": true,
       "secret": false,
       "locked": true,
@@ -95159,7 +95159,7 @@
     {
       "key": "files.publication_grant_minutes",
       "type": "integer",
-      "tab": "files_and_storage",
+      "tab": "files_storage",
       "default": 60,
       "secret": false,
       "locked": false,
@@ -95416,7 +95416,7 @@
     {
       "key": "search.min_chars",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 2,
       "secret": false,
       "locked": false,
@@ -95427,7 +95427,7 @@
     {
       "key": "search.delay",
       "type": "string",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": "180ms",
       "secret": false,
       "locked": false,
@@ -95436,7 +95436,7 @@
     {
       "key": "search.hits_all",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 5,
       "secret": false,
       "locked": false,
@@ -95447,7 +95447,7 @@
     {
       "key": "search.hits_scope",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 8,
       "secret": false,
       "locked": false,
@@ -95458,7 +95458,7 @@
     {
       "key": "activity.window_days",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -95468,7 +95468,7 @@
     {
       "key": "activity.page_size",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 100,
       "secret": false,
       "locked": false,
@@ -95479,7 +95479,7 @@
     {
       "key": "notes.page_size",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 25,
       "secret": false,
       "locked": false,
@@ -95490,7 +95490,7 @@
     {
       "key": "search.excerpt_chars",
       "type": "integer",
-      "tab": "lists_and_search",
+      "tab": "lists_search",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -95501,7 +95501,7 @@
     {
       "key": "mail.smtp_host",
       "type": "string",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95510,7 +95510,7 @@
     {
       "key": "mail.smtp_port",
       "type": "integer",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": 587,
       "secret": false,
       "locked": false,
@@ -95521,7 +95521,7 @@
     {
       "key": "mail.smtp_timeout_seconds",
       "type": "integer",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": 60,
       "secret": false,
       "locked": false,
@@ -95532,7 +95532,7 @@
     {
       "key": "mail.smtp_username",
       "type": "string",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95541,7 +95541,7 @@
     {
       "key": "mail.smtp_starttls",
       "type": "boolean",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": true,
       "secret": false,
       "locked": false,
@@ -95550,7 +95550,7 @@
     {
       "key": "mail.route_through_email_module",
       "type": "boolean",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": false,
       "secret": false,
       "locked": false,
@@ -95559,7 +95559,7 @@
     {
       "key": "mail.problem_recipients",
       "type": "string",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": "admins",
       "secret": false,
       "locked": false,
@@ -95568,7 +95568,7 @@
     {
       "key": "notifications.defaults",
       "type": "json",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": {
         "email": [
           "trust_flag",
@@ -95597,7 +95597,7 @@
     {
       "key": "mail.smtp_password",
       "type": "string",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": "",
       "secret": true,
       "locked": false,
@@ -95606,7 +95606,7 @@
     {
       "key": "mail.smtp_from",
       "type": "string",
-      "tab": "notifications_and_mail",
+      "tab": "notifications_mail",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95705,7 +95705,7 @@
     {
       "key": "ai.timeout",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "30s",
       "secret": false,
       "locked": false,
@@ -95714,7 +95714,7 @@
     {
       "key": "ai.primary_provider",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95723,7 +95723,7 @@
     {
       "key": "ai.secondary_provider",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95732,7 +95732,7 @@
     {
       "key": "ai.primary_fast_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95741,7 +95741,7 @@
     {
       "key": "ai.primary_strong_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95750,7 +95750,7 @@
     {
       "key": "ai.secondary_fast_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95759,7 +95759,7 @@
     {
       "key": "ai.secondary_strong_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95768,7 +95768,7 @@
     {
       "key": "ai.task_overrides",
       "type": "json",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": {},
       "secret": false,
       "locked": false,
@@ -95777,7 +95777,7 @@
     {
       "key": "ai.model_prices",
       "type": "json",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": {},
       "secret": false,
       "locked": false,
@@ -95786,7 +95786,7 @@
     {
       "key": "ai.compatible_base_url",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95795,7 +95795,7 @@
     {
       "key": "ai.local_base_url",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95804,7 +95804,7 @@
     {
       "key": "ai.speech_to_text_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95813,7 +95813,7 @@
     {
       "key": "ai.labeling_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
@@ -95822,7 +95822,7 @@
     {
       "key": "ai.categorizing_model",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "gpt-6.1-sol",
       "secret": false,
       "locked": false,
@@ -95831,7 +95831,7 @@
     {
       "key": "ai.openai_api_key",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": true,
       "locked": false,
@@ -95840,7 +95840,7 @@
     {
       "key": "ai.anthropic_api_key",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": true,
       "locked": false,
@@ -95849,7 +95849,7 @@
     {
       "key": "ai.compatible_api_key",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": true,
       "locked": false,
@@ -95858,7 +95858,7 @@
     {
       "key": "ai.local_api_key",
       "type": "string",
-      "tab": "ai_and_inference",
+      "tab": "ai",
       "default": "",
       "secret": true,
       "locked": false,
@@ -95894,7 +95894,7 @@
     {
       "key": "backups.nightly_time",
       "type": "string",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": "01:00",
       "secret": false,
       "locked": false,
@@ -95903,7 +95903,7 @@
     {
       "key": "backups.local_retention_days",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 30,
       "secret": false,
       "locked": false,
@@ -95914,7 +95914,7 @@
     {
       "key": "backups.test_restore_day",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 1,
       "secret": false,
       "locked": false,
@@ -95925,7 +95925,7 @@
     {
       "key": "backups.log_retention_days",
       "type": "integer",
-      "tab": "backups_and_logs",
+      "tab": "backups",
       "default": 400,
       "secret": false,
       "locked": false,
@@ -95936,7 +95936,7 @@
     {
       "key": "api.webhook_attempts",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 8,
       "secret": false,
       "locked": false,
@@ -95947,7 +95947,7 @@
     {
       "key": "api.webhook_window_hours",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 24,
       "secret": false,
       "locked": false,
@@ -95958,7 +95958,7 @@
     {
       "key": "llms.show_firm_name",
       "type": "boolean",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": true,
       "secret": false,
       "locked": false,
@@ -95967,7 +95967,7 @@
     {
       "key": "llms.firm_paragraph",
       "type": "string",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": "",
       "secret": false,
       "locked": false,
@@ -95976,7 +95976,7 @@
     {
       "key": "api.page_size",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 50,
       "secret": false,
       "locked": false,
@@ -95987,7 +95987,7 @@
     {
       "key": "api.max_page_size",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 200,
       "secret": false,
       "locked": false,
@@ -95998,7 +95998,7 @@
     {
       "key": "api.idempotency_retention_hours",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 24,
       "secret": false,
       "locked": false,
@@ -96008,7 +96008,7 @@
     {
       "key": "api.bulk_batch_max",
       "type": "integer",
-      "tab": "agents_and_api",
+      "tab": "agents_api",
       "default": 500,
       "secret": false,
       "locked": false,
@@ -96018,7 +96018,7 @@
     {
       "key": "modules.marketplace_address",
       "type": "string",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": "togavsu-marketplace",
       "secret": false,
       "locked": false,
@@ -96027,7 +96027,7 @@
     {
       "key": "modules.alert_check",
       "type": "string",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": "daily",
       "secret": false,
       "locked": false,
@@ -96041,7 +96041,7 @@
     {
       "key": "modules.inbound_webhook_max_bytes",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 1048576,
       "secret": false,
       "locked": false,
@@ -96051,7 +96051,7 @@
     {
       "key": "modules.inbound_webhook_rate_per_minute",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96061,7 +96061,7 @@
     {
       "key": "modules.replace_time",
       "type": "string",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": "",
       "secret": false,
       "locked": false,
@@ -96070,7 +96070,7 @@
     {
       "key": "modules.replace_trust",
       "type": "string",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": "",
       "secret": false,
       "locked": false,
@@ -96079,7 +96079,7 @@
     {
       "key": "modules.replace_calendar",
       "type": "string",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": "",
       "secret": false,
       "locked": false,
@@ -96088,7 +96088,7 @@
     {
       "key": "modules.service_call_limit.getDeadline",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96098,7 +96098,7 @@
     {
       "key": "modules.service_call_limit.listDeadline",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96108,7 +96108,7 @@
     {
       "key": "modules.service_call_limit.getCalendarEvent",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96118,7 +96118,7 @@
     {
       "key": "modules.service_call_limit.listMatterParty",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96128,7 +96128,7 @@
     {
       "key": "modules.service_call_limit.getMatterParty",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96138,7 +96138,7 @@
     {
       "key": "modules.service_call_limit.getFirmProfile",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96148,7 +96148,7 @@
     {
       "key": "modules.service_call_limit.listUserDirectory",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96158,7 +96158,7 @@
     {
       "key": "modules.service_call_limit.listContactAddress",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96168,7 +96168,7 @@
     {
       "key": "modules.service_call_limit.getContactAddress",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96178,7 +96178,7 @@
     {
       "key": "modules.service_call_limit.listPartyRole",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96188,7 +96188,7 @@
     {
       "key": "modules.service_call_limit.getPartyRole",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96198,7 +96198,7 @@
     {
       "key": "modules.service_call_limit.listCustomFieldDefinition",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96208,7 +96208,7 @@
     {
       "key": "modules.service_call_limit.getCustomFieldDefinition",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96218,7 +96218,7 @@
     {
       "key": "modules.service_call_limit.listSettings",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96228,7 +96228,7 @@
     {
       "key": "modules.service_call_limit.getSetting",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96238,7 +96238,7 @@
     {
       "key": "modules.service_call_limit.createContact",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96248,7 +96248,7 @@
     {
       "key": "modules.service_call_limit.getContact",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96258,7 +96258,7 @@
     {
       "key": "modules.service_call_limit.listContact",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96268,7 +96268,7 @@
     {
       "key": "modules.service_call_limit.createContactEmail",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96278,7 +96278,7 @@
     {
       "key": "modules.service_call_limit.updateContactEmail",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96288,7 +96288,7 @@
     {
       "key": "modules.service_call_limit.getContactEmail",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96298,7 +96298,7 @@
     {
       "key": "modules.service_call_limit.listContactEmail",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96308,7 +96308,7 @@
     {
       "key": "modules.service_call_limit.createContactPhone",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96318,7 +96318,7 @@
     {
       "key": "modules.service_call_limit.updateContactPhone",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96328,7 +96328,7 @@
     {
       "key": "modules.service_call_limit.getContactPhone",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96338,7 +96338,7 @@
     {
       "key": "modules.service_call_limit.listContactPhone",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96348,7 +96348,7 @@
     {
       "key": "modules.service_call_limit.createMatter",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96358,7 +96358,7 @@
     {
       "key": "modules.service_call_limit.createMatterParty",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96368,7 +96368,7 @@
     {
       "key": "modules.service_call_limit.getMatter",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96378,7 +96378,7 @@
     {
       "key": "modules.service_call_limit.listMatter",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96388,7 +96388,7 @@
     {
       "key": "modules.service_call_limit.runConflictCheck",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96398,7 +96398,7 @@
     {
       "key": "modules.service_call_limit.createConflictRecord",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96408,7 +96408,7 @@
     {
       "key": "modules.service_call_limit.getCounty",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96418,7 +96418,7 @@
     {
       "key": "modules.service_call_limit.markFileStatus",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96428,7 +96428,7 @@
     {
       "key": "modules.service_call_limit.getConflictCheck",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96438,7 +96438,7 @@
     {
       "key": "modules.service_call_limit.createCalendarEvent",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96448,7 +96448,7 @@
     {
       "key": "modules.service_call_limit.updateCalendarEvent",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96458,7 +96458,7 @@
     {
       "key": "modules.service_call_limit.deleteCalendarEvent",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96468,7 +96468,7 @@
     {
       "key": "modules.service_call_limit.listCalendarEvent",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96478,7 +96478,7 @@
     {
       "key": "modules.service_call_limit.previewAvailableDates",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96488,7 +96488,7 @@
     {
       "key": "modules.service_call_limit.createDeadline",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96498,7 +96498,7 @@
     {
       "key": "modules.service_call_limit.updateDeadline",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96508,7 +96508,7 @@
     {
       "key": "modules.service_call_limit.createNote",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96518,7 +96518,7 @@
     {
       "key": "modules.service_call_limit.listMatterTimeline",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96528,7 +96528,7 @@
     {
       "key": "modules.service_call_limit.listFileRenditions",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96538,7 +96538,7 @@
     {
       "key": "modules.service_call_limit.downloadFileRendition",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96548,7 +96548,7 @@
     {
       "key": "modules.service_call_limit.getNote",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96558,7 +96558,7 @@
     {
       "key": "modules.service_call_limit.listNote",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96568,7 +96568,7 @@
     {
       "key": "modules.service_call_limit.listFile",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 120,
       "secret": false,
       "locked": false,
@@ -96578,7 +96578,7 @@
     {
       "key": "modules.public_page_rate_per_minute",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 60,
       "secret": false,
       "locked": false,
@@ -96588,7 +96588,7 @@
     {
       "key": "modules.public_page_max_bytes",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 10485760,
       "secret": false,
       "locked": false,
@@ -96598,7 +96598,7 @@
     {
       "key": "modules.contract_call_max_bytes",
       "type": "integer",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": 26214400,
       "secret": false,
       "locked": false,
@@ -96608,7 +96608,7 @@
     {
       "key": "modules.staff_banner_order",
       "type": "json",
-      "tab": "modules_and_marketplace",
+      "tab": "modules",
       "default": [],
       "secret": false,
       "locked": false,

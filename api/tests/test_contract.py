@@ -972,7 +972,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(rows["api.page_size"]["default"], 50)
         self.assertEqual(rows["api.page_size"]["minimum"], 1)
         self.assertEqual(rows["api.page_size"]["maximum"], 10000)
-        self.assertEqual(rows["api.page_size"]["tab"], "agents_and_api")
+        self.assertEqual(rows["api.page_size"]["tab"], "agents_api")
         self.assertEqual(rows["api.max_page_size"]["default"], 200)
         self.assertEqual(rows["api.max_page_size"]["maximum"], 10000)
         self.assertEqual(rows["activity.page_size"]["maximum"], 500)
@@ -1631,7 +1631,7 @@ class ContractTest(unittest.TestCase):
                              "title": "Hours",
                              "body": "Read the hours widget.",
                              "keywords": ["hours"],
-                             "covers": ["hours", "hours-home"]}]},
+                             "covers": ["matter-clock.hours", "/modules/matter-clock/hours"]}]},
          "contact_phone_items": [{"id": "call", "title": "Call", "path": "/call"}],
          "matter_items": [{"id": "target", "kind": "panel", "title": "Monthly target", "path": "/targets"},
                           {"id": "edit-target", "kind": "action", "title": "Edit target", "path": "/edit-target"}],
@@ -1856,7 +1856,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(guides["namespace"], "matter-clock")
         self.assertEqual(guides["heading"], "Matter Clock")
         self.assertEqual([page["id"] for page in guides["pages"]], ["hours-guide"])
-        self.assertEqual(guides["pages"][0]["covers"], ["hours", "hours-home"])
+        self.assertEqual(guides["pages"][0]["covers"], ["matter-clock.hours", "/modules/matter-clock/hours"])
         self.assertEqual([tab["path"] for tab in guides["tabs"]], ["/m/matter-clock/hours", "/m/matter-clock/history", "/m/matter-clock/portal"])
         self.assertEqual([tab["placement"] for tab in guides["tabs"]], ["home", "matter", "client"])
         self.assertIn("hours widget", guides["pages"][0]["markdown"])
@@ -1890,13 +1890,29 @@ class ContractTest(unittest.TestCase):
         self.assertIn('href="https://example.com/help"', rendered_markdown('<a href="https://example.com/help" onclick="alert(1)">x</a>'))
         self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["result"], "not_found")
         self.assertEqual(manifest_contributions(core_manifest, {"role": "client"})["pages"], [])
-        dangling = copy.deepcopy(core_manifest)
-        dangling["help"]["pages"][0]["covers"] = ["missing-widget"]
-        self.assertEqual(manifest_contributions(dangling)["result"], "validation_failed")
+        # Core's help.cleanPage refuses a cover without the module's prefix.
+        for cover in ("hours", "hours-home", "other-module.hours", "/modules/other-module/hours", "matter-clock"):
+            bare = copy.deepcopy(core_manifest)
+            bare["help"]["pages"][0]["covers"] = [cover]
+            self.assertEqual(manifest_contributions(bare)["result"], "validation_failed", cover)
+        for cover in ("matter-clock.widget", "/modules/matter-clock", "/modules/matter-clock/hours"):
+            prefixed = copy.deepcopy(core_manifest)
+            prefixed["help"]["pages"][0]["covers"] = [cover]
+            self.assertEqual(manifest_contributions(prefixed, {"role": "staff"})["pages"][0]["covers"], [cover], cover)
+        # Core's modulePath takes any one-slash path without "..", such as /time_entries.
+        for path in ("/time_entries", "/Hours", "/hours?view=week", "/hours/", "/a%20b"):
+            loose = copy.deepcopy(core_manifest)
+            loose["tabs"][0]["path"] = path
+            opened = manifest_contributions(loose, {"role": "staff"})
+            self.assertEqual(opened["result"], "allowed", path)
+            self.assertEqual(opened["tabs"][0]["path"], "/m/matter-clock" + path, path)
         for label, edit in (
             ("absolute-url", {"path": "https://evil.example/tab"}),
             ("protocol-relative", {"path": "//evil.example/tab"}),
             ("traversal", {"path": "/../other-module/tab"}),
+            ("relative", {"path": "hours"}),
+            ("bad-escape", {"path": "/a%zz"}),
+            ("control-character", {"path": "/a\nb"}),
             ("old-placement", {"placement": "home-screen"}),
             ("old-target", {"path": None, "target": "hours"}),
         ):

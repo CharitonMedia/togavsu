@@ -117,7 +117,7 @@ func TestModelPricesMatchTheContract(t *testing.T) {
 	if def.Key == "" {
 		t.Fatal("ai.model_prices is not in the settings registry")
 	}
-	if def.Kind != settings.KindJSON || c["type"] != "json" || def.Default != "{}" || c["tab"] != "ai_and_inference" || def.Tab != settings.TabAI {
+	if def.Kind != settings.KindJSON || c["type"] != "json" || def.Default != "{}" || c["tab"] != settings.TabAI || def.Tab != settings.TabAI {
 		t.Fatalf("registry %s %q %s, contract %v %v %v", def.Kind, def.Default, def.Tab, c["type"], c["default"], c["tab"])
 	}
 	if m, ok := c["default"].(map[string]any); !ok || len(m) != 0 {
@@ -150,11 +150,26 @@ func TestExpenseMarkupSettingsMatchTheContract(t *testing.T) {
 		if !ok || !inContract {
 			t.Fatalf("%s: in the registry %v, in the contract %v", key, ok, inContract)
 		}
-		if d.Kind != want.kind || c["type"] != want.typ || c["default"] != want.def || c["tab"] != "time_and_billing" || d.Tab != settings.TabBilling {
+		if d.Kind != want.kind || c["type"] != want.typ || c["default"] != want.def || c["tab"] != settings.TabBilling || d.Tab != settings.TabBilling {
 			t.Fatalf("%s: registry %s %q %s, contract %v %v %v", key, d.Kind, d.Default, d.Tab, c["type"], c["default"], c["tab"])
 		}
 		if d.Kind == settings.KindInt && (c["minimum"] != float64(d.Min) || c["maximum"] != float64(d.Max)) {
 			t.Fatalf("%s: registry range %d to %d, contract %v to %v", key, d.Min, d.Max, c["minimum"], c["maximum"])
+		}
+	}
+}
+
+// TestSettingTabsMatchTheContract: each setting in the published contract carries the
+// registry's tab id, so a ?tab= filter written from the contract finds its rows.
+func TestSettingTabsMatchTheContract(t *testing.T) {
+	contract := contractSettings(t)
+	for _, d := range settings.Definitions() {
+		c, ok := contract[d.Key]
+		if !ok {
+			continue
+		}
+		if c["tab"] != d.Tab {
+			t.Errorf("%s: registry tab %s, contract tab %v", d.Key, d.Tab, c["tab"])
 		}
 	}
 }

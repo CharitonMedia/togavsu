@@ -3783,11 +3783,47 @@ def _unique_ids(items: list) -> set[str] | None:
     return seen
 
 
+_HEX = "0123456789abcdefABCDEF"
+
+
+def _go_unescapes(text: str) -> bool:
+    """True when Go's url.Parse would unescape text: every % starts a two-digit hex escape."""
+    i = 0
+    while i < len(text):
+        if text[i] == "%":
+            if i + 2 >= len(text) or text[i + 1] not in _HEX or text[i + 2] not in _HEX:
+                return False
+            i += 3
+            continue
+        i += 1
+    return True
+
+
+def core_module_path(path) -> bool:
+    """Core's modulePath rule for a path a module serves under /m/{id}/.
+
+    The path starts with one slash, has no "..", and parses with Go's url.Parse: no control
+    characters before any #, and valid % escapes in the path and the fragment.
+    """
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or ".." in path:
+        return False
+    before_fragment, _, fragment = path.partition("#")
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in before_fragment):
+        return False
+    return _go_unescapes(before_fragment.partition("?")[0]) and _go_unescapes(fragment)
+
+
+def core_help_cover(module_id: str, cover) -> bool:
+    """Core's help.cleanPage rule: a cover starts with <module id>. or /modules/<module id>."""
+    return isinstance(cover, str) and (cover.startswith(module_id + ".") or cover.startswith("/modules/" + module_id))
+
+
 def manifest_contributions(manifest: dict, caller: dict | None = None) -> dict:
     """Resolve help pages and tabs against this module's own contributions. Clients receive no guide.
 
     Reads the core manifest shape: tabs carry placement home, matter, or client and a module path
-    such as /hours; help pages carry body; covers lists the ids of this manifest's widgets and tabs.
+    such as /hours; help pages carry body. Each cover starts with <module id>. or /modules/<module id>,
+    as core's help.cleanPage requires.
     """
     module_id = manifest.get("id") if module_id_slug(manifest.get("id")) else ""
     empty = {"result": "validation_failed", "namespace": module_id, "heading": None, "pages": [], "tabs": []}
@@ -3806,12 +3842,9 @@ def manifest_contributions(manifest: dict, caller: dict | None = None) -> dict:
         if tab.get("placement") not in ("home", "matter", "client"):
             return empty
         local = tab.get("path")
-        if not isinstance(local, str) or not local.startswith("/") or local.startswith("//"):
+        if not core_module_path(local):
             return empty
-        path = normalize_module_target(module_id, local[1:])
-        if not path:
-            return empty
-        opened_tabs.append({"id": tab["id"], "placement": tab["placement"], "path": path})
+        opened_tabs.append({"id": tab["id"], "placement": tab["placement"], "path": f"/m/{module_id}{local}"})
     heading = manifest.get("name") if isinstance(manifest.get("name"), str) and manifest.get("name") else module_id
     help_doc = manifest.get("help")
     pages = []
@@ -3832,7 +3865,7 @@ def manifest_contributions(manifest: dict, caller: dict | None = None) -> dict:
             if not isinstance(covers, list):
                 return empty
             for cover in covers:
-                if not isinstance(cover, str) or (cover not in widget_ids and cover not in tab_ids):
+                if not core_help_cover(module_id, cover):
                     return empty
             pages.append(
                 {
