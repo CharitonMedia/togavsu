@@ -19,7 +19,17 @@ type MatterList struct {
 	// Form, when set, ties the field to the form with that id, for a field that sits
 	// outside its form, such as a table row's inline edit.
 	Form string
+	// NoBlank leaves the blank choice off the select, for a picker that can't be cleared,
+	// such as a timer card that already has a matter.
+	NoBlank bool
 }
+
+// MatterLabel is a matter's picker label: its number and name.
+func MatterLabel(m domain.Matter) string { return matterLabel(m) }
+
+// PickableMatter reports whether m may be picked on a form that creates or assigns:
+// not closed, archived or no-go.
+func PickableMatter(m domain.Matter) bool { return pickableMatter(m) }
 
 // MatterLists are the two lists a page's matter pickers draw from. Readable is every
 // matter p can read, for "All matters" filters. Pickable leaves out closed, archived and
@@ -102,7 +112,10 @@ func (l MatterList) Field(name, id, empty string, required bool, selected string
 	if !l.Full && len(l.Choices) > 0 {
 		b.WriteString(`<select`)
 		attrs()
-		b.WriteString(`><option value="">` + esc(empty) + `</option>`)
+		b.WriteString(`>`)
+		if !l.NoBlank {
+			b.WriteString(`<option value="">` + esc(empty) + `</option>`)
+		}
 		listed := selected == ""
 		for _, c := range l.Choices {
 			if string(c.ID) == selected {

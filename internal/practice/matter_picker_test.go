@@ -134,3 +134,15 @@ func TestMatterListFieldForm(t *testing.T) {
 		t.Fatalf("id box: %s", got)
 	}
 }
+
+// NoBlank leaves the blank choice off a select but not the typed id box.
+func TestMatterListFieldNoBlank(t *testing.T) {
+	l := MatterList{Cap: 5, NoBlank: true, Choices: []MatterChoice{{ID: "m-1", Label: "2026-0001 · A"}}}
+	if got := string(l.Field("matter_id", "", "No matter yet", true, "m-1")); got != `<select name="matter_id" required><option value="m-1" selected>2026-0001 · A</option></select>` {
+		t.Fatalf("select: %s", got)
+	}
+	l.Full = true
+	if got := string(l.Field("matter_id", "", "No matter yet", true, "m-1")); !strings.Contains(got, `value="m-1" placeholder="No matter yet"`) {
+		t.Fatalf("id box: %s", got)
+	}
+}

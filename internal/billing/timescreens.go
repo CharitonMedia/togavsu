@@ -381,6 +381,14 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 			v.MatterLabel = c.Label
 		}
 	}
+	if v.MatterLabel == "" && qf.MatterID != "" {
+		// A matter past the picker's cap: label it when p may read it, as the filter checks.
+		if ok, err := h.Svc.visible(ctx, p, domain.ID(qf.MatterID)); err == nil && ok {
+			if m := n.matter(domain.ID(qf.MatterID)); !m.ID.IsZero() {
+				v.MatterLabel = practice.MatterLabel(m)
+			}
+		}
+	}
 	pg.TimeView = v
 	pg.Log = h.newLogForm(ctx, p, pg, domain.ID(qf.MatterID))
 	return "time.html", nil
@@ -389,13 +397,28 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 // newLogForm is a blank Log time form, matter chosen when the caller may log time on it.
 func (h *Handler) newLogForm(ctx context.Context, p domain.Principal, pg *page, matter domain.ID) logForm {
 	f := logForm{Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Billable: true, Hint: incrementHint(h.Svc.incrementMinutes(ctx))}
+	if matter.IsZero() {
+		return f
+	}
+	listed := false
 	for _, c := range pg.Matters.Pickable.Choices {
-		if c.ID == matter && !matter.IsZero() {
-			f.MatterID, f.Matter = c.ID, c.Label
-			if full, err := h.Svc.d.Practice.Matter(ctx, c.ID); err == nil && full.BillingType == "flat" {
-				f.Flat, f.Billable = true, false
-			}
+		if c.ID == matter {
+			f.MatterID, f.Matter, listed = c.ID, c.Label, true
 		}
+	}
+	// A matter past the picker's cap stays chosen when p may log time on it and it's open.
+	if !listed && h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, matter) != nil {
+		return f
+	}
+	full, err := h.Svc.d.Practice.Matter(ctx, matter)
+	if err != nil || (!listed && !practice.PickableMatter(full)) {
+		return f
+	}
+	if !listed {
+		f.MatterID, f.Matter = full.ID, practice.MatterLabel(full)
+	}
+	if full.BillingType == "flat" {
+		f.Flat, f.Billable = true, false
 	}
 	return f
 }
@@ -475,12 +498,16 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 		if tp.CanWrite {
 			card.Picks = keepMatter(pg.Matters.Pickable, pg.Matters.Readable, t.MatterID)
 		}
+		picks := card.Picks
+		// The card posts on change and a blank matter is ignored, so a timer with a
+		// matter gets no blank choice.
+		card.Picks.NoBlank = !t.MatterID.IsZero()
 		tp.Cards = append(tp.Cards, card)
 		if t.ID == review && tp.CanWrite {
 			inc := h.Svc.incrementMinutes(ctx)
 			n := incrementsFor(secs, inc)
 			rv := &timerReview{ID: t.ID, Matter: label, Clock: clock(secs), Hours: hrs(int64(n * inc)), Increments: n,
-				Picks: card.Picks, Selected: string(t.MatterID), Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Activity: t.ActivityType,
+				Picks: picks, Selected: string(t.MatterID), Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Activity: t.ActivityType,
 				Description: t.Description, Billable: m.BillingType != "flat", Flat: m.BillingType == "flat", Hint: incrementHint(inc)}
 			if form != nil {
 				rv.Selected = form.Get("matter_id")
