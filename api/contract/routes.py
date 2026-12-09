@@ -1229,6 +1229,30 @@ def _practice(api: Contract) -> None:
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
     api.add(
+        "get",
+        "/api/v1/contacts/lookup-phone",
+        operation_id="lookupContactPhone",
+        summary="Find contacts by phone number",
+        description=(
+            "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each "
+            "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
+            "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
+            "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
+            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; "
+            "the running core sends the code validation."
+        ),
+        tag="Contacts",
+        features=["contacts", "contact-channels"],
+        roles=STAFF,
+        scopes=["contacts:read"],
+        query=["e164"],
+        required_query=["e164"],
+        response="PhoneLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
         "post",
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",
@@ -3298,6 +3322,56 @@ def _files(api: Contract) -> None:
         extra_access={**SHARED, **FILE_DOWNLOAD},
     )
     api.add(
+        "get",
+        "/api/v1/files/{file_id}/share-link",
+        operation_id="getFileShareLink",
+        summary="Get a file share link",
+        description=(
+            "Returns url and expires_at: a short-lived address that serves this file's current version once, with "
+            "no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. "
+            "Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only "
+            "rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. "
+            "The link stops working after files.share_link_minutes (60 by default) or after its first use. "
+            "Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never "
+            "appears in the audit log, events or another response. Returns the code validation on the firm domain "
+            "when the install has no domain set."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=STAFF,
+        scopes=["files:read", "files:share"],
+        response="FileShareLink",
+        writes=False,
+        error_codes=["validation"],
+        extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "get",
+        "/share/f/{share_token}",
+        operation_id="downloadFileShareLink",
+        summary="Open a file share link",
+        description=(
+            "The address from getFileShareLink is the credential. The first request within "
+            "files.share_link_minutes returns the file's current version. Later requests, and any request after "
+            "the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is "
+            "checked again for the person or module that made the link, so a file walled, trashed or quarantined "
+            "since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. "
+            "The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, "
+            "plain text) opens inline, and anything else, HTML and SVG included, is an attachment with "
+            "Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked "
+            "against the version's SHA-256 as they stream, and a failed check breaks the transfer."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=None,
+        scopes=[],
+        public=True,
+        response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+        writes=False,
+        events=["file.downloaded"],
+        error_codes=["gone"],
+    )
+    api.add(
         "post",
         "/api/v1/files/{file_id}/versions/{version_id}/restore",
         operation_id="restoreFileVersion",
@@ -4115,6 +4189,46 @@ def _shell(api: Contract) -> None:
         response="ClientNavContext",
         writes=False,
         extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/portal/links",
+        operation_id="getPortalLink",
+        summary="Get a client portal address",
+        description=(
+            "CORE-42. Returns the client portal address for one record so a module that texts or emails a client "
+            "never builds one. kind invoice gives the address the core's invoice email carries, "
+            "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
+            "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
+            "on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or "
+            "payment_method link is checked against a plan record only once the payment plan work registers its "
+            "check; until then any well-formed id gets an address. A bad id or kind returns the code validation. "
+            "Every address needs "
+            "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
+            "the client portal module is off. invoices:read covers all three kinds because the address carries "
+            "no record data."
+        ),
+        tag="Modules",
+        features=["client-portal", "modules"],
+        roles=STAFF,
+        scopes=["invoices:read"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "id", "url"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method"]},
+                "id": {"$ref": "#/components/schemas/Uuid"},
+                "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
+            },
+        },
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
+        extra_parameters=[
+            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
+            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
+        ],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "get",

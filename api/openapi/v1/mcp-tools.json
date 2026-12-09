@@ -3322,6 +3322,56 @@
       }
     },
     {
+      "name": "lookupContactPhone",
+      "method": "GET",
+      "path": "/api/v1/contacts/lookup-phone",
+      "features": [
+        "contacts",
+        "contact-channels"
+      ],
+      "scopes": [
+        "contacts:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
       "name": "mergeContact",
       "method": "POST",
       "path": "/api/v1/contacts/{contact_id}/merge",
@@ -13775,6 +13825,79 @@
       }
     },
     {
+      "name": "getFileShareLink",
+      "method": "GET",
+      "path": "/api/v1/files/{file_id}/share-link",
+      "features": [
+        "file-share-links"
+      ],
+      "scopes": [
+        "files:read",
+        "files:share"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "downloadFileShareLink",
+      "method": "GET",
+      "path": "/share/f/{share_token}",
+      "features": [
+        "file-share-links"
+      ],
+      "scopes": [],
+      "roles": [],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "base64",
+          "media_type": "application/octet-stream"
+        },
+        "arguments": [
+          "path",
+          "query"
+        ]
+      }
+    },
+    {
       "name": "restoreFileVersion",
       "method": "POST",
       "path": "/api/v1/files/{file_id}/versions/{version_id}/restore",
@@ -16284,6 +16407,56 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getPortalLink",
+      "method": "GET",
+      "path": "/api/v1/portal/links",
+      "features": [
+        "client-portal",
+        "modules"
+      ],
+      "scopes": [
+        "invoices:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [

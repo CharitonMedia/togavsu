@@ -367,7 +367,7 @@ func openDocuments(ctx context.Context, d *documents, pool *sql.DB, aud *audit.S
 // runDocuments is the documents' background work until ctx ends: Doc Tender's worker
 // (each file as it arrives, retries, the nightly sweep and the daily notice), the drop
 // folder scan, resuming storage moves a stopped core left running, and calendar
-// reminders.
+// reminders and the daily invoices.due_soon module events.
 // ponytail: ceiling: in-process tickers (drop folder every 10 seconds, reminders every
 // minute) beside Doc Tender's Postgres-leased jobs. Upgrade path: the shared Postgres
 // job queue (PRD 6) runs drop scans, moves and reminders as jobs. Trigger: a second
@@ -395,6 +395,8 @@ func (a *App) runDocuments(ctx context.Context, dropEvery, remindEvery time.Dura
 			if _, err := d.Calendar.RunReminders(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("core: calendar reminders: %v", err)
 			}
+			// CORE-41: the daily invoices.due_soon module events ride the same tick.
+			a.runDueSoon(ctx)
 		})
 	})
 	// Calendar sync pulls every calendar.sync_poll_minutes (batch 3 PRD 6.2).
