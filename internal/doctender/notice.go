@@ -12,7 +12,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/domain"
 )
 
-// The daily needs-attention notice (staff portal tender/report.py): one email at
+// The daily needs-attention notice: one email at
 // doctender.daily_notice_time, firm time, listing every file with an open Doc Tender
 // item on an open matter, every day until it clears. Nothing goes out on a day when
 // nothing needs attention. A failed send is tried again every hour that day. Each

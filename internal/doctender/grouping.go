@@ -387,7 +387,7 @@ func (s *Service) runGroup(ctx context.Context, j Job) error {
 	// One read of the grouping, accepted when it is a valid partition of the photos (no
 	// second model has to agree). The final attempt asks the fallback model; when that
 	// also fails for any reason but a missing or down provider, each photo is filed on
-	// its own, as the staff portal does, and nothing goes to the review queue.
+	// its own, and nothing goes to the review queue.
 	spec := unitSpec{Name: "grouping", Tasks: []string{TaskGrouping}, Run: func(ctx context.Context, fallback bool) (unitWork, error) {
 		parts := []Part{}
 		for k, m := range ms {

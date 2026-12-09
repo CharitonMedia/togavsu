@@ -40,7 +40,7 @@ func (s *Service) LookupPhone(ctx context.Context, p domain.Principal, e164 stri
 	if !domain.ValidLookupE164(e164) {
 		return nil, domain.Invalid("e164", "Enter the number in E.164 form, a plus and the country code then the number, such as +15555550100.")
 	}
-	today := s.today()
+	today := s.today(ctx)
 	seen := map[domain.ID]bool{}
 	out := []PhoneMatch{}
 	for _, phone := range s.db.Phones(domain.ID("")) {

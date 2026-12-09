@@ -58,7 +58,7 @@ func newDeviceSecret() (string, error) {
 }
 
 func firmStaff(p domain.Principal) bool {
-	// Device grants are staff portal work (admin, attorney, staff); not accountant (AC-004).
+	// Admin, attorney and staff may manage device grants; an accountant may not (AC-004).
 	return p.HasRole(domain.RoleAdmin) || p.HasRole(domain.RoleAttorney) || p.HasRole(domain.RoleStaff)
 }
 

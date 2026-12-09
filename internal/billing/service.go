@@ -180,7 +180,8 @@ type DocumentOfRecordFiles interface {
 	// DocumentDownloadPath is the versioned download URL the client and staff follow.
 	DocumentDownloadPath(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (string, error)
 	// ReadDocumentBytes returns the pinned version bytes of the document of record.
-	ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) ([]byte, string, error)
+	// A quarantined version opens only with confirm, as a file version download does.
+	ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID, confirm bool) ([]byte, string, error)
 	// ResolveMatterFileName finds the unique untrashed file on matter with that name.
 	ResolveMatterFileName(ctx context.Context, p domain.Principal, matter domain.ID, name string) (domain.ID, error)
 }

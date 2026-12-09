@@ -3,6 +3,7 @@ package billing
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -322,6 +323,86 @@ func (s *Service) updateType(t *txn, kind, entity string, expense bool, id domai
 		return NamedType{}, err
 	}
 	return after, nil
+}
+
+// DeleteType removes an activity or expense type that no time entry, open timer or expense
+// uses. A type in use stays; the admin unticks Active to take it off the forms.
+func (s *Service) DeleteType(ctx context.Context, p domain.Principal, expense bool, id domain.ID) error {
+	if err := s.settingsWrite(ctx, p); err != nil {
+		return err
+	}
+	kind, entity := typeKind(expense)
+	return s.write(ctx, p, func(t *txn) error {
+		before, err := s.namedType(t.ctx, expense, id)
+		if err != nil {
+			return err
+		}
+		uses, err := s.typeUses(t.ctx, expense, id)
+		if err != nil {
+			return err
+		}
+		if uses != "" {
+			return domain.Conflict(before.Name + " is on " + uses + ", so it can't be deleted. Untick Active to take it off the forms.")
+		}
+		if err := s.d.Store.Delete(t.ctx, kind, string(id)); err != nil {
+			return err
+		}
+		if err := t.deleted(entity, id, before, ""); err != nil {
+			return err
+		}
+		return t.event("setting.updated", entity, id, "", entity+" "+before.Name+" deleted", false)
+	})
+}
+
+// typeUses names what holds the type, like "3 time entries and 1 timer", or "" when
+// nothing does.
+func (s *Service) typeUses(ctx context.Context, expense bool, id domain.ID) (string, error) {
+	var parts []string
+	add := func(n int, one, many string) {
+		switch {
+		case onlyOne(n):
+			parts = append(parts, "1 "+one)
+		case positive(int64(n)):
+			parts = append(parts, strconv.Itoa(n)+" "+many)
+		}
+	}
+	if expense {
+		rows, err := listOf[Expense](ctx, s.d.Store, kindExpense)
+		if err != nil {
+			return "", err
+		}
+		var n int
+		for _, r := range rows {
+			if r.ExpenseType == string(id) {
+				n++
+			}
+		}
+		add(n, "expense", "expenses")
+		return strings.Join(parts, " and "), nil
+	}
+	entries, err := listOf[TimeEntry](ctx, s.d.Store, kindTime)
+	if err != nil {
+		return "", err
+	}
+	timers, err := listOf[Timer](ctx, s.d.Store, kindTimer)
+	if err != nil {
+		return "", err
+	}
+	var e, tm int
+	for _, r := range entries {
+		if r.ActivityType == string(id) {
+			e++
+		}
+	}
+	// A stopped timer is done with its type; its time entry, if any, counts instead.
+	for _, r := range timers {
+		if r.StoppedAt == nil && r.ActivityType == string(id) {
+			tm++
+		}
+	}
+	add(e, "time entry", "time entries")
+	add(tm, "timer", "timers")
+	return strings.Join(parts, " and "), nil
 }
 
 // activeType checks that a time entry or expense names an active type.
