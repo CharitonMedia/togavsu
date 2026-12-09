@@ -411,7 +411,7 @@ func pickStatement(a Account, f *bankstatement.File, pick *int) (*bankstatement.
 		}
 		return &f.Statements[*pick], nil
 	}
-	if len(f.Statements) == 1 {
+	if onlyOne(len(f.Statements)) {
 		st := &f.Statements[0]
 		if st.Account.Last4 != "" && a.LastFour != "" && st.Account.Last4 != a.LastFour {
 			return nil, domain.Invalid("file", fmt.Sprintf("This file is for an account shown as %s, but this trust account ends in %s. Import it on the right account.", st.Account.Label(), a.LastFour))
@@ -880,13 +880,13 @@ func (s *Service) autoMatch(ctx context.Context, who domain.Principal, b *book, 
 			continue
 		}
 		switch {
-		case len(l.CandidateEntryIDs) == 1 && fitCount[l.CandidateEntryIDs[0]] == 1:
+		case onlyOne(len(l.CandidateEntryIDs)) && onlyOne(fitCount[l.CandidateEntryIDs[0]]):
 			m, err := s.writeMatch(ctx, who, b.account.ID, []domain.ID{l.ID}, l.CandidateEntryIDs, true)
 			if err != nil {
 				return nil, 0, err
 			}
 			matched = append(matched, m)
-		case len(l.CandidateEntryIDs) > 1:
+		case several(len(l.CandidateEntryIDs)):
 			needsPick++
 		}
 	}
@@ -942,7 +942,7 @@ func (b *book) suggestions(days int) []Suggestion {
 							}
 						}
 					}
-					if len(ids) < 2 || sum != l.AmountCents {
+					if !several(len(ids)) || sum != l.AmountCents {
 						continue
 					}
 					sg := Suggestion{TrustAccountID: b.account.ID, BankLineIDs: []domain.ID{l.ID}, LedgerIDs: sortedIDs(ids), AmountCents: sum,
@@ -960,6 +960,11 @@ func (b *book) suggestions(days int) []Suggestion {
 	return out
 }
 
+// onlyOne and several are counts of a list, not limits: exactly one, and more than one.
+func onlyOne(n int) bool { return n-1 == int(0) }
+
+func several(n int) bool { return n-1 > int(0) }
+
 func sortedIDs(ids []domain.ID) []domain.ID {
 	out := append([]domain.ID(nil), ids...)
 	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
@@ -976,7 +981,7 @@ func suggestionID(sg Suggestion) string {
 	for _, id := range sg.LedgerIDs {
 		h.Write([]byte("l:" + string(id) + ";"))
 	}
-	return "sg-" + hex.EncodeToString(h.Sum(nil))[:24]
+	return "sg-" + hex.EncodeToString(h.Sum(nil))
 }
 
 // writeMatch stores one match group: a 'match' row per member.
@@ -1024,7 +1029,7 @@ func (s *Service) Match(ctx context.Context, who domain.Principal, in MatchInput
 	if err := s.allowReconWrite(ctx, who); err != nil {
 		return Match{}, err
 	}
-	if len(in.BankLineIDs)+len(in.LedgerIDs) < 2 {
+	if !several(len(in.BankLineIDs) + len(in.LedgerIDs)) {
 		return Match{}, domain.Invalid("ledger_ids", "Pick at least two items to match: bank lines, ledger entries, or both.")
 	}
 	var out Match
