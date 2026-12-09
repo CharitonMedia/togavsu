@@ -453,7 +453,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 	if err := ValidateMigrationVersions(ms); err != nil {
 		t.Fatal(err)
 	}
-	want := map[int]string{1: "contracts", 200: "practice"}
+	want := map[int]string{1: "contracts", 200: "practice", 2150: "intake-portal-invite"}
 	for _, m := range ms {
 		task, ok := TaskForVersion(m.Version)
 		if !ok || want[m.Version] != task {
@@ -464,7 +464,7 @@ func TestRangesAndEmbedded(t *testing.T) {
 		}
 		delete(want, m.Version)
 	}
-	if len(want) != 0 || len(ms) != 2 {
+	if len(want) != 0 || len(ms) != 3 {
 		t.Fatal(len(ms), want)
 	}
 	if err := ValidateMigrationVersions([]Migration{{Version: 5000}}); err == nil {
@@ -802,7 +802,7 @@ func TestEventModuleMigrationExpandsWithoutRewritingActors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ms = append(ms, eventModuleMigration(t)...)
-	if len(ms) != 3 || ms[len(ms)-1].Version != 1550 {
+	if len(ms) != 4 || ms[len(ms)-1].Version != 1550 {
 		t.Fatalf("event module migration not last: %v", ms)
 	}
 	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms[:2]}); err != nil {
@@ -893,5 +893,35 @@ func TestPostgresSettingsCaseExamplesAudit(t *testing.T) {
 		if err := db.QueryRowContext(ctx, `SELECT new_value FROM audit_log WHERE entity = 'setting' AND entity_id = $1`, key).Scan(&audited); err != nil || audited != value {
 			t.Fatalf("%s durable audit: %q value: %q error: %v", key, audited, value, err)
 		}
+	}
+}
+
+func TestContactProvenanceMigrationAllocationAndUpgrade(t *testing.T) {
+	for _, version := range []int{2150, 2199} {
+		if task, ok := TaskForVersion(version); !ok || task != "intake-portal-invite" {
+			t.Fatalf("allocation %d %s", version, task)
+		}
+	}
+	ctx := context.Background()
+	pool := openDB(t)
+	migrations, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations[:2]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.ExecContext(ctx, `INSERT INTO core.contacts (id,created_at,updated_at,created_by,kind,given_name,middle_name,family_name,prefix,suffix,full_name,preferred_name,also_known_as,date_of_birth,date_of_death,ssn_ein_ciphertext,entity_type,formation_state,formation_date,archived,source) VALUES ('historic',1,1,'system','person','','','','','','Historic','','','','','','','','',0,'')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Apply(ctx, pool, ApplySpec{Owner: CoreOwner, Schema: "core", Dialect: "postgres", Migrations: migrations}); err != nil {
+		t.Fatal(err)
+	}
+	var module, workflow string
+	if err := pool.QueryRowContext(ctx, `SELECT created_module_id,created_workflow_id FROM core.contacts WHERE id='historic'`).Scan(&module, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if module != "" || workflow != "" {
+		t.Fatal("historic contact was attributed to a workflow")
 	}
 }

@@ -242,3 +242,12 @@ func (s *Service) CheckPublicStep(ctx context.Context, moduleID, token, op strin
 	}
 	return s.RequirePublicOperation(ctx, moduleID, op)
 }
+
+// PublicWorkflow returns the workflow from a verified core step, never a claimed id.
+func (s *Service) PublicWorkflow(token string, moduleID string) (string, error) {
+	st, err := VerifyStepToken(s.PublicStepKey(), token, s.now())
+	if err != nil || st.ModuleID != moduleID || st.Nonce == "" {
+		return "", domain.Unauthenticated("invalid public step token")
+	}
+	return st.Nonce, nil
+}

@@ -2585,7 +2585,7 @@ SCHEMAS = _register(
         "ClientAccessGrant": _obj(
             {
                 "contact_id": _uuid(),
-                "email": {"type": "string", "description": "Sign-in email. Defaults to the contact's primary email."},
+                "email": {"type": "string", "description": "Sign-in email for staff calls. Module calls ignore this field and use the contact's primary email."},
             },
             ["contact_id"],
             "Create or refresh client portal access for a contact.",

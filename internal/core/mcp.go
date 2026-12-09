@@ -207,7 +207,11 @@ func (a *App) mcpCaller(r *http.Request) (domain.Principal, error) {
 			if r.Header.Get(modules.PublicStepHeader) == "" {
 				r.Header.Set(modules.PublicStepHeader, bearer)
 			}
-			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID}, nil
+			workflow, err := a.ext.Modules.PublicWorkflow(bearer, moduleID)
+			if err != nil {
+				return domain.Principal{}, err
+			}
+			return domain.Principal{Source: domain.SourceModule, ModuleID: moduleID, PublicWorkflowID: workflow}, nil
 		}
 		c, err := a.Identity.Authenticate(r.Context(), identity.Presented{Bearer: bearer})
 		return c.Principal, err

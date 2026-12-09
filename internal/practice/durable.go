@@ -411,6 +411,11 @@ func (d *Durable) InsertContact(ctx context.Context, row domain.Contact) error {
 	return simple(ctx, d, func() error { return d.Memory.InsertContact(ctx, row) }, put("contact", row.ID, row))
 }
 func (d *Durable) UpdateContact(ctx context.Context, row domain.Contact) error {
+	previous, err := d.Memory.Contact(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+	row.CreatedModuleID, row.CreatedWorkflowID = previous.CreatedModuleID, previous.CreatedWorkflowID
 	return simple(ctx, d, func() error { return d.Memory.UpdateContact(ctx, row) }, put("contact", row.ID, row))
 }
 func (d *Durable) InsertAddress(ctx context.Context, row domain.ContactAddress) error {

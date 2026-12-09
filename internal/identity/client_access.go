@@ -51,7 +51,21 @@ func (s *Service) GetUser(ctx context.Context, id domain.ID) (domain.User, error
 
 // CreateClientPortalUser inserts a client-only portal account with must_change_password.
 // Authorization (client_access:write and roles) is the caller's job.
-func (s *Service) CreateClientPortalUser(ctx context.Context, actor domain.Principal, name, email string, contact domain.ID, password string) (domain.User, error) {
+func (s *Service) CreateClientPortalUser(ctx context.Context, actor domain.Principal, name, email string, contact domain.ID, password string) (user domain.User, err error) {
+	err = s.withUser(ctx, domain.ID("portal-contact:"+string(contact)), func() error {
+		if _, found, err := s.UserByContact(ctx, contact); err != nil {
+			return err
+		} else if found {
+			return domain.Conflict("contact already has portal access")
+		}
+		var err error
+		user, err = s.createClientPortalUser(ctx, actor, name, email, contact, password)
+		return err
+	})
+	return user, err
+}
+
+func (s *Service) createClientPortalUser(ctx context.Context, actor domain.Principal, name, email string, contact domain.ID, password string) (domain.User, error) {
 	email = normalizeEmail(email)
 	name = strings.TrimSpace(name)
 	if name == "" || email == "" || contact.IsZero() || len([]rune(password)) < minPassword() {
