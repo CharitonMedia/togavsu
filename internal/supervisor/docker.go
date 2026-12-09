@@ -860,22 +860,52 @@ func copyDockerLog(w io.Writer, r io.Reader) error {
 	}
 }
 
+// logSaveLimit bounds one log save, so a slow engine can't hold up the removal
+// and the cleanup that follows it.
+var logSaveLimit = 10 * time.Second
+
+// errLogSaveCutOff marks a save that ran past logSaveLimit.
+var errLogSaveCutOff = errors.New("log save cut off")
+
 // SaveLogs copies a container's logs, stdout and stderr with timestamps, into a dated
 // file in LogDir, so log retention governs them after Docker removes the container.
-// It does nothing without a LogDir. A failure is logged as a warning and never stops
-// the removal that follows.
-func (d *DockerRuntime) SaveLogs(ctx context.Context, id, name string) {
+// label names the file. It does nothing without a LogDir. A failure is logged as a
+// warning, leaves no file and never stops the removal that follows.
+func (d *DockerRuntime) SaveLogs(ctx context.Context, id, label string) {
 	if strings.TrimSpace(d.LogDir) == "" || id == "" {
 		return
 	}
-	if _, err := d.saveLogs(ctx, id, name); err != nil && !errors.Is(err, ErrNotFound) {
+	_, err := d.saveLogs(ctx, id, label)
+	switch {
+	case err == nil, errors.Is(err, ErrNotFound):
+	case errors.Is(err, errLogSaveCutOff):
+		slog.Warn("container logs were not saved before removal: the save was cut off", "container", id, "limit", logSaveLimit, "err", err)
+	default:
 		slog.Warn("container logs were not saved before removal", "container", id, "err", err)
 	}
 }
 
-func (d *DockerRuntime) saveLogs(ctx context.Context, id, name string) (string, error) {
-	ctx, cancel := boundDocker(context.WithoutCancel(ctx), dockerWaitLimit)
+func (d *DockerRuntime) saveLogs(ctx context.Context, id, label string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), logSaveLimit)
 	defer cancel()
+	path, err := d.writeLogFile(ctx, id, label)
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("%w after %s: %v", errLogSaveCutOff, logSaveLimit, err)
+	}
+	return path, err
+}
+
+func (d *DockerRuntime) writeLogFile(ctx context.Context, id, label string) (string, error) {
+	// A container made with a TTY, like the migrate one-shot, sends plain text,
+	// not the stdout and stderr frames of the others.
+	var inspected struct {
+		Config struct {
+			Tty bool `json:"Tty"`
+		} `json:"Config"`
+	}
+	if err := d.call(ctx, http.MethodGet, dockerAPI+"/containers/"+url.PathEscape(id)+"/json", nil, &inspected); err != nil {
+		return "", err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base()+dockerAPI+"/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1&timestamps=1", nil)
 	if err != nil {
 		return "", err
@@ -898,21 +928,25 @@ func (d *DockerRuntime) saveLogs(ctx context.Context, id, name string) (string, 
 	if len(short) > 12 {
 		short = short[:12]
 	}
-	label := logFileLabel(name)
-	path := filepath.Join(d.LogDir, label+"-"+time.Now().UTC().Format("20060102T150405Z")+"-"+logFileLabel(short)+".log")
+	path := filepath.Join(d.LogDir, logFileLabel(label)+"-"+time.Now().UTC().Format("20060102T150405Z")+"-"+logFileLabel(short)+".log")
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
-	copyErr := copyDockerLog(f, res.Body)
+	var copyErr error
+	if inspected.Config.Tty {
+		_, copyErr = io.Copy(f, res.Body)
+	} else {
+		copyErr = copyDockerLog(f, res.Body)
+	}
 	closeErr := f.Close()
 	if err := errors.Join(copyErr, closeErr); err != nil {
-		// Keep what was read; the rest is lost either way once the container goes.
-		return path, err
+		// A part-copied file would read as the whole log, so none is kept.
+		return "", errors.Join(err, os.Remove(path))
 	}
-	if info, err := os.Stat(path); err == nil && info.Size() == 0 {
+	if info, err := os.Stat(path); err != nil || info.Size() == 0 {
 		// A container that never wrote a line leaves no file.
-		return "", os.Remove(path)
+		return "", errors.Join(err, os.Remove(path))
 	}
 	return path, nil
 }
