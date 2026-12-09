@@ -2,9 +2,9 @@ package billing
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
-	"database/sql"
 	"io"
 	"sort"
 	"strconv"
