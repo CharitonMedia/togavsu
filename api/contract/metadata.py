@@ -362,6 +362,16 @@ CORE_EXTENSION_EXCLUSIONS = {
         'a revocable feed link. PRD 8.5: "A read-only iCal feed per user and per firm, with a revocable secret URL". '
         "Its secret is sign-in material for the feed.",
     ),
+    "CalendarAccount": (
+        "calendar_accounts",
+        "provider credentials for calendar sync. Batch 3 PRD 6.6 keeps the key or client secret sealed in settings. "
+        "A module does not link its own rows to a credential record.",
+    ),
+    "CalendarLink": (
+        "calendar_links",
+        "sync wiring between a Togavsu calendar and an outside one, from batch 3 PRD 6.6. The calendar events it "
+        "carries are the target.",
+    ),
     "ProblemReport": ("problem reports", 'system support record. PRD 8.7 System tab: "seat count, audit log viewer, problem reports."'),
     "ModuleAlert": ("module alerts", 'module runtime notice. PRD 8.6: "module alerts (admin; module alerts on the admin dashboard)."'),
     "Module": (
@@ -978,6 +988,15 @@ def require_supported_qualifiers(spec: dict) -> None:
 
 # Byte transport only. The upload record is created by createFileUpload and staged by completeFileUpload.
 EVENT_EXEMPTIONS = {
+    "saveCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
+    "deleteCalendarAccount": "Writes an audit row only. A connected calendar account is sync wiring, not a firm record.",
+    "saveCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+    "deleteCalendarLink": "Writes an audit row only. A linked calendar is sync wiring, not a firm record.",
+    "syncCalendarLink": (
+        "Writes an audit row for the sync. Each event the sync adds, changes, or removes in Togavsu emits its own "
+        "calendar_event action."
+    ),
+    "testCalendarLink": "Writes an audit row and the account's status only. The test event never becomes a Togavsu event.",
     "reportOperatingIntakeWriteFailure": "Logs the failure and sends the missed-charge email only; the approved charge stays recorded.",
     "initPortalPay": "Signs a stateless pay session. The processor module's authorization emits its own event.",
     "chargeOperatingFee": "An outside operating charge. The intake module owns conversion events, or the "
@@ -1099,6 +1118,8 @@ MUTATION_EVENTS = {
     "resetClientAccessPassword": ["client_access.password_reset"],
     "deactivateClientAccess": ["client_access.deactivated"],
     "reactivateClientAccess": ["client_access.reactivated"],
+    "linkExternalEvent": ["calendar_event.linked"],
+    "restoreCalendarEvent": ["calendar_event.restored"],
 }
 
 def ensure_mutation_events(spec: dict) -> None:
