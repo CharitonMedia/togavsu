@@ -128,9 +128,9 @@ func appDB(t *testing.T) (app *sql.DB, super *sql.DB) {
 
 // The running core's stores satisfy the trust interfaces.
 var (
-	_ Practice = (*practice.Durable)(nil)
-	_ Matters  = (*practice.Durable)(nil)
-	_ Users    = (&identity.PG{}).Users()
+	_ Practice     = (*practice.Durable)(nil)
+	_ MatterLister = (*practice.Service)(nil)
+	_ Users        = (&identity.PG{}).Users()
 )
 
 // memWalls reads matter walls from the practice memory store.

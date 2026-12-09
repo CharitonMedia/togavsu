@@ -16,6 +16,9 @@ type MatterList struct {
 	Choices []MatterChoice
 	Full    bool
 	Cap     int
+	// Form, when set, ties the field to the form with that id, for a field that sits
+	// outside its form, such as a table row's inline edit.
+	Form string
 }
 
 // MatterLists are the two lists a page's matter pickers draw from. Readable is every
@@ -89,6 +92,9 @@ func (l MatterList) Field(name, id, empty string, required bool, selected string
 			b.WriteString(` id="` + esc(id) + `"`)
 		}
 		b.WriteString(` name="` + esc(name) + `"`)
+		if l.Form != "" {
+			b.WriteString(` form="` + esc(l.Form) + `"`)
+		}
 		if required {
 			b.WriteString(` required`)
 		}

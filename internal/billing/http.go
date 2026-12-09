@@ -39,6 +39,15 @@ type Handler struct {
 	// (layouts.go). The core sets it to the dashboard; nil draws each screen's declared
 	// arrangement with no setup controls.
 	Layouts pagelayout.Layouts
+	// Matters lists the matters the screens' matter pickers offer. The core sets it to the
+	// practice service; nil leaves each picker a typed matter id box.
+	Matters MatterLister
+}
+
+// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// satisfies it.
+type MatterLister interface {
+	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 // NewHandler parses the billing templates in fsys. fsys may be nil for an API-only handler.

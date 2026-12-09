@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"html/template"
 	"math"
 	"net/http"
 	"net/url"
@@ -13,9 +12,10 @@ import (
 	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/practice"
 )
 
-// The time screens follow the staff portal: the Time entries table with its filters and
+// The time screens follow the PMS: the Time entries table with its filters and
 // totals, the Timers popout (up to billing.timers_active_max timers, pause, reset, discard, then a save
 // review) and the Log time popout. The popouts are fragments the shell loads into its
 // slide-in panel; each also has a full page for a browser without scripts.
@@ -26,7 +26,7 @@ import (
 // Another screen opens Log time with a matter chosen by linking to
 // /billing/time/log?matter_id=ID with data-popout="/billing/ui/log-time?matter_id=ID".
 
-// timeScreenMax is how many entries the table shows, newest first, as the staff portal does.
+// timeScreenMax is how many entries the table shows, newest first, as the PMS does.
 const timeScreenMax = domain.TimeScreenRowsMax
 
 // timeRow is one row of the time entries table.
@@ -46,7 +46,8 @@ type timeRow struct {
 // timeEdit is one row opened for inline editing.
 type timeEdit struct {
 	timeRow
-	Options    template.HTML
+	// Picks is the row's matter picker, tied to the row's edit form.
+	Picks      practice.MatterList
 	Activities []NamedType
 }
 
@@ -66,7 +67,6 @@ type timeScreen struct {
 	Drafts        []TimeEntry // timer drafts that wait for review
 	Filter        timeQuery
 	Staff         []userOption
-	MatterFilter  template.HTML
 	MatterLabel   string
 	Count         int
 	Hours, Value  string
@@ -79,7 +79,6 @@ type timeScreen struct {
 type logForm struct {
 	MatterID    domain.ID
 	Matter      string
-	Options     template.HTML
 	Users       []userOption
 	Date        string
 	Hours       string
@@ -99,8 +98,10 @@ type timerCard struct {
 	Seconds     int64
 	Clock       string
 	Description string
-	Options     template.HTML
-	// NoMatter is a timer started before its matter was picked, as the staff portal allows.
+	// MatterID is the timer's matter; Picks keeps it listed even when it's closed.
+	MatterID domain.ID
+	Picks    practice.MatterList
+	// NoMatter is a timer started before its matter was picked, as the PMS allows.
 	NoMatter bool
 }
 
@@ -110,7 +111,8 @@ type timerReview struct {
 	Matter      string
 	Clock       string
 	Hours       string
-	Options     template.HTML
+	Picks       practice.MatterList
+	Selected    string
 	Users       []userOption
 	Date        string
 	Activity    string
@@ -126,14 +128,13 @@ type timerReview struct {
 
 // timersPanel is the Timers popout.
 type timersPanel struct {
-	Cards      []timerCard
-	Review     *timerReview
-	Used, Max  int
-	Full       bool
-	CanWrite   bool
-	AddOptions template.HTML
-	Notice     string
-	Error      string
+	Cards     []timerCard
+	Review    *timerReview
+	Used, Max int
+	Full      bool
+	CanWrite  bool
+	Notice    string
+	Error     string
 }
 
 func isHX(r *http.Request) bool { return r.Header.Get("HX-Request") == "true" }
@@ -228,17 +229,6 @@ func staffUser(u domain.User) bool {
 		}
 	}
 	return false
-}
-
-// readableMatters lists every matter the caller can see, closed ones too, for the filter.
-func (h *Handler) readableMatters(ctx context.Context, p domain.Principal) []domain.Matter {
-	var out []domain.Matter
-	for _, m := range h.Svc.picksByNumber() {
-		if ok, err := h.Svc.visible(ctx, p, m.ID); err == nil && ok {
-			out = append(out, domain.Matter{Meta: domain.Meta{ID: m.ID}, Number: m.Number, Name: m.Name, Status: m.Status})
-		}
-	}
-	return out
 }
 
 // rowNamer fills the table's names, reading each matter, person and client once.
@@ -355,9 +345,7 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 	pg.Title, pg.Time = "Time Entries", rows
 	pg.Activities = h.typeNames(ctx, p, false, pg)
 	pg.CanWrite = h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, "") == nil
-	if pg.CanWrite {
-		pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
-	}
+	h.pickers(ctx, p, pg)
 	n := h.namer(ctx, p, pg)
 	v := timeScreen{Filter: qf, Count: len(rows), Limit: timeScreenMax, Truncated: len(rows) >= timeScreenMax}
 	var minutes, wipMinutes int64
@@ -388,11 +376,9 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 			v.Staff = append(v.Staff, userOption{ID: domain.ID(qf.UserID), Name: n.user(domain.ID(qf.UserID)), Selected: true})
 		}
 	}
-	readable := h.readableMatters(ctx, p)
-	v.MatterFilter = matterOptions(readable, domain.ID(qf.MatterID))
-	for _, m := range readable {
-		if m.ID == domain.ID(qf.MatterID) {
-			v.MatterLabel = strings.TrimSpace(m.Number + " " + m.Name)
+	for _, c := range pg.Matters.Readable.Choices {
+		if c.ID == domain.ID(qf.MatterID) {
+			v.MatterLabel = c.Label
 		}
 	}
 	pg.TimeView = v
@@ -403,21 +389,24 @@ func (h *Handler) timePage(_ http.ResponseWriter, r *http.Request, p domain.Prin
 // newLogForm is a blank Log time form, matter chosen when the caller may log time on it.
 func (h *Handler) newLogForm(ctx context.Context, p domain.Principal, pg *page, matter domain.ID) logForm {
 	f := logForm{Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Billable: true, Hint: incrementHint(h.Svc.incrementMinutes(ctx))}
-	for _, m := range pg.Matters {
-		if m.ID == matter && !matter.IsZero() {
-			f.MatterID, f.Matter = m.ID, strings.TrimSpace(m.Number+" "+m.Name)
-			if full, err := h.Svc.d.Practice.Matter(ctx, m.ID); err == nil && full.BillingType == "flat" {
+	for _, c := range pg.Matters.Pickable.Choices {
+		if c.ID == matter && !matter.IsZero() {
+			f.MatterID, f.Matter = c.ID, c.Label
+			if full, err := h.Svc.d.Practice.Matter(ctx, c.ID); err == nil && full.BillingType == "flat" {
 				f.Flat, f.Billable = true, false
 			}
 		}
 	}
-	f.Options = matterOptions(pg.Matters, f.MatterID)
 	return f
 }
 
 // logFormFrom keeps what the person typed when a Log time form is refused.
 func (h *Handler) logFormFrom(ctx context.Context, p domain.Principal, pg *page, r *http.Request, err error) logForm {
 	f := h.newLogForm(ctx, p, pg, domain.ID(r.FormValue("matter_id")))
+	if f.MatterID.IsZero() {
+		// Keep a typed matter id the picker doesn't list.
+		f.MatterID = domain.ID(strings.TrimSpace(r.FormValue("matter_id")))
+	}
 	f.Users = h.staffOptions(ctx, p, domain.ID(r.FormValue("user_id")))
 	f.Date, f.Hours, f.Description = r.FormValue("worked_on"), r.FormValue("hours"), r.FormValue("description")
 	f.Activity, f.Billable = r.FormValue("activity_type_id"), r.FormValue("billable") != ""
@@ -442,7 +431,7 @@ func (h *Handler) logPage(_ http.ResponseWriter, r *http.Request, p domain.Princ
 		return "", domain.Forbidden("time")
 	}
 	pg.Activities = h.typeNames(ctx, p, false, pg)
-	pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
+	h.pickers(ctx, p, pg)
 	pg.Log = h.newLogForm(ctx, p, pg, domain.ID(q(r, "matter_id")))
 	return "time_log.html", nil
 }
@@ -470,8 +459,7 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 		CanWrite: h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, "") == nil, Notice: pg.Notice, Error: pg.Error}
 	pg.Activities = h.typeNames(ctx, p, false, pg)
 	if tp.CanWrite {
-		pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
-		tp.AddOptions = matterOptions(pg.Matters, "")
+		h.pickers(ctx, p, pg)
 	}
 	now := h.Svc.now()
 	for _, t := range timers {
@@ -482,19 +470,20 @@ func (h *Handler) fillTimers(ctx context.Context, p domain.Principal, pg *page, 
 			label = strings.TrimSpace(m.Number + " " + m.Name)
 		}
 		secs := t.Seconds(now)
-		card := timerCard{ID: t.ID, Matter: label, Running: t.RunningSince != nil, Seconds: secs, Clock: clock(secs), Description: t.Description, NoMatter: t.MatterID.IsZero()}
+		card := timerCard{ID: t.ID, Matter: label, Running: t.RunningSince != nil, Seconds: secs, Clock: clock(secs), Description: t.Description,
+			MatterID: t.MatterID, NoMatter: t.MatterID.IsZero()}
 		if tp.CanWrite {
-			card.Options = matterOptions(h.editMatters(ctx, p, domain.ResTime, t.MatterID), t.MatterID)
+			card.Picks = keepMatter(pg.Matters.Pickable, pg.Matters.Readable, t.MatterID)
 		}
 		tp.Cards = append(tp.Cards, card)
 		if t.ID == review && tp.CanWrite {
 			inc := h.Svc.incrementMinutes(ctx)
 			n := incrementsFor(secs, inc)
 			rv := &timerReview{ID: t.ID, Matter: label, Clock: clock(secs), Hours: hrs(int64(n * inc)), Increments: n,
-				Options: card.Options, Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Activity: t.ActivityType,
+				Picks: card.Picks, Selected: string(t.MatterID), Users: h.staffOptions(ctx, p, p.UserID), Date: pg.Today, Activity: t.ActivityType,
 				Description: t.Description, Billable: m.BillingType != "flat", Flat: m.BillingType == "flat", Hint: incrementHint(inc)}
 			if form != nil {
-				rv.Options = matterOptions(h.editMatters(ctx, p, domain.ResTime, t.MatterID), domain.ID(form.Get("matter_id")))
+				rv.Selected = form.Get("matter_id")
 				rv.Users = h.staffOptions(ctx, p, domain.ID(form.Get("user_id")))
 				rv.Date, rv.Hours, rv.Description = form.Get("worked_on"), form.Get("hours"), form.Get("description")
 				rv.Shown = form.Get("hours_shown")
@@ -631,7 +620,10 @@ func (h *Handler) saveForm(r *http.Request) (TimeInput, error) {
 func (h *Handler) editRow(ctx context.Context, p domain.Principal, pg *page, e TimeEntry) timeEdit {
 	acts := h.typeNames(ctx, p, false, pg, e.ActivityType)
 	row := h.namer(ctx, p, pg).row(e)
-	return timeEdit{timeRow: row, Options: matterOptions(h.editMatters(ctx, p, domain.ResTime, e.MatterID), e.MatterID), Activities: acts}
+	h.pickers(ctx, p, pg)
+	picks := keepMatter(pg.Matters.Pickable, pg.Matters.Readable, e.MatterID)
+	picks.Form = "edit-" + string(e.ID)
+	return timeEdit{timeRow: row, Picks: picks, Activities: acts}
 }
 
 func (h *Handler) timeRoutes(mux *http.ServeMux,
@@ -670,7 +662,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		pg.CanWrite = h.Svc.allow(ctx, p, domain.ResTime, domain.ActionWrite, "") == nil
 		if pg.CanWrite {
 			pg.Activities = h.typeNames(ctx, p, false, pg)
-			pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
+			h.pickers(ctx, p, pg)
 		}
 		pg.Log = h.newLogForm(ctx, p, pg, domain.ID(q(r, "matter_id")))
 		return "log_panel", pg, nil
@@ -733,7 +725,7 @@ func (h *Handler) timeRoutes(mux *http.ServeMux,
 		pg := h.basePage(w, r, p)
 		pg.CanWrite = true
 		pg.Activities = h.typeNames(ctx, p, false, pg)
-		pg.Matters = h.writableMatters(ctx, p, domain.ResTime)
+		h.pickers(ctx, p, pg)
 		pg.Log = h.logFormFrom(ctx, p, pg, r, err)
 		h.fragment(w, "log_panel", pg)
 	})

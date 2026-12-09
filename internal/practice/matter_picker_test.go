@@ -121,3 +121,16 @@ func TestMatterListFieldKeepsUnlistedChoice(t *testing.T) {
 		t.Fatalf("empty list: %s", got)
 	}
 }
+
+// Form ties a field that sits outside its form, as an inline table edit does, in both
+// the select and the matter id box.
+func TestMatterListFieldForm(t *testing.T) {
+	l := MatterList{Cap: 5, Form: "edit-t1", Choices: []MatterChoice{{ID: "m-1", Label: "2026-0001 · A"}}}
+	if got := string(l.Field("matter_id", "", "Matter", true, "m-1")); !strings.HasPrefix(got, `<select name="matter_id" form="edit-t1" required>`) {
+		t.Fatalf("select: %s", got)
+	}
+	l.Choices = nil
+	if got := string(l.Field("matter_id", "", "Matter", true, "")); !strings.HasPrefix(got, `<input name="matter_id" form="edit-t1" required list=`) {
+		t.Fatalf("id box: %s", got)
+	}
+}
