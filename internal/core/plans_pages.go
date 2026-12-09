@@ -65,6 +65,9 @@ func planProblem(err error) string {
 		return pay.Message
 	}
 	var api *domain.APIError
+	if errors.As(err, &api) && api.Code == domain.CodeNotFound {
+		return "Togavsu couldn't find that payment plan or matter, or you don't have access to it."
+	}
 	if errors.As(err, &api) && api.Message != "" {
 		msg := api.Message
 		if !strings.HasSuffix(msg, ".") {
@@ -104,6 +107,16 @@ func planOutcome(w http.ResponseWriter, r *http.Request, portal bool, title, mes
 		return
 	}
 	frame.Write(w, r, pg)
+}
+
+// planFail shows a plan page's error as a page: in the staff shell, or on the bare portal
+// page for a client, with the status the error carries.
+func planFail(w http.ResponseWriter, r *http.Request, portal bool, err error) {
+	back := planLink{"/billing", "Open Billing"}
+	if portal {
+		back = planLink{"/portal", "Open the client portal"}
+	}
+	planOutcome(w, r, portal, "Payment plan", "", err, back)
 }
 
 // pageKey is a fresh idempotency key for one rendered form.
@@ -286,7 +299,7 @@ func (a *App) planFormView(ctx context.Context, r *http.Request, p domain.Princi
 func (a *App) renderPlanForm(w http.ResponseWriter, r *http.Request, title string, view planFormView) {
 	var buf bytes.Buffer
 	if err := planForm.Execute(&buf, view); err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String())}
@@ -299,7 +312,7 @@ func (a *App) renderPlanForm(w http.ResponseWriter, r *http.Request, title strin
 func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	matter := domain.ID(r.URL.Query().Get("matter_id"))
@@ -309,7 +322,7 @@ func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/new", billing.PlanInput{MatterID: matter})
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	a.renderPlanForm(w, r, "New payment plan", view)
@@ -319,17 +332,17 @@ func (a *App) newPlanPage(w http.ResponseWriter, r *http.Request) {
 func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action string, save func(ctx context.Context, p domain.Principal, in billing.PlanInput) (billing.PaymentPlan, error), done func(plan billing.PaymentPlan) string) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	if err := r.ParseForm(); err != nil {
-		writeErr(w, domain.Invalid("form", "The form couldn't be read. Reload the page and try again."))
+		planFail(w, r, false, domain.Invalid("form", "The form couldn't be read. Reload the page and try again."))
 		return
 	}
 	in, inErr := planInput(r)
 	view, err := a.planFormView(r.Context(), r, p, action, in)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	if inErr != nil {
@@ -350,7 +363,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 		return
 	}
 	if err := a.scopes(r, "payments:write"); err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	raw, _ := json.Marshal(in)
@@ -369,7 +382,7 @@ func (a *App) planFormPost(w http.ResponseWriter, r *http.Request, title, action
 	}
 	plan, err := resultPlan(res)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	planOutcome(w, r, false, title, done(plan), nil,
@@ -398,12 +411,12 @@ func (a *App) newPlanPost(w http.ResponseWriter, r *http.Request) {
 func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	if plan.Status != billing.PlanOffered {
@@ -414,7 +427,7 @@ func (a *App) editPlanPage(w http.ResponseWriter, r *http.Request) {
 		InstallmentCount: plan.InstallmentCount, Interval: plan.Interval, FirstOn: plan.FirstOn, Destination: plan.Destination, InvoiceIDs: plan.InvoiceIDs, Note: plan.Note}
 	view, err := a.planFormView(r.Context(), r, p, "/billing/plans/"+string(plan.ID)+"/edit", in)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	a.renderPlanForm(w, r, "Change payment plan", view)
@@ -475,12 +488,12 @@ var staffPlanPage = template.Must(template.New("plan").Funcs(planFuncs).Parse(`{
 func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	phone, _ := a.Settings.Get(r.Context(), "payments.plan_allow_staff_enrollment")
@@ -491,7 +504,7 @@ func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
 	}
 	var buf bytes.Buffer
 	if err := staffPlanPage.Execute(&buf, view); err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	frame.Write(w, r, frame.Page{Title: "Payment plan", Area: "billing", Body: template.HTML(buf.String())})
@@ -501,7 +514,7 @@ func (a *App) staffPlanPage(w http.ResponseWriter, r *http.Request) {
 func (a *App) staffPlanAction(w http.ResponseWriter, r *http.Request, title, op string, act func(ctx context.Context, p domain.Principal, id domain.ID) (billing.PaymentPlan, error), done string) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	id := planID(r)
@@ -511,7 +524,7 @@ func (a *App) staffPlanAction(w http.ResponseWriter, r *http.Request, title, op 
 		return
 	}
 	if err := a.scopes(r, "payments:write"); err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	formKey(r)
@@ -528,7 +541,7 @@ func (a *App) staffPlanAction(w http.ResponseWriter, r *http.Request, title, op 
 	}
 	plan, err := resultPlan(res)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	planOutcome(w, r, false, title, done, nil, back, planLink{"/practice/matters/" + string(plan.MatterID), "Back to the matter"})
@@ -588,13 +601,13 @@ var planCard = template.Must(template.New("card").Funcs(planFuncs).Parse(`<link 
 func (a *App) renderPlanCard(w http.ResponseWriter, r *http.Request, title string, view planCardView) {
 	hosted, err := a.hostedFieldsHeaders(w, r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, view.Portal, err)
 		return
 	}
 	view.Hosted, view.CSRF, view.Key = hosted, csrfOf(r), pageKey()
 	var buf bytes.Buffer
 	if err := planCard.Execute(&buf, view); err != nil {
-		writeErr(w, err)
+		planFail(w, r, view.Portal, err)
 		return
 	}
 	pg := frame.Page{Title: title, Area: "billing", Body: template.HTML(buf.String()), Scripts: []string{"/portal/plans/hostedfields.js"}}
@@ -619,7 +632,7 @@ func tokenForm(r *http.Request) (billing.AuthorizeInput, error) {
 func (a *App) planCardPost(w http.ResponseWriter, r *http.Request, portal bool, title, op string, body any, call func(ctx context.Context, p domain.Principal) (billing.PaymentPlan, error), done string, links ...planLink) {
 	p, err := a.paymentCaller(r, "payments:write")
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, portal, err)
 		return
 	}
 	raw, _ := json.Marshal(body)
@@ -671,12 +684,12 @@ func (p *planRecorder) WriteHeader(code int) { p.code = code }
 func (a *App) phonePlanPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	back := "/billing/plans/" + string(plan.ID)
@@ -705,12 +718,12 @@ func (a *App) phonePlanPost(w http.ResponseWriter, r *http.Request) {
 func (a *App) takeInstallmentPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.staffPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, false, err)
 		return
 	}
 	back := "/billing/plans/" + string(plan.ID)
@@ -769,12 +782,12 @@ var portalPlanSummary = template.Must(template.New("portal").Funcs(planFuncs).Pa
 func (a *App) portalPlanPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.clientPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	self := domain.PortalPlanPath(plan.ID)
@@ -786,7 +799,7 @@ func (a *App) portalPlanPage(w http.ResponseWriter, r *http.Request) {
 	view := portalPlanView{Plan: plan, CSRF: csrfOf(r), Key: pageKey(), Running: plan.Status == billing.PlanActive || plan.Status == billing.PlanPastDue}
 	var buf bytes.Buffer
 	if err := portalPlanSummary.Execute(&buf, view); err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -797,7 +810,7 @@ func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {
 	id := planID(r)
 	back := planLink{domain.PortalPlanPath(id), "Open your payment plan"}
 	if _, err := a.clientPlanCaller(r); err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	in, err := tokenForm(r)
@@ -813,12 +826,12 @@ func (a *App) portalPlanPost(w http.ResponseWriter, r *http.Request) {
 func (a *App) portalMethodPage(w http.ResponseWriter, r *http.Request) {
 	p, err := a.clientPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	plan, err := a.Billing.GetPlan(r.Context(), p, planID(r))
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	self := domain.PortalPlanPath(plan.ID)
@@ -833,7 +846,7 @@ func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {
 	id := planID(r)
 	back := planLink{domain.PortalPlanPath(id), "Open your payment plan"}
 	if _, err := a.clientPlanCaller(r); err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	in, err := tokenForm(r)
@@ -849,7 +862,7 @@ func (a *App) portalMethodPost(w http.ResponseWriter, r *http.Request) {
 func (a *App) portalCancelPost(w http.ResponseWriter, r *http.Request) {
 	p, err := a.clientPlanCaller(r)
 	if err != nil {
-		writeErr(w, err)
+		planFail(w, r, true, err)
 		return
 	}
 	id := planID(r)

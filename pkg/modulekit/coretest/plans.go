@@ -103,7 +103,7 @@ func (l *LawPay) serveRecurring(w http.ResponseWriter, r *http.Request) bool {
 	case occurrences && r.Method == http.MethodGet:
 		list := make([]map[string]any, 0, len(rec.Occurrences))
 		for _, o := range rec.Occurrences {
-			row := map[string]any{"id": o.ID, "status": o.Status, "due_date": o.DueDate, "amount": o.Amount, "attempts": 1, "transactions": []map[string]string{}}
+			row := map[string]any{"id": o.ID, "status": o.Status, "due_date": o.DueDate, "amount": o.Amount, "transactions": []map[string]string{}}
 			if o.TransactionID != "" {
 				row["transactions"] = []map[string]string{{"id": o.TransactionID, "status": "COMPLETED"}}
 			}
