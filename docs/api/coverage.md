@@ -276,6 +276,10 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | trust-reconciliation | `GET` | `/api/v1/trust/matches/{match_id}` | `getTrustMatch` | required:getTrustMatch | admin, attorney, staff, accountant | trust:read |
 | trust-reconciliation | `POST` | `/api/v1/trust/matches/{match_id}/unmatch` | `unmatchTrustEntries` | required:unmatchTrustEntries | admin, attorney, staff, accountant | trust:write |
 | trust-reconciliation | `GET` | `/api/v1/trust/match-suggestions` | `listTrustMatchSuggestions` | required:listTrustMatchSuggestions | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `sign_reconciliation` | required:sign_reconciliation | admin, attorney, staff, accountant | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/signoff` | `getReconciliationSignoff` | required:getReconciliationSignoff | admin, attorney, staff, accountant | trust:read |
+| trust-reconciliation | `POST` | `/api/v1/trust/reconciliations/{reconciliation_id}/reopen` | `reopenTrustReconciliation` | required:reopenTrustReconciliation | admin | trust:write |
+| trust-reconciliation | `GET` | `/api/v1/trust/reconciliations/{reconciliation_id}/report` | `getReconciliationReport` | required:getReconciliationReport | admin, attorney, staff, accountant | trust:read |
 | calendar | `GET` | `/api/v1/calendar-events` | `listCalendarEvent` | required:listCalendarEvent | admin, attorney, staff | calendar:read |
 | calendar | `POST` | `/api/v1/calendar-events` | `createCalendarEvent` | required:createCalendarEvent | admin, attorney, staff | calendar:write |
 | calendar | `GET` | `/api/v1/calendar-events/{calendar_event_id}` | `getCalendarEvent` | required:getCalendarEvent | admin, attorney, staff | calendar:read |
@@ -516,4 +520,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 510.
+Operations: 514.

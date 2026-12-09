@@ -1424,6 +1424,8 @@ func altValue(d settings.Definition) (string, bool) {
 		}
 		raw, _ := json.Marshal(append(list, `^X\d+$`))
 		return string(raw), true
+	case "role_list":
+		return "attorney,admin,accountant", true
 	}
 	if d.Key == "notifications.defaults" {
 		return `{"email":["trust_flag","update_failure"],"email_locked":["trust_flag"],"in_app":["trust_flag","deadline_reminder","replenishment","matter_assignment","update_failure","module_alert"]}`, true

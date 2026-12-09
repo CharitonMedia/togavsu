@@ -10613,3 +10613,6 @@ if __name__ == "__main__":
 # matching are the only trust writes an accountant may make; the ledger stays closed to
 # them. Kept at the end of the file so the runtime fixtures' line numbers hold.
 ACCOUNTANT_BANK_WRITES = {"import_bank_statement", "previewBankStatement", "match_trust_entries", "unmatchTrustEntries"}
+# Batch 3 PRD 7.10: the accountant "signs only if the firm adds it to
+# trust.recon_signoff_roles", so the route lists the role and the service checks the setting.
+ACCOUNTANT_BANK_WRITES |= {"sign_reconciliation"}
