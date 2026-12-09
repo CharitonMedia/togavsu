@@ -1161,7 +1161,7 @@ class ContractTest(unittest.TestCase):
         rows = {item["key"]: item for item in self.spec["x-togavsu-settings"]}
         # Go's settings registry has the backup passphrase as a secret on the Backups tab.
         passphrase = rows["backups.passphrase"]
-        self.assertEqual((passphrase["type"], passphrase["tab"], passphrase["secret"]), ("string", "backups", True))
+        self.assertEqual((passphrase["type"], passphrase["tab"], passphrase["secret"]), ("string", "backups_and_logs", True))
         for key, expected in PRD_SETTING_DEFAULTS.items():
             self.assertIn(key, rows, key)
             self.assertEqual(rows[key]["default"], expected, key)
