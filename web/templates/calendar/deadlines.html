@@ -8,7 +8,8 @@
   <summary class="button primary">New deadline</summary>
   <form method="post" action="/calendar/deadlines">
     <input type="hidden" name="csrf" value="{{.V.CSRF}}">
-    <label>Matter id <input name="matter_id" size="38" required></label>
+    {{if .V.HasMatters}}<label>Matter <select name="matter_id" required><option value="">Select matter</option>{{.V.MatterOptions ""}}</select></label>
+    {{else}}<label>Matter id <input name="matter_id" size="38" required></label>{{end}}
     <label>Title <input name="title" required></label>
     <label>Due <input type="date" name="due_on" required></label>
     <label>Responsible user id (blank means you) <input name="responsible_user_id" size="38"></label>
@@ -29,7 +30,8 @@
     </select>
   </label>
   <label><input type="checkbox" name="include_overdue" value="true"{{if .IncludeOverdue}} checked{{end}}> Include overdue</label>
-  <label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38"></label>
+  {{if $.V.HasMatters}}<label>Matter <select name="matter_id"><option value="">All matters</option>{{$.V.MatterOptions .MatterID}}</select></label>
+  {{else}}<label>Matter id <input name="matter_id" value="{{.MatterID}}" size="38"></label>{{end}}
   {{if .ResponsibleUserID}}<input type="hidden" name="responsible_user_id" value="{{.ResponsibleUserID}}">{{end}}
   <button type="submit">Filter</button>
 </form>

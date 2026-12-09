@@ -1588,7 +1588,7 @@ def publish_page_sizes(spec: dict) -> None:
                 parameter["description"] = (
                     "Page size. The published maximum is the registry ceiling for api.max_page_size, 10000. "
                     "The active cap is the current api.max_page_size, 200 by default, and a limit above that cap is refused; "
-                    "file and help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, "
+                    "help lists cut it down to the cap instead. The default is api.page_size, 50 on a new install, "
                     "and can't go past the active cap. An admin change applies on the next request."
                 )
                 operation["x-togavsu-access"]["page_size_setting"] = "api.page_size"

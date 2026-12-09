@@ -242,7 +242,7 @@ func (s *Service) sheetUnits(w *work) ([]unitSpec, *precheck, error) {
 	for k := range sheets {
 		sh := sheets[k]
 		out = append(out, unitSpec{Name: "sheet " + strconv.Itoa(k+one), Run: func(ctx context.Context, _ bool) (unitWork, error) {
-			// A sheet that reads is accepted, as in the staff portal; the counts are a note.
+			// A sheet that reads is accepted; the counts are a note.
 			table := markdownTable(sh.Rows)
 			gotRows, gotCols := tableShape(table)
 			return unitWork{
@@ -613,7 +613,7 @@ func (s *Service) wordUnits(w *work) ([]unitSpec, *precheck, error) {
 		if err != nil {
 			return unitWork{Method: "wordcraft-cli"}, err
 		}
-		// A usable conversion is accepted, as in the staff portal. The word and page
+		// A usable conversion is accepted. The word and page
 		// counts are kept as a note on the unit; they are never a pass or fail.
 		gotWords := len(strings.Fields(stripMarkdown(md)))
 		result := fmt.Sprintf("converted: words %d (converter says %d) pages %d", gotWords, words, pages)
@@ -679,7 +679,7 @@ func stripMarkdown(md string) string { return reMarkdownMarks.ReplaceAllString(m
 
 // ---- PDF pages ----
 
-// ocrPrompt is the staff portal's page prompt (convert_local.PROMPT).
+// ocrPrompt asks the OCR model for one page as Markdown.
 const ocrPrompt = "Transcribe this document page to clean GitHub-flavored Markdown. Preserve headings, tables, form fields, stamps, and signature/notary blocks exactly as written. Do not summarize or add commentary. Output ONLY the Markdown."
 
 // A text layer is worth keeping as it is when it has at least layerMinChars
@@ -693,7 +693,7 @@ const (
 
 const layerPunct = ".,;:!?'\"`()[]{}<>-_/\\|@#$%&*+=~^"
 
-// usableLayer is the staff portal's usable-text test, used for a PDF's text layer and
+// usableLayer reports whether text is usable, for a PDF's text layer and
 // for a Tesseract read.
 func usableLayer(text string) bool {
 	if text == "" {
@@ -739,7 +739,7 @@ func (w *work) pagePart(k int) (Part, bool, error) {
 	return Part{MediaType: "application/pdf", Name: fmt.Sprintf("page-%d.pdf", k+one), Data: onePage}, false, nil
 }
 
-// pageUnit reads one PDF page as the staff portal does. A page with a usable text
+// pageUnit reads one PDF page. A page with a usable text
 // layer is kept as it is, with no model call and no second read. Any other page goes
 // to the OCR model, and the answer is accepted when the model answers. On the final
 // attempt, after the retries, the page goes to Tesseract (kept when its read is usable
@@ -824,7 +824,7 @@ func (s *Service) photoUnit(w *work) unitSpec {
 	}}
 }
 
-// readPhoto describes one photo as the staff portal does: the vision model's answer is
+// readPhoto describes one photo: the vision model's answer is
 // kept when it is readable JSON with a description. On the final attempt the photo
 // goes to Tesseract (kept when it reads usable text) and then to the second vision
 // model. The photo's EXIF date, camera and location are added to whatever is kept.
@@ -1162,7 +1162,7 @@ func (s *Service) transcriptUnit(w *work, audio audioChunks) unitSpec {
 	}}
 }
 
-// transcriptLines is a transcript as the staff portal prints it: one line per
+// transcriptLines prints a transcript: one line per
 // segment, [hh:mm:ss] then the speaker, if known, then what was said.
 func transcriptLines(t transcript) string {
 	var b strings.Builder
@@ -1195,10 +1195,10 @@ type screenFrame struct {
 const unitWriteUp = "write-up"
 
 // fallbackFrames is how many evenly spaced frames of a segment the second vision model
-// sees on the final attempt (the staff portal's _evenly(batch, 10)).
+// sees on the final attempt.
 const fallbackFrames = zero + 10
 
-// videoUnits reads a video as the staff portal does: the sound for the transcript,
+// videoUnits reads a video: the sound for the transcript,
 // then one unit per doctender.video_segment of frames (one frame every
 // doctender.video_frame_interval, 120 frames for two minutes) each read in one vision
 // call, then one write-up of the whole recording. A Zoom recording gets the transcript
@@ -1312,7 +1312,7 @@ func (s *Service) segmentUnit(w *work, n int, from, to, interval time.Duration,
 	}}
 }
 
-// segmentPrompt is the staff portal's frame-sequence instruction (process_video.vision).
+// segmentPrompt asks the vision model to describe one segment's frames in order.
 func segmentPrompt(got []Frame, interval time.Duration) string {
 	first, last := int(math.Round(got[zero].At.Seconds())), int(math.Round(got[len(got)-one].At.Seconds()))
 	fps := float64(secondUnit) / float64(interval)
@@ -1366,7 +1366,7 @@ const (
 var reTMark = regexp.MustCompile(`(?i)\bt=\s*(\d+)(?:\s*s\b)?(?:\s*([\x{2013}\x{2014}\-])\s*(?:t=\s*)?(\d+)(?:\s*s\b)?)?(\s+onward\b)?`)
 
 // convertTMarks turns every t= time a vision answer gives into m:ss, and drops bold
-// markers (the staff portal's convert_t_marks).
+// markers.
 func convertTMarks(text string) string {
 	out := reTMark.ReplaceAllStringFunc(text, func(m string) string {
 		g := reTMark.FindStringSubmatch(m)
@@ -1383,10 +1383,10 @@ func convertTMarks(text string) string {
 	return strings.ReplaceAll(out, "**", "")
 }
 
-// writeUpSections are the write-up's sections, in order (the staff portal's _unified).
+// writeUpSections are the write-up's sections, in order.
 var writeUpSections = []string{"Overview", "Chronological account", "Key moments", "Gaps and inconsistencies"}
 
-// writeUpPrompt is the staff portal's write-up instruction (unified_prompt). The
+// writeUpPrompt asks for a video's write-up in writeUpSections order. The
 // recording's length and date are its only substitutions.
 func writeUpPrompt(length float64, recorded string) string {
 	when := ""
@@ -1492,8 +1492,7 @@ var (
 	reSectionHead = regexp.MustCompile(`^(#{1,6})\s+(.*)$`)
 )
 
-// postprocessWriteUp unwraps heading markup and replaces an em dash with a comma (the
-// staff portal's postprocess_writeup).
+// postprocessWriteUp unwraps heading markup and replaces an em dash with a comma.
 func postprocessWriteUp(text string) string {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,6 +173,23 @@ func (s *Service) matterReadable(ctx context.Context, p domain.Principal, matter
 	}
 	return domain.Decide(p, domain.AccessInput{Resource: domain.ResMatter, Action: domain.ActionRead, MatterID: matter,
 		Walled: view.Walled, WallAllows: view.Allows, ClientMatter: view.ClientMatter, SharedWithClient: view.ClientMatter}).Allow
+}
+
+// ReadableMatters lists the matters p can read, for a matter picker. A walled matter p
+// isn't on is left out.
+func (s *Service) ReadableMatters(ctx context.Context, p domain.Principal) ([]MatterInfo, error) {
+	all, err := s.d.Matters.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MatterInfo, 0, len(all))
+	for _, m := range all {
+		if s.matterReadable(ctx, p, m.ID) {
+			out = append(out, m)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Number < out[j].Number })
+	return out, nil
 }
 
 // matterWalled reports whether the matter has a wall at all. Mail to a list (admins,

@@ -1262,6 +1262,10 @@ type adminView struct {
 	AICalls          any
 	MigrationPreview []MigrationPreviewRow
 	MigrationNotice  string
+	// MigrationMatters feeds the Opening invoices matter picker. MigrationHasMatters is
+	// false when matters can't be listed, and the form takes a typed matter id.
+	MigrationMatters    []MigrationMatter
+	MigrationHasMatters bool
 	// Layout is the viewer's arrangement of this tab's panels (admin_layout.go).
 	Layout pagelayout.Arrangement
 	csrf   string
@@ -1398,6 +1402,9 @@ func (h *Handler) adminPage(w http.ResponseWriter, r *http.Request, p domain.Pri
 				}
 				if rows, ok := mp["preview"].([]MigrationPreviewRow); ok {
 					v.MigrationPreview = rows
+				}
+				if rows, ok := mp["matters"].([]MigrationMatter); ok {
+					v.MigrationMatters, v.MigrationHasMatters = rows, true
 				}
 			}
 		}

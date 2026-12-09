@@ -934,6 +934,9 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 	// CORE-37: document of record replaces a rendered invoice for opening imports.
 	// Explicit PDF negotiation (including MCP) streams bytes. Browser/default requests
 	// redirect to the pinned version, checked through the same file access rules.
+	// confirm_quarantine works like confirm on a file version download: any caller who
+	// can read the file may confirm, and confirming opens no file the caller can't read.
+	confirm := quarantineConfirmed(r)
 	if inv.Imported && !inv.DocumentOfRecordFileID.IsZero() {
 		if r.Header.Get("Accept") != "application/pdf" {
 			path, pathErr := h.Svc.DocumentOfRecordURL(r.Context(), p, inv)
@@ -941,10 +944,13 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 				writeErr(w, pathErr)
 				return
 			}
+			if confirm {
+				path += "?confirm=true"
+			}
 			http.Redirect(w, r, path, http.StatusSeeOther)
 			return
 		}
-		pdf, inv, err = h.Svc.DocumentOfRecordPDF(r.Context(), p, inv.ID)
+		pdf, inv, err = h.Svc.DocumentOfRecordPDF(r.Context(), p, inv.ID, confirm)
 	} else {
 		pdf, inv, err = h.Svc.InvoicePDF(r.Context(), p, inv.ID)
 	}
@@ -955,6 +961,12 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="invoice-`+strings.Map(safeName, inv.Number)+`.pdf"`)
 	_, _ = w.Write(pdf)
+}
+
+// quarantineConfirmed reads getInvoicePdf's confirm_quarantine query the way the files
+// download reads confirm: only the exact value true confirms.
+func quarantineConfirmed(r *http.Request) bool {
+	return r.URL.Query().Get("confirm_quarantine") == "true"
 }
 
 func safeName(r rune) rune {

@@ -56,6 +56,36 @@ type view struct {
 	// Page is the layout page id; Layout is the viewer's arrangement of its panels.
 	Page   string
 	Layout pagelayout.Arrangement
+	// Matters feeds the matter pickers. HasMatters is false when matters can't be
+	// listed, and the forms take a typed matter id instead.
+	Matters    []MatterChoice
+	HasMatters bool
+}
+
+// MatterOptions renders the matter picker's options, marking selected. It builds one
+// string so a long matter list stays cheap to draw.
+func (v view) MatterOptions(selected string) template.HTML {
+	var b strings.Builder
+	b.Grow(len(v.Matters) * 96)
+	for _, m := range v.Matters {
+		b.WriteString(`<option value="`)
+		b.WriteString(template.HTMLEscapeString(string(m.ID)))
+		if string(m.ID) == selected {
+			b.WriteString(`" selected>`)
+		} else {
+			b.WriteString(`">`)
+		}
+		b.WriteString(template.HTMLEscapeString(m.Label))
+		b.WriteString(`</option>`)
+	}
+	return template.HTML(b.String())
+}
+
+// matterPicker loads the matters p can see for the page's matter pickers.
+func (h *Handler) matterPicker(r *http.Request, p domain.Principal, v *view) {
+	if list, ok, err := h.Svc.MatterChoices(r.Context(), p); err == nil && ok {
+		v.Matters, v.HasMatters = list, true
+	}
 }
 
 type eventRow struct {
@@ -383,6 +413,7 @@ func (h *Handler) calendarPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Calendar", Data: data}
 	h.chrome(r, p, &v)
+	h.matterPicker(r, p, &v)
 	if err := h.arrange(r, p, &v, PageCalendar); err != nil {
 		h.pageErr(w, r, err)
 		return
@@ -511,6 +542,7 @@ func (h *Handler) deadlinesPage(w http.ResponseWriter, r *http.Request) {
 	}
 	v := view{Title: "Deadlines", Data: data}
 	h.chrome(r, p, &v)
+	h.matterPicker(r, p, &v)
 	if err := h.arrange(r, p, &v, PageDeadlines); err != nil {
 		h.pageErr(w, r, err)
 		return

@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"regexp"
 	"strings"
 	"time"
 
@@ -76,8 +75,6 @@ type ProcessorInit struct {
 	AuthorizedBy           domain.ID    `json:"authorized_by"`
 }
 
-var moduleIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-
 // processorFields are the payment fields a processor sets on its granted calls.
 var processorFields = []string{"status", "method", "reference_number"}
 
@@ -90,7 +87,7 @@ func (s *Service) InitiateProcessorPayment(ctx context.Context, p domain.Princip
 	if p.UserID.IsZero() {
 		return ProcessorInit{}, domain.Forbidden("a signed-in user authorizes a payment processor")
 	}
-	if !moduleIDPattern.MatchString(in.ProcessorModuleID) {
+	if !domain.ValidModuleID(in.ProcessorModuleID) {
 		return ProcessorInit{}, domain.Invalid("processor_module_id", "is not a module id")
 	}
 	if p.Source == domain.SourceModule && p.ModuleID == in.ProcessorModuleID {

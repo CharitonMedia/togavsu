@@ -26,7 +26,7 @@ On `/api/v1`, cookie writes send `X-CSRF-Token` and cookie reads don't. Every co
 
 These operations are public (`security: []`): the OpenAPI document, `/llms.txt`, health, first-run setup, login, TOTP, recovery, password reset, the secret iCal URL, and the inbound webhooks `POST /hooks/{module_id}/{hook_id}` and `POST /hooks/lawpay`.
 
-`POST /mcp` needs a session or a bearer on every request, `initialize` and `tools/list` included; without one it answers 401 `unauthenticated` before it reads the method. Only `notifications/initialized` (202, no body) skips the check. Run first-run setup, login, and two-factor enrollment over REST. The OpenAPI document says `initialize`, `tools/list`, and public tools need no credential on `/mcp`; the running core refuses them.
+`POST /mcp` needs a session or a bearer on every request, `initialize` and `tools/list` included; without one it answers 401 `unauthenticated` before it reads the method. Only `notifications/initialized` (202, no body) skips the check. Run first-run setup, login, and two-factor enrollment over REST. The OpenAPI entry for `postMcp` still lists an anonymous option in its security; the running core refuses it.
 
 A `tools/call` resolves to its HTTP operation and runs that operation's authorization checks before anything happens. It runs with the credentials on the `/mcp` request; tool arguments can't set `Authorization` or `Host`, and a CSRF token copied into `params.arguments` doesn't count.
 
@@ -170,7 +170,7 @@ Lists take `cursor` and `limit` and return:
 { "data": [], "page": { "limit": 50, "next_cursor": null } }
 ```
 
-A null `next_cursor` means the last page. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, Doc Tender, and module lists refuse a larger `limit` with `validation`. File and help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200). A settings change applies on the next request.
+A null `next_cursor` means the last page. With no `limit`, a list returns `api.page_size` rows (50 by default). The cap is `api.max_page_size` (200 by default). Trust, billing, calendar, practice, directory, file, Doc Tender, and module lists refuse a larger `limit` with `validation`. Help lists cut it down to the cap and answer. The OpenAPI document and MCP tools publish 10000 as the maximum, the highest value an admin can give `api.max_page_size`. The Activities Feed defaults to `activity.page_size` (100 by default, settable up to 500). Notes default to `notes.page_size` (25 by default, settable up to 200). A settings change applies on the next request.
 
 Reports and lists that take `format=csv` return `text/csv` with every matching row. There's no row cap.
 
@@ -182,7 +182,7 @@ Routers match a literal path before a parameter. `/api/v1/settings/appearance` i
 
 ### Bulk
 
-`POST /api/v1/{collection}:bulk` takes `{ "items": [ ... ] }`, up to `api.bulk_batch_max` items (500 by default). Calendar bulk writes are capped at `api.max_page_size` instead. The core checks every item, then writes them in one transaction. One bad item returns `batch_rejected` for the whole request, with nothing written. Bulk file items point at finished uploads; they never carry bytes or storage keys.
+`POST /api/v1/{collection}:bulk` takes `{ "items": [ ... ] }`, up to `api.bulk_batch_max` items (500 by default). The core checks every item, then writes them in one transaction. One bad item returns `batch_rejected` for the whole request, with nothing written. Bulk file items point at finished uploads; they never carry bytes or storage keys.
 
 Contact, matter, time entry, and expense creates take `custom_fields` on the record's own body, single or bulk. Required, active, practice-area, type, pick-list, and contact-link checks run before the transaction. An unknown or retired definition is refused. One bad value rejects the request, with no records and no custom values written. A later custom-field `PUT` isn't the create path.
 

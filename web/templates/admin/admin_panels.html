@@ -257,7 +257,8 @@ just-issued token, and the tab's panels (the AI call log draws below the setting
 {{else if eq $id "opening-invoices"}}
 <p class="muted">Enter each client's open balance as a sent invoice with one Balance forward line. It keeps its old number, outside the normal sequence. Set Starting invoice number on the Time and billing tab first; an old number at or above it is refused.</p>
 <form method="post" action="/admin/migration/opening-invoice" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-<label for="oi-matter">Matter id</label><input id="oi-matter" name="matter_id" required placeholder="Last part of the matter's page address">
+{{if .MigrationHasMatters}}<label for="oi-matter">Matter</label><select id="oi-matter" name="matter_id" required><option value="">Select matter</option>{{range .MigrationMatters}}<option value="{{.ID}}">{{.Label}}</option>{{end}}</select>
+{{else}}<label for="oi-matter">Matter id</label><input id="oi-matter" name="matter_id" required placeholder="Last part of the matter's page address">{{end}}
 <label for="oi-number">Old invoice number</label><input id="oi-number" name="number" required>
 <label for="oi-issued">Invoice date</label><input id="oi-issued" name="issued_on" type="date" required>
 <label for="oi-due">Due date (optional)</label><input id="oi-due" name="due_on" type="date">

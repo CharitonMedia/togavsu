@@ -21,6 +21,36 @@ type AttorneyChoice struct {
 	Name string    `json:"name"`
 }
 
+// MatterLister lists the matters a caller can see. PracticeMatters satisfies it; when
+// Deps.Matters also implements it, calendar forms offer a matter picker by name.
+type MatterLister interface {
+	List(ctx context.Context, p domain.Principal) ([]MatterChoice, error)
+}
+
+// MatterChoices lists matters for the calendar's matter pickers, rechecking each one
+// against the calendar gate so a walled matter never appears. ok is false when matters
+// can't be listed; the form then takes a typed matter id.
+func (s *Service) MatterChoices(ctx context.Context, p domain.Principal) (out []MatterChoice, ok bool, err error) {
+	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
+		return nil, false, err
+	}
+	lister, ok := s.d.Matters.(MatterLister)
+	if !ok {
+		return nil, false, nil
+	}
+	rows, err := lister.List(ctx, p)
+	if err != nil {
+		return nil, false, err
+	}
+	out = make([]MatterChoice, 0, len(rows))
+	for _, m := range rows {
+		if s.visible(ctx, p, m.ID) {
+			out = append(out, m)
+		}
+	}
+	return out, true, nil
+}
+
 // UserLister lists firm users. identity's user repository satisfies it; when Deps.Users
 // also implements it, the available-dates page offers an attorney picker.
 type UserLister interface {

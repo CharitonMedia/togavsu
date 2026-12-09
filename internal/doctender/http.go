@@ -209,7 +209,7 @@ COALESCE(markdown_rendition_id, ''), confidences FROM doc_tender_results WHERE f
 	return r, nil
 }
 
-// File viewer actions (staff portal documents/[id]/view and api/documents/[id]/tender).
+// File viewer actions: process a file Doc Tender never read, or run a finished one again.
 const (
 	ActionProcess = "process" // a file Doc Tender never processed
 	ActionRerun   = "rerun"   // a finished file: run naming and category again
@@ -627,6 +627,29 @@ type pageData struct {
 	Spend     []SpendRow
 	Enabled   bool
 	Choices   map[string][]string
+	// MatterOptions is the Assign matter picker, built once. HasMatters is false when
+	// matters can't be listed, and the form takes a typed matter id instead.
+	MatterOptions template.HTML
+	HasMatters    bool
+}
+
+// matterOptions is the matters p can read as <option> elements, labeled by number and
+// name. ok is false when matters can't be listed.
+func (h *Handler) matterOptions(ctx context.Context, p domain.Principal) (template.HTML, bool) {
+	rows, err := h.Svc.ReadableMatters(ctx, p)
+	if err != nil {
+		return "", false
+	}
+	var b strings.Builder
+	b.Grow(len(rows) * 96)
+	for _, m := range rows {
+		b.WriteString(`<option value="`)
+		b.WriteString(template.HTMLEscapeString(string(m.ID)))
+		b.WriteString(`">`)
+		b.WriteString(template.HTMLEscapeString(strings.TrimSpace(m.Number + " " + m.Name)))
+		b.WriteString(`</option>`)
+	}
+	return template.HTML(b.String()), true
 }
 
 type itemRow struct {
@@ -728,6 +751,7 @@ func (h *Handler) itemPage(w http.ResponseWriter, r *http.Request) {
 	count, _ := h.Svc.OpenCount(r.Context(), p)
 	data := pageData{Title: "Review: " + row.FileName, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Reviewer: true, Item: &row, Cats: cats,
 		OpenCount: count, Notice: r.URL.Query().Get("notice")}
+	data.MatterOptions, data.HasMatters = h.matterOptions(r.Context(), p)
 	h.render(w, r, "item.html", data, http.StatusOK)
 }
 

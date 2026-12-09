@@ -2,7 +2,7 @@
 
 ## Calendar {#calendar}
 <!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
-Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, type a matter id or pick a kind (court date, client meeting, deadline, block, or other) and click **Filter**. A matter's id is the last part of its page address, after /practice/matters/. Click **New event** to add one. The Today's calendar widget on Home opens this page on today, in day view.
+Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, pick a matter, a kind (court date, client meeting, deadline, block, or other), or both, and click **Filter**. The matter list shows only matters you can see. Click **New event** to add one. The Today's calendar widget on Home opens this page on today, in day view.
 
 Panels make up each calendar page: the calendar, an event, Deadlines, a deadline, Available dates, and Calendar feeds. Overdue deadlines and Reminders start at the top of each and show only when they have something in them, or while you customize. Click **Customize** to move or hide a panel. Setups work the way they do on the [Matter screen](/help/topics/practice-matter), kept separately for each page.
 
@@ -14,7 +14,7 @@ Shows one event: its kind and time, where it is, who's attending, and any notes.
 <!-- template: calendar/deadlines.html | path: /calendar/deadlines | where: Sidebar > Calendar > Deadlines | keywords: upcoming deadlines, overdue, done, waived, date range -->
 Set the **From** and **To** dates and a status, then click **Filter**. Deadlines list by due date. Tick **Include overdue** to add open deadlines that are already past due; they sort to the top with an overdue tag. The Upcoming deadlines widget on Home opens this page on the same dates.
 
-Click **New deadline** to add one. It needs a matter id, a title, and a due date. A matter's id is the last part of its page address, after /practice/matters/. A blank responsible user means you. With the reminder days left blank, reminders go out 7 days and 1 day before by default.
+Click **New deadline** to add one. Pick its matter by name, then give it a title and a due date. A blank responsible user means you. With the reminder days left blank, reminders go out 7 days and 1 day before by default.
 
 ## Deadline {#calendar-deadline}
 <!-- template: calendar/deadline.html | path: /calendar/deadlines/{id} | where: Deadlines > a deadline | keywords: reminders, responsible -->

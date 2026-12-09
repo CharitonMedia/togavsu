@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -599,5 +600,54 @@ func TestRealFilesVoidedInvoicePDFIgnoresLaterSourceEdits(t *testing.T) {
 		if strings.Contains(text, not) {
 			t.Fatalf("PDF printed %q from the edited source:\n%s", not, text)
 		}
+	}
+}
+
+// getInvoicePdf honors confirm_quarantine for an imported invoice's document of record, the
+// way a file version download honors confirm: no bytes without it, the pinned bytes with it,
+// and the browser redirect carries the confirmation to the file download.
+func TestRealFilesDocumentOfRecordQuarantineConfirm(t *testing.T) {
+	r := realFilesFx(t)
+	a := newAPI(t, r.fx)
+	m, _ := r.matterPG("Imported estate")
+	r.logTime(r.attorney, m.ID, "2026-06-01", 2, nil)
+	inv := r.sent(m.ID)
+	original := []byte("%PDF-1.4 original invoice")
+	fv, err := r.files.Create(r.ctx, r.attorney, files.NewFile{Name: "original.pdf", MatterID: m.ID, MediaType: "application/pdf"}, bytes.NewReader(original), int64(len(original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv.Imported, inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID = true, fv.ID, *fv.CurrentVersionID
+	if err := r.st.Put(r.ctx, kindInvoice, string(inv.ID), inv); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.files.Quarantine(r.ctx, r.admin, fv.ID, *fv.CurrentVersionID, true); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/invoices/" + string(inv.ID) + "/pdf"
+	for _, q := range []string{"", "?confirm_quarantine=false", "?confirm_quarantine=1"} {
+		code, body, _ := a.do(r.attorney, "GET", path+q, nil, "Accept", "application/pdf")
+		if code == http.StatusOK || !strings.Contains(string(body), "quarantine_confirmation_required") {
+			t.Fatalf("%q streamed a quarantined document of record: %d %s", q, code, body)
+		}
+	}
+	code, body, _ := a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf")
+	if code != http.StatusOK || !bytes.Equal(body, original) {
+		t.Fatalf("confirmed download: %d %q", code, body)
+	}
+	want := "/api/v1/files/" + string(fv.ID) + "/versions/" + string(*fv.CurrentVersionID) + "/download"
+	code, _, hdr := a.do(r.attorney, "GET", path, nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want {
+		t.Fatalf("unconfirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	code, _, hdr = a.do(r.attorney, "GET", path+"?confirm_quarantine=true", nil)
+	if code != http.StatusSeeOther || hdr.Get("Location") != want+"?confirm=true" {
+		t.Fatalf("confirmed redirect: %d %s", code, hdr.Get("Location"))
+	}
+	// Confirming opens nothing the caller can't read.
+	stranger := person(r.id(), domain.RoleClient)
+	a.who[stranger.UserID] = stranger
+	if code, _, _ := a.do(stranger, "GET", path+"?confirm_quarantine=true", nil, "Accept", "application/pdf"); code == http.StatusOK {
+		t.Fatal("a stranger read the document of record by confirming")
 	}
 }

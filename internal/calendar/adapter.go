@@ -2,6 +2,7 @@ package calendar
 
 import (
 	"context"
+	"strings"
 
 	"github.com/CharitonMedia/togavsu/internal/domain"
 	"github.com/CharitonMedia/togavsu/internal/practice"
@@ -47,6 +48,20 @@ func (m PracticeMatters) Search(ctx context.Context, p domain.Principal, query s
 				out = append(out, MatterChoice{ID: h.RecordID, Label: h.Title})
 			}
 		}
+	}
+	return out, nil
+}
+
+// List returns every matter p can read, in practice's list order, labeled by number and
+// name. Practice checks each matter's wall.
+func (m PracticeMatters) List(ctx context.Context, p domain.Principal) ([]MatterChoice, error) {
+	rows, _, err := m.Svc.ListMattersPage(ctx, p, practice.MatterQuery{Bare: true})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MatterChoice, 0, len(rows))
+	for _, v := range rows {
+		out = append(out, MatterChoice{ID: v.Matter.ID, Label: strings.TrimSpace(v.Matter.Number + " " + v.Matter.Name)})
 	}
 	return out, nil
 }

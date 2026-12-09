@@ -347,6 +347,10 @@ func (h *Handler) limit(r *http.Request) (int, error) {
 		if n, err = strconv.ParseInt(raw, 10, 64); err != nil || n < zero+1 {
 			return int(zero), domain.Invalid("limit", "limit must be a positive integer")
 		}
+		// An asked-for limit over the cap is refused, as calendar lists do.
+		if n > max {
+			return int(zero), domain.Invalid("limit", "limit must not exceed api.max_page_size ("+strconv.FormatInt(max, 10)+")")
+		}
 	}
 	if n > max {
 		n = max
