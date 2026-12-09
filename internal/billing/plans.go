@@ -480,3 +480,20 @@ func IntervalLabel(interval string) string {
 func running(status string) bool { return status == PlanActive || status == PlanPastDue }
 
 func trimNote(s string) string { return strings.TrimSpace(s) }
+
+// planMoney is an amount as plan pages, warnings and emails show it, like $1,200.00.
+func planMoney(c domain.Cents) string {
+	s := c.String()
+	sign := ""
+	if strings.HasPrefix(s, "-") {
+		sign, s = "-", s[1:]
+	}
+	whole, frac, _ := strings.Cut(s, ".")
+	for i := len(whole) - 3; i > 0; i -= 3 {
+		whole = whole[:i] + "," + whole[i:]
+	}
+	if frac != "" {
+		whole += "." + frac
+	}
+	return sign + "$" + whole
+}

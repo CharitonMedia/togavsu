@@ -82034,6 +82034,40 @@
           },
           "included": {
             "$ref": "#/components/schemas/Included"
+          },
+          "payment_plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The payment plan this LawPay charge paid: its down payment, an installment, or a past due installment staff took."
+          },
+          "plan_applications": {
+            "type": "array",
+            "description": "An operating plan payment applied to the plan's invoices, oldest first.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "invoice_id": {
+                  "type": "string",
+                  "format": "uuid",
+                  "description": "UUIDv7."
+                },
+                "amount_cents": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Integer cents, zero or greater."
+                }
+              },
+              "required": [
+                "invoice_id",
+                "amount_cents"
+              ]
+            }
+          },
+          "unapplied_cents": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "What an operating plan payment had left after paying the plan's invoices. Staff apply it by hand."
           }
         },
         "required": [

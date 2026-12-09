@@ -203,6 +203,10 @@ type paymentJSON struct {
 	RefundState            string     `json:"refund_state"`
 	ReplenishmentRequestID *domain.ID `json:"replenishment_request_id"`
 	Imported               bool       `json:"imported,omitempty"`
+	// A payment plan's charge names its plan and, when it paid operating, how it was applied.
+	PlanID           *domain.ID        `json:"payment_plan_id,omitempty"`
+	PlanApplications []PlanApplication `json:"plan_applications,omitempty"`
+	UnappliedCents   int64             `json:"unapplied_cents,omitempty"`
 }
 
 func paymentView(p Payment) paymentJSON {
@@ -216,7 +220,8 @@ func paymentView(p Payment) paymentJSON {
 	}
 	return paymentJSON{p.FeeType, p.IsProBono, metaOf(p.Meta), p.ContactID, idOrNil(p.MatterID), int64(p.AmountCents), p.Destination, p.Method, p.ReferenceNumber,
 		p.Status, idOrNil(p.InvoiceID), idOrNil(acct), idOrNil(p.TrustEntryID), p.Source,
-		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported}
+		int64(p.RefundedCents), state, idOrNil(p.ReplenishmentRequestID), p.Imported,
+		idOrNil(p.PlanID), p.PlanApplications, int64(p.UnappliedCents)}
 }
 
 type feeItemJSON struct {

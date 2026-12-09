@@ -172,7 +172,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 		}
 		row.Status, row.TransactionID, row.PaymentID = InstallmentPaid, o.TransactionID, pay.ID
 		changed = InstallmentPaid
-		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+money(row.AmountCents)+" paid", false); err != nil {
+		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+planMoney(row.AmountCents)+" paid", false); err != nil {
 			return row, "", err
 		}
 	case adapters.OccurrenceFailed:
@@ -180,7 +180,7 @@ func (s *Service) recordOccurrence(t *txn, plan PaymentPlan, prev PlanOccurrence
 			break
 		}
 		row.Status, changed = InstallmentFailed, InstallmentFailed
-		if err := t.event(EventPlanOccurrenceFailed, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+money(row.AmountCents)+" failed", false); err != nil {
+		if err := t.event(EventPlanOccurrenceFailed, RecordPlanOccurrence, domain.ID(o.ID), plan.MatterID, "Plan installment of "+planMoney(row.AmountCents)+" failed", false); err != nil {
 			return row, "", err
 		}
 	}

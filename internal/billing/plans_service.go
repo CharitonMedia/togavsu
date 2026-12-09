@@ -196,7 +196,7 @@ func (s *Service) CreatePlan(ctx context.Context, p domain.Principal, in PlanInp
 		if err := t.created(RecordPlan, plan.ID, plan, ""); err != nil {
 			return err
 		}
-		return t.event(EventPlanOffered, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+money(plan.TotalCents)+" offered", false)
+		return t.event(EventPlanOffered, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+planMoney(plan.TotalCents)+" offered", false)
 	})
 	if err != nil {
 		return PaymentPlan{}, err
@@ -232,7 +232,7 @@ func (s *Service) UpdatePlan(ctx context.Context, p domain.Principal, id domain.
 		if err := t.putPlanInvoices(next); err != nil {
 			return err
 		}
-		if err := t.event(EventPlanUpdated, RecordPlan, id, next.MatterID, "Payment plan of "+money(next.TotalCents)+" changed and sent again", false); err != nil {
+		if err := t.event(EventPlanUpdated, RecordPlan, id, next.MatterID, "Payment plan of "+planMoney(next.TotalCents)+" changed and sent again", false); err != nil {
 			return err
 		}
 		return t.diff(RecordPlan, id, before, next, "")
@@ -264,7 +264,7 @@ func (s *Service) WithdrawPlan(ctx context.Context, p domain.Principal, id domai
 		if err := t.updatePlan(next); err != nil {
 			return err
 		}
-		if err := t.event(EventPlanWithdrawn, RecordPlan, id, next.MatterID, "Payment plan of "+money(next.TotalCents)+" withdrawn", false); err != nil {
+		if err := t.event(EventPlanWithdrawn, RecordPlan, id, next.MatterID, "Payment plan of "+planMoney(next.TotalCents)+" withdrawn", false); err != nil {
 			return err
 		}
 		return t.diff(RecordPlan, id, before, next, "withdrawn")
@@ -384,7 +384,7 @@ func (s *Service) RunningPlanNames(ctx context.Context, matter domain.ID) ([]str
 
 // planName is how a warning or email names a plan.
 func planName(plan PaymentPlan, payer string) string {
-	name := "the " + money(plan.TotalCents) + " payment plan"
+	name := "the " + planMoney(plan.TotalCents) + " payment plan"
 	if payer != "" {
 		name += " for " + payer
 	}

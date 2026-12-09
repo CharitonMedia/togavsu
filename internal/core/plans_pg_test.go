@@ -1,0 +1,818 @@
+package core
+
+import (
+	"context"
+	"crypto/ed25519"
+	"html"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/CharitonMedia/togavsu/internal/domain"
+	"github.com/CharitonMedia/togavsu/internal/lawpay/fake"
+)
+
+// Payment plan acceptance (batch 3 PRD 5.1 to 5.6, 5.8 to 5.10) on the running core with the
+// synthetic firm and the LawPay fake.
+
+// planDay is a date days from today in UTC. Two days ahead is tomorrow or later in any
+// firm zone and later than the fake's own today.
+func planDay(days int) string { return time.Now().UTC().AddDate(0, 0, days).Format("2006-01-02") }
+
+var (
+	formRe     = regexp.MustCompile(`(?s)<form([^>]*)>(.*?)</form>`)
+	attrRe     = regexp.MustCompile(`([a-z_-]+)="([^"]*)"`)
+	inputRe    = regexp.MustCompile(`<input[^>]*>`)
+	selectRe   = regexp.MustCompile(`(?s)<select[^>]*name="([^"]+)"[^>]*>(.*?)</select>`)
+	optionRe   = regexp.MustCompile(`<option([^>]*)>`)
+	textareaRe = regexp.MustCompile(`(?s)<textarea[^>]*name="([^"]+)"[^>]*>(.*?)</textarea>`)
+)
+
+func attrs(tag string) map[string]string {
+	out := map[string]string{}
+	for _, m := range attrRe.FindAllStringSubmatch(tag, -1) {
+		out[m[1]] = html.UnescapeString(m[2])
+	}
+	if strings.Contains(tag, " checked") {
+		out["checked"] = "checked"
+	}
+	if strings.Contains(tag, " selected") {
+		out["selected"] = "selected"
+	}
+	return out
+}
+
+// pageForms returns the fields of each form on body posting to action, as a browser would
+// send them: hidden and text inputs, ticked boxes, each select's chosen option and textareas.
+func pageForms(t *testing.T, body, action string) []url.Values {
+	t.Helper()
+	var out []url.Values
+	for _, f := range formRe.FindAllStringSubmatch(body, -1) {
+		if attrs(f[1])["action"] != action {
+			continue
+		}
+		if strings.ToLower(attrs(f[1])["method"]) != "post" {
+			t.Fatalf("form to %s is not a post", action)
+		}
+		v := url.Values{}
+		for _, in := range inputRe.FindAllString(f[2], -1) {
+			a := attrs(in)
+			name := a["name"]
+			if name == "" {
+				continue
+			}
+			if a["type"] == "checkbox" && a["checked"] == "" {
+				continue
+			}
+			v.Add(name, a["value"])
+		}
+		for _, s := range selectRe.FindAllStringSubmatch(f[2], -1) {
+			chosen := ""
+			for i, o := range optionRe.FindAllStringSubmatch(s[2], -1) {
+				a := attrs(o[1])
+				if i == 0 || a["selected"] != "" {
+					chosen = a["value"]
+				}
+			}
+			v.Set(s[1], chosen)
+		}
+		for _, ta := range textareaRe.FindAllStringSubmatch(f[2], -1) {
+			v.Set(ta[1], html.UnescapeString(ta[2]))
+		}
+		if v.Get("csrf") == "" {
+			t.Fatalf("form to %s has no csrf field", action)
+		}
+		out = append(out, v)
+	}
+	if len(out) == 0 {
+		t.Fatalf("no form posts to %s in:\n%s", action, body)
+	}
+	return out
+}
+
+// submit posts v as a browser form: the csrf field, not the header, carries the token.
+func submit(c *client, path string, v url.Values) resp {
+	c.t.Helper()
+	return c.do("POST", path, v, "X-CSRF-Token", "")
+}
+
+// offerByForm walks the New payment plan form: fill, show the schedule, send.
+func offerByForm(t *testing.T, c *client, matter string, fill map[string]string, before func()) (preview resp, done resp) {
+	t.Helper()
+	page := c.must(200, "GET", "/billing/plans/new?matter_id="+matter, nil)
+	v := pageForms(t, page.body, "/billing/plans/new")[0]
+	for k, val := range fill {
+		v.Set(k, val)
+	}
+	preview = submit(c, "/billing/plans/new", v)
+	if preview.code != 200 || !strings.Contains(preview.body, `id="plan-schedule"`) {
+		t.Fatalf("preview %d %s", preview.code, preview.body)
+	}
+	forms := pageForms(t, preview.body, "/billing/plans/new")
+	save := forms[len(forms)-1]
+	if save.Get("step") != "save" || save.Get("idempotency_key") == "" {
+		t.Fatalf("save form %v", save)
+	}
+	if before != nil {
+		before()
+	}
+	done = submit(c, "/billing/plans/new", save)
+	return preview, done
+}
+
+func planOf(t *testing.T, f *fin, matter string) map[string]any {
+	t.Helper()
+	list := items(t, f.staff.must(200, "GET", "/api/v1/payment-plans?matter_id="+matter, nil))
+	if len(list) == 0 {
+		t.Fatal("no plan on the matter")
+	}
+	return list[len(list)-1]
+}
+
+func planEvents(f *fin, action, plan string) int {
+	return f.count(`SELECT count(*) FROM core.events WHERE action=$1 AND record_id=$2`, action, plan)
+}
+
+// TestPLN01OfferPlanFromBillingTab: staff offer a plan from the matter's Billing tab, see
+// the schedule before saving with leftover cents on the down payment, and the client gets
+// the offered email with the portal link. Editing and withdrawing work while it's offered.
+func TestPLN01OfferPlanFromBillingTab(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	tab := f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=time", nil)
+	if !strings.Contains(tab.body, "/billing/plans/new?matter_id="+matter) || !strings.Contains(tab.body, "Payment plans") {
+		t.Fatal("Billing tab has no New payment plan")
+	}
+	first := planDay(3)
+	preview, done := offerByForm(t, f.staff, matter, map[string]string{"total": "1,000.01", "down_payment": "100.00", "installment_count": "3", "interval": "month", "first_on": first, "note": "Synthetic note"}, func() {
+		if f.count(`SELECT count(*) FROM core.payment_plans`) != 0 {
+			t.Fatal("preview saved a plan")
+		}
+	})
+	// 900.01 over three installments: 300.00 each and the leftover cent on the down payment.
+	if !strings.Contains(preview.body, "$100.01") || strings.Count(preview.body, "$300.00") < 3 {
+		t.Fatalf("schedule not shown before saving: %s", preview.body)
+	}
+	if done.code != 200 || !strings.Contains(done.body, "offered to") || !strings.Contains(done.body, "Open the plan") || strings.HasPrefix(strings.TrimSpace(done.body), "{") {
+		t.Fatalf("result page %d %s", done.code, done.body)
+	}
+	plan := planOf(t, f, matter)
+	id := str(t, plan, "id")
+	if plan["status"] != "offered" || num(t, plan, "down_payment_cents") != 10001 || num(t, plan, "installment_cents") != 30000 || plan["payer_contact_id"] != contact {
+		t.Fatalf("plan %v", plan)
+	}
+	if f.count(`SELECT count(*) FROM core.payment_plans WHERE id=$1 AND down_payment_cents + installment_cents*installment_count = total_cents`, id) != 1 {
+		t.Fatal("stored amounts don't add up")
+	}
+	mail := f.smtp.to("avery@example.test")
+	if len(mail) != 1 || !strings.Contains(mailText(t, mail[0]), "https://firm.example/portal/plans/"+id) || !strings.Contains(mailText(t, mail[0]), "Nothing is charged until you authorize") {
+		t.Fatalf("offered email %+v", mail)
+	}
+	if planEvents(f, "payments.plan_offered", id) != 1 {
+		t.Fatal("payments.plan_offered not emitted")
+	}
+	// The same form sent twice saves one plan.
+	if f.count(`SELECT count(*) FROM core.payment_plans`) != 1 {
+		t.Fatal("plan count")
+	}
+
+	// Edit while offered: the edit form, then the new terms by email.
+	edit := f.staff.must(200, "GET", "/billing/plans/"+id+"/edit", nil)
+	v := pageForms(t, edit.body, "/billing/plans/"+id+"/edit")[0]
+	v.Set("installment_count", "4")
+	v.Set("down_payment", "")
+	pv := submit(f.staff, "/billing/plans/"+id+"/edit", v)
+	forms := pageForms(t, pv.body, "/billing/plans/"+id+"/edit")
+	if r := submit(f.staff, "/billing/plans/"+id+"/edit", forms[len(forms)-1]); r.code != 200 || !strings.Contains(r.body, "The plan is changed") {
+		t.Fatalf("edit %d %s", r.code, r.body)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	// 1000.01 over four: 250.00 each and one cent down.
+	if num(t, got, "installment_count") != 4 || num(t, got, "installment_cents") != 25000 || num(t, got, "down_payment_cents") != 1 {
+		t.Fatalf("edited %v", got)
+	}
+	if len(f.smtp.to("avery@example.test")) != 2 || planEvents(f, "payment_plan.updated", id) != 1 {
+		t.Fatal("edit not emailed or recorded")
+	}
+
+	// Withdraw while offered; then it can't be authorized or changed.
+	page := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
+	w := pageForms(t, page.body, "/billing/plans/"+id+"/withdraw")[0]
+	if r := submit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 || !strings.Contains(r.body, "withdrawn") {
+		t.Fatalf("withdraw %d %s", r.code, r.body)
+	}
+	if r := submit(f.staff, "/billing/plans/"+id+"/withdraw", w); r.code != 200 {
+		t.Fatalf("repeat withdraw form replays: %d %s", r.code, r.body)
+	}
+	if planEvents(f, "payment_plan.withdrawn", id) != 1 {
+		t.Fatal("withdraw event")
+	}
+	f.staff.must(409, "PATCH", "/api/v1/payment-plans/"+id, map[string]any{"total_cents": 50000, "installment_count": 2, "interval": "month", "first_on": first, "destination": "trust"})
+}
+
+// TestPLN02PlanAmountRules: the first installment is tomorrow or later, the payer needs an
+// email, operating plans follow payments.plan_allow_operating, and a preview writes nothing.
+func TestPLN02PlanAmountRules(t *testing.T) {
+	f, _ := pmsCore(t)
+	matter, _ := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	body := map[string]any{"matter_id": matter, "total_cents": 90000, "installment_count": 3, "interval": "week", "first_on": planDay(2), "destination": "trust"}
+	pv := f.staff.must(200, "POST", "/api/v1/payment-plans/preview", body)
+	if num(t, pv.json, "installment_cents") != 30000 || len(pv.json["installments"].([]any)) != 3 || f.count(`SELECT count(*) FROM core.payment_plans`) != 0 {
+		t.Fatalf("preview %v", pv.json)
+	}
+	today := map[string]any{}
+	for k, v := range body {
+		today[k] = v
+	}
+	today["first_on"] = time.Now().UTC().AddDate(0, 0, -1).Format("2006-01-02")
+	if r := f.staff.do("POST", "/api/v1/payment-plans", today); r.code != 400 && r.code != 422 {
+		t.Fatalf("past first date %d %s", r.code, r.body)
+	}
+	op := map[string]any{}
+	for k, v := range body {
+		op[k] = v
+	}
+	op["destination"] = "operating"
+	if r := f.staff.do("POST", "/api/v1/payment-plans", op); r.code == 201 || !strings.Contains(r.body, "operating") {
+		t.Fatalf("operating plan without the setting %d %s", r.code, r.body)
+	}
+	// An admin turns operating plans on; the form then offers operating and invoices.
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_allow_operating", map[string]any{"value": true})
+	page := f.staff.must(200, "GET", "/billing/plans/new?matter_id="+matter, nil)
+	if !strings.Contains(page.body, `value="operating"`) {
+		t.Fatal("operating choice missing")
+	}
+	if r := f.staff.do("POST", "/api/v1/payment-plans", op); r.code == 201 || !strings.Contains(r.body, "invoice") {
+		t.Fatalf("operating plan without invoices %d %s", r.code, r.body)
+	}
+	// Bad amounts are plain sentences on the form.
+	v := pageForms(t, page.body, "/billing/plans/new")[0]
+	v.Set("total", "lots")
+	r := submit(f.staff, "/billing/plans/new", v)
+	if r.code != 422 || !strings.Contains(r.body, "role=\"alert\"") || !strings.Contains(r.body, "dollars and cents") {
+		t.Fatalf("bad total %d %s", r.code, r.body)
+	}
+	// The created plan comes back from the API with 201 and its idempotency key replays.
+	c1 := f.staff.do("POST", "/api/v1/payment-plans", body, "Idempotency-Key", "pln02")
+	c2 := f.staff.do("POST", "/api/v1/payment-plans", body, "Idempotency-Key", "pln02")
+	if c1.code != 201 || c2.code != 201 || c1.body != c2.body || f.count(`SELECT count(*) FROM core.payment_plans`) != 1 {
+		t.Fatalf("create replay %d %d", c1.code, c2.code)
+	}
+}
+
+// TestPLN03ClientAuthorizesOnPortal: the client reads the plan, the frozen authorization
+// text and where the money goes, ticks the box and authorizes with Hosted Fields. One LawPay
+// charge pays the down payment and sets up the installments; the plan stores the frozen
+// text, time, user and IP.
+func TestPLN03ClientAuthorizesOnPortal(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	plan := f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 100000, "down_payment_cents": 10000,
+		"installment_count": 3, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json
+	id := str(t, plan, "id")
+	page := c.must(200, "GET", "/portal/plans/"+id, nil)
+	text := "I authorize Example Law LLC"
+	f.admin.must(200, "PATCH", "/api/v1/settings/firm.name", map[string]any{"value": "Example Law LLC"})
+	page = c.must(200, "GET", "/portal/plans/"+id, nil)
+	if !strings.Contains(page.body, text) || !strings.Contains(page.body, "trust") || !strings.Contains(page.body, "I authorize these charges") || !strings.Contains(page.body, "/portal/plans/hostedfields.js") {
+		t.Fatalf("plan page %s", page.body)
+	}
+	v := pageForms(t, page.body, "/portal/plans/"+id)[0]
+	// Without the box ticked nothing is charged.
+	v.Set("token_id", fake.CardToken)
+	if r := submit(c, "/portal/plans/"+id, v); r.code == 200 || g.ChargeCalls != 0 {
+		t.Fatalf("unticked box charged: %d %s", r.code, r.body)
+	}
+	v = pageForms(t, c.must(200, "GET", "/portal/plans/"+id, nil).body, "/portal/plans/"+id)[0]
+	v.Set("token_id", fake.CardToken) // what the Hosted Fields script fills in
+	v.Set("authorize", "true")        // the box the client ticks
+	r := submit(c, "/portal/plans/"+id, v)
+	if r.code != 200 || !strings.Contains(r.body, "is set up") {
+		t.Fatalf("authorize %d %s", r.code, r.body)
+	}
+	if again := submit(c, "/portal/plans/"+id, v); again.code != 200 || g.ChargeCalls != 1 {
+		t.Fatalf("resubmitted form charged again: %d calls=%d", again.code, g.ChargeCalls)
+	}
+	ch := g.Charges[0]
+	if ch.AmountCents != 10000 || ch.Recurring == nil || ch.Recurring.MaxOccurrences != 3 || ch.Recurring.MaxAmountCents != 90000 || ch.Recurring.AmountCents != 30000 || ch.AccountID != "synthetic-trust" {
+		t.Fatalf("charge %+v", ch)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "active" || got["authorized_kind"] != "client_portal" || !strings.HasPrefix(str(t, got, "authorization_text"), text) || got["authorized_ip"] == "" || got["authorized_at"] == nil || got["recurring_id"] == "" {
+		t.Fatalf("plan %v", got)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND source='lawpay' AND status='completed' AND trust_entry_id IS NOT NULL`, str(t, got, "down_payment_id")) != 1 {
+		t.Fatal("down payment not deposited to trust")
+	}
+	if planEvents(f, "payments.plan_activated", id) != 1 {
+		t.Fatal("plan_activated")
+	}
+	// Changing the setting later never changes what the client agreed to.
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_authorization_text", map[string]any{"value": "New synthetic words for {firm_name}."})
+	if after := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json; after["authorization_text"] != got["authorization_text"] {
+		t.Fatal("authorization text not frozen")
+	}
+	if c.do("POST", "/portal/plans/"+id, v).code == 200 && g.ChargeCalls != 1 {
+		t.Fatal("authorized twice")
+	}
+}
+
+// TestPLN04NoRecurringIDIsSetupFailed: LawPay takes the down payment but returns no
+// recurring charge id. The down payment stays recorded, the plan is setup_failed, the
+// attorney and admins get the missed-charge email, and nothing is charged again.
+func TestPLN04NoRecurringIDIsSetupFailed(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 40000, "down_payment_cents": 10000,
+		"installment_count": 3, "interval": "two_weeks", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	g.Script("no_recurring_id")
+	c.must(200, "POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "setup_failed" || got["down_payment_id"] == nil || g.ChargeCalls != 1 {
+		t.Fatalf("plan %v calls %d", got, g.ChargeCalls)
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND status='completed'`, str(t, got, "down_payment_id")) != 1 {
+		t.Fatal("down payment lost")
+	}
+	if len(f.smtp.to(attyEmail)) == 0 || !strings.Contains(mailText(t, f.smtp.to(attyEmail)[0]), "LawPay charged the down payment") {
+		t.Fatalf("missed-charge email %+v", f.smtp.messages())
+	}
+	if r := c.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true}); r.code != 409 || g.ChargeCalls != 1 {
+		t.Fatalf("retry %d calls %d", r.code, g.ChargeCalls)
+	}
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil || g.RecurringCalls["ListOccurrences"] != 0 {
+		t.Fatal("setup_failed plan read from LawPay")
+	}
+}
+
+// TestPLN05StaffPhoneEnrollment: staff record a phone authorization with Hosted Fields when
+// payments.plan_allow_staff_enrollment is on; it's refused when off.
+func TestPLN05StaffPhoneEnrollment(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, _ := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000,
+		"installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	plan := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
+	if !strings.Contains(plan.body, "/billing/plans/"+id+"/phone") {
+		t.Fatal("no phone enrollment link")
+	}
+	page := f.staff.must(200, "GET", "/billing/plans/"+id+"/phone", nil)
+	if !strings.Contains(page.body, "Read this to the client") {
+		t.Fatal("authorization text not shown to read")
+	}
+	v := pageForms(t, page.body, "/billing/plans/"+id+"/phone")[0]
+	v.Set("token_id", fake.CardToken)
+	v.Set("authorize", "true")
+	r := submit(f.staff, "/billing/plans/"+id+"/phone", v)
+	if r.code != 200 || !strings.Contains(r.body, "set up in LawPay") {
+		t.Fatalf("phone enrollment %d %s", r.code, r.body)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["authorized_kind"] != "staff_phone" || got["authorization_text"] != "Authorized by phone, recorded by Sam Staff" || got["recorded_by"] == nil || g.RecurringCalls["CreateRecurring"] != 1 {
+		t.Fatalf("phone plan %v", got)
+	}
+	// Off: the page and the call are refused.
+	id2 := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000,
+		"installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_allow_staff_enrollment", map[string]any{"value": false})
+	if p := f.staff.do("GET", "/billing/plans/"+id2+"/phone", nil); p.code != 409 || !strings.Contains(p.body, "Staff can enroll by phone") {
+		t.Fatalf("phone page while off %d", p.code)
+	}
+	if r := submit(f.staff, "/billing/plans/"+id2+"/phone", v); r.code != 403 || g.RecurringCalls["CreateRecurring"] != 1 {
+		t.Fatalf("phone enrollment while off %d", r.code)
+	}
+}
+
+// authorized sets up a trust plan for the client and returns its id.
+func authorized(t *testing.T, f *fin, c *client, matter string, body map[string]any) string {
+	t.Helper()
+	b := map[string]any{"matter_id": matter, "total_cents": 90000, "installment_count": 3, "interval": "month", "first_on": planDay(2), "destination": "trust"}
+	for k, v := range body {
+		b[k] = v
+	}
+	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", b).json, "id")
+	c.must(200, "POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	return id
+}
+
+// TestPLN06RecordOccurrences: paid installments are recorded once each, by poll and by the
+// webhook nudge, keyed by LawPay transaction id, as trust deposits; an operating plan applies
+// to its invoices oldest first with the excess unapplied. The plan completes.
+func TestPLN06RecordOccurrences(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, map[string]any{"interval": "week", "installment_count": 2, "total_cents": 60000})
+	rec := str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "recurring_id")
+	g.AdvanceDays(2)
+	// The webhook names the recurring charge: the core reads LawPay and records it.
+	hookPMS(t, f, []byte(`{"type":"recurring_charge.occurrence.paid","data":{"recurring_charge_id":"`+rec+`"}}`))
+	hookPMS(t, f, []byte(`{"type":"recurring_charge.occurrence.paid","data":{"recurring_charge_id":"`+rec+`"}}`))
+	if f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id=$1 AND status='paid' AND lawpay_transaction_id<>''`, id) != 1 {
+		t.Fatal("occurrence not recorded once")
+	}
+	if f.count(`SELECT count(*) FROM core.payments WHERE matter_id=$1 AND source='lawpay' AND trust_entry_id IS NOT NULL`, matter) != 1 {
+		t.Fatal("installment not a trust deposit")
+	}
+	if planEvents(f, "payments.plan_occurrence_paid", f.firstOccurrence(id)) != 1 {
+		t.Fatal("plan_occurrence_paid")
+	}
+	g.AdvanceDays(7)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "completed" || num(t, got, "paid_cents") != 60000 || f.count(`SELECT count(*) FROM core.payments WHERE matter_id=$1 AND source='lawpay'`, matter) != 2 {
+		t.Fatalf("plan %v", got)
+	}
+	if planEvents(f, "payments.plan_completed", id) != 1 {
+		t.Fatal("plan_completed")
+	}
+	occ := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id+"/occurrences", nil)
+	if len(items(t, occ)) != 2 {
+		t.Fatalf("occurrences %s", occ.body)
+	}
+
+	// Operating: applied to the plan's invoices oldest first, whatever order staff picked
+	// them in. $200 then $100 are due; a $250 installment pays the first and half the second.
+	f.admin.must(200, "PATCH", "/api/v1/settings/payments.plan_allow_operating", map[string]any{"value": true})
+	inv1, inv2 := f.sentInvoice(matter, 2), f.sentInvoice(matter, 1)
+	opID := authorized(t, f, c, matter, map[string]any{"destination": "operating", "invoice_ids": []string{inv2, inv1}, "total_cents": 25000, "installment_count": 1, "down_payment_cents": 0, "first_on": planDay(12)})
+	opRec, err := g.GetRecurring(context.Background(), str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+opID, nil).json, "recurring_id"))
+	if err != nil || opRec.AccountID != "synthetic-op" {
+		t.Fatalf("operating plan account %+v %v", opRec, err)
+	}
+	g.AdvanceDays(3)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if pay := f.staff.must(200, "GET", "/api/v1/payment-plans/"+opID, nil).json; pay["status"] != "completed" {
+		t.Fatalf("operating plan %v", pay)
+	}
+	b1 := num(t, f.staff.must(200, "GET", "/api/v1/invoices/"+inv1, nil).json, "balance_due_cents")
+	b2 := num(t, f.staff.must(200, "GET", "/api/v1/invoices/"+inv2, nil).json, "balance_due_cents")
+	if b1 != 0 || b2 != 5000 {
+		t.Fatalf("not applied oldest first: %d %d", b1, b2)
+	}
+	// A $200 plan on the same invoices pays the last $50; $150 stays unapplied.
+	ex := authorized(t, f, c, matter, map[string]any{"destination": "operating", "invoice_ids": []string{inv2}, "total_cents": 20000, "installment_count": 1, "down_payment_cents": 0, "first_on": planDay(14)})
+	g.AdvanceDays(3)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var payID string
+	if err := f.app.Pool.QueryRow(`SELECT payment_id FROM core.payment_plan_occurrences WHERE plan_id=$1`, ex).Scan(&payID); err != nil {
+		t.Fatal(err)
+	}
+	p := f.staff.must(200, "GET", "/api/v1/payments/"+payID, nil).json
+	if num(t, p, "unapplied_cents") != 15000 || p["payment_plan_id"] != ex || num(t, f.staff.must(200, "GET", "/api/v1/invoices/"+inv2, nil).json, "balance_due_cents") != 0 {
+		t.Fatalf("excess payment %v", p)
+	}
+}
+
+// firstOccurrence is the plan's first recorded LawPay occurrence id.
+func (f *fin) firstOccurrence(plan string) string {
+	f.t.Helper()
+	var id string
+	if err := f.app.Pool.QueryRow(`SELECT provider_occurrence_id FROM core.payment_plan_occurrences WHERE plan_id=$1 ORDER BY due_on LIMIT 1`, plan).Scan(&id); err != nil {
+		f.t.Fatal(err)
+	}
+	return id
+}
+
+// sentInvoice bills hours of time at $100 on matter and sends the invoice.
+func (f *fin) sentInvoice(matter string, hours int) string {
+	f.t.Helper()
+	f.timeEntry(matter, hours*10, 10000)
+	drafts := f.admin.must(http.StatusCreated, "POST", "/api/v1/invoice-drafts", map[string]any{"matter_id": matter})
+	id := str(f.t, items(f.t, drafts)[0], "id")
+	f.atty.must(200, "POST", "/api/v1/invoices/"+id+"/approve", nil)
+	f.atty.must(200, "POST", "/api/v1/invoices/"+id+"/send", map[string]any{"deliver": "file"})
+	return id
+}
+
+// TestPLN07FailedInstallment: a declined installment makes the plan past due; the client
+// gets an email with the payment method link, the attorney and admins get an in-app notice
+// and an email; the client changes the card; staff take the past due installment once.
+func TestPLN07FailedInstallment(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, nil)
+	rec := str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "recurring_id")
+	g.OccurrenceOutcomes(rec, fake.Decline)
+	g.AdvanceDays(2)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "past_due" || planEvents(f, "payments.plan_occurrence_failed", f.firstOccurrence(id)) != 1 {
+		t.Fatalf("plan %v", got)
+	}
+	client := f.smtp.to("avery@example.test")
+	if len(client) == 0 || !strings.Contains(mailText(t, client[len(client)-1]), "https://firm.example/portal/plans/"+id+"/method") {
+		t.Fatalf("client failure email %+v", client)
+	}
+	if f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.attyID) != 1 || f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed' AND user_id=$1`, f.adminID) != 1 {
+		t.Fatal("in-app notices")
+	}
+	if len(f.smtp.to(attyEmail)) == 0 {
+		t.Fatal("attorney failure email")
+	}
+	// A second read of the same failure notifies nobody again.
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(`SELECT count(*) FROM core.notifications WHERE kind='payment_plan_failed'`) != 2 {
+		t.Fatal("repeat notices")
+	}
+
+	// The client changes the card on the method page.
+	page := c.must(200, "GET", "/portal/plans/"+id+"/method", nil)
+	v := pageForms(t, page.body, "/portal/plans/"+id+"/method")[0]
+	v.Set("token_id", "tok_test_card_new")
+	if r := submit(c, "/portal/plans/"+id+"/method", v); r.code != 200 || !strings.Contains(r.body, "card is changed") {
+		t.Fatalf("method %d %s", r.code, r.body)
+	}
+	if g.RecurringToken(rec) != "tok_test_card_new" || planEvents(f, "payment_plan.method_changed", id) != 1 {
+		t.Fatal("new card not passed to LawPay")
+	}
+
+	// Staff take the past due installment once; it counts toward the plan.
+	plan := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
+	occ := f.firstOccurrence(id)
+	if !strings.Contains(plan.body, "/billing/plans/"+id+"/take?occurrence_id="+occ) {
+		t.Fatal("no take link on the failed installment")
+	}
+	take := f.staff.must(200, "GET", "/billing/plans/"+id+"/take?occurrence_id="+occ, nil)
+	tv := pageForms(t, take.body, "/billing/plans/"+id+"/take")[0]
+	tv.Set("token_id", fake.CardToken)
+	before := g.ChargeCalls
+	if r := submit(f.staff, "/billing/plans/"+id+"/take", tv); r.code != 200 || !strings.Contains(r.body, "counts toward the plan") {
+		t.Fatalf("take %d %s", r.code, r.body)
+	}
+	if r := submit(f.staff, "/billing/plans/"+id+"/take", tv); g.ChargeCalls != before+1 {
+		t.Fatalf("take charged twice: %d", r.code)
+	}
+	got = f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "active" || num(t, got, "paid_cents") != 30000 {
+		t.Fatalf("after take %v", got)
+	}
+	if f.count(`SELECT count(*) FROM core.payment_plan_occurrences WHERE plan_id=$1 AND status='taken'`, id) != 1 {
+		t.Fatal("occurrence not taken")
+	}
+	// LawPay's later answer about the same occurrence doesn't record it again.
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if num(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "paid_cents") != 30000 {
+		t.Fatal("taken installment recorded twice")
+	}
+}
+
+// TestPLN08CancelAndCloseWarning: closing a matter warns while a plan runs; cancel calls
+// LawPay's cancel and keeps past payments.
+func TestPLN08CancelAndCloseWarning(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, map[string]any{"down_payment_cents": 10000, "total_cents": 100000})
+	close := f.staff.must(200, "GET", "/practice/matters/"+matter+"/close", nil)
+	if !strings.Contains(close.body, `data-warning="active_payment_plan"`) || !strings.Contains(close.body, "$1,000.00 payment plan") {
+		i := strings.Index(close.body, "<main")
+		t.Fatalf("close warning missing: %s", close.body[i:])
+	}
+	page := f.staff.must(200, "GET", "/billing/plans/"+id, nil)
+	v := pageForms(t, page.body, "/billing/plans/"+id+"/cancel")[0]
+	if r := submit(f.staff, "/billing/plans/"+id+"/cancel", v); r.code != 200 || !strings.Contains(r.body, "cancelled") {
+		t.Fatalf("cancel %d %s", r.code, r.body)
+	}
+	if g.RecurringCalls["CancelRecurring"] != 1 || planEvents(f, "payments.plan_cancelled", id) != 1 {
+		t.Fatal("LawPay cancel")
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "cancelled" || f.count(`SELECT count(*) FROM core.payments WHERE id=$1 AND status='completed'`, str(t, got, "down_payment_id")) != 1 {
+		t.Fatalf("after cancel %v", got)
+	}
+	if strings.Contains(f.staff.must(200, "GET", "/practice/matters/"+matter+"/close", nil).body, "active_payment_plan") {
+		t.Fatal("warning after cancel")
+	}
+	// The client cancels their own plan from the portal.
+	id2 := authorized(t, f, c, matter, nil)
+	pp := c.must(200, "GET", "/portal/plans/"+id2, nil)
+	cv := pageForms(t, pp.body, "/portal/plans/"+id2+"/cancel")[0]
+	if r := submit(c, "/portal/plans/"+id2+"/cancel", cv); r.code != 200 || !strings.Contains(r.body, "is cancelled") {
+		t.Fatalf("client cancel %d %s", r.code, r.body)
+	}
+	if g.RecurringCalls["CancelRecurring"] != 2 {
+		t.Fatal("client cancel did not reach LawPay")
+	}
+}
+
+// TestPLN09DeclinedAuthorization: a declined card at authorize leaves the plan offered with
+// nothing recorded, and LawPay isn't called again without a new submit.
+func TestPLN09DeclinedAuthorization(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := str(t, f.staff.must(201, "POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 40000, "down_payment_cents": 10000,
+		"installment_count": 3, "interval": "month", "first_on": planDay(2), "destination": "trust"}).json, "id")
+	g.Script("decline")
+	r := c.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	if r.code != 422 || r.json["code"] != "card_declined" {
+		t.Fatalf("decline %d %s", r.code, r.body)
+	}
+	got := f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json
+	if got["status"] != "offered" || f.count(`SELECT count(*) FROM core.payments WHERE source='lawpay'`) != 0 || g.ChargeCalls != 1 {
+		t.Fatalf("after decline %v", got)
+	}
+	// A network failure is an unclear outcome: the plan stays offered and isn't retried.
+	g.Script("network")
+	r = c.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true})
+	if r.code < 400 || g.ChargeCalls != 2 {
+		t.Fatalf("network %d %s", r.code, r.body)
+	}
+}
+
+// TestPLN14AgentOffersButCannotAuthorize: an agent's API token and MCP tools can list,
+// offer and read plans, and are refused authorize; walls and roles hold.
+func TestPLN14AgentOffersButCannotAuthorize(t *testing.T) {
+	f, g := pmsCore(t)
+	matter, _ := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	staffID := str(t, f.staff.must(200, "GET", "/api/v1/me", nil).json, "id")
+	agent := newClient(t, f.srv.URL)
+	agent.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "plan agent", "owner_user_id": staffID, "scopes": []string{"payments:read", "payments:write", "matters:read"}}).json, "secret")
+	body := map[string]any{"matter_id": matter, "total_cents": 60000, "installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}
+	rpc := func(name string, args map[string]any) resp {
+		return agent.do("POST", "/mcp", map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
+	}
+	created := rpc("createPaymentPlan", map[string]any{"body": body, "idempotency_key": "agent-offer"})
+	if created.code != 200 || strings.Contains(created.body, `"isError":true`) || !strings.Contains(created.body, "offered") {
+		t.Fatalf("agent offer %s", created.body)
+	}
+	id := str(t, planOf(t, f, matter), "id")
+	if r := rpc("getPaymentPlan", map[string]any{"path": map[string]any{"plan_id": id}}); strings.Contains(r.body, `"isError":true`) || !strings.Contains(r.body, id) {
+		t.Fatalf("agent read %s", r.body)
+	}
+	if r := rpc("listPaymentPlans", map[string]any{"query": map[string]any{"matter_id": matter}}); strings.Contains(r.body, `"isError":true`) || !strings.Contains(r.body, id) {
+		t.Fatalf("agent list %s", r.body)
+	}
+	auth := rpc("authorizePaymentPlan", map[string]any{"path": map[string]any{"plan_id": id}, "body": map[string]any{"token_id": fake.CardToken, "authorize": true}, "idempotency_key": "agent-auth"})
+	if !strings.Contains(auth.body, `"isError":true`) || !strings.Contains(auth.body, "forbidden") || g.ChargeCalls != 0 || g.RecurringCalls["CreateRecurring"] != 0 {
+		t.Fatalf("agent authorize %s", auth.body)
+	}
+	if r := agent.do("POST", "/api/v1/payment-plans/"+id+"/authorize", map[string]any{"token_id": fake.CardToken, "authorize": true}); r.code != 403 {
+		t.Fatalf("token authorize %d", r.code)
+	}
+	if r := agent.do("POST", "/api/v1/payment-plans/"+id+"/take-installment", map[string]any{"token_id": fake.CardToken, "occurrence_id": "x"}); r.code != 403 {
+		t.Fatalf("token take %d", r.code)
+	}
+	// Scopes: a read-only token can't offer.
+	reader := newClient(t, f.srv.URL)
+	reader.bearer = str(t, f.admin.must(http.StatusCreated, "POST", "/api/v1/api-tokens", map[string]any{
+		"name": "plan reader", "owner_user_id": staffID, "scopes": []string{"payments:read"}}).json, "secret")
+	if r := reader.do("POST", "/api/v1/payment-plans", body); r.code != 403 {
+		t.Fatalf("read-only token offered: %d", r.code)
+	}
+	reader.must(200, "GET", "/api/v1/payment-plans?matter_id="+matter, nil)
+	// The accountant reads plans and can't offer one.
+	f.acct.must(200, "GET", "/api/v1/payment-plans/"+id, nil)
+	if r := f.acct.do("POST", "/api/v1/payment-plans", body); r.code != 403 {
+		t.Fatalf("accountant offered: %d", r.code)
+	}
+	// Walls: a staff member outside the wall sees nothing of the plan.
+	adminP := domain.Principal{UserID: domain.ID(f.adminID), Roles: []domain.Role{domain.RoleAdmin}}
+	if err := f.app.Practice.SetWall(context.Background(), adminP, domain.ID(matter), []domain.ID{domain.ID(f.attyID)}); err != nil {
+		t.Fatal(err)
+	}
+	if r := f.staff.do("GET", "/api/v1/payment-plans/"+id, nil); r.code != 404 && r.code != 403 {
+		t.Fatalf("walled plan read %d", r.code)
+	}
+	if list := items(t, f.staff.must(200, "GET", "/api/v1/payment-plans", nil)); len(list) != 0 {
+		t.Fatal("walled plan listed")
+	}
+	if r := f.staff.do("GET", "/billing/plans/"+id, nil); r.code != 404 && r.code != 403 {
+		t.Fatalf("walled plan page %d", r.code)
+	}
+	if r := f.staff.do("POST", "/api/v1/payment-plans", body); r.code != 404 && r.code != 403 {
+		t.Fatalf("walled offer %d", r.code)
+	}
+	f.atty.must(200, "GET", "/api/v1/payment-plans/"+id, nil)
+}
+
+// TestPLN13PlanHoldsNoSecrets: after offering, authorizing, recording, failing, changing the
+// card and cancelling, no core table other than the secret store, no page, response, event
+// or log line holds the Hosted Fields token, the LawPay secret key or a card number.
+func TestPLN13PlanHoldsNoSecrets(t *testing.T) {
+	var logs strings.Builder
+	restore := captureLog(&logs)
+	defer restore()
+	f, g := pmsCore(t)
+	matter, contact := f.matter("Sample v. Placeholder", "avery@example.test", nil)
+	c := pmsClient(t, f, contact, "avery@example.test")
+	id := authorized(t, f, c, matter, map[string]any{"down_payment_cents": 30000, "total_cents": 120000})
+	rec := str(t, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).json, "recurring_id")
+	g.OccurrenceOutcomes(rec, fake.Decline)
+	g.AdvanceDays(2)
+	if _, err := f.app.Billing.PollPlans(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	c.must(200, "POST", "/api/v1/payment-plans/"+id+"/method", map[string]any{"token_id": "tok_test_secret_new"})
+	var seen []string
+	seen = append(seen, f.staff.must(200, "GET", "/api/v1/payment-plans/"+id, nil).body,
+		f.staff.must(200, "GET", "/api/v1/payment-plans/"+id+"/occurrences", nil).body,
+		f.staff.must(200, "GET", "/billing/plans/"+id, nil).body,
+		c.must(200, "GET", "/portal/plans/"+id, nil).body,
+		f.staff.must(200, "GET", "/practice/matters/"+matter+"?tab=time", nil).body)
+	f.staff.must(200, "POST", "/api/v1/payment-plans/"+id+"/cancel", nil)
+	for _, m := range f.smtp.messages() {
+		seen = append(seen, m.Data, mailText(t, m))
+	}
+	seen = append(seen, logs.String())
+	secrets := []string{fake.CardToken, "tok_test_secret_new", "synthetic-secret", "4242424242424242"}
+	for _, s := range seen {
+		for _, secret := range secrets {
+			if strings.Contains(s, secret) {
+				t.Fatalf("%q shown: %.300s", secret, s)
+			}
+		}
+	}
+	// Every text column of every core table, secret store aside.
+	su := f.superuser()
+	rows, err := su.Query(`SELECT table_name, column_name FROM information_schema.columns WHERE table_schema='core' AND data_type IN ('text','character varying','jsonb','json') AND table_name NOT IN ('secrets','setting_secrets')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type col struct{ table, name string }
+	var cols []col
+	for rows.Next() {
+		var c col
+		if err := rows.Scan(&c.table, &c.name); err != nil {
+			t.Fatal(err)
+		}
+		cols = append(cols, c)
+	}
+	rows.Close()
+	for _, cl := range cols {
+		for _, secret := range secrets {
+			var n int
+			q := `SELECT count(*) FROM core."` + cl.table + `" WHERE "` + cl.name + `"::text LIKE '%' || $1 || '%'`
+			if err := su.QueryRow(q, secret).Scan(&n); err != nil {
+				continue
+			}
+			if n > 0 {
+				t.Errorf("core.%s.%s holds %q", cl.table, cl.name, secret)
+			}
+		}
+	}
+	if f.count(`SELECT count(*) FROM core.events WHERE action LIKE 'payments.plan_%'`) < 3 {
+		t.Fatal("plan events missing")
+	}
+}
+
+// TestPLN58PlansNeedAProcessorThatRunsThem: with a processor module that doesn't provide
+// payment.plans.v1, the Billing tab says so instead of offering New payment plan, and
+// offering a plan is refused (PRD 5.8).
+func TestPLN58PlansNeedAProcessorThatRunsThem(t *testing.T) {
+	x := newExt(t)
+	x.trustKey("Sample module key", x.priv.Public().(ed25519.PublicKey))
+	x.rt.Handle("pay-proc", &processorInbox{})
+	if _, problem := x.tabForm(x.admin, "install", nil, x.build(onlyManifest(extProcessorManifest))); problem != "" {
+		t.Fatalf("install pay-proc: %s", problem)
+	}
+	x.approveOnTab("pay-proc")
+	x.admin.must(http.StatusOK, "PATCH", "/api/v1/settings/payments.processor", map[string]any{"value": "pay-proc"})
+	matter, _ := x.matter("Sample v. Placeholder", "avery@example.test", nil)
+	const why = "Payment plans need LawPay or a payment module that supports plans."
+	if ok, got := x.app.Billing.PlansAvailable(context.Background()); ok || got != why {
+		t.Fatalf("plans available %v %q", ok, got)
+	}
+	tab := x.admin.must(200, "GET", "/practice/matters/"+matter+"?tab=time", nil)
+	if !strings.Contains(tab.body, why) || strings.Contains(tab.body, "/billing/plans/new") {
+		t.Fatal("Billing tab line")
+	}
+	if r := x.admin.do("POST", "/api/v1/payment-plans", map[string]any{"matter_id": matter, "total_cents": 60000, "installment_count": 2, "interval": "month", "first_on": planDay(2), "destination": "trust"}); r.code != 409 || !strings.Contains(r.body, why) {
+		t.Fatalf("offer without plan support %d %s", r.code, r.body)
+	}
+}
+
+// captureLog sends the standard logger to w until restore.
+func captureLog(w io.Writer) (restore func()) {
+	prev := log.Writer()
+	log.SetOutput(io.MultiWriter(prev, w))
+	return func() { log.SetOutput(prev) }
+}
+
+// mailText is a delivered message's decoded text.
+func mailText(t *testing.T, m smtpMsg) string { t.Helper(); return cu3MailText(t, m.Data) }

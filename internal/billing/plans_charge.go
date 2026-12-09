@@ -175,7 +175,7 @@ func (s *Service) AuthorizePlan(ctx context.Context, p domain.Principal, id doma
 			return err
 		}
 		if plan.Status == PlanActive {
-			return t.event(EventPlanActivated, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+money(plan.TotalCents)+" authorized", false)
+			return t.event(EventPlanActivated, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+planMoney(plan.TotalCents)+" authorized", false)
 		}
 		return nil
 	})
@@ -376,7 +376,7 @@ func (s *Service) CancelPlan(ctx context.Context, p domain.Principal, id domain.
 		if err := t.diff(RecordPlan, plan.ID, before, plan, "cancelled"); err != nil {
 			return err
 		}
-		return t.event(EventPlanCancelled, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+money(plan.TotalCents)+" cancelled", false)
+		return t.event(EventPlanCancelled, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+planMoney(plan.TotalCents)+" cancelled", false)
 	})
 	if err != nil {
 		return PaymentPlan{}, err
@@ -446,7 +446,7 @@ func (s *Service) TakeInstallment(ctx context.Context, p domain.Principal, id do
 		if err := t.putOccurrence(*occ); err != nil {
 			return err
 		}
-		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(occ.OccurrenceID), plan.MatterID, "Plan installment of "+money(occ.AmountCents)+" taken by staff", false); err != nil {
+		if err := t.event(EventPlanOccurrencePaid, RecordPlanOccurrence, domain.ID(occ.OccurrenceID), plan.MatterID, "Plan installment of "+planMoney(occ.AmountCents)+" taken by staff", false); err != nil {
 			return err
 		}
 		return s.settlePlanStatus(t, plan)
@@ -496,7 +496,7 @@ func (s *Service) settlePlanStatus(t *txn, plan PaymentPlan) error {
 		return err
 	}
 	if next == PlanCompleted {
-		return t.event(EventPlanCompleted, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+money(plan.TotalCents)+" paid in full", false)
+		return t.event(EventPlanCompleted, RecordPlan, plan.ID, plan.MatterID, "Payment plan of "+planMoney(plan.TotalCents)+" paid in full", false)
 	}
 	return nil
 }

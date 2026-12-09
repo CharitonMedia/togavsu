@@ -42,10 +42,10 @@ func (s *Service) mailPlan(ctx context.Context, to []string, subject, text strin
 func (s *Service) planScheduleText(plan PaymentPlan) string {
 	var b strings.Builder
 	if positive(int64(plan.DownPaymentCents)) {
-		fmt.Fprintf(&b, "Down payment when you authorize: %s\n", money(plan.DownPaymentCents))
+		fmt.Fprintf(&b, "Down payment when you authorize: %s\n", planMoney(plan.DownPaymentCents))
 	}
 	for i, d := range planDates(plan.FirstOn, plan.Interval, plan.InstallmentCount) {
-		fmt.Fprintf(&b, "Installment %d on %s: %s\n", i+1, d, money(plan.InstallmentCents))
+		fmt.Fprintf(&b, "Installment %d on %s: %s\n", i+1, d, planMoney(plan.InstallmentCents))
 	}
 	return b.String()
 }
@@ -60,7 +60,7 @@ func (s *Service) sendPlanOffer(ctx context.Context, plan PaymentPlan) {
 	plan = s.viewPlan(ctx, plan, nil)
 	link := s.planLink(ctx, plan.ID, false)
 	text := fmt.Sprintf("%s has set up a payment plan for matter %s, %s.\n\nTotal: %s\n%s\nWhere the money goes: %s\n",
-		s.firmName(ctx), plan.MatterNumber, plan.MatterName, money(plan.TotalCents), s.planScheduleText(plan), PlanDestinationWords(plan))
+		s.firmName(ctx), plan.MatterNumber, plan.MatterName, planMoney(plan.TotalCents), s.planScheduleText(plan), PlanDestinationWords(plan))
 	if plan.Note != "" {
 		text += "\nNote from the firm: " + plan.Note + "\n"
 	}
@@ -131,8 +131,8 @@ func (s *Service) sendPlanSetupEmail(ctx context.Context, plan PaymentPlan, tran
 		recurring = "none"
 	}
 	text = fmt.Sprintf("%s\n\nClient: %s\nMatter: %s, %s\nPlan total: %s\nDown payment: %s, LawPay transaction id %s\nInstallments: %s, LawPay recurring charge id %s\nTime: %s\n",
-		text, plan.PayerName, plan.MatterNumber, plan.MatterName, money(plan.TotalCents), money(plan.DownPaymentCents), transaction,
-		money(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.now().UTC().Format(time.RFC3339))
+		text, plan.PayerName, plan.MatterNumber, plan.MatterName, planMoney(plan.TotalCents), planMoney(plan.DownPaymentCents), transaction,
+		planMoney(plan.InstallmentCents)+" x "+fmt.Sprint(plan.InstallmentCount), recurring, s.now().UTC().Format(time.RFC3339))
 	s.mailPlan(ctx, to, subject, text)
 }
 
@@ -142,7 +142,7 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 	ctx = context.WithoutCancel(ctx)
 	plan = s.viewPlan(ctx, plan, nil)
 	if to := s.contactEmail(ctx, plan.PayerContactID); to != "" {
-		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", money(occ.AmountCents), occ.DueOn, s.firmName(ctx))
+		text := fmt.Sprintf("The installment of %s due %s on your payment plan with %s didn't go through.\n\n", planMoney(occ.AmountCents), occ.DueOn, s.firmName(ctx))
 		if link := s.planLink(ctx, plan.ID, true); link != "" {
 			text += "To use a different card or bank account for the rest of the plan, sign in to your client portal here:\n" + link + "\n"
 		} else {
@@ -152,7 +152,7 @@ func (s *Service) sendPlanFailure(ctx context.Context, plan PaymentPlan, occ Pla
 		s.mailPlan(ctx, []string{to}, "A payment plan installment didn't go through", text)
 	}
 	to, ids := s.planStaff(ctx, plan.MatterID, s.setting(ctx, "payments.plan_failure_notify"))
-	title := fmt.Sprintf("Plan installment of %s failed on %s", money(occ.AmountCents), plan.MatterNumber)
+	title := fmt.Sprintf("Plan installment of %s failed on %s", planMoney(occ.AmountCents), plan.MatterNumber)
 	s.mailPlan(ctx, to, title, fmt.Sprintf("%s.\n\nClient: %s\nMatter: %s, %s\nDue: %s\nThe plan is past due. The client was emailed a link to change the card or bank account. Staff can take the installment as a one-time payment from the plan page.\n",
 		title, plan.PayerName, plan.MatterNumber, plan.MatterName, occ.DueOn))
 	if s.plans.Notify != nil && len(ids) > 0 {
