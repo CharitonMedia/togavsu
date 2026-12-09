@@ -112,6 +112,7 @@ trust_idempotency
 trust_ledger
 trust_ledger_details
 trust_matches
+trust_reconciliation_signoffs
 trust_reconciliations
 trust_replenishment_requests
 trusted_signing_keys

@@ -21,8 +21,8 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// Migrations returns the trust migrations (range 400-499, and 2290-2299 for bank import
-// and matching, PRD batch 3 section 7.9). core.Migrate applies them after
+// Migrations returns the trust migrations (range 400-499, 2290-2299 for bank import and
+// matching, and 2300-2309 for sign-off, PRD batch 3 section 7.9). core.Migrate applies them after
 // db.Embedded() and billing's, with owner core.
 // ponytail: ceiling: the migration ships from this package, so a tool that applies only
 // db.Embedded() gets no trust tables. Upgrade path: move the file into
@@ -97,6 +97,10 @@ type Service struct {
 	// (CORE-04). Nil leaves the row for DeliverMail. CORE-05 systemMailer implements
 	// Sender (and OutboxSender) when wired.
 	MailSender Sender
+	// Reports and RenderPDF are the sign-off report hooks (PRD batch 3 section 7.8): the
+	// core's files store for the saved PDF and the core's PDF writer. Sign-off needs both.
+	Reports   ReportFiles
+	RenderPDF ReportRenderer
 }
 
 // New checks the required dependencies.

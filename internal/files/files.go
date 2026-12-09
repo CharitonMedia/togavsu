@@ -264,6 +264,10 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 	}
 	switch domain.FileClass(class) {
 	case domain.FileGeneral, domain.FileReceipt, domain.FileInvoicePDF:
+	case domain.FileTrustRecord:
+		if p.Source != domain.SourceSystem {
+			return FileView{}, domain.Invalid("financial_classification", "unknown class")
+		}
 	default:
 		return FileView{}, domain.Invalid("financial_classification", "unknown class")
 	}
