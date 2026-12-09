@@ -8,8 +8,8 @@ import (
 )
 
 // TestUploadEventsShowOnlyToTheirOwner: a file_upload event reaches timelines and the
-// Activities feed only for the user or module that opened the upload. Admins get no
-// bypass, as the contract's event owner rule says.
+// Activities feed only for the user and module pair that opened the upload, the same
+// pair the upload row is bound to. Admins get no bypass.
 func TestUploadEventsShowOnlyToTheirOwner(t *testing.T) {
 	s := &Service{}
 	ctx := context.Background()
@@ -18,6 +18,7 @@ func TestUploadEventsShowOnlyToTheirOwner(t *testing.T) {
 	admin := person(tid(1), domain.RoleAdmin)
 	viaModule := domain.Principal{Source: domain.SourceModule, ModuleID: "drop-folder", UserID: tid(4), Roles: []domain.Role{domain.RoleStaff}}
 	userOwned := domain.Event{Action: "file_upload.created", RecordType: "file_upload", RecordID: "upload-1", ActorID: staff.UserID}
+	moduleAlone := domain.Event{Action: "file_upload.created", RecordType: "file_upload", RecordID: "upload-3", ActorID: domain.ID("drop-folder"), ModuleID: "drop-folder"}
 	moduleOwned := domain.Event{Action: "file_upload.created", RecordType: "file_upload", RecordID: "upload-2", ActorID: tid(4), ModuleID: "drop-folder"}
 	for _, c := range []struct {
 		name string
@@ -31,6 +32,10 @@ func TestUploadEventsShowOnlyToTheirOwner(t *testing.T) {
 		{"owning module", viaModule, moduleOwned, true},
 		{"same user without the module", other, moduleOwned, false},
 		{"another module", domain.Principal{Source: domain.SourceModule, ModuleID: "other-mod", UserID: tid(4)}, moduleOwned, false},
+		{"another user through the same module", domain.Principal{Source: domain.SourceModule, ModuleID: "drop-folder", UserID: tid(3), Roles: []domain.Role{domain.RoleStaff}}, moduleOwned, false},
+		{"the module on its own", domain.Principal{Source: domain.SourceModule, ModuleID: "drop-folder"}, moduleOwned, false},
+		{"the module on its own, its own upload", domain.Principal{Source: domain.SourceModule, ModuleID: "drop-folder"}, moduleAlone, true},
+		{"a user through the module, the module's own upload", viaModule, moduleAlone, false},
 	} {
 		if got := s.fileEventAllows(ctx, c.p, c.row); got != c.want {
 			t.Errorf("%s: sees the upload event %v, want %v", c.name, got, c.want)
