@@ -19,6 +19,12 @@ const (
 	Pending = "pending"
 )
 
+// none is a zero count of years, months or days; daysPerWeek turns WEEK into days.
+const (
+	none        = firstIndex
+	daysPerWeek = int(time.Saturday) + 1 // Sunday is 0
+)
+
 // recurring is one recurring or scheduled charge. Occurrences appear as their due dates
 // arrive on the fake's clock; index counts the dates already reached since the schedule
 // last changed.
@@ -57,7 +63,7 @@ func (f *LawPay) Advance(d time.Duration) {
 func (f *LawPay) AdvanceDays(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.now = f.now.In(f.zone).AddDate(0, 0, n)
+	f.now = f.now.In(f.zone).AddDate(none, none, n)
 	f.run()
 }
 
@@ -128,8 +134,8 @@ func (f *LawPay) RecurringIDs() []string {
 }
 
 func (f *LawPay) today() time.Time {
-	t := f.now.In(f.zone)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, f.zone)
+	d, _ := time.ParseInLocation(adapters.DateLayout, f.now.In(f.zone).Format(adapters.DateLayout), f.zone)
+	return d
 }
 
 func (f *LawPay) invalid(message string) error {
@@ -189,19 +195,19 @@ func (rec *recurring) dueAt(i int) time.Time {
 	d := rec.r.Schedule.IntervalDelay * i
 	switch rec.r.Schedule.IntervalUnit {
 	case adapters.IntervalDay:
-		return rec.start.AddDate(0, 0, d)
+		return rec.start.AddDate(none, none, d)
 	case adapters.IntervalWeek:
-		return rec.start.AddDate(0, 0, 7*d)
+		return rec.start.AddDate(none, none, daysPerWeek*d)
 	}
-	return rec.start.AddDate(0, d, 0)
+	return rec.start.AddDate(none, d, none)
 }
 
 func (rec *recurring) done() bool {
 	r := rec.r
-	if r.MaxOccurrences > 0 && len(rec.occ) >= r.MaxOccurrences {
+	if r.MaxOccurrences > none && len(rec.occ) >= r.MaxOccurrences {
 		return true
 	}
-	return r.MaxAmountCents > 0 && r.TotalAmountCents+r.AmountCents > r.MaxAmountCents
+	return r.MaxAmountCents > none && r.TotalAmountCents+r.AmountCents > r.MaxAmountCents
 }
 
 // run makes every occurrence that is due by today and applies its outcome.
@@ -381,7 +387,7 @@ func (f *LawPay) UpdateRecurringSchedule(_ context.Context, id string, s adapter
 			return err
 		}
 		rec.start, _ = time.ParseInLocation(adapters.DateLayout, s.Start, f.zone)
-		rec.r.Schedule, rec.r.NextPayment, rec.index = s, s.Start, 0
+		rec.r.Schedule, rec.r.NextPayment, rec.index = s, s.Start, firstIndex
 		return nil
 	})
 }

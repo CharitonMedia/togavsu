@@ -38,6 +38,12 @@ const (
 	OccurrenceIgnored = "IGNORED"
 )
 
+// noCents and minDelay name the zero amount and the smallest interval delay.
+const (
+	noCents = iota
+	minDelay
+)
+
 // DateLayout is the date format 8am uses for schedule.start and due_date.
 const DateLayout = time.DateOnly
 
@@ -132,7 +138,7 @@ func CheckSchedule(s Schedule, now time.Time, zone *time.Location) error {
 	default:
 		return ErrInterval
 	}
-	if s.IntervalDelay < 1 {
+	if s.IntervalDelay < minDelay {
 		return ErrInterval
 	}
 	return CheckStart(s.Start, now, zone)
@@ -172,7 +178,7 @@ func (r RecurringElement) wire() *wireRecurringElement {
 func cents(c int64) string { return strconv.FormatInt(c, decimalBase) }
 
 func optionalCents(c int64) string {
-	if c == 0 {
+	if c == noCents {
 		return ""
 	}
 	return cents(c)
