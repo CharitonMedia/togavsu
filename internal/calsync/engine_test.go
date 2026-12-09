@@ -1021,3 +1021,124 @@ func TestCAL04RefusedCopyDoesNotBlockTheQueue(t *testing.T) {
 		}
 	}
 }
+
+// CAL-05 and CAL-07 (PRD 6.5): an outside change the engine can't pass on doesn't stop
+// the pull. The firm calendar refuses to take back a deleted court date and Riley's
+// calendar refuses a time change made on the firm calendar; each copy waits in the
+// queue with its try counted, the outside event listed after them still comes in, and
+// the sync token is saved. After calendar.sync_retry_limit tries both are marked failed,
+// and Sync now sends them once the calendars take writes again.
+func TestCAL05RefusedWriteDoesNotStopThePull(t *testing.T) {
+	f := newFixture(t)
+	f.set(SettingPaused, "false")
+	f.set(SettingRetryLimit, "2")
+	riley := f.link(LinkInput{AccountID: f.acct.ID, OwnerUserID: f.riley.UserID})
+	court := f.event(f.jordan, calendar.EventInput{Title: "Trial setting", Kind: calendar.KindCourtDate, MatterID: f.matter.ID,
+		StartsAt: f.at(20, 15), EndsAt: f.at(20, 16)})
+	team := f.event(f.jordan, calendar.EventInput{Title: "Team meeting", Kind: calendar.KindClientMeeting, StartsAt: f.at(18, 15), EndsAt: f.at(18, 16),
+		Attendees: []domain.ID{f.riley.UserID}})
+	rc, rt := f.remote(firmCal, court), f.remote(firmCal, team)
+	f.remote(rileyCal, team)
+	if err := f.fake.OutsideDelete(firmCal, rc.ID, "riley@example-law.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.fake.OutsideEdit(firmCal, rt.ID, "jordan@example-law.test", func(r *Remote) {
+		r.Start, r.End = f.at(18, 17), f.at(18, 18)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lunch := f.fake.OutsideAdd(firmCal, Remote{Title: "Bar lunch", Start: f.at(22, 17), End: f.at(22, 18)}, "jordan@example-law.test")
+	if lunch.ID < rc.ID || lunch.ID < rt.ID {
+		t.Fatalf("the new event must come last in the list: %s %s %s", rc.ID, rt.ID, lunch.ID)
+	}
+	f.fake.Refuse(firmCal, calfake.Errorf("Forbidden: writes to this calendar are turned off"))
+	f.fake.Refuse(rileyCal, calfake.Errorf("Forbidden: the calendar is no longer shared"))
+	before, err := f.mem.Link(f.ctx, f.firm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res := f.pull(f.firm)
+	if res.Added != 1 || res.Changed != 1 || res.PutBack != 0 {
+		t.Fatalf("pull %+v", res)
+	}
+	if row, err := f.cal.StoredEvent(f.ctx, team.ID); err != nil || !row.Start().Equal(f.at(18, 17)) {
+		t.Fatalf("the time change didn't come in: %+v %v", row, err)
+	}
+	if _, err := f.cal.StoredEvent(f.ctx, court.ID); err != nil {
+		t.Fatal("the court date left Togavsu")
+	}
+	if !contains(f.history(), "Added in Google Calendar by jordan@example-law.test") {
+		t.Fatalf("the later outside event didn't come in: %v", f.history())
+	}
+	after, err := f.mem.Link(f.ctx, f.firm.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.SyncToken == before.SyncToken || !after.LastSyncAt.After(before.LastSyncAt.Add(-time.Nanosecond)) ||
+		!strings.Contains(after.LastError, "writes to this calendar are turned off") {
+		t.Fatalf("link after the pull %+v", after)
+	}
+	// The token was saved, so the next pull doesn't list the same changes again.
+	if again := f.pull(f.firm); again != (PullResult{}) {
+		t.Fatalf("the same changes came in again: %+v", again)
+	}
+	waiting, _ := f.mem.Pending(f.ctx)
+	got := map[string]Copy{}
+	for _, c := range waiting {
+		got[string(c.EventID)+" "+string(c.LinkID)] = c
+	}
+	putBack, passOn := got[string(court.ID)+" "+string(f.firm.ID)], got[string(team.ID)+" "+string(riley.ID)]
+	if len(waiting) != 2 || putBack.Pending != OpCreate || putBack.Attempts != 1 || passOn.Pending != OpUpdate || passOn.Attempts != 1 ||
+		!strings.Contains(passOn.LastError, "no longer shared") {
+		t.Fatalf("waiting %+v", waiting)
+	}
+	want := "A court date was deleted in Google Calendar. Togavsu kept it but couldn't put it back on that calendar yet."
+	notes, err := f.cal.Notices(f.ctx, f.jordan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, n := range notes {
+		found = found || n.Body == want
+	}
+	if !found {
+		t.Fatalf("notices %+v", notes)
+	}
+
+	// The next run tries both again; the second refusal marks them failed.
+	if err := f.sync.Tick(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if waiting, _ := f.mem.Pending(f.ctx); len(waiting) != 0 {
+		t.Fatalf("still queued after the retry limit: %+v", waiting)
+	}
+	for _, id := range []domain.ID{court.ID, team.ID} {
+		copies, _ := f.mem.Copies(f.ctx, id)
+		failed := 0
+		for _, c := range copies {
+			if c.State == StateFailed && c.Attempts == 2 {
+				failed++
+			}
+		}
+		if failed != 1 {
+			t.Fatalf("copies of %s: %+v", id, copies)
+		}
+	}
+	f.fake.Refuse(firmCal, nil)
+	f.fake.Refuse(rileyCal, nil)
+	for _, l := range []Link{f.firm, riley} {
+		if _, err := f.sync.SyncNow(f.ctx, f.jordan, l.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r := f.remote(firmCal, court); r.Title != "Trial setting" || r.ID == rc.ID {
+		t.Fatalf("court date not put back: %+v", r)
+	}
+	if r := f.remote(rileyCal, team); !r.Start.Equal(f.at(18, 17)) {
+		t.Fatalf("Riley's copy %+v", r)
+	}
+	if l, _ := f.mem.Link(f.ctx, f.firm.ID); l.LastError != "" {
+		t.Fatalf("firm link error after Sync now: %q", l.LastError)
+	}
+}

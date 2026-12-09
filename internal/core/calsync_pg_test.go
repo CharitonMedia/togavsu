@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"log"
 	"net/http"
 	"net/url"
@@ -917,5 +918,55 @@ func TestCalendarSyncOwnLinksAndFailedChanges(t *testing.T) {
 	}
 	if mine := s.riley.must(http.StatusOK, "GET", "/api/v1/calendar/links", nil).json["data"].([]any); mine[0].(map[string]any)["failed_changes"] != float64(0) {
 		t.Fatalf("after Sync now %v", mine)
+	}
+}
+
+// CAL-07 (PRD 6.5): restoring an event deleted outside drops it from the deleted list
+// in the same write. When that drop fails, the restore rolls back whole: the event
+// stays deleted and listed, nothing stays on the outside calendar, and a second restore
+// works once the drop can go through.
+func TestCalendarSyncRestoreIsOneWrite(t *testing.T) {
+	s := newSyncSuite(t)
+	matter, _ := s.matter("Sample v. Placeholder", "avery@example.test", nil)
+	meeting := s.event(s.staff, map[string]any{"title": "Meeting with Avery Sample", "kind": "client_meeting", "matter_id": matter,
+		"starts_at": s.at(13, 15), "ends_at": s.at(13, 16)})
+	if err := s.fake.OutsideDelete(firmCalendar, s.remote(firmCalendar, meeting).ID, "riley@firm.example"); err != nil {
+		t.Fatal(err)
+	}
+	if pull := s.sync(s.admin, s.firm); pull["removed"] != float64(1) {
+		t.Fatalf("pull %v", pull)
+	}
+	super := s.superuser()
+	for _, q := range []string{
+		`CREATE FUNCTION zz_refuse_drop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic drop failure'; END $$`,
+		`CREATE TRIGGER zz_refuse_drop BEFORE DELETE ON calendar_sync_deleted FOR EACH ROW EXECUTE FUNCTION zz_refuse_drop()`,
+	} {
+		if _, err := super.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The engine itself, with no request transaction around it (the API's Idempotency-Key
+	// transaction would hide a restore that commits in two steps).
+	staff := domain.Principal{UserID: domain.ID(s.staffID), Roles: []domain.Role{domain.RoleStaff}, Source: domain.SourceUI}
+	if _, err := s.app.CalSync.RestoreDeleted(context.Background(), staff, domain.ID(meeting)); err == nil {
+		t.Fatal("the restore went through though the drop failed")
+	}
+	s.staff.must(http.StatusNotFound, "GET", "/api/v1/calendar-events/"+meeting, nil)
+	if gone := s.staff.must(http.StatusOK, "GET", "/api/v1/calendar/deleted-events", nil).json["data"].([]any); len(gone) != 1 {
+		t.Fatalf("deleted list after the failed restore %v", gone)
+	}
+	if r, ok := s.fake.Find(firmCalendar, meeting); ok {
+		t.Fatalf("the failed restore left a copy outside: %+v", r)
+	}
+	if _, err := super.Exec(`DROP TRIGGER zz_refuse_drop ON calendar_sync_deleted; DROP FUNCTION zz_refuse_drop()`); err != nil {
+		t.Fatal(err)
+	}
+	back := s.staff.must(http.StatusOK, "POST", "/api/v1/calendar/deleted-events/"+meeting+"/restore", map[string]any{}).json
+	if back["id"] != meeting {
+		t.Fatalf("restored %v", back)
+	}
+	s.remote(firmCalendar, meeting)
+	if gone := s.staff.must(http.StatusOK, "GET", "/api/v1/calendar/deleted-events", nil).json["data"].([]any); len(gone) != 0 {
+		t.Fatalf("deleted list after the restore %v", gone)
 	}
 }
