@@ -8,14 +8,16 @@ import (
 	"testing"
 )
 
-// TestEmailChangeOnMyProfile drives the Change email forms on My profile: the token
-// goes to the new address, the email holds until the token is pasted, a bad or
-// foreign token is refused, and both steps publish the same events as the API.
+// TestEmailChangeOnMyProfile drives the Change email forms on My profile: a wrong
+// current password is refused, the token goes to the new address, the email holds until
+// the token is pasted, a bad or foreign token is refused, the old address gets a notice,
+// and both steps publish the same events as the API.
 func TestEmailChangeOnMyProfile(t *testing.T) {
 	x := newExt(t)
 	const next = "sam.screen@firm.example"
+	const old, pw = "sam@firm.example", "synthetic-password-Sam Staff"
 	page := x.staff.must(http.StatusOK, "GET", "/me/profile", nil).body
-	for _, want := range []string{`action="/me/email-change"`, `action="/me/email-change/confirm"`, "Change email"} {
+	for _, want := range []string{`action="/me/email-change"`, `action="/me/email-change/confirm"`, "Change email", `id="ec-cur" name="current_password"`} {
 		if !strings.Contains(page, want) {
 			t.Fatalf("My profile is missing %q", want)
 		}
@@ -36,13 +38,21 @@ func TestEmailChangeOnMyProfile(t *testing.T) {
 		return c.must(http.StatusSeeOther, "POST", path, v)
 	}
 
-	if r := x.staff.do("POST", "/me/email-change", url.Values{"email": {next}}, "X-CSRF-Token", ""); r.code != http.StatusForbidden {
+	if r := x.staff.do("POST", "/me/email-change", url.Values{"email": {next}, "current_password": {pw}}, "X-CSRF-Token", ""); r.code != http.StatusForbidden {
 		t.Fatalf("no CSRF field: %d %s %s", r.code, r.loc, r.body)
 	}
-	if msg := errOf(post(x.staff, "/me/email-change", url.Values{"email": {adminEmail}})); !strings.Contains(msg, "another user") {
+	for _, wrong := range []string{"", "not-the-password"} {
+		if msg := errOf(post(x.staff, "/me/email-change", url.Values{"email": {next}, "current_password": {wrong}})); msg != "the current password is not correct" {
+			t.Fatalf("password %q: %q", wrong, msg)
+		}
+	}
+	if len(x.smtp.to(next)) != 0 {
+		t.Fatal("a token went out without the current password")
+	}
+	if msg := errOf(post(x.staff, "/me/email-change", url.Values{"email": {adminEmail}, "current_password": {pw}})); !strings.Contains(msg, "another user") {
 		t.Fatalf("another user's address: %q", msg)
 	}
-	asked := post(x.staff, "/me/email-change", url.Values{"email": {"Sam.Screen@firm.example"}})
+	asked := post(x.staff, "/me/email-change", url.Values{"email": {"Sam.Screen@firm.example"}, "current_password": {pw}})
 	if msg := errOf(asked); msg != "" {
 		t.Fatalf("request refused: %s", msg)
 	}
@@ -79,6 +89,18 @@ func TestEmailChangeOnMyProfile(t *testing.T) {
 	}
 	if got := str(t, x.staff.must(http.StatusOK, "GET", "/api/v1/me", nil).json, "email"); got != next {
 		t.Fatalf("email after confirm: %s", got)
+	}
+	notices := 0
+	for _, m := range x.smtp.to(old) {
+		if strings.Contains(m.Data, "Your Togavsu email changed") {
+			notices++
+			if !strings.Contains(m.Data, next) || !strings.Contains(m.Data, "contact your Togavsu admin") {
+				t.Fatalf("the old address's notice: %s", m.Data)
+			}
+		}
+	}
+	if notices != 1 {
+		t.Fatalf("the old address got %d change notices", notices)
 	}
 	if msg := errOf(post(x.staff, "/me/email-change/confirm", url.Values{"token": {token}})); msg == "" {
 		t.Fatal("the token worked twice")

@@ -443,7 +443,7 @@ func (h *Handler) emailChangePost(r *http.Request, p domain.Principal) (string, 
 	if err != nil {
 		return back, "", err
 	}
-	email, err := a.RequestEmailChange(r.Context(), p, r.FormValue("email"))
+	email, err := a.RequestEmailChange(r.Context(), p, r.FormValue("email"), r.FormValue("current_password"))
 	if err != nil {
 		return back, "", err
 	}

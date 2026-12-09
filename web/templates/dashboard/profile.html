@@ -26,6 +26,7 @@
 <section class="card" id="email-change"><h2>Change email</h2>
 <form method="post" action="/me/email-change" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="ec-email">New email</label><input id="ec-email" name="email" type="email" required autocomplete="email">
+  <label for="ec-cur">Current password</label><input id="ec-cur" name="current_password" type="password" required autocomplete="current-password">
   <div><button type="submit">Send token</button> <span class="muted">Togavsu mails a token to the new address. Your email stays the same until you paste it below.</span></div></form>
 <form method="post" action="/me/email-change/confirm" class="form-grid"><input type="hidden" name="csrf" value="{{$.CSRF}}">
   <label for="ec-token">Token from the email</label><input id="ec-token" name="token" required autocomplete="off">

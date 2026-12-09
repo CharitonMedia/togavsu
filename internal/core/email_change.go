@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"log"
 	"net/http"
 
 	"github.com/CharitonMedia/togavsu/internal/audit"
@@ -63,16 +64,21 @@ func (a *App) confirmEmailChangeJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("token", "token is required"))
 		return
 	}
-	res, _, err := a.idempotentTx(r.Context(), c.Principal, "confirmEmailChange", r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
-		u, err := a.confirmEmailChange(ctx, c, body.Token)
+	var old, next string
+	res, replay, err := a.idempotentTx(r.Context(), c.Principal, "confirmEmailChange", r.Header.Get("Idempotency-Key"), raw, func(ctx context.Context) (idemResult, error) {
+		u, was, err := a.confirmEmailChange(ctx, c, body.Token)
 		if err != nil {
 			return idemResult{}, err
 		}
+		old, next = was, u.Email
 		return idemResult{Status: http.StatusOK, Body: userJSON(u)}, nil
 	})
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if !replay {
+		a.noticeEmailChanged(old, next)
 	}
 	writeJSON(w, res.Status, res.Body)
 }
@@ -90,16 +96,30 @@ func (a *App) requestEmailChange(ctx context.Context, c identity.Caller, raw str
 	return email, nil
 }
 
-// confirmEmailChange applies the token and publishes user.updated.
-func (a *App) confirmEmailChange(ctx context.Context, c identity.Caller, token string) (domain.User, error) {
+// confirmEmailChange applies the token and publishes user.updated. It also returns the
+// old email, which gets the change notice once the transaction commits.
+func (a *App) confirmEmailChange(ctx context.Context, c identity.Caller, token string) (domain.User, string, error) {
+	var old string
+	if before, err := a.Users.Get(ctx, c.Principal.UserID); err == nil {
+		old = before.Email
+	}
 	u, err := a.Identity.ConfirmEmailChange(ctx, c, token)
 	if err != nil {
-		return domain.User{}, err
+		return domain.User{}, "", err
 	}
 	if err := a.publish(ctx, c.Principal, "user.updated", "user", c.Principal.UserID, "Changed the account email"); err != nil {
-		return domain.User{}, err
+		return domain.User{}, "", err
 	}
-	return u, nil
+	return u, old, nil
+}
+
+// noticeEmailChanged mails the old address that the account email changed. It runs
+// after the change commits, and a failed send doesn't undo the change.
+func (a *App) noticeEmailChanged(old, next string) {
+	if old == "" || next == "" || old == next || a.sysMail == nil {
+		return
+	}
+	resetMailer{mail: a.sysMail}.SendEmailChanged(old, next)
 }
 
 // emailChangeTx gives My profile the same two steps, each in one transaction with its
@@ -113,11 +133,15 @@ func (a *App) emailChangeTx() (request, confirm func(ctx context.Context, p doma
 		return out, err
 	}
 	confirm = func(ctx context.Context, p domain.Principal, token string) (out string, err error) {
+		var old string
 		err = audit.WithTx(ctx, a.Pool, func(ctx context.Context) error {
-			u, err := a.confirmEmailChange(ctx, identity.Caller{Principal: p}, token)
-			out = u.Email
+			u, was, err := a.confirmEmailChange(ctx, identity.Caller{Principal: p}, token)
+			out, old = u.Email, was
 			return err
 		})
+		if err == nil {
+			a.noticeEmailChanged(old, out)
+		}
 		return out, err
 	}
 	return request, confirm
@@ -141,4 +165,20 @@ func (m resetMailer) SendEmailChange(email, token string) error {
 		return domain.Conflict("the verification message was not sent; check system mail")
 	}
 	return nil
+}
+
+// SendEmailChanged tells the old address that the account email changed. A failed send
+// is only logged: the change already stands.
+func (m resetMailer) SendEmailChanged(old, next string) {
+	err := m.mail.Send(context.Background(), billing.Message{
+		To:      []string{old},
+		Subject: "Your Togavsu email changed",
+		Text: "The email on your Togavsu account changed from " + old + " to " + next + ". " +
+			"Sign in with the new address from now on.\n\n" +
+			"If you didn't make this change, contact your Togavsu admin right away.",
+	})
+	if err != nil {
+		// Logged without the addresses.
+		log.Printf("core: email change notice was not sent: %v", err)
+	}
 }
