@@ -1238,7 +1238,8 @@ def _practice(api: Contract) -> None:
             "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
             "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
             "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
-            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164."
+            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; "
+            "the running core sends the code validation."
         ),
         tag="Contacts",
         features=["contacts", "contact-channels"],
@@ -1248,7 +1249,7 @@ def _practice(api: Contract) -> None:
         required_query=["e164"],
         response="PhoneLookupResult",
         writes=False,
-        error_codes=["forbidden", "scope_denied", "validation_failed"],
+        error_codes=["forbidden", "scope_denied", "validation"],
         extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
@@ -3330,8 +3331,8 @@ def _files(api: Contract) -> None:
             "rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. "
             "The link stops working after files.share_link_minutes (60 by default) or after its first use. "
             "Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never "
-            "appears in the audit log, events or another response. Returns validation on the firm domain when "
-            "the install has no domain set."
+            "appears in the audit log, events or another response. Returns the code validation on the firm domain "
+            "when the install has no domain set."
         ),
         tag="Files",
         features=["file-share-links"],
@@ -3339,7 +3340,7 @@ def _files(api: Contract) -> None:
         scopes=["files:read", "files:share"],
         response="FileShareLink",
         writes=False,
-        error_codes=["validation_failed"],
+        error_codes=["validation"],
         extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
@@ -3352,7 +3353,11 @@ def _files(api: Contract) -> None:
             "files.share_link_minutes returns the file's current version. Later requests, and any request after "
             "the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is "
             "checked again for the person or module that made the link, so a file walled, trashed or quarantined "
-            "since then isn't served."
+            "since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. "
+            "The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, "
+            "plain text) opens inline, and anything else, HTML and SVG included, is an attachment with "
+            "Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked "
+            "against the version's SHA-256 as they stream, and a failed check breaks the transfer."
         ),
         tag="Files",
         features=["file-share-links"],
@@ -4193,7 +4198,10 @@ def _shell(api: Contract) -> None:
             "never builds one. kind invoice gives the address the core's invoice email carries, "
             "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
             "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
-            "on the same host. The caller must be able to read the record, so walls apply. Every address needs "
+            "on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or "
+            "payment_method link is checked against a plan record only once the payment plan work registers its "
+            "check; until then any well-formed id gets an address. A bad id or kind returns the code validation. "
+            "Every address needs "
             "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
             "the client portal module is off. invoices:read covers all three kinds because the address carries "
             "no record data."
@@ -4213,7 +4221,7 @@ def _shell(api: Contract) -> None:
             },
         },
         writes=False,
-        error_codes=["forbidden", "scope_denied", "not_found", "validation_failed", "conflict"],
+        error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
         extra_parameters=[
             {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
             {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
