@@ -2936,6 +2936,14 @@ SCHEMAS = _register(
             "Mail filing task authorization, valid for 15 minutes.",
         ),
 
+        "FileShareLink": _obj(
+            {
+                "url": {"type": "string", "format": "uri", "description": "Absolute address that serves the file once. Shown only in this response."},
+                "expires_at": {"type": "string", "format": "date-time"},
+            },
+            ["url", "expires_at"],
+            "A short-lived single-file address (CORE-44).",
+        ),
         "ModuleMailResult": _obj(
             {
                 "results": _arr({"$ref": "#/components/schemas/ModuleMailRecipientResult"}),
@@ -4390,6 +4398,7 @@ PARAM_SCHEMA = {
         ]
     ),
     "secret": {"type": "string", "minLength": 20},
+    "share_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
     "name": {
         "type": "string",
         "pattern": "^[a-z0-9/_-]{1,128}$",

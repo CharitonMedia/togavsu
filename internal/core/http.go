@@ -69,6 +69,7 @@ func (a *App) routes() {
 	a.systemRoutes(m)
 	a.moduleMailRoutes(m)
 	a.eventRoutes(m)
+	a.fileShareRoutes(m)
 	a.aiProviderRoutes(m)
 	a.emailChangeRoutes(m)
 	m.HandleFunc("POST /api/v1/custom-field-values:bulk", a.bulkCustomFields)

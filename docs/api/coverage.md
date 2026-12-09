@@ -301,6 +301,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | files, conversions | `GET` | `/api/v1/files/{file_id}/links` | `listFileLinks` | required:listFileLinks | admin, attorney, staff, accountant, client | files:read |
 | files | `POST` | `/api/v1/files/{file_id}/links` | `createFileLink` | required:createFileLink | admin, attorney, staff, client | files:write |
 | file-versions, quarantine | `GET` | `/api/v1/files/{file_id}/versions/{version_id}/download` | `downloadFileVersion` | required:downloadFileVersion | admin, attorney, staff, accountant, client | files:read |
+| file-share-links | `GET` | `/api/v1/files/{file_id}/share-link` | `getFileShareLink` | required:getFileShareLink | admin, attorney, staff | files:read, files:share |
+| file-share-links | `GET` | `/share/f/{share_token}` | `downloadFileShareLink` | required:downloadFileShareLink | public | none |
 | file-versions | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/restore` | `restoreFileVersion` | required:restoreFileVersion | admin, attorney, staff | files:write |
 | quarantine | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/quarantine` | `quarantineFileVersion` | required:quarantineFileVersion | admin, attorney, staff | files:write |
 | file-renditions | `GET` | `/api/v1/files/{file_id}/renditions` | `listFileRenditions` | required:listFileRenditions | admin, attorney, staff, accountant, client | files:read |
@@ -506,4 +508,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 500.
+Operations: 502.

@@ -3310,6 +3310,52 @@ def _files(api: Contract) -> None:
         extra_access={**SHARED, **FILE_DOWNLOAD},
     )
     api.add(
+        "get",
+        "/api/v1/files/{file_id}/share-link",
+        operation_id="getFileShareLink",
+        summary="Get a file share link",
+        description=(
+            "Returns url and expires_at: a short-lived address that serves this file's current version once, with "
+            "no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. "
+            "Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only "
+            "rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. "
+            "The link stops working after files.share_link_minutes (60 by default) or after its first use. "
+            "Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never "
+            "appears in the audit log, events or another response. Returns validation on the firm domain when "
+            "the install has no domain set."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=STAFF,
+        scopes=["files:read", "files:share"],
+        response="FileShareLink",
+        writes=False,
+        error_codes=["validation_failed"],
+        extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "get",
+        "/share/f/{share_token}",
+        operation_id="downloadFileShareLink",
+        summary="Open a file share link",
+        description=(
+            "The address from getFileShareLink is the credential. The first request within "
+            "files.share_link_minutes returns the file's current version. Later requests, and any request after "
+            "the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is "
+            "checked again for the person or module that made the link, so a file walled, trashed or quarantined "
+            "since then isn't served."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=None,
+        scopes=[],
+        public=True,
+        response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+        writes=False,
+        events=["file.downloaded"],
+        error_codes=["gone"],
+    )
+    api.add(
         "post",
         "/api/v1/files/{file_id}/versions/{version_id}/restore",
         operation_id="restoreFileVersion",

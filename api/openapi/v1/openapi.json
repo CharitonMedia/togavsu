@@ -45078,6 +45078,230 @@
         ]
       }
     },
+    "/api/v1/files/{file_id}/share-link": {
+      "get": {
+        "operationId": "getFileShareLink",
+        "summary": "Get a file share link",
+        "description": "Returns url and expires_at: a short-lived address that serves this file's current version once, with no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. The link stops working after files.share_link_minutes (60 by default) or after its first use. Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never appears in the audit log, events or another response. Returns validation on the firm domain when the install has no domain set.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Uuid"
+            },
+            "description": "Path parameter file_id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileShareLink"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "file-share-links"
+        ],
+        "x-togavsu-access": {
+          "roles": [
+            "admin",
+            "attorney",
+            "staff"
+          ],
+          "scopes": [
+            "files:read",
+            "files:share"
+          ],
+          "public": false,
+          "matter_wall": true,
+          "client": "deny",
+          "access_inherits": "file",
+          "attorney_only_files": "not_found",
+          "access_cases": [
+            {
+              "role": "staff",
+              "attorney_only": true,
+              "result": "not_found"
+            },
+            {
+              "role": "attorney",
+              "attorney_only": true,
+              "result": "allowed"
+            },
+            {
+              "role": "staff",
+              "matter_walled": true,
+              "on_wall": false,
+              "result": "not_found"
+            }
+          ],
+          "module_delegation": "delegated_viewer_or_service_principal"
+        },
+        "x-togavsu-events": [],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "getFileShareLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "credentials": {
+              "context_token": {
+                "header": "X-Togavsu-Context-Token",
+                "argument": "context_token",
+                "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
+              }
+            },
+            "forbidden_header_overrides": [
+              "Authorization",
+              "Host"
+            ],
+            "result": {
+              "encoding": "json",
+              "media_type": "application/json"
+            },
+            "arguments": [
+              "path",
+              "query",
+              "context_token"
+            ]
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-togavsu-error-codes": [
+          "validation_failed"
+        ]
+      }
+    },
+    "/share/f/{share_token}": {
+      "get": {
+        "operationId": "downloadFileShareLink",
+        "summary": "Open a file share link",
+        "description": "The address from getFileShareLink is the credential. The first request within files.share_link_minutes returns the file's current version. Later requests, and any request after the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is checked again for the person or module that made the link, so a file walled, trashed or quarantined since then isn't served.",
+        "tags": [
+          "Files"
+        ],
+        "parameters": [
+          {
+            "name": "share_token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            },
+            "description": "Path parameter share_token."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/RequestId"
+              }
+            },
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          }
+        },
+        "x-togavsu-features": [
+          "file-share-links"
+        ],
+        "x-togavsu-access": {
+          "roles": [],
+          "scopes": [],
+          "public": true,
+          "matter_wall": false,
+          "client": "public"
+        },
+        "x-togavsu-events": [
+          "file.downloaded"
+        ],
+        "x-togavsu-writes": false,
+        "x-togavsu-mcp": {
+          "parity": "required",
+          "tool": "downloadFileShareLink",
+          "transfer": {
+            "shape": "path_query_body",
+            "path": "Object of path parameters.",
+            "query": "Object of query parameters.",
+            "result": {
+              "encoding": "base64",
+              "media_type": "application/octet-stream"
+            },
+            "arguments": [
+              "path",
+              "query"
+            ]
+          }
+        },
+        "security": [],
+        "x-togavsu-error-codes": [
+          "gone"
+        ]
+      }
+    },
     "/api/v1/files/{file_id}/versions/{version_id}/restore": {
       "post": {
         "operationId": "restoreFileVersion",
@@ -83943,6 +84167,7 @@
           "files.encrypt_s3",
           "files.encrypt_dropbox",
           "files.publication_grant_minutes",
+          "files.share_link_minutes",
           "editor.lock_timeout",
           "editor.max_runs",
           "editor.run_timeout",
@@ -85562,6 +85787,26 @@
           "issued_by"
         ],
         "description": "Mail filing task authorization, valid for 15 minutes."
+      },
+      "FileShareLink": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Absolute address that serves the file once. Shown only in this response."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
+        ],
+        "description": "A short-lived single-file address (CORE-44)."
       },
       "ModuleMailResult": {
         "type": "object",
@@ -96200,6 +96445,17 @@
       "help": "How long a module's permission to add files on its own lasts. Each permission covers one matter, or files with no matter yet. It's counted from when Togavsu gives it."
     },
     {
+      "key": "files.share_link_minutes",
+      "type": "integer",
+      "tab": "files_storage",
+      "default": 60,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "maximum": 1440,
+      "help": "How long a file share link works. Default 60 minutes. A texting module asks for these links to hand a picture or PDF to its provider. Each link opens the file once, and stops working when this time runs out."
+    },
+    {
       "key": "editor.lock_timeout",
       "type": "string",
       "tab": "document_editor",
@@ -98048,6 +98304,10 @@
     {
       "scope": "files:read",
       "description": "Read file metadata, versions, and renditions."
+    },
+    {
+      "scope": "files:share",
+      "description": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service."
     },
     {
       "scope": "files:write",

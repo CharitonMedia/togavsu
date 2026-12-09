@@ -59,8 +59,8 @@ func (a *App) PublishInvoicesDueSoon(ctx context.Context) (int, error) {
 	}
 	events := make([]domain.Event, 0, len(due))
 	at := time.Now()
-	if a.clock != nil {
-		at = a.clock()
+	if a.now != nil {
+		at = a.now()
 	}
 	for _, inv := range due {
 		ev, err := modules.DueSoonEvent(inv.ID, inv.MatterID, today, at)
