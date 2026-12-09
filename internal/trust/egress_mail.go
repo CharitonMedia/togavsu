@@ -16,13 +16,16 @@ func (s *Service) deliverEgressMail(ctx context.Context, sender Sender, m Mail) 
 		return false, err
 	}
 	defer tx.Rollback()
-	var sentAt int64
-	if err := tx.QueryRowContext(ctx, `SELECT body,sent_at FROM mail_outbox WHERE id=$1 FOR UPDATE`, string(m.ID)).Scan(&m.Body, &sentAt); err != nil {
+	// The try record is read again too, so a drain that waited on the lock sees the
+	// result the drain before it wrote.
+	var sentAt, updated int64
+	if err := tx.QueryRowContext(ctx, `SELECT body,sent_at,attempts,last_error,updated_at FROM mail_outbox WHERE id=$1 FOR UPDATE`, string(m.ID)).Scan(&m.Body, &sentAt, &m.Attempts, &m.Error, &updated); err != nil {
 		return false, err
 	}
 	if sentAt != int64(0) {
 		return false, nil
 	}
+	m.UpdatedAt = fromMicro(updated)
 	var sendErr error
 	if os, ok := sender.(OutboxSender); ok {
 		sendErr = os.SendOutbox(ctx, m)

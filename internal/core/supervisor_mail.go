@@ -15,7 +15,8 @@ import (
 // forces SMTP when the notice is about the email routing module itself.
 // Each notice keeps a stable ID used as Idempotency-Key across 5xx/timeout retries, and
 // its attempt count, last error and last try time, which space the module retries over
-// api.webhook_window_hours and bound them at api.webhook_attempts before SMTP.
+// api.webhook_window_hours and bound them at api.webhook_attempts before SMTP. A held
+// notice never goes by SMTP; it keeps going back to the module.
 // Take leaves a .draining file until finishDrain Acks it so a crash mid-send cannot
 // orphan the batch.
 func (a *App) drainSupervisorMail(ctx context.Context) (int, error) {

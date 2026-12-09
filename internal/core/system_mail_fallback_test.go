@@ -134,12 +134,12 @@ func mailSettings(t *testing.T) *settings.Registry {
 }
 
 // TestSystemMailHeldStaysHeldWithoutAnAnswer: an error that is not the module's answer,
-// such as no request being made at all, never releases a held mail to SMTP while it has
-// tries left.
+// such as no request being made at all, never releases a held mail to SMTP, even past
+// its tries.
 func TestSystemMailHeldStaysHeldWithoutAnAnswer(t *testing.T) {
 	m := &systemMailer{Settings: mailSettings(t)}
-	msg := systemMail{ID: "held-no-answer", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 6,
-		LastError: moduleUncertainPrefix}
+	msg := systemMail{ID: "held-no-answer", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 9,
+		LastError: moduleUncertainPrefix + heldToldNote}
 	for _, err := range []error{errors.New("modules: empty webhook secret"), moduleUnreached{err: errors.New("connection refused")}} {
 		got := m.afterModuleFailure(context.Background(), msg, err)
 		if !errors.As(got, &moduleUncertain{}) {
@@ -150,7 +150,9 @@ func TestSystemMailHeldStaysHeldWithoutAnAnswer(t *testing.T) {
 
 // TestSystemMailRetriesSpreadOverWindow: queued mail's module tries wait the doubling
 // delays of api.webhook_window_hours; with the defaults (8 tries, 24 hours) the waits
-// add up to the whole window, and mail that has used up its tries is due at once.
+// add up to the whole window. Once the tries are used up, mail that isn't held is due
+// at once for its SMTP fallback, and a held mail keeps going back to the module at the
+// longest wait, not on every drain.
 func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
 	start := time.Unix(1800000000, 0)
 	now := start
@@ -177,9 +179,24 @@ func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
 	if total < 23*time.Hour || total > 24*time.Hour {
 		t.Fatalf("waits add up to %v, want the 24 hour window", total)
 	}
-	msg.Attempts, msg.LastTry = 8, now
-	if m.due(ctx, msg) != nil {
-		t.Fatal("mail with its tries used up isn't due")
+	longest := modules.RetryDelay(7, 8, 24*time.Hour)
+	for _, attempts := range []int{8, 12} {
+		msg.Attempts, msg.LastTry = attempts, now
+		if !errors.Is(m.due(ctx, msg), trust.ErrNotDue) {
+			t.Fatalf("held mail with %d tries due before the longest wait", attempts)
+		}
+		now = msg.LastTry.Add(longest - time.Second)
+		if !errors.Is(m.due(ctx, msg), trust.ErrNotDue) {
+			t.Fatalf("held mail with %d tries due %v early", attempts, time.Second)
+		}
+		now = msg.LastTry.Add(longest)
+		if m.due(ctx, msg) != nil {
+			t.Fatalf("held mail with %d tries not due after %v", attempts, longest)
+		}
+	}
+	released := systemMail{ID: "spread", Retried: true, Attempts: 8, LastTry: now, LastError: "module answered 502"}
+	if m.due(ctx, released) != nil {
+		t.Fatal("mail that isn't held, with its tries used up, isn't due for SMTP")
 	}
 	// Mail sent once for a caller is never held back.
 	if m.due(ctx, systemMail{Attempts: 3, LastTry: now}) != nil {
@@ -241,19 +258,5 @@ func TestSystemMailSettingsReadErrorKeepsMailHeld(t *testing.T) {
 		moduleFailed{msg: "module answered 502"})
 	if got == nil || errors.Is(got, trust.ErrNotDue) || strings.Contains(got.Error(), "SMTP") {
 		t.Fatalf("afterModuleFailure: %v, want the module error kept for the next drain", got)
-	}
-}
-
-// TestSystemMailLostClaimSkipsSMTP: on a held mail's last try, a row another drain
-// changed since this one read it is left alone, not sent by SMTP.
-func TestSystemMailLostClaimSkipsSMTP(t *testing.T) {
-	m := &systemMailer{Settings: mailSettings(t)}
-	var claims int
-	msg := systemMail{ID: "claimed-elsewhere", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 7,
-		LastError: moduleUncertainPrefix,
-		claim:     func(context.Context) (bool, error) { claims++; return false, nil }}
-	got := m.keepHeld(context.Background(), msg, moduleUncertain{err: errors.New("timeout")})
-	if claims != 1 || !errors.Is(got, trust.ErrNotDue) {
-		t.Fatalf("claims %d, got %v, want one claim and no SMTP", claims, got)
 	}
 }
