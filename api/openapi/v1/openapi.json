@@ -98827,7 +98827,7 @@
       "default": true,
       "secret": false,
       "locked": false,
-      "help": "Show the autopay box on the client pay page. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off cancels nothing already scheduled."
+      "help": "Show the autopay box on the client pay page. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off stops scheduling newly sent invoices; charges already scheduled still run unless the autopay is turned off."
     },
     {
       "key": "payments.autopay_default_cap_cents",
