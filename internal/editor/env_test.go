@@ -74,15 +74,22 @@ func editorDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+	fileMigrations, err := files.Migrations()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := files.Migrate(ctx, plain); err != nil {
+	if err := db.ValidateMigrationVersions(fileMigrations); err != nil {
 		t.Fatal(err)
 	}
-	if err := Migrate(ctx, plain); err != nil {
-		t.Fatalf("editor migrations: %v", err)
+	ms = append(ms, fileMigrations...)
+	editorMigrations, err := Migrations()
+	if err != nil {
+		t.Fatal(err)
 	}
+	if err := db.ValidateMigrationVersions(editorMigrations); err != nil {
+		t.Fatal(err)
+	}
+	ms = append(ms, editorMigrations...)
 	// Core release migrations the editor/files packages read but do not own (the
 	// composed core applies every package's migrations as one ordered set).
 	for _, name := range []string{"1252_file_publication_grants.sql", "1302_library_files.sql", "1303_must_change_password.sql", "1550_event_module.sql", "1801_matter_intake.sql"} {
@@ -94,9 +101,10 @@ func editorDB(t *testing.T) *sql.DB {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: rel}); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
+		ms = append(ms, rel...)
+	}
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
 	}
 	_ = plain.Close()
 	pool, err := db.OpenPostgres(u.String(), "core")

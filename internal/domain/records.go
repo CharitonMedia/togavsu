@@ -13,23 +13,25 @@ type Meta struct {
 // Contact is a person or an organization.
 type Contact struct {
 	Meta
-	Kind             string `db:"kind"`
-	GivenName        string `db:"given_name"`
-	MiddleName       string `db:"middle_name"`
-	FamilyName       string `db:"family_name"`
-	Prefix           string `db:"prefix"`
-	Suffix           string `db:"suffix"`
-	FullName         string `db:"full_name"`
-	PreferredName    string `db:"preferred_name"`
-	AlsoKnownAs      string `db:"also_known_as"`
-	DateOfBirth      string `db:"date_of_birth"`
-	DateOfDeath      string `db:"date_of_death"`
-	SSNEINCiphertext string `db:"ssn_ein_ciphertext"`
-	EntityType       string `db:"entity_type"`
-	FormationState   string `db:"formation_state"`
-	FormationDate    string `db:"formation_date"`
-	Archived         bool   `db:"archived"`
-	Source           string `db:"source"`
+	CreatedModuleID   string `db:"created_module_id"`
+	CreatedWorkflowID string `db:"created_workflow_id"`
+	Kind              string `db:"kind"`
+	GivenName         string `db:"given_name"`
+	MiddleName        string `db:"middle_name"`
+	FamilyName        string `db:"family_name"`
+	Prefix            string `db:"prefix"`
+	Suffix            string `db:"suffix"`
+	FullName          string `db:"full_name"`
+	PreferredName     string `db:"preferred_name"`
+	AlsoKnownAs       string `db:"also_known_as"`
+	DateOfBirth       string `db:"date_of_birth"`
+	DateOfDeath       string `db:"date_of_death"`
+	SSNEINCiphertext  string `db:"ssn_ein_ciphertext"`
+	EntityType        string `db:"entity_type"`
+	FormationState    string `db:"formation_state"`
+	FormationDate     string `db:"formation_date"`
+	Archived          bool   `db:"archived"`
+	Source            string `db:"source"`
 }
 
 func (Contact) TableName() string { return "contacts" }

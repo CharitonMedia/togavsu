@@ -391,7 +391,7 @@ func TestPGEgressNotificationMarkerMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	before, err := db.Embedded()
+	base, err := db.Embedded()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,8 +399,8 @@ func TestPGEgressNotificationMarkerMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var after []db.Migration
-	for _, migration := range mods {
+	var before, after []db.Migration
+	for _, migration := range append(base, mods...) {
 		if migration.Version < 1903 {
 			before = append(before, migration)
 		} else {

@@ -88,3 +88,46 @@ func TestDelegatedModuleActionsInAgentAndModuleFilters(t *testing.T) {
 		}
 	}
 }
+
+func TestPublicContactCreationProvenanceIsImmutable(t *testing.T) {
+	svc, _ := newSvc(t)
+	ctx := context.Background()
+	public := domain.Principal{Source: domain.SourceService, ModuleID: "intake", PublicWorkflowID: "verified-workflow", Roles: []domain.Role{domain.RoleStaff}, Scopes: []string{"client_access:write"}}
+	row, err := svc.CreateContact(ctx, public, ContactInput{Kind: KindPerson, GivenName: "Avery", FamilyName: "Sample"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.CreatedModuleID != public.ModuleID || row.CreatedWorkflowID != public.PublicWorkflowID {
+		t.Fatal("missing creation provenance")
+	}
+	staff := person(tid(1), domain.RoleStaff)
+	updated, err := svc.UpdateContact(ctx, staff, row.ID, ContactInput{Kind: KindPerson, GivenName: "Updated", FamilyName: "Sample"})
+	if err != nil || updated.CreatedModuleID != row.CreatedModuleID || updated.CreatedWorkflowID != row.CreatedWorkflowID {
+		t.Fatalf("lost provenance: %+v %v", updated, err)
+	}
+	if err := svc.AssertModuleClientInvitation(ctx, public, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	wrong := public
+	wrong.PublicWorkflowID = "another-workflow"
+	if err := svc.AssertModuleClientInvitation(ctx, wrong, row.ID); err == nil {
+		t.Fatal("another workflow admitted")
+	}
+	wrong = public
+	wrong.ModuleID = "another-module"
+	if err := svc.AssertModuleClientInvitation(ctx, wrong, row.ID); err == nil {
+		t.Fatal("another module admitted")
+	}
+	for _, p := range []domain.Principal{staff, {Source: domain.SourceService, ModuleID: "intake", Roles: []domain.Role{domain.RoleStaff}}, {UserID: staff.UserID, Source: domain.SourceModule, ModuleID: "intake", PublicWorkflowID: "claimed", Roles: staff.Roles}} {
+		c, err := svc.CreateContact(ctx, p, ContactInput{Kind: KindPerson, GivenName: "Outside", FamilyName: "Workflow"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.CreatedModuleID != "" || c.CreatedWorkflowID != "" {
+			t.Fatal("outside workflow acquired provenance")
+		}
+		if err := svc.AssertModuleClientInvitation(ctx, public, c.ID); err == nil {
+			t.Fatal("outside contact admitted")
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
@@ -65,6 +66,11 @@ func (a *App) clientAccessCaller(w http.ResponseWriter, r *http.Request, write b
 		writeErr(w, err)
 		return p, false
 	}
+	return a.clientAccessPrincipal(w, r, p, write)
+}
+
+// clientAccessPrincipal checks staff access after the caller has resolved p once.
+func (a *App) clientAccessPrincipal(w http.ResponseWriter, r *http.Request, p domain.Principal, write bool) (domain.Principal, bool) {
 	if err := clientAccessStaff(p); err != nil {
 		writeErr(w, err)
 		return p, false
@@ -152,7 +158,7 @@ func (a *App) getClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
-	p, ok := a.clientAccessCaller(w, r, true)
+	p, ok := a.clientInvitationCaller(w, r)
 	if !ok {
 		return
 	}
@@ -168,17 +174,47 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, domain.Invalid("contact_id", "contact_id is required"))
 		return
 	}
-	if err := a.Practice.AssertReadableClientParty(r.Context(), p, body.ContactID); err != nil {
-		writeErr(w, err)
+	moduleGrant := p.ModuleID != "" && p.UserID.IsZero()
+	if moduleGrant {
+		id, err := domain.ParseID(string(body.ContactID))
+		if err != nil {
+			writeErr(w, domain.Invalid("contact_id", "enter a valid contact id"))
+			return
+		}
+		body.ContactID = id
+	}
+	var eligibility error
+	if moduleGrant {
+		eligibility = a.Practice.AssertModuleClientInvitation(r.Context(), p, body.ContactID)
+	} else {
+		eligibility = a.Practice.AssertReadableClientParty(r.Context(), p, body.ContactID)
+	}
+	if eligibility != nil {
+		writeErr(w, eligibility)
 		return
 	}
+	if moduleGrant {
+		if _, found, err := a.Identity.UserByContact(r.Context(), body.ContactID); err != nil {
+			writeErr(w, err)
+			return
+		} else if found {
+			writeErr(w, domain.Conflict("contact already has portal access"))
+			return
+		}
+	}
 	email := strings.TrimSpace(body.Email)
-	if email == "" {
+	if moduleGrant || email == "" {
 		email = a.Practice.PrimaryContactEmail(body.ContactID)
 	}
 	if email == "" {
 		writeErr(w, domain.Invalid("email", "contact has no primary email"))
 		return
+	}
+	if moduleGrant {
+		if addr, err := mail.ParseAddress(email); err != nil || addr.Address != email {
+			writeErr(w, domain.Invalid("email", "set a valid primary email for the contact"))
+			return
+		}
 	}
 	temp, err := identity.TemporaryPassword()
 	if err != nil {
@@ -192,6 +228,10 @@ func (a *App) grantClientAccessJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	created := false
 	if found {
+		if moduleGrant {
+			writeErr(w, domain.Conflict("contact already has portal access"))
+			return
+		}
 		if err := clientOnlyUser(u); err != nil {
 			writeErr(w, err)
 			return

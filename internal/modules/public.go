@@ -262,12 +262,28 @@ func (h *Handler) publicPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Core-only key: modules cannot mint public step credentials (CORE-32).
-	step, err := IssueStepToken(h.Svc.PublicStepKey(), moduleID, 30*time.Minute, h.Svc.now())
+	// Refresh the page credential while keeping only the verified cookie's workflow.
+	// Module-signed CSRF and caller-supplied ids cannot establish provenance.
+	workflow := ""
+	const workflowCookie = "togavsu_public_workflow"
+	if cookie, err := r.Cookie(workflowCookie); err == nil {
+		workflow, _ = h.Svc.PublicWorkflow(cookie.Value, moduleID)
+	}
+	var step string
+	if workflow == "" {
+		step, err = IssueStepToken(h.Svc.PublicStepKey(), moduleID, 30*time.Minute, h.Svc.now())
+	} else {
+		step, err = signStepToken(h.Svc.PublicStepKey(), StepToken{
+			ModuleID: moduleID, Nonce: workflow,
+			ExpiresAt: h.Svc.now().Add(30 * time.Minute).Unix(),
+		})
+	}
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	http.SetCookie(w, &http.Cookie{Name: workflowCookie, Value: step, Path: "/p/" + moduleID,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: publicCookieSecure(r)})
 
 	target, err := url.Parse(h.Svc.d.Runtime.BaseURL(moduleID))
 	if err != nil {
