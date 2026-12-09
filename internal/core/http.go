@@ -454,6 +454,12 @@ func (a *App) principal(r *http.Request) (domain.Principal, error) {
 	if err := a.requirePublicStepRouteScopes(r, c); err != nil {
 		return p, err
 	}
+	if step := r.Header.Get(modules.PublicStepHeader); step != "" {
+		p.PublicWorkflowID, err = a.ext.Modules.PublicWorkflow(step, p.ModuleID)
+		if err != nil {
+			return p, err
+		}
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/api/v1/calendar-events" && r.URL.Query().Get("view") == "occupancy" {
 		if err := c.RequireScopes("calendar:read"); err != nil {
 			return p, shared(err)

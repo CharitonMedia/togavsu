@@ -5524,7 +5524,7 @@
       "post": {
         "operationId": "grantClientAccess",
         "summary": "Grant or refresh client portal access",
-        "description": "Creates or finds the client user linked to contact_id and gives it a temporary password with must_change_password. System mail sends the client the sign-in email, that temporary password, and the portal sign-in link when the firm domain is set. The response is {user_id, created, email, mail_status} and never includes the password. The email defaults to the contact's primary email; with none, the call returns 400.",
+        "description": "Creates or finds the client user linked to contact_id and gives it a temporary password with must_change_password. System mail sends the client the sign-in email, that temporary password, and the portal sign-in link when the firm domain is set. The response is {user_id, created, email, mail_status} and never includes the password. The email defaults to the contact's primary email; with none, the call returns 400. A module without a viewer may only create access for a contact created by its own core-verified public workflow. A public step must match that workflow and list grantClientAccess in public_operations. Approved client_access:write is required. Module calls ignore the email override and refuse every existing account, including inactive accounts, without changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found.",
         "tags": [
           "Identity"
         ],
@@ -5589,7 +5589,7 @@
           "public": false,
           "matter_wall": false,
           "client": "deny",
-          "module_delegation": "delegated_viewer",
+          "module_delegation": "delegated_viewer_or_service_principal",
           "events_on": "commit",
           "events_on_failure": "none"
         },
@@ -5609,6 +5609,13 @@
                 "header": "X-Togavsu-Context-Token",
                 "argument": "context_token",
                 "roles_from_arguments": false
+              },
+              "module_bearer": {
+                "header": "Authorization",
+                "scheme": "Bearer",
+                "from_arguments": false,
+                "viewer_required": false,
+                "task_grant_required": false
               }
             },
             "forbidden_header_overrides": [
@@ -5645,7 +5652,7 @@
           "conflict",
           "forbidden",
           "scope_denied",
-          "validation_failed"
+          "validation"
         ],
         "requestBody": {
           "required": true,
@@ -84192,7 +84199,7 @@
           },
           "email": {
             "type": "string",
-            "description": "Sign-in email. Defaults to the contact's primary email."
+            "description": "Sign-in email for staff calls. Module calls ignore this field and use the contact's primary email."
           }
         },
         "required": [

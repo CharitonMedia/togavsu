@@ -1199,6 +1199,55 @@ signed staff viewer context; client context is refused. When an admin has select
 processor module instead of built-in LawPay (Administrative > Payments), operating pay
 returns that processor's id and the server-priced fee and doesn't charge LawPay.
 
+### Invite a new intake client to the portal
+
+Request `client_access:write` and have the firm admin approve it. A module's own
+service token can call `grantClientAccess` without a staff viewer. For a public
+page, also list the operation in the manifest:
+
+```yaml
+public_operations:
+  - createContact
+  - grantClientAccess
+```
+
+Core must have created the contact through this module's verified public step.
+A public step can invite only a contact created in that same workflow. A service
+token still needs the stored creation module and workflow. A contact id, email,
+request body workflow id or module claim does not establish that link. Staff
+contacts and contacts created by a service token alone do not qualify. Core keeps
+its signed workflow credential across public page requests in the same browser.
+
+Call `POST /api/v1/client-access` with `{"contact_id":"<contact id>"}`, or call
+`grantClientAccess` through MCP with the same body. Core uses the contact's primary
+email on file and ignores an `email` override from a module without a viewer.
+Core creates a client-only account, generates a temporary password, requires the
+client to choose a new password at first sign-in, and sends the invitation through
+system mail. The email names the firm and gives the client sign-in instructions.
+
+The result has `user_id`, `created`, `email` and `mail_status`. Mail status is
+`sent`, `failed` or `skipped`, based on the delivery outcome. No password or sign-in
+link is returned through API or MCP, events or audit data. A failed mail delivery
+does not undo the new account. A retry is refused; staff can help the client with
+the existing password reset action.
+
+These module grants only create accounts. An active or inactive account is a
+refusal, including a repeated or concurrent grant. A refusal does not change a
+password, revoke a session, relink or reactivate an account, or send another
+invitation. Existing staff and delegated staff grant and refresh behavior stays
+available, including staff email overrides. Read, reset, deactivate and reactivate
+still require a staff viewer.
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `scope_denied` | 403 | The required approved scope or public operation is missing. |
+| `not_found` | 404 | The contact is missing, hidden by a matter wall, or has the wrong creation module or workflow. |
+| `conflict` | 409 | The contact already has an account, including an inactive one, or the email is in use. |
+| `validation` | 400 | Required input is missing or invalid, or the contact has no valid primary email. |
+
+Credential failures keep the existing authentication errors. Staff errors keep
+the existing behavior.
+
 ## Consultation payments
 
 Use the [core card capture helper](CARD-CAPTURE.md) on staff and public intake

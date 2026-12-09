@@ -60,22 +60,22 @@ func practiceDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
-		t.Fatal(err)
-	}
-	// Apply the core migrations used by this standalone domain after its tables.
+
+	// Gather every migration before applying the ordered set, as the composed core does.
 	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
 		raw, err := os.ReadFile("../core/migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ms, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
-			t.Fatal(err)
-		}
+		ms = append(ms, release...)
+	}
+
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
 	}
 
 	_ = plain.Close()
@@ -440,5 +440,46 @@ VALUES ($1,0,0,$1,'System','system@local','[]',1,0,NULL,'','') ON CONFLICT DO NO
 	}
 	if title != "Legacy note" {
 		t.Fatalf("title %q", title)
+	}
+}
+
+func TestPublicContactProvenanceSurvivesRestartAndProjection(t *testing.T) {
+	ctx := context.Background()
+	pool := requirePG(t)
+	store, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.EnableProjection(ctx); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := NewWithSettings(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := domain.Principal{Source: domain.SourceService, ModuleID: "intake", PublicWorkflowID: "verified-workflow", Roles: []domain.Role{domain.RoleStaff}}
+	c, err := svc.CreateContact(ctx, public, ContactInput{Kind: KindPerson, GivenName: "Avery", FamilyName: "Sample"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even the durable store preserves the original creation provenance on update.
+	c.CreatedModuleID, c.CreatedWorkflowID = "claimed-module", "claimed-workflow"
+	if err := store.UpdateContact(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	again, err := OpenDurable(ctx, pool, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.Contact(ctx, c.ID)
+	if err != nil || got.CreatedModuleID != "intake" || got.CreatedWorkflowID != "verified-workflow" {
+		t.Fatalf("reload: %+v %v", got, err)
+	}
+	var module, workflow string
+	if err := pool.QueryRowContext(ctx, `SELECT created_module_id,created_workflow_id FROM contacts WHERE id=$1`, string(c.ID)).Scan(&module, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if module != got.CreatedModuleID || workflow != got.CreatedWorkflowID {
+		t.Fatal("projection lost creation provenance")
 	}
 }

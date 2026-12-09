@@ -1065,7 +1065,11 @@ def _identity(api: Contract) -> None:
             "must_change_password. System mail sends the client the sign-in email, that temporary password, and "
             "the portal sign-in link when the firm domain is set. The response is {user_id, created, email, "
             "mail_status} and never includes the password. The email defaults to the contact's primary email; "
-            "with none, the call returns 400."
+            "with none, the call returns 400. A module without a viewer may only create access for a contact "
+            "created by its own core-verified public workflow. A public step must match that workflow and list "
+            "grantClientAccess in public_operations. Approved client_access:write is required. Module calls "
+            "ignore the email override and refuse every existing account, including inactive accounts, without "
+            "changing credentials or sending mail. Wrong creation provenance or a hidden contact returns not_found."
         ),
         tag="Identity",
         features=["client-access"],
@@ -1073,9 +1077,9 @@ def _identity(api: Contract) -> None:
         scopes=["client_access:write"],
         body="ClientAccessGrant",
         response="ClientAccessGrantResult",
-        error_codes=["not_found", "conflict", "forbidden", "scope_denied", "validation_failed"],
+        error_codes=["not_found", "conflict", "forbidden", "scope_denied", "validation"],
         events=["client_access.granted"],
-        extra_access=VIEWER,
+        extra_access={"module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "post",

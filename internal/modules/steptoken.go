@@ -58,6 +58,11 @@ func IssueStepToken(secret []byte, moduleID string, ttl time.Duration, now time.
 		ExpiresAt: now.UTC().Add(ttl).Unix(),
 		Nonce:     hex.EncodeToString(nonce[:]),
 	}
+	return signStepToken(secret, st)
+}
+
+// signStepToken signs new claims or claims from a verified workflow cookie.
+func signStepToken(secret []byte, st StepToken) (string, error) {
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return "", err
@@ -241,4 +246,13 @@ func (s *Service) CheckPublicStep(ctx context.Context, moduleID, token, op strin
 		return &domain.APIError{Code: "scope_denied", Message: "invalid public step token"}
 	}
 	return s.RequirePublicOperation(ctx, moduleID, op)
+}
+
+// PublicWorkflow returns the workflow from a verified core step, never a claimed id.
+func (s *Service) PublicWorkflow(token string, moduleID string) (string, error) {
+	st, err := VerifyStepToken(s.PublicStepKey(), token, s.now())
+	if err != nil || st.ModuleID != moduleID || st.Nonce == "" {
+		return "", domain.Unauthenticated("invalid public step token")
+	}
+	return st.Nonce, nil
 }

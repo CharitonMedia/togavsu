@@ -150,8 +150,7 @@ func TestPGNetworkMigrationBackfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	var before, after []db.Migration
-	before = append(before, base...)
-	for _, m := range mods {
+	for _, m := range append(base, mods...) {
 		if m.Version < 1900 {
 			before = append(before, m)
 		} else {

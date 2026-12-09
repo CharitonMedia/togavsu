@@ -37,6 +37,7 @@ type Principal struct {
 	SessionID          ID
 	TokenID            ID
 	Scopes             []string // Authenticated bearer grants; never populated from a request body.
+	PublicWorkflowID   string   // Core-verified public step nonce; never read from a request body.
 	ModuleID           string
 	MustChangePassword bool // CORE-14: client must change a temporary password before other API use.
 }

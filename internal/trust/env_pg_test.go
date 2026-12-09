@@ -80,22 +80,23 @@ func appDB(t *testing.T) (app *sql.DB, super *sql.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: append(ms, mine...)}); err != nil {
-		t.Fatal(err)
-	}
-	// Apply the core migrations used by this standalone domain after its tables.
+	ms = append(ms, mine...)
+
+	// Gather every migration before applying the ordered set, as the composed core does.
 	for _, name := range []string{"1550_event_module.sql", "1801_matter_intake.sql"} {
 		raw, err := os.ReadFile("../core/migrations/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		ms, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
+		release, err := db.LoadFS(fstest.MapFS{name: {Data: raw}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
-			t.Fatal(err)
-		}
+		ms = append(ms, release...)
+	}
+
+	if err := db.Apply(ctx, plain, db.ApplySpec{Owner: db.CoreOwner, Schema: "core", Dialect: "postgres", Migrations: ms}); err != nil {
+		t.Fatal(err)
 	}
 
 	_ = plain.Close()

@@ -51,3 +51,26 @@ func (s *Service) ContactDisplayName(ctx context.Context, contact domain.ID) (st
 	}
 	return "Client", nil
 }
+
+// AssertModuleClientInvitation admits only contacts created by this module's
+// verified public workflow. Service tokens still need that creation provenance.
+func (s *Service) AssertModuleClientInvitation(ctx context.Context, p domain.Principal, contact domain.ID) error {
+	approved := false
+	for _, scope := range p.Scopes {
+		if scope == "client_access:write" {
+			approved = true
+		}
+	}
+	if !approved {
+		return &domain.APIError{Code: "scope_denied", Message: "client_access:write approval is required"}
+	}
+	row, err := s.db.Contact(ctx, contact)
+	if err != nil {
+		return missing(err, "contact")
+	}
+	if p.ModuleID == "" || !p.UserID.IsZero() || row.CreatedModuleID != p.ModuleID || row.CreatedWorkflowID == "" ||
+		(p.PublicWorkflowID != "" && row.CreatedWorkflowID != p.PublicWorkflowID) {
+		return domain.NotFound("contact")
+	}
+	return s.readableContact(ctx, p, contact)
+}

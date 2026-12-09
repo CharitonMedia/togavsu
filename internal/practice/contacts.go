@@ -388,7 +388,12 @@ func (s *Service) buildContact(ctx context.Context, p domain.Principal, prev dom
 			return domain.Contact{}, err
 		}
 	}
+	module, workflow := prev.CreatedModuleID, prev.CreatedWorkflowID
+	if create && p.UserID.IsZero() && p.ModuleID != "" && p.PublicWorkflowID != "" {
+		module, workflow = p.ModuleID, p.PublicWorkflowID
+	}
 	return domain.Contact{
+		CreatedModuleID: module, CreatedWorkflowID: workflow,
 		Meta: meta, Kind: kind, GivenName: in.GivenName, MiddleName: in.MiddleName, FamilyName: in.FamilyName,
 		Prefix: in.Prefix, Suffix: in.Suffix, FullName: full, PreferredName: in.PreferredName, AlsoKnownAs: in.AlsoKnownAs,
 		DateOfBirth: in.DateOfBirth, DateOfDeath: in.DateOfDeath, SSNEINCiphertext: ssn, EntityType: in.EntityType,
