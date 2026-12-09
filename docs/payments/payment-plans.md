@@ -86,7 +86,7 @@ Plans post the CORE-41 events `payments.plan_offered`, `payments.plan_activated`
 | `POST /api/v1/payment-plans/{id}/cancel` | `cancelPaymentPlan` | payments:write |
 | `GET /api/v1/payment-plans/{id}/occurrences` | `listPaymentPlanOccurrences` | payments:read |
 | `POST /api/v1/payment-plans/{id}/authorize` | `authorizePaymentPlan` | payments:write, client or staff session only |
-| `POST /api/v1/payment-plans/{id}/method` | `updatePaymentPlanMethod` | payments:write, client or staff session only |
+| `POST /api/v1/payment-plans/{id}/method` | `updatePaymentPlanMethod` | payments:write, the client's session only |
 | `POST /api/v1/payment-plans/{id}/take-installment` | `takePaymentPlanInstallment` | payments:write, staff session only |
 
 Walls and roles are checked in the billing service. An agent or module token can offer, change, withdraw and cancel a plan, but authorizing, changing the method and taking an installment are refused for tokens: they happen only on the client's portal page or the staff phone page, with Hosted Fields. Payments recorded by a plan show `payment_plan_id`, `plan_applications` and `unapplied_cents` on `GET /api/v1/payments/{id}`.
