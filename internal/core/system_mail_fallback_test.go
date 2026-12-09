@@ -7,12 +7,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/CharitonMedia/togavsu/internal/modules"
 	"github.com/CharitonMedia/togavsu/internal/settings"
+	"github.com/CharitonMedia/togavsu/internal/trust"
 )
 
 // TestSystemMailModuleAny2xxAccepted: a 2xx answer means the module took the mail
@@ -155,7 +157,7 @@ func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
 	m := &systemMailer{Settings: mailSettings(t), Now: func() time.Time { return now }}
 	ctx := context.Background()
 	msg := systemMail{ID: "spread", Retried: true, LastError: moduleUncertainPrefix}
-	if !m.due(ctx, msg) {
+	if m.due(ctx, msg) != nil {
 		t.Fatal("first try not due")
 	}
 	var total time.Duration
@@ -163,11 +165,11 @@ func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
 		msg.Attempts, msg.LastTry = n, now
 		wait := modules.RetryDelay(n, 8, 24*time.Hour)
 		now = msg.LastTry.Add(wait - time.Second)
-		if m.due(ctx, msg) {
+		if !errors.Is(m.due(ctx, msg), trust.ErrNotDue) {
 			t.Fatalf("try %d due %v early", n+1, time.Second)
 		}
 		now = msg.LastTry.Add(wait)
-		if !m.due(ctx, msg) {
+		if m.due(ctx, msg) != nil {
 			t.Fatalf("try %d not due after %v", n+1, wait)
 		}
 		total += wait
@@ -176,11 +178,11 @@ func TestSystemMailRetriesSpreadOverWindow(t *testing.T) {
 		t.Fatalf("waits add up to %v, want the 24 hour window", total)
 	}
 	msg.Attempts, msg.LastTry = 8, now
-	if !m.due(ctx, msg) {
+	if m.due(ctx, msg) != nil {
 		t.Fatal("mail with its tries used up isn't due")
 	}
 	// Mail sent once for a caller is never held back.
-	if !m.due(ctx, systemMail{Attempts: 3, LastTry: now}) {
+	if m.due(ctx, systemMail{Attempts: 3, LastTry: now}) != nil {
 		t.Fatal("caller mail held back")
 	}
 }
@@ -194,5 +196,64 @@ func TestSystemMailCallerMailNeverFallsBackWhenUncertain(t *testing.T) {
 	got := m.afterModuleFailure(context.Background(), msg, moduleUncertain{err: errors.New("timeout")})
 	if !errors.As(got, &moduleUncertain{}) {
 		t.Fatalf("got %v, want the held error and no SMTP", got)
+	}
+}
+
+// failingSettings fails every read of the webhook retry settings, like a brief
+// database error, and reads everything else from memory.
+type failingSettings struct{ *settings.Memory }
+
+func (f failingSettings) Get(ctx context.Context, key string) (string, bool, error) {
+	if strings.HasPrefix(key, "api.webhook_") {
+		return "", false, errors.New("synthetic database error")
+	}
+	return f.Memory.Get(ctx, key)
+}
+
+// TestSystemMailSettingsReadErrorKeepsMailHeld: when api.webhook_attempts or
+// api.webhook_window_hours can't be read, held mail with tries left isn't sent by
+// SMTP. It stays as it was (trust.ErrNotDue), and a first uncertain try gets the held
+// marker.
+func TestSystemMailSettingsReadErrorKeepsMailHeld(t *testing.T) {
+	reg, err := settings.New(failingSettings{settings.NewMemory()}, core30NopAudit{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &systemMailer{Settings: reg, Now: func() time.Time { return time.Unix(1800000000, 0) }}
+	ctx := context.Background()
+	held := systemMail{ID: "held-read-error", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 2,
+		LastError: moduleUncertainPrefix, LastTry: time.Unix(1700000000, 0)}
+	if err := m.due(ctx, held); !errors.Is(err, trust.ErrNotDue) {
+		t.Fatalf("due: %v, want the mail put off", err)
+	}
+	if err := m.deliver(ctx, held); !errors.Is(err, trust.ErrNotDue) {
+		t.Fatalf("deliver: %v, want the mail left as it was", err)
+	}
+	if err := m.keepHeld(ctx, held, moduleUncertain{err: errors.New("timeout")}); !errors.Is(err, trust.ErrNotDue) {
+		t.Fatalf("keepHeld on held mail: %v, want the mail left as it was", err)
+	}
+	first := systemMail{ID: "first-read-error", Kind: "system", To: []string{"held@firm.example"}, Retried: true}
+	got := m.keepHeld(ctx, first, moduleUncertain{err: errors.New("timeout")})
+	if !errors.As(got, &moduleUncertain{}) || strings.Contains(got.Error(), "SMTP") {
+		t.Fatalf("keepHeld on a first try: %v, want it held with no SMTP", got)
+	}
+	got = m.afterModuleFailure(ctx, systemMail{ID: "refused-read-error", Kind: "system", To: []string{"held@firm.example"}, Retried: true},
+		moduleFailed{msg: "module answered 502"})
+	if got == nil || errors.Is(got, trust.ErrNotDue) || strings.Contains(got.Error(), "SMTP") {
+		t.Fatalf("afterModuleFailure: %v, want the module error kept for the next drain", got)
+	}
+}
+
+// TestSystemMailLostClaimSkipsSMTP: on a held mail's last try, a row another drain
+// changed since this one read it is left alone, not sent by SMTP.
+func TestSystemMailLostClaimSkipsSMTP(t *testing.T) {
+	m := &systemMailer{Settings: mailSettings(t)}
+	var claims int
+	msg := systemMail{ID: "claimed-elsewhere", Kind: "system", To: []string{"held@firm.example"}, Retried: true, Attempts: 7,
+		LastError: moduleUncertainPrefix,
+		claim:     func(context.Context) (bool, error) { claims++; return false, nil }}
+	got := m.keepHeld(context.Background(), msg, moduleUncertain{err: errors.New("timeout")})
+	if claims != 1 || !errors.Is(got, trust.ErrNotDue) {
+		t.Fatalf("claims %d, got %v, want one claim and no SMTP", claims, got)
 	}
 }

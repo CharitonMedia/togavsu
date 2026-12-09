@@ -385,8 +385,9 @@ func IsPermanentMail(err error) bool {
 }
 
 // ErrNotDue is a send the mailer put off because the mail's next try isn't due yet
-// (CORE-05 spreads module tries over api.webhook_window_hours). DeliverMail leaves the
-// row as it is, so the skip doesn't count as a try.
+// (CORE-05 spreads module tries over api.webhook_window_hours), a setting it needs
+// can't be read, or another drain claimed the row first. DeliverMail leaves the row as
+// it is, so the skip doesn't count as a try.
 var ErrNotDue = errors.New("trust: the mail's next try isn't due yet")
 
 // Mail is one outbox row.
@@ -402,6 +403,10 @@ type Mail struct {
 	Error    string
 	// UpdatedAt is when the row last changed, which is its last try once Attempts > 0.
 	UpdatedAt time.Time
+	// Claim, set by DeliverMail, takes the row for this drain before the mailer sends
+	// held mail by SMTP. It reports false when the row's attempts or updated_at changed
+	// since it was read, which means another drain has it; the mailer then sends nothing.
+	Claim func(ctx context.Context) (bool, error)
 }
 
 // Outbox lists queued system mail for record (all records when empty), oldest first.
@@ -459,6 +464,7 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 			continue
 		}
 		now := micro(s.now())
+		m.Claim = func(ctx context.Context) (bool, error) { return s.claimMail(ctx, m) }
 		var sendErr error
 		if os, ok := sender.(OutboxSender); ok {
 			sendErr = os.SendOutbox(ctx, m)
@@ -491,6 +497,23 @@ func (s *Service) DeliverMail(ctx context.Context, sender Sender) (int, error) {
 		sent++
 	}
 	return sent, nil
+}
+
+// claimMail takes an unsent row for one drain by moving its updated_at, but only if
+// its attempts and updated_at are still what m read. A second drain that read the same
+// row then finds it changed and gets false.
+func (s *Service) claimMail(ctx context.Context, m Mail) (bool, error) {
+	seen := micro(m.UpdatedAt)
+	now := micro(s.now())
+	if now <= seen {
+		now = seen + 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE mail_outbox SET updated_at = $1 WHERE id = $2 AND sent_at = 0 AND attempts = $3 AND updated_at = $4`, now, string(m.ID), m.Attempts, seen)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // SMTP sends through the admin's mail.smtp_* settings, read on every send so a change

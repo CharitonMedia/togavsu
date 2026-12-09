@@ -59,6 +59,10 @@ type systemMail struct {
 	LastError string
 	// LastTry is when the last try ran; zero means the next try is due now.
 	LastTry time.Time
+	// claim takes an outbox row for this drain before held mail goes by SMTP. It
+	// reports false when another drain changed the row since it was read. Nil for mail
+	// that isn't an outbox row.
+	claim func(ctx context.Context) (bool, error)
 }
 
 // Send implements billing.Mailer.
@@ -92,6 +96,7 @@ func (s systemMailSender) SendOutbox(ctx context.Context, mail trust.Mail) error
 		ID: string(mail.ID), Kind: mail.Kind, To: []string{mail.To},
 		Subject: mail.Subject, Text: mail.Body,
 		Retried: true, Attempts: mail.Attempts, LastError: mail.Error, LastTry: mail.UpdatedAt,
+		claim: mail.Claim,
 	})
 }
 
@@ -134,8 +139,10 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 	}
 	// A held mail goes back to the module even when it is about the routing module, since
 	// the module's answer to the same key can settle it before its tries run out.
-	if held(msg) && !m.due(ctx, msg) {
-		return trust.ErrNotDue
+	if held(msg) {
+		if err := m.due(ctx, msg); err != nil {
+			return err
+		}
 	}
 	forceSMTP := !held(msg) && m.aboutRoutingModule(ctx, msg)
 	routeOn, _ := m.Settings.Get(ctx, "mail.route_through_email_module")
@@ -148,8 +155,8 @@ func (m *systemMailer) deliver(ctx context.Context, msg systemMail) error {
 			return err
 		}
 		if ok {
-			if !m.due(ctx, msg) {
-				return trust.ErrNotDue
+			if err := m.due(ctx, msg); err != nil {
+				return err
 			}
 			err := m.postModule(ctx, route, msg)
 			if err == nil || errors.As(err, &trust.PermanentMailError{}) {
@@ -168,27 +175,50 @@ func held(msg systemMail) bool {
 	return msg.Retried && strings.HasPrefix(msg.LastError, moduleUncertainPrefix)
 }
 
-// due reports whether queued mail's next module try has come. Tries after the first are
-// spread over api.webhook_window_hours with the same doubling delays as module events,
-// so api.webhook_attempts tries cover the window before SMTP. Mail that has used up its
-// tries is always due, so its SMTP fallback isn't held back.
-func (m *systemMailer) due(ctx context.Context, msg systemMail) bool {
+// due returns nil when queued mail's next module try has come, and trust.ErrNotDue
+// when it hasn't. Tries after the first are spread over api.webhook_window_hours with
+// the same doubling delays as module events, so api.webhook_attempts tries cover the
+// window before SMTP. Mail that has used up its tries is always due, so its SMTP
+// fallback isn't held back. If either setting can't be read, the error wraps
+// trust.ErrNotDue, so the mail waits as it is for the next drain.
+func (m *systemMailer) due(ctx context.Context, msg systemMail) error {
 	if !msg.Retried || msg.Attempts == 0 || msg.LastTry.IsZero() {
-		return true
+		return nil
 	}
-	limit := m.attemptLimit(ctx)
+	limit, err := m.attemptLimit(ctx)
+	if err != nil {
+		return notNow(err)
+	}
 	if msg.Attempts >= limit {
-		return true
+		return nil
 	}
-	wait := modules.RetryDelay(msg.Attempts, limit, m.retryWindow(ctx))
-	return !m.now().Before(msg.LastTry.Add(wait))
+	window, err := m.retryWindow(ctx)
+	if err != nil {
+		return notNow(err)
+	}
+	if m.now().Before(msg.LastTry.Add(modules.RetryDelay(msg.Attempts, limit, window))) {
+		return trust.ErrNotDue
+	}
+	return nil
 }
 
-// retryWindow is api.webhook_window_hours, or 0 (no wait) if it can't be read.
-func (m *systemMailer) retryWindow(ctx context.Context) time.Duration {
-	v, _ := m.Settings.Get(ctx, "api.webhook_window_hours")
-	h, _ := strconv.Atoi(v)
-	return time.Duration(h) * time.Hour
+// notNow puts queued mail off when a setting its next step needs can't be read. The
+// outbox row or supervisor notice stays as it was, with no try counted.
+func notNow(err error) error {
+	return fmt.Errorf("%w: %v", trust.ErrNotDue, err)
+}
+
+// retryWindow is api.webhook_window_hours.
+func (m *systemMailer) retryWindow(ctx context.Context) (time.Duration, error) {
+	v, err := m.Settings.Get(ctx, "api.webhook_window_hours")
+	if err != nil {
+		return 0, fmt.Errorf("reading api.webhook_window_hours: %w", err)
+	}
+	h, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("reading api.webhook_window_hours: %w", err)
+	}
+	return time.Duration(h) * time.Hour, nil
 }
 
 // smtpUnlessHeld sends msg by SMTP unless it is held. A held mail isn't sent by SMTP
@@ -207,14 +237,37 @@ func (m *systemMailer) smtpUnlessHeld(ctx context.Context, msg systemMail) error
 // Idempotency-Key. On its last try (api.webhook_attempts) it goes by SMTP and the
 // admins are told a second copy is possible. If SMTP fails it stays held, and the next
 // drain tries the module and then SMTP again. Mail sent once for a caller never falls
-// back here: the caller gets the error and no second copy goes out.
+// back here: the caller gets the error and no second copy goes out. If
+// api.webhook_attempts can't be read, held mail stays as it was and other mail gets
+// the held marker, so neither goes by SMTP. An outbox row is claimed before SMTP, so
+// two drains that read the same row don't both send it.
 func (m *systemMailer) keepHeld(ctx context.Context, msg systemMail, err error) error {
 	var u moduleUncertain
 	if !errors.As(err, &u) {
 		u = moduleUncertain{err: err}
 	}
-	if !msg.Retried || msg.Attempts+1 < m.attemptLimit(ctx) {
+	if !msg.Retried {
 		return u
+	}
+	limit, lerr := m.attemptLimit(ctx)
+	if lerr != nil {
+		if held(msg) {
+			return notNow(lerr)
+		}
+		return moduleUncertain{err: fmt.Errorf("%v; %w", u.err, lerr)}
+	}
+	if msg.Attempts+1 < limit {
+		return u
+	}
+	if msg.claim != nil {
+		ok, cerr := msg.claim(ctx)
+		if cerr != nil {
+			return moduleUncertain{err: fmt.Errorf("%v; claiming the row for SMTP: %w", u.err, cerr)}
+		}
+		if !ok {
+			// Another drain changed the row since this one read it, so it's that drain's.
+			return trust.ErrNotDue
+		}
 	}
 	if serr := m.sendSMTP(ctx, msg); serr != nil {
 		return moduleUncertain{err: fmt.Errorf("%v; SMTP fallback: %w", u.err, serr)}
@@ -251,9 +304,14 @@ func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, e
 		return m.sendSMTP(ctx, msg)
 	}
 	// Mail sent once for a caller gets one module try; queued mail gets attemptLimit.
+	// If that can't be read, the module's error stands and the next drain tries again.
 	last := !msg.Retried
 	if msg.Retried {
-		last = msg.Attempts+1 >= m.attemptLimit(ctx)
+		limit, lerr := m.attemptLimit(ctx)
+		if lerr != nil {
+			return fmt.Errorf("%w; %v", err, lerr)
+		}
+		last = msg.Attempts+1 >= limit
 	}
 	if last || errors.As(err, &moduleUnreached{}) {
 		return m.sendSMTP(ctx, msg)
@@ -263,12 +321,18 @@ func (m *systemMailer) afterModuleFailure(ctx context.Context, msg systemMail, e
 
 // attemptLimit is how many tries queued mail gets through the module before SMTP:
 // api.webhook_attempts, the count core uses for module event delivery. The registry
-// keeps it at 1 or more; if it cannot be read the answer is 0, which makes every try
-// the last one, the same as a single try.
-func (m *systemMailer) attemptLimit(ctx context.Context) int {
-	v, _ := m.Settings.Get(ctx, "api.webhook_attempts")
-	n, _ := strconv.Atoi(v)
-	return n
+// keeps it at 1 or more. A read error is returned, never taken as 0, so a brief
+// database error can't make a try the last one.
+func (m *systemMailer) attemptLimit(ctx context.Context) (int, error) {
+	v, err := m.Settings.Get(ctx, "api.webhook_attempts")
+	if err != nil {
+		return 0, fmt.Errorf("reading api.webhook_attempts: %w", err)
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("reading api.webhook_attempts: %w", err)
+	}
+	return n, nil
 }
 
 // alertFallback tells the admins by SMTP that a held mail went by SMTP after its tries
@@ -286,7 +350,7 @@ func (m *systemMailer) alertFallback(ctx context.Context, msg systemMail) {
 	}
 	text := "Togavsu sent one system mail by SMTP because the email module never confirmed whether it sent it.\n\n" +
 		"The module got the request at least once and may have sent it too, so the recipient may get two copies. " +
-		"Togavsu tried the module " + strconv.Itoa(msg.Attempts+1) + " times first, as set in Webhook attempts.\n\n" +
+		"Togavsu tried " + strconv.Itoa(msg.Attempts+1) + " times first, as set in Webhook attempts.\n\n" +
 		"Look in the email module to see whether this mail went out twice.\n\n" +
 		"Mail id: " + msg.ID
 	_ = m.sendSMTP(ctx, systemMail{To: to, Subject: "System mail sent by SMTP", Text: text})
