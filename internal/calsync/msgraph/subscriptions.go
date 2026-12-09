@@ -14,10 +14,10 @@ import (
 	"time"
 )
 
-// MaxEventSubscription is the longest life Microsoft Graph allows a
+// EventSubscriptionLimit is the longest life Microsoft Graph allows a
 // subscription on Outlook events (10,080 minutes, from Graph's subscription
 // resource reference). Renew before it runs out.
-const MaxEventSubscription = 10080 * time.Minute
+func EventSubscriptionLimit() time.Duration { return 10080 * time.Minute }
 
 // Subscription is a Graph change-notification subscription.
 type Subscription struct {
@@ -233,7 +233,7 @@ func ReadNotifications(r *http.Request, lookup ClientStateLookup) ([]Notificatio
 
 func (c *Client) checkExpiry(t time.Time) error {
 	now := c.now()
-	if !t.After(now) || t.Sub(now) > MaxEventSubscription {
+	if !t.After(now) || t.Sub(now) > EventSubscriptionLimit() {
 		return &Error{Kind: KindConfig, Plain: "A subscription has to end in the future and within Microsoft's limit of 10,080 minutes."}
 	}
 	return nil

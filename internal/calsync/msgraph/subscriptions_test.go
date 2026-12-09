@@ -97,12 +97,12 @@ func TestSubscriptionCreateRenewDeleteAndNotifications(t *testing.T) {
 	}
 
 	// Renew within Graph's limit, then past it.
-	renewed, err := c.RenewSubscription(ctx, sub.ID, f.Now().Add(msgraph.MaxEventSubscription))
-	if err != nil || !renewed.Expires.Equal(f.Now().Add(msgraph.MaxEventSubscription)) || !f.SubscriptionExpiry(sub.ID).Equal(renewed.Expires) {
+	renewed, err := c.RenewSubscription(ctx, sub.ID, f.Now().Add(msgraph.EventSubscriptionLimit()))
+	if err != nil || !renewed.Expires.Equal(f.Now().Add(msgraph.EventSubscriptionLimit())) || !f.SubscriptionExpiry(sub.ID).Equal(renewed.Expires) {
 		t.Fatalf("renew %+v %v", renewed, err)
 	}
 	before := len(f.Requests())
-	for _, at := range []time.Time{f.Now().Add(msgraph.MaxEventSubscription + time.Minute), f.Now(), {}} {
+	for _, at := range []time.Time{f.Now().Add(msgraph.EventSubscriptionLimit() + time.Minute), f.Now(), {}} {
 		if _, err := c.RenewSubscription(ctx, sub.ID, at); kindOf(err) != msgraph.KindConfig {
 			t.Fatalf("renew to %v: %v", at, err)
 		}

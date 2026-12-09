@@ -183,7 +183,7 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 		}
 	}
 	stale := ""
-	for attempt := 0; ; attempt++ {
+	for retried := false; ; retried = true {
 		tok, err := c.accessToken(ctx, stale)
 		if err != nil {
 			return nil, err
@@ -213,11 +213,11 @@ func (c *Client) do(ctx context.Context, method, path string, header http.Header
 		if err != nil {
 			return nil, c.networkError(err)
 		}
-		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
+		if resp.StatusCode == http.StatusUnauthorized && !retried {
 			stale = tok
 			continue
 		}
-		if resp.StatusCode >= 300 {
+		if resp.StatusCode >= http.StatusMultipleChoices {
 			return resp, c.scrub(graphFailure(resp, data), tok)
 		}
 		if out != nil && len(data) > 0 {
