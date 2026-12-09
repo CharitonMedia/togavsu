@@ -31,6 +31,11 @@ func TestPRDDefaults(t *testing.T) {
 		"lawpay.webhook_token":             "",
 		"lawpay.missed_charge_email_extra": "",
 
+		"payments.autopay_enabled":            "true",
+		"payments.autopay_default_cap_cents":  "500000",
+		"payments.autopay_authorization_text": settings.AutopayAuthorizationText,
+		"payments.autopay_apply_to_invoice":   "false",
+
 		"firm.matter_number_format":                            "YYYY-NNNN",
 		"security.totp_required.admin":                         "false",
 		"security.totp_required.attorney":                      "false",

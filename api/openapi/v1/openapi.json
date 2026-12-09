@@ -84523,6 +84523,10 @@
           "lawpay.pay_session_minutes",
           "lawpay.webhook_token",
           "lawpay.missed_charge_email_extra",
+          "payments.autopay_enabled",
+          "payments.autopay_default_cap_cents",
+          "payments.autopay_authorization_text",
+          "payments.autopay_apply_to_invoice",
           "payments.processor",
           "lawpay.secret_key",
           "lawpay.public_key",
@@ -98193,6 +98197,43 @@
       "secret": false,
       "locked": false,
       "help": "More email addresses that get missed-charge mail. Separate them with commas, semicolons, or spaces. Admins and the lead attorney always get it."
+    },
+    {
+      "key": "payments.autopay_enabled",
+      "type": "boolean",
+      "tab": "payments",
+      "default": true,
+      "secret": false,
+      "locked": false,
+      "help": "Show the autopay box on the client pay page. When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning it off cancels nothing already scheduled."
+    },
+    {
+      "key": "payments.autopay_default_cap_cents",
+      "type": "integer",
+      "tab": "payments",
+      "default": 500000,
+      "secret": false,
+      "locked": false,
+      "minimum": 1,
+      "help": "The per-invoice autopay limit the pay page fills in, in whole cents: 500000 is $5,000.00. The client can change it. An invoice over the client's limit isn't charged, and the client and the responsible attorney get an email."
+    },
+    {
+      "key": "payments.autopay_authorization_text",
+      "type": "string",
+      "tab": "payments",
+      "default": "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm.",
+      "secret": false,
+      "locked": false,
+      "help": "What the client agrees to when they tick the autopay box. {firm_name} becomes your firm's name. Each autopay keeps a copy of the words the client saw."
+    },
+    {
+      "key": "payments.autopay_apply_to_invoice",
+      "type": "boolean",
+      "tab": "payments",
+      "default": false,
+      "secret": false,
+      "locked": false,
+      "help": "Apply each autopay charge to its invoice from trust right after it's recorded, as a system action in the audit log. When it's off, the charge is a trust deposit and staff apply it."
     },
     {
       "key": "payments.processor",

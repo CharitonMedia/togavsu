@@ -16,6 +16,10 @@ var presets = []string{"Navy and gold", "Charcoal and copper", "Forest and cream
 
 var backends = []string{"local_disk", "network_path", "s3", "dropbox"}
 
+// AutopayAuthorizationText is the default words a client agrees to when they tick the
+// autopay box on the pay page (batch 3 PRD 5.7). It is worded like the plan text.
+const AutopayAuthorizationText = "I authorize {firm_name} to charge the card or bank account I paid with today for each future invoice on this matter, on its due date, up to the limit I set per invoice, until I turn autopay off. I can turn off autopay at any time from my client portal or by contacting the firm."
+
 // definitions is the single catalog. Defaults named in the PRD are marked PRD.
 var definitions = []Definition{
 	{Key: "lawpay.hosted_fields_url", Label: "LawPay hosted fields script", Kind: KindString, Default: "https://cdn.affinipay.com/hostedfields/1.5.3/fieldGen_1.5.3.js", Tab: TabPayments, Help: "Address of the LawPay script that draws the payment fields. It must use https.", Special: "https_url"},
@@ -35,6 +39,10 @@ var definitions = []Definition{
 	{Key: "lawpay.pay_session_minutes", Label: "Pay session length", Kind: KindInt, Default: "30", Tab: TabPayments, Help: "How long a client's pay session lasts before they have to start over.", Min: 1, HasMin: true, PRD: true, Suffix: "minutes"},
 	{Key: "lawpay.webhook_token", Label: "Webhook token", Kind: KindString, Default: "", Tab: TabPayments, Help: "A long random token you make up. Togavsu doesn't create one.", More: "Copy the full webhook address shown on this tab into LawPay. LawPay notices without this token are refused. The token is stored encrypted and shows only inside that address.", Secret: true, Optional: true, PRD: true},
 	{Key: "lawpay.missed_charge_email_extra", Label: "Extra missed-charge recipients", Kind: KindString, Default: "", Tab: TabPayments, Help: "More email addresses for missed-charge mail, separated by commas, semicolons, or spaces.", More: "Admins and the lead attorney always get it.", PRD: true},
+	{Key: "payments.autopay_enabled", Label: "Offer invoice autopay", Kind: KindBool, Default: "true", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Show the autopay box on the client pay page.", More: "When a client ticks it, each new invoice on that matter is charged on its due date from the card or bank account they paid with. Turning this off stops offering the box and cancels nothing already scheduled."},
+	{Key: "payments.autopay_default_cap_cents", Label: "Default autopay limit", Kind: KindCents, Default: "500000", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Min: 1, HasMin: true, CentsWhole: true, Help: "The per-invoice limit the pay page fills in. The client can change it.", More: "An invoice over the client's limit isn't charged. The client and the responsible attorney get an email saying so."},
+	{Key: "payments.autopay_authorization_text", Label: "Autopay authorization text", Kind: KindString, Default: AutopayAuthorizationText, Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Special: "required", Help: "What the client agrees to with the autopay box.", More: "{firm_name} becomes your firm's name. Each autopay keeps a copy of the words the client saw. Changing this doesn't change autopay already turned on."},
+	{Key: "payments.autopay_apply_to_invoice", Label: "Apply autopay to the invoice", Kind: KindBool, Default: "false", Tab: TabPayments, Group: GroupPaymentPlans, PRD: true, Help: "Apply each autopay charge to its invoice from trust right after it's recorded.", More: "When it's off, an autopay charge is a trust deposit on the matter and staff apply it to the invoice, the same as any portal payment. When it's on, Togavsu applies it and the audit log shows the autopay it came from."},
 	{Key: "firm.name", Label: "Firm name", Kind: KindString, Tab: TabFirm, Help: "Your firm's name on documents and invoices. It can't be blank.", Special: "required"},
 	{Key: "firm.short_name", Label: "Short name", Kind: KindString, Tab: TabFirm, Help: "A shorter firm name for the sidebar."},
 	{Key: "firm.address", Label: "Firm mailing address", Kind: KindString, Tab: TabFirm, Help: "The firm's mailing address."},
