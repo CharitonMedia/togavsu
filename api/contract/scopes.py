@@ -47,6 +47,7 @@ SCOPES = {
     "deadlines:write": "Write deadlines.",
     "files:read": "Read file metadata, versions, and renditions.",
     "files:write": "Upload, rename, move, and trash files.",
+    "files:share": "Get a short-lived link that serves one file's current version once, with no sign-in, to hand to an outside service.",
     "editor:run": "List editor commands and run or convert a file.",
     "doc_tender:read": "Read Doc Tender jobs, exceptions, categories, and naming.",
     "doc_tender:write": "Retry a job, resolve an exception, or edit categories and naming.",

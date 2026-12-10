@@ -114,7 +114,7 @@ func fromCourt(head string, domains []string) bool {
 	return false
 }
 
-// ruleCategory is a category decided without a model, as the staff portal does: a Zoom
+// ruleCategory is a category decided without a model: a Zoom
 // recording is a call or meeting, and mail from one of the firm's court email domains
 // is a court notice. Empty when no rule applies.
 func ruleCategory(source, head string, domains []string) string {

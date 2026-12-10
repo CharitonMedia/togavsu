@@ -32,6 +32,9 @@ type Handler struct {
 	// (internal/pagelayout). The core sets it to the dashboard; nil draws each screen's
 	// declared arrangement with no setup controls.
 	Layouts pagelayout.Layouts
+	// Matters lists the matters the posting form's picker offers. The core sets it to the
+	// practice service; nil leaves the picker a typed matter id box.
+	Matters MatterLister
 }
 
 // EntryTypeScopes is the contract's entry_type_scopes for postTrustEntry and

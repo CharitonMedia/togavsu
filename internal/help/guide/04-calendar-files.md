@@ -2,7 +2,7 @@
 
 ## Calendar {#calendar}
 <!-- template: calendar/calendar.html | path: /calendar | where: Sidebar > Calendar | keywords: day, week, month, firm-wide, court date, event, panels, customize, page setups -->
-Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, type a matter id or pick a kind (court date, client meeting, deadline, block, or other) and click **Filter**. A matter's id is the last part of its page address, after /practice/matters/. Click **New event** to add one. The Today's calendar widget on Home opens this page on today, in day view.
+Click **Day**, **Week**, or **Month** at the top. The calendar opens firm-wide, with everyone's events; click **Mine** to see only yours. To narrow it down, pick a matter, a kind (court date, client meeting, deadline, block, or other), or both, and click **Filter**. The matter list shows only matters you can see. Click **New event** to add one; its matter list leaves out closed, archived, and conflict no-go matters. Each matter list stops at the API maximum page size setting, 200 by default; for a matter past that, type its id, the last part of its page address. The Today's calendar widget on Home opens this page on today, in day view.
 
 Panels make up each calendar page: the calendar, an event, Deadlines, a deadline, Available dates, and Calendar feeds. Overdue deadlines and Reminders start at the top of each and show only when they have something in them, or while you customize. Click **Customize** to move or hide a panel. Setups work the way they do on the [Matter screen](/help/topics/practice-matter), kept separately for each page.
 
@@ -14,7 +14,7 @@ Shows one event: its kind and time, where it is, who's attending, and any notes.
 <!-- template: calendar/deadlines.html | path: /calendar/deadlines | where: Sidebar > Calendar > Deadlines | keywords: upcoming deadlines, overdue, done, waived, date range -->
 Set the **From** and **To** dates and a status, then click **Filter**. Deadlines list by due date. Tick **Include overdue** to add open deadlines that are already past due; they sort to the top with an overdue tag. The Upcoming deadlines widget on Home opens this page on the same dates.
 
-Click **New deadline** to add one. It needs a matter id, a title, and a due date. A matter's id is the last part of its page address, after /practice/matters/. A blank responsible user means you. With the reminder days left blank, reminders go out 7 days and 1 day before by default.
+Click **New deadline** to add one. Pick its matter by name (closed, archived, and conflict no-go matters aren't listed), then give it a title and a due date. A blank responsible user means you. With the reminder days left blank, reminders go out 7 days and 1 day before by default.
 
 ## Deadline {#calendar-deadline}
 <!-- template: calendar/deadline.html | path: /calendar/deadlines/{id} | where: Deadlines > a deadline | keywords: reminders, responsible -->
@@ -40,6 +40,8 @@ Drag files onto the upload box, or click it to pick them. Files go up in pieces,
 
 Under **Folders**, click a folder to see only its files, **All files** to see everything, or **Trash** for what's been thrown out. Each file has **Open** and **Download** buttons, plus **Move to trash**. In Trash, that last button is **Restore**. When Doc Tender has made a Markdown copy, its name shows as a link beside the file. If a scanner quarantined a version, you have to confirm before it opens.
 
+Check **Keep as a record** before you upload to keep the new files as records, for example a text message saved in full. A record shows **Kept as record**. Nobody, admins included, can replace its contents, put it in the trash or move it to another matter, so it has no **Move to trash** button. You can still rename it or move it to another folder.
+
 Each file also shows its Doc Tender status. Doc Tender names new files and records a category on each. Anything it can't settle goes to its review queue; the file itself stays in this list. See [Doc Tender](/help/topics/doc-tender) for what it does with each file type and how it builds names.
 
 This screen can't move a file to another folder or set its status (draft, final, executed, filed, or received). It can't make a zip download or restore an older version either. Those take an agent or a script with an API token, working through `/api/v1/files` and `/api/v1/file-archives`. An admin issues tokens on [Agents and API](/help/topics/admin-agents_api).
@@ -48,7 +50,7 @@ Click **Customize** to move or hide the Upload, Folders, and Files panels. **Sav
 
 ## A file {#files-file}
 <!-- template: files/file.html | path: /files/{file_id} | where: Matter screen > Documents > Open files > a file's name | keywords: summary, needs attention, process, re-run, doc tender -->
-One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
+One file with its Doc Tender summary, folder, size, versions and access, and Open, Download and Edit. When Doc Tender could not finish the file, a Needs attention line names what failed; the file stays listed, viewable and downloadable. Admins and attorneys get Process with Doc Tender for a file it never ran on and Re-run naming and category for a finished one. Neither runs on a closed matter. A file kept as a record shows **Kept as record** and has no Edit; its contents never change. Every link to a file shows the file's summary when you hover over it, tab to it, or press and hold it on a phone.
 
 ## Storage {#files-storage}
 <!-- template: files/storage.html | path: /files/admin/storage | where: Administrative > Files and storage > Storage backends | keywords: backends, test, move files, encryption, customize, page setups -->

@@ -343,6 +343,8 @@ type BulkItem struct {
 	Library          bool       `json:"library"`
 	// Origin is firm or received. Only a module token may set it (CORE-16).
 	Origin string `json:"origin,omitempty"`
+	// Record keeps the new file as a record (REC-01).
+	Record bool `json:"record,omitempty"`
 }
 
 // batch defers what a single publish does after its own commit until the bulk
@@ -394,7 +396,7 @@ func (s *Service) PublishBatch(ctx context.Context, p domain.Principal, items []
 		}
 		for i, it := range items {
 			v, err := s.PublishUpload(ctx, p, Publish{UploadID: it.UploadID, MatterID: it.MatterID, ContactID: it.ContactID,
-				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient, Library: it.Library, Origin: it.Origin, Status: it.Status, OnBehalfOfUserID: it.OnBehalfOfUserID})
+				Name: it.Name, AttorneyOnly: it.AttorneyOnly, SharedWithClient: it.SharedWithClient, Library: it.Library, Origin: it.Origin, Status: it.Status, OnBehalfOfUserID: it.OnBehalfOfUserID, Record: it.Record})
 			if err != nil {
 				return itemError(i, err)
 			}

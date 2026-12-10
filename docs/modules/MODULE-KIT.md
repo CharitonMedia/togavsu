@@ -1013,6 +1013,33 @@ purge, the check uses the retained row and ignores only its purge marker; ordina
 of a purged file still return `not_found`. If the check can't run, the event isn't queued.
 Targeted publication grants and books-reader filtering keep their own rules.
 
+#### Files kept as records
+
+A file published with `"record": true` (`modulekit.FileRecordField`) in the `publishFile`
+or `files:bulk` item body is kept as a record. Only that publish can set the flag, and no
+write clears it: `PATCH /api/v1/files/{file_id}` doesn't take `record`. The File answer
+always carries `record`. A record's content never changes. These are refused with
+`conflict` and the message "This file is kept as a record and can't be changed or
+deleted." for every caller, admins included:
+
+- a new version from any route (`addFileVersion`, the editor, Doc Tender, a sync folder,
+  a module), and `restoreFileVersion`
+- `trashFile` and `purgeFile`
+- a move to another matter. A record published with no matter can be filed on one once.
+
+Its name, folder, status, category and sharing still change, and walls and attorney-only
+rules still apply to reading it. Closing and reopening its matter work as before. A
+database trigger (migration 2320 in `internal/files/migrations`) refuses the same changes,
+and any delete or `TRUNCATE`, even from raw SQL.
+
+Use it for a message the module receives and must keep, such as a text filed in full with
+its transmission details. `modulekit.PublishFile(ctx, client, coreURL, token,
+contextToken, modulekit.PublishFileRequest{Name, MatterID, MediaType, Origin, Record: true,
+Data})` stages the bytes in the chunks the core asks for, completes the upload and
+publishes it with `"record": true`. It needs `files:write`; a service call without a
+context token needs a publication grant for the matter. It returns an error when the core
+answers without `record` true.
+
 <a id="batch-1-file-event-subscriptions"></a>
 ### Which first-party modules subscribe to file events
 
@@ -1289,3 +1316,67 @@ and `active`, including when `include` is requested. Viewer reads keep their
 usual fields and extension access. Practice-area writes stay refused to service
 and public-step callers, even with `settings:write` and a listed write. Other
 settings reads keep their existing rules.
+
+## Core update 3: events, portal links, phone lookup and file share links
+
+[CORE-UPDATE-3.md](CORE-UPDATE-3.md) lists every change. This is what a module uses.
+
+### Invoice, calendar and payment plan events
+
+Subscribe in the manifest's `events` list and hold `events:read` plus the record's read
+scope. The kit names each event:
+
+| Event | Scope | When |
+| --- | --- | --- |
+| `modulekit.EventInvoicesSent` (`invoices.sent`) | `invoices:read` | The core sends an invoice, by email or marked sent |
+| `modulekit.EventInvoicesDueSoon` (`invoices.due_soon`) | `invoices:read` | Once a day for each open invoice due today or in the next `modulekit.InvoicesDueSoonDays` (14) days |
+| `modulekit.EventCalendarCreated`, `EventCalendarUpdated`, `EventCalendarDeleted` (`calendar.event_*`) | `calendar:read` | The calendar service writes an event |
+| `modulekit.PaymentsEvents()` (`payments.plan_offered` and the rest) | `payments:read` | Payment plan and autopay changes |
+
+Read a delivery with `coretest.ReadDelivery` in tests, or `modulekit.VerifyWebhookSender`
+in the module, then `modulekit.ParseEvent(body)`. `modulekit.Event` has the usual
+`record_id` and `matter_id`, and `invoices.*` and `payments.*` add `invoice_id`,
+`plan_id`, `occurrence_id`, `autopay_id`, `payment_id` and `amount_cents` where they
+apply. An invoice event's `amount_cents` is the balance due when it was queued; read the
+invoice for its due date. No event carries card or bank details. An event about a walled
+matter never reaches a module, because its service principal sits outside every wall.
+
+`invoices.sent` and `calendar.event_*` go out beside the older `invoice.sent` and
+`calendar_event.*`, with ids of their own, so subscribe to one set or the other.
+`invoices.due_soon` keeps the same id all day, so a repeat is dropped like any repeated
+event id.
+
+In coretest, `c.PublishInvoicesDueSoon()` runs the daily pass now, and
+`c.EmitPaymentsEvent(action, recordType, recordID, matter)` writes a `payments.*` event
+the way the core's payment plan work does, so a suite can follow plan events before that
+work ships. `c.DeliverEvents()` posts them.
+
+### Client portal links
+
+`GET modulekit.PortalLinkPath(kind, id)` with the module's token (`invoices:read`)
+returns a `modulekit.PortalLink`. Kinds are `modulekit.PortalLinkInvoice`,
+`PortalLinkPlan` and `PortalLinkPaymentMethod`. The invoice address is the one the
+invoice email carries, `https://{firm host}/portal/client-portal/invoices?invoice_id={id}`,
+and needs the client portal module turned on. Send the address as it comes back and
+never build one. Every address needs the client to sign in; a signed-out browser lands on
+the sign-in page. In coretest, `c.PortalLink(module, kind, id)` makes the call.
+
+### Phone lookup
+
+`modulekit.PhoneLookupPath(e164)` is `GET /api/v1/contacts/lookup-phone?e164=` with the
+plus encoded. With `contacts:read` it returns `[]modulekit.PhoneLookupContact`: every
+contact whose current phone is that E.164 number, each with its open and on-hold matters
+(`modulekit.PhoneLookupMatter`: id, number, name, status). Stored numbers typed with
+spaces, dashes or brackets match. A walled matter is left out for a caller outside the
+wall, so a module's own token can get a contact back with no matter; never treat that
+contact as unmatched to the walled matter. In coretest, `c.LookupPhone(module, e164)`.
+
+### File share links
+
+Ask for `files:share` next to `files:read`. `modulekit.GetFileShareLink(ctx, client,
+coreURL, token, contextToken, fileID)` returns a `modulekit.FileShareLink` (`url`,
+`expires_at`). The address serves the file's current version once, with no sign-in,
+until `files.share_link_minutes` runs out (60 by default); after that, or after the one
+use, it answers 410. Hand it straight to the provider that fetches the file. Never store
+it, log it, put it in an event, or show it on a page: the core keeps only a hash, and
+your module must keep nothing.

@@ -26,6 +26,7 @@ import (
 	"github.com/CharitonMedia/togavsu/internal/audit"
 	"github.com/CharitonMedia/togavsu/internal/billing"
 	"github.com/CharitonMedia/togavsu/internal/calendar"
+	"github.com/CharitonMedia/togavsu/internal/calsync"
 	"github.com/CharitonMedia/togavsu/internal/dashboard"
 	"github.com/CharitonMedia/togavsu/internal/db"
 	"github.com/CharitonMedia/togavsu/internal/doctender"
@@ -99,6 +100,10 @@ type Config struct {
 	ModuleBackups modules.Backups
 	// HelpFiles overrides the files service behind help images and videos (tests).
 	HelpFiles help.Files
+	// CalendarProviders signs in to each outside calendar service by name
+	// (calsync.ProviderGoogle, calsync.ProviderMicrosoft) for two-way calendar sync.
+	// Tests give the in-memory fake; nil connects none.
+	CalendarProviders map[string]calsync.Connector
 }
 
 // App is one running core.
@@ -117,7 +122,9 @@ type App struct {
 	Trust    *trust.Service
 	Billing  *billing.Service
 	// Calendar, Files, Editor and DocTender are the phase 4 services (documents.go).
-	Calendar  *calendar.Service
+	Calendar *calendar.Service
+	// CalSync is two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6).
+	CalSync   *calsync.Engine
 	Files     *files.Service
 	Editor    *editor.Service
 	DocTender *doctender.Service
@@ -143,11 +150,15 @@ type App struct {
 	// billing own their reports ahead of practice's mirrored ones.
 	domains []*http.ServeMux
 	// uiMuxes are the ui's help and dashboard routes, for MCP's mounted check.
-	uiMuxes  []*http.ServeMux
-	mux      *http.ServeMux
-	ready    atomic.Bool
-	mailMu   sync.Mutex
-	stopMail context.CancelFunc
+	uiMuxes []*http.ServeMux
+	mux     *http.ServeMux
+	ready   atomic.Bool
+	mailMu  sync.Mutex
+	// dueSoon guards the daily invoices.due_soon pass.
+	dueSoon dueSoon
+	// portalPlanCheck guards plan portal links (SetPortalPlanCheck).
+	portalPlanCheck func(ctx context.Context, p domain.Principal, plan domain.ID) error
+	stopMail        context.CancelFunc
 
 	// CORE-30: per-operation service-call rate counters (modules.service_call_limit.*).
 	svcHitMu sync.Mutex
@@ -165,6 +176,11 @@ type App struct {
 	// revokeDevicesForUser, when set, overrides Modules.RevokeDevicesForUser after
 	// deactivate (tests inject a failure to assert the error reaches the client).
 	revokeDevicesForUser func(context.Context, domain.Principal, domain.ID) error
+
+	// now is the core's clock (Config.Now), for CORE-44 share link expiry.
+	now func() time.Time
+	// domainName is the firm's public host (Config.Domain), for absolute share links.
+	domainName string
 }
 
 // Migrate applies every embedded core migration to dsn in schema core.
@@ -326,7 +342,7 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	if err != nil {
 		return fail(fmt.Errorf("core: practice load: %w", err))
 	}
-	app := &App{setupKey: append([]byte(nil), cfg.Key...),
+	app := &App{setupKey: append([]byte(nil), cfg.Key...), now: now, domainName: cfg.Domain,
 		Pool: pool, Audit: aud, Settings: reg, Identity: ids, Users: users,
 		Practice: practice.NewWithKey(store, reg, cfg.Key), Store: store, ledger: ledger,
 	}
@@ -371,12 +387,15 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 		return fail(err)
 	}
 	app.Trust, app.Billing = fin.Trust, fin.Billing
+	// The billing and trust screens draw practice's matter pickers.
+	fin.bill.Matters, fin.trustPages.Matters = app.Practice, app.Practice
 	app.Practice.SetPaymentReadable(func(ctx context.Context, p domain.Principal, ev domain.Event) bool {
 		allowed, err := app.Billing.PaymentEventReadable(ctx, p, ev)
 		return allowed && err == nil
 	})
 	// CORE-05: absolute links and delivery through the system mail router.
 	app.Trust.FirmDomain = cfg.Domain
+	app.Billing.PortalLink = app.invoicePortalLink
 	app.Trust.MailSender = sysMail.AsSender()
 	if cli == "" {
 		cli = WordcraftCLI
@@ -388,11 +407,14 @@ func Open(ctx context.Context, cfg Config) (*App, error) {
 	}
 	host, _ := os.Hostname()
 	if err := openDocuments(ctx, docs, pool, aud, reg, store, app.Practice, users, cfg.Domain,
-		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Worker: "core-" + host},
+		documentsConfig{DocTenderAdapters: cfg.DocTenderAdapters, DocumentConverter: cfg.DocumentConverter, DataDir: dataDir, WordcraftCLI: cli, EditorDist: dist, ProviderURLs: cfg.ProviderURLs, Worker: "core-" + host,
+			CalendarProviders: cfg.CalendarProviders},
 		app.principal, now); err != nil {
 		return fail(err)
 	}
 	app.Calendar, app.Files, app.Editor, app.DocTender = docs.Calendar, docs.Files, docs.Editor, docs.DocTender
+	app.CalSync = docs.CalSync
+	docs.calSyncH.Idem = app.calSyncIdem
 	// First match wins: trust and billing own their reports ahead of practice's mirrored
 	// ones, the editor's pages go before files', and practice answers the rest.
 	handlers := []http.Handler{fin.trustH, fin.billH}

@@ -242,12 +242,13 @@ func (s *Service) Download(ctx context.Context, secret string) ([]byte, error) {
 	b.prop("X-WR-CALNAME", name)
 	stamp := icsUTC(s.now())
 	for _, e := range events {
-		if !f.OwnerUserID.IsZero() && !hasID(e.Attendees, f.OwnerUserID) {
+		if !f.OwnerUserID.IsZero() && !hasID(e.Attendees, f.OwnerUserID) && e.ExternalOwner != f.OwnerUserID {
 			continue
 		}
 		if !see(e.MatterID) {
 			continue
 		}
+		e = viewFor(domain.Principal{UserID: f.OwnerUserID}, e)
 		b.line("BEGIN:VEVENT")
 		b.line("UID:" + string(e.ID) + "@togavsu")
 		b.line("DTSTAMP:" + stamp)

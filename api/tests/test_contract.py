@@ -410,7 +410,7 @@ class ContractTest(unittest.TestCase):
             "confirmPasswordReset",
             "confirmTotpEnrollment",
             "createSetup",
-            "downloadIcal",
+            "downloadFileShareLink", "downloadIcal",
             "getHealth",
             "getHealthz",
             "getLlmsTxt",
@@ -2884,6 +2884,7 @@ class ContractTest(unittest.TestCase):
                 "warnings": [],
                 "financial_classification": classification,
                 "library": False,
+                "record": False,
                 "matter_id": matter,
                 "matter_walled": False,
             }
@@ -7123,7 +7124,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(
             exempt,
             [
-                "putFileChunk",
+                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
                 "completeFileUpload",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",

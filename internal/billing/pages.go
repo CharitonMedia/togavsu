@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"html"
 	"html/template"
 	"mime"
 	"net/http"
@@ -109,30 +108,29 @@ type page struct {
 	Staff       bool
 	Time        []TimeEntry
 	Timers      []Timer
-	Matters     []domain.Matter
+	// Matters feeds the matter pickers: Readable for filters, Pickable for forms that
+	// create. Lists that couldn't be read stay empty, and each picker is a matter id box.
+	Matters practice.MatterLists
 	// screenLayout is the arranged panels (layouts.go).
 	screenLayout
-	// MatterOptions is Matters as <option> elements, built once per page so a form with
-	// several matter pickers does not range over every matter in each (AC-017).
-	MatterOptions template.HTML
-	MatterNames   map[domain.ID]string
-	Activities    []NamedType
-	Report        Report
-	ReportFilter  ReportFilter
-	ReportCSV     string
-	Reports       []string
-	ReportTitles  map[string]string
-	Entry         TimeEntry
-	Cost          Expense
-	Receipts      []ReceiptFile
-	ReceiptsOn    bool
-	Expenses      []Expense
-	ExpenseTypes  []NamedType
-	TypeNames     map[string]string
-	DraftLines    []draftLineRow
-	FeeItems      []FeeItem
-	Unbilled      []unbilledSource
-	InterestOn    bool
+	MatterNames  map[domain.ID]string
+	Activities   []NamedType
+	Report       Report
+	ReportFilter ReportFilter
+	ReportCSV    string
+	Reports      []string
+	ReportTitles map[string]string
+	Entry        TimeEntry
+	Cost         Expense
+	Receipts     []ReceiptFile
+	ReceiptsOn   bool
+	Expenses     []Expense
+	ExpenseTypes []NamedType
+	TypeNames    map[string]string
+	DraftLines   []draftLineRow
+	FeeItems     []FeeItem
+	Unbilled     []unbilledSource
+	InterestOn   bool
 	// MarkupOn is billing.expense_markup_enabled. MarkupColumn shows the expense list's
 	// markup column: markup is on, or a listed expense keeps a stored markup.
 	MarkupOn     bool
@@ -177,16 +175,6 @@ func (h *Handler) pageRoutes(mux *http.ServeMux) {
 			if err != nil {
 				writeErr(w, err)
 				return
-			}
-			if pg.MatterOptions == "" && len(pg.Matters) > 0 {
-				var sel domain.ID
-				switch {
-				case pg.Entry.ID != "":
-					sel = pg.Entry.MatterID
-				case pg.Cost.ID != "":
-					sel = pg.Cost.MatterID
-				}
-				pg.MatterOptions = matterOptions(pg.Matters, sel)
 			}
 			var buf bytes.Buffer
 			if err := h.Templates.ExecuteTemplate(&buf, name, pg); err != nil {
@@ -455,25 +443,6 @@ func (h *Handler) invoicePage(_ http.ResponseWriter, r *http.Request, p domain.P
 }
 
 func boolPtr(b bool) *bool { return &b }
-
-// matterOptions writes one <option> per matter, number and name as the label, selecting
-// the matter selected.
-func matterOptions(list []domain.Matter, selected domain.ID) template.HTML {
-	var b strings.Builder
-	b.Grow(len(list) * 96)
-	for _, m := range list {
-		b.WriteString(`<option value="`)
-		b.WriteString(html.EscapeString(string(m.ID)))
-		if m.ID == selected {
-			b.WriteString(`" selected>`)
-		} else {
-			b.WriteString(`">`)
-		}
-		b.WriteString(html.EscapeString(m.Number + " " + m.Name))
-		b.WriteString(`</option>`)
-	}
-	return template.HTML(b.String())
-}
 
 func (h *Handler) paymentsPage(_ http.ResponseWriter, r *http.Request, p domain.Principal, pg *page) (string, error) {
 	pays, err := h.Svc.Payments(r.Context(), p, PaymentFilter{})

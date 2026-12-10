@@ -16,6 +16,8 @@ The invoice page shows the lines, totals, payments, and balance due. **Download 
 
 A draft goes out in two steps, and both take an attorney or admin. Click **Approve** first. Then click **Send by email** to mail it, or **Mark sent (download)** to mark it sent and send it yourself.
 
+When the client portal module is on, the email also links to the invoice in the client's portal. The client has to sign in to see it; the link never signs anyone in. Modules that text or email clients use the same link.
+
 While it's a draft, **Edit draft** lets you add unbilled work on the matter, add a fee item or a line, remove lines, or set an adjustment. Click **Save draft**. Saving clears the approval; approve it again before you send it.
 
 The Collections panel handles the balance. Apply trust, Apply late interest, and Write off show only for an attorney or admin.
@@ -100,6 +102,8 @@ Money > Payments lists payments you can see. Each row shows the date received, m
 
 A reversal undoes a payment and keeps its row, with the status changed to reversed. No screen in Togavsu has a button for it. An attorney or admin reverses a payment through the API and has to give a reason. Refund a card payment made through LawPay in the LawPay console.
 
+Refunds also go through the API. A refund on a trust payment made by check needs the refund check's number as its reference number. Give it when you create the refund, or when you mark a pending refund completed.
+
 ## Billing reports {#billing-report}
 <!-- template: billing/report.html | path: /billing/reports/{report} | where: Money > Billing / Generate > Reports | keywords: unbilled time, time by user, ar aging, payments received, write-offs, csv -->
 The Reports tab sits above every billing screen, Money > Invoices included. It opens on AR aging. The other reports are unbilled time, time by user, payments received, and write-offs.
@@ -114,7 +118,7 @@ Only admins open the Administrative page. Three of its tabs hold the firm's bill
 
 [Migration import](/help/topics/admin-migration) has two panels for bringing open balances over from an old system:
 
-- **Opening invoices** enters one client's open balance as a sent invoice with a Balance forward line. Fill in the matter id (the last part of the matter's page address), the old invoice number, the invoice date, and the amount due. The due date, amount paid to date, message, the old invoice's file, a contact email, and a reference from the old system are optional. Click **Import opening invoice**.
+- **Opening invoices** enters one client's open balance as a sent invoice with a Balance forward line. Pick the matter; closed matters are listed too, since an old balance can sit on one. Then fill in the old invoice number, the invoice date, and the amount due. The due date, amount paid to date, message, the old invoice's file, a contact email, and a reference from the old system are optional. Click **Import opening invoice**.
 - **CSV upload** takes one opening invoice per row, with the columns the panel lists. The first upload shows a preview and writes nothing. Tick **Commit after preview** and upload the same file again to write it. The whole file goes in or none of it does. A row whose reference was imported before is skipped.
 
 Set **Starting invoice number** on the Time and billing tab before you import. Imported invoices keep their old numbers, and an old number at or above the starting number is refused.

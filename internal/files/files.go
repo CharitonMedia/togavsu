@@ -45,6 +45,9 @@ type NewFile struct {
 	// unassigned is a module's publish with no matter under its unassigned grant,
 	// which uploadGrant and checkGrant already allowed.
 	unassigned bool
+	// Record keeps the file as a record: its content never changes and it can't be
+	// trashed, purged or moved to another matter. Only creation sets it (REC-01).
+	Record bool
 }
 
 // FileView is the File contract shape after access checks.
@@ -71,7 +74,9 @@ type FileView struct {
 	CurrentVersionID *domain.ID `json:"current_version_id"`
 	TrashedAt        *string    `json:"trashed_at"`
 	TrashedBy        *domain.ID `json:"trashed_by"`
-	Warnings         []string   `json:"warnings"`
+	// Record is true for a file kept as a record (REC-01).
+	Record   bool     `json:"record"`
+	Warnings []string `json:"warnings"`
 	// MarkdownName is the Markdown copy's name: the file's base name with .md.
 	MarkdownName string `json:"markdown_name,omitempty"`
 }
@@ -100,7 +105,7 @@ func view(f fileRow, warnings []string) FileView {
 		FolderID: optID(domain.ID(f.Folder)), CategoryID: optString(f.Category), Status: optString(f.Status),
 		Origin: f.Origin, AttorneyOnly: f.AttorneyOnly, SharedWithClient: f.SharedWithClient, Library: f.Library,
 		Source: f.Source, ArrivedAs: f.ArrivedName, LockedFields: lockedFields(f), CurrentVersionID: optID(f.CurrentVersionID),
-		TrashedBy: optID(f.TrashedBy), Warnings: warnings, MarkdownName: MarkdownName(f.Name),
+		TrashedBy: optID(f.TrashedBy), Record: f.Record, Warnings: warnings, MarkdownName: MarkdownName(f.Name),
 	}
 	if f.FinancialClass != "" && f.FinancialClass != string(domain.FileGeneral) {
 		v.FinancialClass = optString(f.FinancialClass)
@@ -309,7 +314,7 @@ func (s *Service) create(ctx context.Context, p domain.Principal, nf NewFile, r 
 		Folder: string(nf.FolderID), Status: status, Origin: nf.Origin, AttorneyOnly: nf.AttorneyOnly,
 		SharedWithClient: nf.SharedWithClient, Library: nf.Library, Source: nf.Source, ArrivedName: nf.Name,
 		LockedFields: "[]", CurrentVersionID: vm.ID,
-	}, FinancialClass: class}
+	}, FinancialClass: class, Record: nf.Record}
 	v := domain.FileVersion{
 		Meta: vm, FileID: fm.ID, Number: int(zero) + 1, StorageBackendID: loc.Backend, StorageKey: string(vm.ID), SizeBytes: size,
 		SHA256: sha, MediaType: nf.MediaType, SavedBy: by, SavedAt: us(vm.CreatedAt), How: nf.How, Note: nf.Note,
@@ -404,6 +409,9 @@ func (s *Service) saveVersion(ctx context.Context, p domain.Principal, fileID do
 		return VersionView{}, err
 	}
 	if err := s.writable(ctx, p, f); err != nil {
+		return VersionView{}, err
+	}
+	if err := keptAsRecord(f); err != nil {
 		return VersionView{}, err
 	}
 	if f.TrashedAt != zero {
@@ -970,6 +978,10 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 			lock(&next, "category")
 		}
 		if m.MatterID != nil && *m.MatterID != f.MatterID {
+			// A record file with no matter yet can be filed on one; once filed it stays.
+			if f.Record && f.MatterID != "" {
+				return keptAsRecord(f)
+			}
 			if f.Library {
 				return domain.Invalid("matter_id", "a library file has no matter")
 			}
@@ -1015,9 +1027,28 @@ func (s *Service) UpdateMetadata(ctx context.Context, p domain.Principal, id dom
 	return out, err
 }
 
+// RecordRefusal is the sentence every refused change to a record file gets (REC-02).
+const RecordRefusal = "This file is kept as a record and can't be changed or deleted."
+
+// ClientRecordRefusal answers a client portal user who asks to publish a record.
+const ClientRecordRefusal = "Only the firm can keep a file as a record."
+
+// keptAsRecord refuses a change to a record file's content or place: a new or
+// restored version, trash, purge or a move to another matter. Admins are refused too.
+// The database guard in migration 2320 refuses the same changes from any other route.
+func keptAsRecord(f fileRow) error {
+	if f.Record {
+		return domain.Conflict(RecordRefusal)
+	}
+	return nil
+}
+
 // Trash moves a file to the trash, where it stays listed and restorable.
 func (s *Service) Trash(ctx context.Context, p domain.Principal, id domain.ID) (FileView, error) {
 	return s.change(ctx, p, id, "trashed_at", func(f *fileRow) (string, string, error) {
+		if err := keptAsRecord(*f); err != nil {
+			return "", "", err
+		}
 		if f.TrashedAt != zero {
 			return "x", "x", nil
 		}
@@ -1050,6 +1081,9 @@ func (s *Service) Purge(ctx context.Context, p domain.Principal, id domain.ID, c
 		return err
 	}
 	if err := s.visible(ctx, p, f); err != nil {
+		return err
+	}
+	if err := keptAsRecord(f); err != nil {
 		return err
 	}
 	if f.TrashedAt == zero {

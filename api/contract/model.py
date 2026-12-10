@@ -36,6 +36,7 @@ DELEGABLE_SCOPES = {
     "notes:write",
     "files:read",
     "files:write",
+    "files:share",
     "time:read",
     "time:write",
     "expenses:read",

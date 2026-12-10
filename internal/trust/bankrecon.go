@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -317,6 +318,15 @@ func (s *Service) matchDays(ctx context.Context) (int, error) {
 // Import.
 
 // decodeFile reads the import's file bytes and name.
+// longNumber is a run of eight or more digits, such as an account or routing number
+// in a bank line's description or in the file's name. Its last four digits are kept.
+var longNumber = regexp.MustCompile(`[0-9]{4,}([0-9]{4})`)
+
+// maskNumbers hides long digit runs before a bank line or file name is stored or shown, so a
+// full account or routing number written into a description never reaches a table,
+// page, event or response (B3-ALL-04).
+func maskNumbers(s string) string { return longNumber.ReplaceAllString(s, "****$1") }
+
 func decodeFile(in ImportInput) ([]byte, string, error) {
 	name := strings.TrimSpace(in.FileName)
 	if name == "" {
@@ -461,7 +471,7 @@ func (s *Service) PreviewStatement(ctx context.Context, who domain.Principal, ac
 	if err != nil {
 		return ImportPreview{}, err
 	}
-	p := ImportPreview{FileName: name, Format: string(bankstatement.DetectFormat(name, data)), Statements: []StatementChoice{}, DateFormats: bankstatement.DateFormats}
+	p := ImportPreview{FileName: maskNumbers(name), Format: string(bankstatement.DetectFormat(name, data)), Statements: []StatementChoice{}, DateFormats: bankstatement.DateFormats}
 	if p.Format == string(bankstatement.FormatCSV) {
 		if p.SavedMapping, err = s.savedMapping(ctx, account); err != nil {
 			return ImportPreview{}, err
@@ -582,7 +592,7 @@ func (s *Service) importOne(ctx context.Context, who domain.Principal, a Account
 	}
 	now := s.now()
 	endOn, balance := statementBalance(st)
-	imp := BankImport{ID: id, CreatedAt: now, CreatedBy: actorID(who), TrustAccountID: a.ID, FileName: name, SHA256: f.SHA256, Format: string(f.Format),
+	imp := BankImport{ID: id, CreatedAt: now, CreatedBy: actorID(who), TrustAccountID: a.ID, FileName: maskNumbers(name), SHA256: f.SHA256, Format: string(f.Format),
 		LineCount: len(st.Lines), ImportedCount: len(fresh), SkippedCount: res.AlreadyImported, StatementEndOn: endOn, StatementBalanceCents: balance}
 	var end any
 	if endOn != "" {
@@ -601,7 +611,7 @@ func (s *Service) importOne(ctx context.Context, who domain.Principal, a Account
 		}
 		if _, err := s.q(ctx).ExecContext(ctx, `INSERT INTO bank_statement_lines (id, created_at, created_by, trust_account_id, line_id, posted_on, amount_cents, description, check_number, reference, import_id)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-			string(lid), now, string(imp.CreatedBy), string(a.ID), l.ID, l.PostedOn.Format("2006-01-02"), l.AmountCents, l.Description, l.CheckNumber, l.Reference, string(imp.ID)); err != nil {
+			string(lid), now, string(imp.CreatedBy), string(a.ID), l.ID, l.PostedOn.Format("2006-01-02"), l.AmountCents, maskNumbers(l.Description), l.CheckNumber, maskNumbers(l.Reference), string(imp.ID)); err != nil {
 			return ImportResult{}, nil, err
 		}
 		newLines = append(newLines, lid)

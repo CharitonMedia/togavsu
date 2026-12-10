@@ -331,7 +331,7 @@ func (h *Handler) filePage(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	data := pageData{Title: f.Name, CSRF: csrfOf(r), Admin: p.HasRole(domain.RoleAdmin), Notice: q.Get("notice"), Error: q.Get("error"),
-		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil}
+		Editable: editableExt[strings.TrimPrefix(strings.ToLower(f.Extension), ".")] && f.TrashedAt == nil && !f.Record}
 	if f.MatterID != nil {
 		data.MatterID = *f.MatterID
 		if m, err := h.Svc.dir.Matter(ctx, *f.MatterID); err == nil {

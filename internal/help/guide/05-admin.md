@@ -79,6 +79,7 @@ A new install starts with these:
 - Largest upload: 2 GB, sent in 8 MB pieces.
 - New matters get these folders: Correspondence, Pleadings, Discovery, Evidence, Client documents, Billing, and Notes.
 - A file in the drop folder has to sit unchanged for 30 seconds before it's taken in.
+- A file share link, which a texting module asks for to send a picture or PDF, works for 60 minutes and opens the file once. **File share link life** changes the minutes.
 
 Click **Storage backends** to see each backend, test it, or move files between backends.
 

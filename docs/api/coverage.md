@@ -89,6 +89,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | contact-channels | `GET` | `/api/v1/contact-tags/{tag_id}` | `getContactTag` | required:getContactTag | admin, attorney, staff | contacts:read |
 | contact-channels | `PATCH` | `/api/v1/contact-tags/{tag_id}` | `updateContactTag` | required:updateContactTag | admin, attorney, staff | contacts:write |
 | contact-channels, bulk | `POST` | `/api/v1/contact-tags:bulk` | `bulkContactTag` | required:bulkContactTag | admin, attorney, staff | contacts:write |
+| contacts, contact-channels | `GET` | `/api/v1/contacts/lookup-phone` | `lookupContactPhone` | required:lookupContactPhone | admin, attorney, staff | contacts:read |
 | contacts, merge | `POST` | `/api/v1/contacts/{contact_id}/merge` | `mergeContact` | required:mergeContact | admin, attorney | contacts:write |
 | matters, matter-glance, include-extensions | `GET` | `/api/v1/matters` | `listMatter` | required:listMatter | admin, attorney, staff, client | matters:read |
 | matters, matter-glance, include-extensions | `POST` | `/api/v1/matters` | `createMatter` | required:createMatter | admin, attorney, staff | matters:write |
@@ -292,6 +293,17 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | deadlines | `PATCH` | `/api/v1/deadlines/{deadline_id}` | `updateDeadline` | required:updateDeadline | admin, attorney, staff | deadlines:write |
 | deadlines, bulk | `POST` | `/api/v1/deadlines:bulk` | `bulkDeadline` | required:bulkDeadline | admin, attorney, staff | deadlines:write |
 | available-dates | `POST` | `/api/v1/calendar/available-dates` | `previewAvailableDates` | required:previewAvailableDates | admin, attorney, staff | calendar:read |
+| calendar-sync | `GET` | `/api/v1/calendar/accounts` | `listCalendarAccounts` | required:listCalendarAccounts | admin | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/accounts` | `saveCalendarAccount` | required:saveCalendarAccount | admin | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/accounts/{account_id}` | `deleteCalendarAccount` | required:deleteCalendarAccount | admin | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/links` | `listCalendarLinks` | required:listCalendarLinks | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/links` | `saveCalendarLink` | required:saveCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `DELETE` | `/api/v1/calendar/links/{link_id}` | `deleteCalendarLink` | required:deleteCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/sync` | `syncCalendarLink` | required:syncCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/links/{link_id}/test` | `testCalendarLink` | required:testCalendarLink | admin, attorney, staff | calendar:write |
+| calendar-sync | `POST` | `/api/v1/calendar/events/{calendar_event_id}/link-matter` | `linkExternalEvent` | required:linkExternalEvent | admin, attorney, staff | calendar:write |
+| calendar-sync | `GET` | `/api/v1/calendar/deleted-events` | `listDeletedCalendarEvents` | required:listDeletedCalendarEvents | admin, attorney, staff | calendar:read |
+| calendar-sync | `POST` | `/api/v1/calendar/deleted-events/{calendar_event_id}/restore` | `restoreCalendarEvent` | required:restoreCalendarEvent | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds` | `listIcalFeed` | required:listIcalFeed | admin, attorney, staff | calendar:read |
 | ical | `POST` | `/api/v1/ical-feeds` | `createIcalFeed` | required:createIcalFeed | admin, attorney, staff | calendar:write |
 | ical | `GET` | `/api/v1/ical-feeds/{feed_id}` | `getIcalFeed` | required:getIcalFeed | admin, attorney, staff | calendar:read |
@@ -316,6 +328,8 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | files, conversions | `GET` | `/api/v1/files/{file_id}/links` | `listFileLinks` | required:listFileLinks | admin, attorney, staff, accountant, client | files:read |
 | files | `POST` | `/api/v1/files/{file_id}/links` | `createFileLink` | required:createFileLink | admin, attorney, staff, client | files:write |
 | file-versions, quarantine | `GET` | `/api/v1/files/{file_id}/versions/{version_id}/download` | `downloadFileVersion` | required:downloadFileVersion | admin, attorney, staff, accountant, client | files:read |
+| file-share-links | `GET` | `/api/v1/files/{file_id}/share-link` | `getFileShareLink` | required:getFileShareLink | admin, attorney, staff | files:read, files:share |
+| file-share-links | `GET` | `/share/f/{share_token}` | `downloadFileShareLink` | required:downloadFileShareLink | public | none |
 | file-versions | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/restore` | `restoreFileVersion` | required:restoreFileVersion | admin, attorney, staff | files:write |
 | quarantine | `POST` | `/api/v1/files/{file_id}/versions/{version_id}/quarantine` | `quarantineFileVersion` | required:quarantineFileVersion | admin, attorney, staff | files:write |
 | file-renditions | `GET` | `/api/v1/files/{file_id}/renditions` | `listFileRenditions` | required:listFileRenditions | admin, attorney, staff, accountant, client | files:read |
@@ -371,6 +385,7 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | doc-tender | `PUT` | `/api/v1/doc-tender/naming` | `putDocTenderNaming` | required:putDocTenderNaming | admin | doc_tender:write |
 | search | `GET` | `/api/v1/search` | `search` | required:search | admin, attorney, staff | search:use |
 | nav, client-portal | `GET` | `/api/v1/nav/client-context` | `getClientNavContext` | required:getClientNavContext | client | profile:read |
+| client-portal, modules | `GET` | `/api/v1/portal/links` | `getPortalLink` | required:getPortalLink | admin, attorney, staff | invoices:read |
 | nav | `GET` | `/api/v1/nav/context` | `getNavContext` | required:getNavContext | admin, attorney, staff, accountant | profile:read |
 | notifications | `GET` | `/api/v1/notifications` | `listNotification` | required:listNotification | admin, attorney, staff, accountant, client | notifications:read |
 | notifications | `POST` | `/api/v1/notifications` | `createNotification` | required:createNotification | admin, attorney, staff | notifications:write |
@@ -520,4 +535,4 @@ docs/api/conventions.md describes where the running core differs from the OpenAP
 | payments | `POST` | `/api/v1/operating/payments/{payment_id}/write-failure` | `reportOperatingIntakeWriteFailure` | required:reportOperatingIntakeWriteFailure | admin, attorney, staff | payments:write |
 | payments | `POST` | `/hooks/lawpay` | `receiveLawPayWebhook` | required:receiveLawPayWebhook | public | none |
 
-Operations: 514.
+Operations: 529.

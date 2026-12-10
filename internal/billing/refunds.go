@@ -120,11 +120,11 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 			ReferenceNumber: strings.TrimSpace(in.ReferenceNumber), Status: status,
 			Source: sourceOf(p, ""),
 		}
-		if moduleIDPattern.MatchString(pay.Source) {
+		if domain.ValidModuleID(pay.Source) {
 			row.Source = pay.Source
 		}
 		secret := make([]byte, sha256.Size)
-		if status == RefundPending && moduleIDPattern.MatchString(pay.Source) && s.processors != nil {
+		if status == RefundPending && domain.ValidModuleID(pay.Source) && s.processors != nil {
 			if _, err := rand.Read(secret); err != nil {
 				return err
 			}
@@ -183,11 +183,31 @@ func (s *Service) CreatePaymentRefund(ctx context.Context, p domain.Principal, p
 	return out, err
 }
 
+// RefundStatusInput moves a refund's status. ReferenceNumber goes only with completed: it
+// records the refund check's number when the refund is completed, which a trust refund
+// paid by check needs (PRD batch 3 section 7.3, TRC-01). Blank keeps the number the
+// refund was created with.
+type RefundStatusInput struct {
+	Status          string
+	ReferenceNumber string
+}
+
 // UpdatePaymentRefundStatus moves pending to completed or failed (CORE-24). Same status replays.
 // A module may present the refund_authorization grant instead of a viewer.
 func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Principal, paymentID, refundID domain.ID, status, grant string) (Refund, error) {
+	return s.SetPaymentRefundStatus(ctx, p, paymentID, refundID, RefundStatusInput{Status: status}, grant)
+}
+
+// SetPaymentRefundStatus is UpdatePaymentRefundStatus with the refund check's number, which
+// may be supplied when the refund is completed.
+func (s *Service) SetPaymentRefundStatus(ctx context.Context, p domain.Principal, paymentID, refundID domain.ID, in RefundStatusInput, grant string) (Refund, error) {
+	status := in.Status
 	if status != RefundCompleted && status != RefundFailed && status != RefundPending {
 		return Refund{}, domain.Invalid("status", "must be pending, completed, or failed")
+	}
+	reference := strings.TrimSpace(in.ReferenceNumber)
+	if reference != "" && status != RefundCompleted {
+		return Refund{}, domain.Invalid("reference_number", "A reference number goes only with status completed. Clear it or complete the refund.")
 	}
 	var dp domain.Principal
 	var err error
@@ -242,6 +262,9 @@ func (s *Service) UpdatePaymentRefundStatus(ctx context.Context, p domain.Princi
 		before := row
 		row.Status = status
 		row.UpdatedAt = s.now()
+		if reference != "" {
+			row.ReferenceNumber = reference
+		}
 		if status == RefundCompleted {
 			if pay.Destination == DestTrust {
 				if err := s.allow(t.ctx, dp, domain.ResTrust, domain.ActionTrustWithdraw, pay.MatterID); err != nil {
@@ -329,6 +352,9 @@ func (s *Service) completeRefund(t *txn, pay *Payment, row *Refund) error {
 		var check string
 		if pay.Method == "check" {
 			check = row.ReferenceNumber
+			if check == "" {
+				return domain.Invalid("reference_number", "Type the check number. A trust refund paid by check needs the refund check's number in the reference number.")
+			}
 		}
 		posted, err := s.d.Trust.Post(t.ctx, t.p, TrustPosting{
 			EntryType: "refund", MatterID: pay.MatterID, ClientID: pay.ContactID, AccountID: pay.TrustAccountID,
@@ -426,7 +452,8 @@ func (s *Service) upsertCoreRefund(ctx context.Context, row Refund) error {
 	conn := audit.Conn(ctx, pg.pool)
 	_, err := conn.ExecContext(ctx, `INSERT INTO payment_refunds (id, created_at, updated_at, created_by, payment_id, amount_cents, reason, reference_number, status, trust_entry_id, source)
 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, trust_entry_id = EXCLUDED.trust_entry_id`,
+ON CONFLICT (id) DO UPDATE SET updated_at = EXCLUDED.updated_at, status = EXCLUDED.status, trust_entry_id = EXCLUDED.trust_entry_id,
+  reference_number = EXCLUDED.reference_number`,
 		string(row.ID), row.CreatedAt.UnixMicro(), row.UpdatedAt.UnixMicro(), string(row.CreatedBy),
 		string(row.PaymentID), int64(row.AmountCents), row.Reason, row.ReferenceNumber, row.Status,
 		nullID(row.TrustEntryID), row.Source)

@@ -207,7 +207,7 @@
       ]
     },
     "go-ai": {
-      "command": "go test -count=1 -run '^(TestExtensionsAIMediation|TestAC052LabelingModelAndNoLocalEndpoint)$' ./internal/core/ ./internal/doctender/",
+      "command": "go test -count=1 -run '^(TestExtensionsAIMediation|TestAC052LabelingModelAndLocalEndpoint|TestLocalModelAloneStartsDocTender)$' ./internal/core/ ./internal/doctender/",
       "needs": [
         "db"
       ]

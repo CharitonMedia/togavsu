@@ -17,16 +17,23 @@ const (
 	// MarketplaceAddress is a sentinel until the marketplace task publishes a hostname.
 	// ponytail: sentinel is not a URL. Upgrade path: replace it with the marketplace origin. trigger: marketplace task publishes the service URL.
 	MarketplaceAddress = "togavsu-marketplace"
+	// InvoicesDueSoonDays is the invoices.due_soon module event window (PRD batch 3,
+	// CORE-41): each open invoice due today or in the next 14 days. It is part of the
+	// module event contract, so modules can pick their own reminder days inside it.
+	InvoicesDueSoonDays = 14
+	// NANPNationalDigits is a US or Canadian number without its country code. Phone
+	// lookup (CORE-43) reads a stored number of this length as +1 and the number.
+	NANPNationalDigits = 10
 )
 
 // Registry fallbacks. Practice uses these only when the settings registry is absent.
 // The catalog defaults in the settings package are these same values.
 const (
 	// DocTenderSummaryChars is the most characters a Doc Tender summary may have; it is
-	// read on hover (the staff portal's label_acceptable).
+	// read on hover (the PMS's label_acceptable).
 	DocTenderSummaryChars = 600
 	// DocTenderRuleHeadChars is how much of a document's start the category rules read
-	// (the staff portal reads the first 300 characters).
+	// (the PMS reads the first 300 characters).
 	DocTenderRuleHeadChars = 300
 	// DocTenderLayaTextChars is how much of a document the category model reads: it was
 	// trained on the file name and the first 6,000 characters.
@@ -71,8 +78,8 @@ const (
 	PanelItemMaxLen = 128
 )
 
-// Time screen bounds that match the staff portal. TimersActiveMax is the default of the
-// billing.timers_active_max setting (the staff portal allows three); the others are fixed:
+// Time screen bounds that match the PMS. TimersActiveMax is the default of the
+// billing.timers_active_max setting (the PMS allows three); the others are fixed:
 // how many entries the time table shows, newest first, the most hours one entry holds, and
 // the smallest time increment (to the minute).
 const (

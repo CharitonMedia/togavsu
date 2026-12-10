@@ -11,9 +11,10 @@
   {{if .MatterID}}<dt>Matter</dt><dd><a href="/practice/matters/{{.MatterID}}">Open matter</a></dd>{{end}}
   <dt>Attendees</dt><dd>{{range $i, $a := .Attendees}}{{if $i}}, {{end}}{{$a}}{{else}}None{{end}}</dd>
   {{if .Notes}}<dt>Notes</dt><dd class="pre">{{.Notes}}</dd>{{end}}
+  {{if .External}}<dt>Made in</dt><dd>An outside calendar. {{if .Mine}}<a href="/calendar/connected/events/{{.ID}}/link">Link it to a matter</a> to make it a Togavsu event.{{else}}It's on another user's own calendar, so you see it as busy.{{end}}</dd>{{end}}
 </dl>
-<form method="post" action="/calendar/events/{{.ID}}/delete">
+{{if .Mine}}<form method="post" action="/calendar/events/{{.ID}}/delete">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <button type="submit" class="danger">Delete event</button>
-</form>
+</form>{{end}}
 {{end}}{{end}}{{end}}
