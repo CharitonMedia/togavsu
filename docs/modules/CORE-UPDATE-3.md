@@ -102,6 +102,21 @@ show a known sender without learning anything about the walled matter.
 "Serves the file once" in CU3-05 is read as one use: the provider fetches the file a
 single time. A module that needs the file again asks for a new link.
 
+## Files kept as records
+
+| Piece | Detail |
+| --- | --- |
+| Field | `record`, a boolean on the `publishFile` and `files:bulk` item body (`FileBulkItem`) and on every `File` answer. Set only at publish; nothing clears it |
+| Kit | `modulekit.PublishFile` with `PublishFileRequest.Record`; the field name is `modulekit.FileRecordField` |
+| Refused | A new version from any route, a restored version, trash, purge and a move to another matter, for every caller, admins included: `conflict`, "This file is kept as a record and can't be changed or deleted." |
+| Allowed | Rename, folder move, status, category and sharing. Closing and reopening the matter. Walls still apply to reading |
+| Database | Migration 2320 in `internal/files/migrations` adds `files.record` and triggers on `files` and `file_versions` that refuse the same changes, any delete and `TRUNCATE` |
+| Screens | "Kept as record" on the Files tab row and the file page; no Move to trash, Edit or new version controls. The upload panel has a "Keep as a record" box |
+
+The reason, from the firm (2026-12-09): a texting module files every received text in
+full, with its transmission details, and a text the sender later unsends must stay in the
+matter's documents. See `docs/decisions/2026-12-09-filed-text-records.md`.
+
 ## Migrations
 
 Core update 3 uses versions 2200 to 2219; `internal/db/ranges.go` names the range. This

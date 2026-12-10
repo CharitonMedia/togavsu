@@ -29,8 +29,9 @@ type Store interface {
 	// User lookup failures fail the read. It uses the same start/id order.
 	OccupancyCandidates(ctx context.Context, from, to time.Time) ([]OccupancyCandidate, error)
 	// EventsAfter is EventsBetween in start order from just after the event at (start,
-	// id) (zero after: from the first), at most limit events.
-	EventsAfter(ctx context.Context, from, to time.Time, after Event, limit int) ([]Event, error)
+	// id) (zero after: from the first), at most limit events. A non-zero matter keeps
+	// only that matter's events, so a matter's page does not page through the calendar.
+	EventsAfter(ctx context.Context, from, to time.Time, matter domain.ID, after Event, limit int) ([]Event, error)
 
 	PutDeadline(ctx context.Context, row Deadline) error
 	// DeleteDeadline removes a deadline. It only undoes a create whose audit failed.
@@ -132,8 +133,9 @@ func (m *Memory) Event(_ context.Context, id domain.ID) (Event, error) {
 	return row, nil
 }
 
-// EventsAfter filters Events by start order; the caller's window test does the rest.
-func (m *Memory) EventsAfter(ctx context.Context, _, _ time.Time, after Event, limit int) ([]Event, error) {
+// EventsAfter filters Events by matter and start order; the caller's window test does
+// the rest.
+func (m *Memory) EventsAfter(ctx context.Context, _, _ time.Time, matter domain.ID, after Event, limit int) ([]Event, error) {
 	all, err := m.Events(ctx)
 	if err != nil {
 		return nil, err
@@ -141,6 +143,9 @@ func (m *Memory) EventsAfter(ctx context.Context, _, _ time.Time, after Event, l
 	var out []Event
 	for _, e := range all {
 		if after.ID != "" && (e.StartsAt < after.StartsAt || e.StartsAt == after.StartsAt && e.ID <= after.ID) {
+			continue
+		}
+		if !matter.IsZero() && e.MatterID != matter {
 			continue
 		}
 		out = append(out, e)
