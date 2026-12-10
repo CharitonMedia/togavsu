@@ -100,6 +100,10 @@ type Entry struct {
 	Method              string     `json:"method"`
 	Description         string     `json:"description"`
 	ReversesEntryID     *domain.ID `json:"reverses_entry_id"`
+	// CheckNumber and EffectiveOn come from trust_ledger_details (PRD batch 3 section
+	// 7.3). An entry made before that table existed has neither, and both are omitted.
+	CheckNumber string `json:"check_number,omitempty"`
+	EffectiveOn string `json:"effective_on,omitempty"`
 
 	Signed     domain.Cents `json:"-"`
 	StoredType string       `json:"-"`
@@ -119,6 +123,12 @@ type PostInput struct {
 	// ReversesEntryID is in the contract's TrustEntryWrite. It must be null or absent:
 	// a reversal is posted through /trust-ledger/{id}/reversals.
 	ReversesEntryID *domain.ID `json:"reverses_entry_id,omitempty"`
+	// CheckNumber is required on a withdrawal or refund paid by check, allowed on any
+	// other entry paid by check, and refused otherwise (PRD batch 3 section 7.3).
+	CheckNumber string `json:"check_number,omitempty"`
+	// EffectiveOn is the date on the check or deposit slip, YYYY-MM-DD. Blank means today
+	// in the firm's time zone.
+	EffectiveOn string `json:"effective_on,omitempty"`
 }
 
 // ReverseInput is the body of a reversal. The reason is required and becomes the

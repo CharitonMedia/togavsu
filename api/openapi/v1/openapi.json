@@ -32749,7 +32749,7 @@
       "post": {
         "operationId": "updatePaymentRefundStatus",
         "summary": "Update a payment refund status",
-        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
+        "description": "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a payment made by check also needs the refund check's number, sent as reference_number with status completed or set when the refund was created. A real change emits payment.refunded or payment.refund_failed; a replay emits nothing.",
         "tags": [
           "Billing"
         ],
@@ -78304,7 +78304,8 @@
             "minLength": 1
           },
           "reference_number": {
-            "type": "string"
+            "type": "string",
+            "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it."
           },
           "status": {
             "type": "string",
@@ -78331,6 +78332,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "required": [
@@ -79018,6 +79023,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -79108,6 +79122,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -79216,6 +79239,15 @@
                 "format": "uuid",
                 "description": "The ledger row this reverses. That row is never edited."
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Absent when the entry has none."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Absent on entries made before check details were recorded."
+              },
               "included": {
                 "$ref": "#/components/schemas/Included"
               }
@@ -79287,6 +79319,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -79357,6 +79398,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
               },
               "entry_type": {
                 "const": "adjustment"
@@ -92804,7 +92854,8 @@
             "minLength": 1
           },
           "reference_number": {
-            "type": "string"
+            "type": "string",
+            "description": "For a trust payment made by check, the refund check's number. Completing that refund needs it."
           },
           "status": {
             "type": "string",
@@ -92827,6 +92878,10 @@
               "completed",
               "failed"
             ]
+          },
+          "reference_number": {
+            "type": "string",
+            "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund."
           }
         },
         "description": "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer. Patch: every field is optional."
@@ -93102,6 +93157,15 @@
                   }
                 ]
               },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
+              },
               "entry_type": {
                 "type": "string",
                 "enum": [
@@ -93172,6 +93236,15 @@
                     "type": "null"
                   }
                 ]
+              },
+              "check_number": {
+                "type": "string",
+                "description": "The check's number. Required on a withdrawal or refund paid by check, allowed on other entries paid by check, and refused when method isn't check."
+              },
+              "effective_on": {
+                "type": "string",
+                "format": "date",
+                "description": "The date on the check or deposit slip. Defaults to today in the firm's time zone."
               },
               "entry_type": {
                 "const": "adjustment"
