@@ -196,8 +196,11 @@ type Object struct {
 	Stream []byte
 }
 
+// objectKinds are the objects Objects writes for each font, in order.
+var objectKinds = [...]string{"Type0", "CIDFontType2", "FontDescriptor", "FontFile2", "ToUnicode", "CIDToGIDMap"}
+
 // ObjectsPerFont is how many objects Objects writes for each font.
-const ObjectsPerFont = 6
+const ObjectsPerFont = len(objectKinds)
 
 // Objects returns the PDF objects of every font the set used, numbered from first, and the
 // font resource entries that name them (e.g. "/E1 12 0 R"). Each font is a Type 0 font, its
