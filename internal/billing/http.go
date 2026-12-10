@@ -39,6 +39,15 @@ type Handler struct {
 	// (layouts.go). The core sets it to the dashboard; nil draws each screen's declared
 	// arrangement with no setup controls.
 	Layouts pagelayout.Layouts
+	// Matters lists the matters the screens' matter pickers offer. The core sets it to the
+	// practice service; nil leaves each picker a typed matter id box.
+	Matters MatterLister
+}
+
+// MatterLister lists the matters p can pick, walls checked by practice. *practice.Service
+// satisfies it.
+type MatterLister interface {
+	PickerMatters(ctx context.Context, p domain.Principal) (practice.MatterLists, error)
 }
 
 // NewHandler parses the billing templates in fsys. fsys may be nil for an API-only handler.
@@ -944,6 +953,9 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 	// CORE-37: document of record replaces a rendered invoice for opening imports.
 	// Explicit PDF negotiation (including MCP) streams bytes. Browser/default requests
 	// redirect to the pinned version, checked through the same file access rules.
+	// confirm_quarantine works like confirm on a file version download: any caller who
+	// can read the file may confirm, and confirming opens no file the caller can't read.
+	confirm := quarantineConfirmed(r)
 	if inv.Imported && !inv.DocumentOfRecordFileID.IsZero() {
 		if r.Header.Get("Accept") != "application/pdf" {
 			path, pathErr := h.Svc.DocumentOfRecordURL(r.Context(), p, inv)
@@ -951,10 +963,13 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 				writeErr(w, pathErr)
 				return
 			}
+			if confirm {
+				path += "?confirm=true"
+			}
 			http.Redirect(w, r, path, http.StatusSeeOther)
 			return
 		}
-		pdf, inv, err = h.Svc.DocumentOfRecordPDF(r.Context(), p, inv.ID)
+		pdf, inv, err = h.Svc.DocumentOfRecordPDF(r.Context(), p, inv.ID, confirm)
 	} else {
 		pdf, inv, err = h.Svc.InvoicePDF(r.Context(), p, inv.ID)
 	}
@@ -965,6 +980,12 @@ func (h *Handler) pdf(w http.ResponseWriter, r *http.Request, p domain.Principal
 	w.Header().Set("Content-Type", "application/pdf")
 	w.Header().Set("Content-Disposition", `attachment; filename="invoice-`+strings.Map(safeName, inv.Number)+`.pdf"`)
 	_, _ = w.Write(pdf)
+}
+
+// quarantineConfirmed reads getInvoicePdf's confirm_quarantine query the way the files
+// download reads confirm: only the exact value true confirms.
+func quarantineConfirmed(r *http.Request) bool {
+	return r.URL.Query().Get("confirm_quarantine") == "true"
 }
 
 func safeName(r rune) rune {
@@ -1220,7 +1241,8 @@ func (h *Handler) createRefund(w http.ResponseWriter, r *http.Request, p domain.
 
 func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	var body struct {
-		Status string `json:"status"`
+		Status          string `json:"status"`
+		ReferenceNumber string `json:"reference_number"`
 	}
 	h.write(w, r, p, &body, func() (int, any, error) {
 		payID := domain.ID(r.PathValue("payment_id"))
@@ -1237,7 +1259,8 @@ func (h *Handler) refundStatus(w http.ResponseWriter, r *http.Request, p domain.
 				}
 			}
 		}
-		row, err := h.Svc.UpdatePaymentRefundStatus(r.Context(), p, payID, refundID, body.Status, grant)
+		row, err := h.Svc.SetPaymentRefundStatus(r.Context(), p, payID, refundID,
+			RefundStatusInput{Status: body.Status, ReferenceNumber: body.ReferenceNumber}, grant)
 		return http.StatusOK, RefundView(row), err
 	})
 }

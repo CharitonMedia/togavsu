@@ -521,6 +521,31 @@ SCHEMAS = _register(
             },
             ["contact_id", "e164"],
         ),
+        "PhoneLookupMatter": _obj(
+            {
+                "id": _uuid(),
+                "number": {"type": "string"},
+                "name": {"type": "string"},
+                "status": {"type": "string", "enum": ["open", "on_hold"]},
+            },
+            ["id", "number", "name", "status"],
+            "An open or on-hold matter the caller may read.",
+        ),
+        "PhoneLookupContact": _obj(
+            {
+                "contact_id": _uuid(),
+                "name": {"type": "string", "description": "The contact's display name."},
+                "phone_id": _uuid(),
+                "matters": {"type": "array", "items": _ref("PhoneLookupMatter")},
+            },
+            ["contact_id", "name", "phone_id", "matters"],
+            "A contact whose current phone number is the looked-up number. Walled matters the caller is outside of are left out.",
+        ),
+        "PhoneLookupResult": _obj(
+            {"data": {"type": "array", "items": _ref("PhoneLookupContact")}},
+            ["data"],
+            "Every contact holding the number, by name.",
+        ),
         "ContactTag": _meta(
             {"contact_id": _uuid(), "tag": {"type": "string", "minLength": 1}},
             ["contact_id", "tag"],
@@ -1248,7 +1273,13 @@ SCHEMAS = _register(
             "Creates a refund on a completed payment. status defaults to pending. Zero or more than the remaining amount is refund_exceeds_payment.",
         ),
         "PaymentRefundStatusWrite": _obj(
-            {"status": _enum(["pending", "completed", "failed"])},
+            {
+                "status": _enum(["pending", "completed", "failed"]),
+                "reference_number": {
+                    "type": "string",
+                    "description": "Sent only with status completed. For a trust payment made by check, the refund check's number; it replaces the number the refund was created with. Completing that refund needs a number here or on the refund.",
+                },
+            },
             ["status"],
             "Pending may become completed or failed. The same status is idempotent. A refund_authorization grant may replace the viewer.",
         ),
@@ -1848,6 +1879,9 @@ SCHEMAS = _register(
                 "travel_minutes": {"type": "integer", "minimum": 0},
                 "notes": {"type": "string"},
                 "attendee_user_ids": _arr(_uuid()),
+                "origin": _enum(["togavsu", "external"], "togavsu for an event made in Togavsu. external for an event that came in from an outside calendar and isn't linked to a matter yet."),
+                "external_owner_user_id": _null(_uuid("User whose own outside calendar the event came from. Null for a Togavsu event or one from the firm calendar.")),
+                "external_busy_only": {"type": "boolean", "description": "True when the event came from a user's own outside calendar. Anyone but its owner reads it as Busy with no location or notes."},
                 "included": _ref("Included"),
             },
             ["title", "kind", "starts_at", "ends_at", "all_day", "attendee_user_ids"],
@@ -1940,6 +1974,104 @@ SCHEMAS = _register(
         ),
         "IcalFeedCreated": _obj({"feed": _ref("IcalFeed"), "url": {"type": "string"}}, ["feed", "url"]),
         "IcalFeedWrite": _obj({"owner_user_id": _null(_uuid())}, description="Null owner creates the firm feed. A user id creates that user's feed."),
+        "CalendarAccount": _obj(
+            {
+                "id": _uuid(),
+                "provider": _enum(["google", "microsoft"]),
+                "label": {"type": "string"},
+                "status": _enum(["not_tested", "ok", "error"], "Result of the last test or sync on this account."),
+                "last_error": {"type": "string", "description": "The last provider error in plain words, or empty."},
+                "service_account_email": {"type": "string", "description": "Google service account email to share calendars with. Empty for Microsoft."},
+                "tenant_id": {"type": "string", "description": "Microsoft tenant id. Empty for Google."},
+                "client_id": {"type": "string", "description": "Microsoft client id. Empty for Google."},
+                "delegated_admin": {"type": "string", "description": "Google Workspace admin email for domain-wide delegation, or empty."},
+                "secret_set": {"type": "boolean", "description": "True when a key or client secret is stored. The secret itself is never returned."},
+                "created_at": _null(_dt()),
+            },
+            ["id", "provider", "label", "status", "last_error", "service_account_email", "tenant_id", "client_id", "delegated_admin", "secret_set", "created_at"],
+            "A connected Google or Microsoft 365 account for calendar sync. It never contains the service account key or client secret.",
+        ),
+        "CalendarAccountWrite": _obj(
+            {
+                "provider": _enum(["google", "microsoft"]),
+                "label": {"type": "string"},
+                "secret": {"type": "string", "writeOnly": True, "description": "Google service account JSON key or Microsoft client secret. Stored sealed and never returned. Empty keeps the stored one."},
+                "delegated_admin": {"type": "string", "description": "Google Workspace admin email for domain-wide delegation. Optional."},
+                "tenant_id": {"type": "string", "description": "Microsoft tenant id."},
+                "client_id": {"type": "string", "description": "Microsoft client id."},
+            },
+            ["provider"],
+            "Connects the account for a provider, or changes the one already connected for it.",
+        ),
+        "CalendarAccountList": _obj({"data": _arr(_ref("CalendarAccount")), "page": _ref("Page")}, ["data"], "Every CalendarAccount row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarLink": _obj(
+            {
+                "id": _uuid(),
+                "account_id": _uuid(),
+                "owner_user_id": _null(_uuid("User whose calendar this is. Null is the firm calendar.")),
+                "calendar_id": {"type": "string", "description": "The outside calendar id. Empty is the user's own primary calendar at their Togavsu email."},
+                "last_sync_at": _null(_dt()),
+                "last_error": {"type": "string", "description": "The last sync error in plain words, or empty."},
+                "push_active": {"type": "boolean", "description": "True while the provider sends change notices for this calendar."},
+                "push_expires_at": _null(_dt()),
+                "failed_changes": {"type": "integer", "minimum": 0, "description": "Changes this calendar kept refusing until calendar.sync_retry_limit tries ran out, so they were marked failed. Other changes still go out. syncCalendarLink tries them again."},
+                "created_at": _null(_dt()),
+            },
+            ["id", "account_id", "owner_user_id", "calendar_id", "last_sync_at", "last_error", "push_active", "push_expires_at", "failed_changes", "created_at"],
+            "One outside calendar linked to the firm calendar or to a user.",
+        ),
+        "CalendarLinkWrite": _obj(
+            {
+                "account_id": _uuid(),
+                "owner_user_id": _null(_uuid("User whose calendar this is. Null or omitted is the firm calendar.")),
+                "calendar_id": {"type": "string", "description": "The outside calendar id. Empty uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft. A user who isn't an admin may give only a calendar of their own: their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of."},
+            },
+            ["account_id"],
+            "Links an outside calendar to the firm calendar or to a user.",
+        ),
+        "CalendarLinkList": _obj({"data": _arr(_ref("CalendarLink")), "page": _ref("Page")}, ["data"], "Every CalendarLink row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
+        "CalendarSyncResult": _obj(
+            {
+                "added": {"type": "integer", "minimum": 0},
+                "changed": {"type": "integer", "minimum": 0},
+                "removed": {"type": "integer", "minimum": 0},
+                "put_back": {"type": "integer", "minimum": 0, "description": "Protected events deleted outside and written back out."},
+                "outside_window": {"type": "integer", "minimum": 0, "description": "Outside events skipped because they fall outside calendar.sync_window_days."},
+                "sent": {"type": "integer", "minimum": 0},
+                "unchanged": {"type": "integer", "minimum": 0},
+            },
+            ["added", "changed", "removed", "put_back", "outside_window", "sent", "unchanged"],
+            "Counts from one sync of a linked calendar.",
+        ),
+        "CalendarLinkTestResult": _obj(
+            {"ok": {"type": "boolean"}, "message": {"type": "string", "description": "What happened, in plain words."}},
+            ["ok", "message"],
+            "Result of reading one event and writing and deleting one test event.",
+        ),
+        "CalendarEventLinkMatter": _obj(
+            {
+                "matter_id": _uuid(),
+                "kind": _enum(["court_date", "client_meeting", "deadline", "block", "other"]),
+            },
+            ["matter_id", "kind"],
+            "Links an outside event to a matter and gives it a kind.",
+        ),
+        "DeletedCalendarEvent": _obj(
+            {
+                "calendar_event_id": _uuid(),
+                "title": {"type": "string"},
+                "kind": _enum(["court_date", "client_meeting", "deadline", "block", "other"]),
+                "matter_id": _null(_uuid()),
+                "starts_at": _dt(),
+                "ends_at": _dt(),
+                "all_day": {"type": "boolean"},
+                "summary": {"type": "string", "description": "Who deleted it and where, in plain words."},
+                "deleted_at": _dt(),
+            },
+            ["calendar_event_id", "title", "kind", "matter_id", "starts_at", "ends_at", "all_day", "summary", "deleted_at"],
+            "An event deleted in an outside calendar that the caller may restore.",
+        ),
+        "DeletedCalendarEventList": _obj({"data": _arr(_ref("DeletedCalendarEvent")), "page": _ref("Page")}, ["data"], "Every DeletedCalendarEvent row the caller may see. The list is short and comes back whole: page.next_cursor is always null when page is present, and cursor and limit don't split it."),
         "File": _meta(
             {
                 "name": {"type": "string", "description": "The file's only name. The extension is part of the name."},
@@ -3159,6 +3291,14 @@ SCHEMAS = _register(
             "Mail filing task authorization, valid for 15 minutes.",
         ),
 
+        "FileShareLink": _obj(
+            {
+                "url": {"type": "string", "format": "uri", "description": "Absolute address that serves the file once. Shown only in this response."},
+                "expires_at": {"type": "string", "format": "date-time"},
+            },
+            ["url", "expires_at"],
+            "A short-lived single-file address (CORE-44).",
+        ),
         "ModuleMailResult": _obj(
             {
                 "results": _arr({"$ref": "#/components/schemas/ModuleMailRecipientResult"}),
@@ -3406,9 +3546,15 @@ SCHEMAS = _register(
                 "balance_cents": _null({"type": "integer", "description": "The balance after the entry, in cents. A negative value is below zero."}),
                 "trust_entry_id": _null(_uuid("Ledger row that left the balance below zero.")),
                 "balance_scope": _null(_enum(["matter", "client", "account"])),
+                "invoice_id": _null(_uuid("invoices.* and payments.*: the invoice the event is about.")),
+                "plan_id": _null(_uuid("payments.plan_*: the payment plan.")),
+                "occurrence_id": _null(_uuid("payments.plan_occurrence_*: the installment.")),
+                "autopay_id": _null(_uuid("payments.autopay_*: the autopay source.")),
+                "payment_id": _null(_uuid("payments.*: the recorded payment, when there is one.")),
+                "amount_cents": _null({"type": "integer", "description": "invoices.*: the invoice's balance due when the event was queued. payments.*: the amount of the installment or charge. In cents."}),
             },
             ["id", "type", "occurred_at", "actor_kind", "record_type", "record_id", "summary"],
-            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\n" + MODULE_SENDER_DESCRIPTION,
+            "Signed webhook body. X-Togavsu-Signature is t=<unix>,v1=<hex>: an HMAC-SHA256, keyed with the module's webhook secret, of the timestamp, a dot, and the raw body. X-Togavsu-Timestamp repeats the signed timestamp. Refuse a timestamp more than five minutes off and compare the HMAC in constant time. The kit also accepts the older sha256=<hex> raw-body HMAC, whose timestamp isn't signed and gives no replay protection. Store event ids and drop repeats with either form. A plain hash of the body isn't a signature.\n\nThe running core sends id, action, record_type, record_id, matter_id when there is one, occurred_at, and module; this schema calls the action type and lists actor_kind, actor_id, summary, and task_authorization, which the core doesn't send.\n\nA grant goes only to the module it names: file.background_authorized carries background_file_authorization, and payment.processor_authorized and payment.refund_authorized carry processor_authorization and refund_authorization. A file.* event needs events:read, files:read, a subscription, and the module's read access to the file where it sits now, so walled and attorney-only files stay hidden. A purge doesn't stop file.purged, or an earlier event for the same file, from being queued under that same check, though ordinary reads of the purged file return not_found. A missing file row never delivers, and any other visibility error stops the event from being queued. trust.flag_raised adds client_id, trust_account_id, balance_cents, trust_entry_id, and balance_scope, and goes only to a subscriber with trust:read.\n\nCore update 3 (CORE-41) adds invoices.sent (sent beside invoice.sent), invoices.due_soon (once a day for each open invoice due today or in the next 14 days), calendar.event_created, calendar.event_updated, and calendar.event_deleted (sent beside calendar_event.*), and the payments.* plan and autopay events. They need the same read scope as the record they name (invoices:read, calendar:read, payments:read) and follow the same wall rules. invoices.* and payments.* add invoice_id, plan_id, occurrence_id, autopay_id, payment_id, and amount_cents where they apply. None carries card or bank details. An event sent under a second name has its own id, so a module that subscribes to both names gets both.\n\n" + MODULE_SENDER_DESCRIPTION,
         ),
         "Backup": _meta(
             {
@@ -4433,6 +4579,11 @@ def _query(name: str, schema: dict, description: str, required: bool = False) ->
 
 QUERY = {
  "phone_id": _query("phone_id", _ref("Uuid"), "Contact phone id."),
+    "e164": _query(
+        "e164",
+        {"type": "string", "pattern": "^\\+[1-9][0-9]{6,14}$"},
+        "Phone number in E.164 form, such as +15555550100. Encode the plus as %2B.",
+    ),
     "page": _query(
         "page",
         {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,63}$", "default": "home"},
@@ -4510,6 +4661,7 @@ QUERY = {
         },
         "description": "Up to 100 user ids. When set, only those users are returned.",
     },
+    "origin": _query("origin", _enum(["togavsu", "external"]), "Event origin filter. external returns events that came in from an outside calendar."),
     "view": _query("view", _enum(["day", "week", "month", "busy", "occupancy"]), "Calendar view. busy returns occupancy only, across matter walls. It requires user_id, from_time, and to_time and refuses the matter_id and kind filters."),
     "disposition": _query("disposition", _enum(["inline", "attachment"]), "Download disposition."),
     "confirm": _query("confirm", {"type": "boolean"}, "Must be true to download a quarantined version."),
@@ -4602,6 +4754,7 @@ PARAM_SCHEMA = {
         ]
     ),
     "secret": {"type": "string", "minLength": 20},
+    "share_token": {"type": "string", "pattern": "^[A-Za-z0-9_-]{43}$"},
     "name": {
         "type": "string",
         "pattern": "^[a-z0-9/_-]{1,128}$",

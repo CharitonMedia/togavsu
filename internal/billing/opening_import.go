@@ -372,7 +372,8 @@ func (s *Service) DocumentOfRecordURL(ctx context.Context, p domain.Principal, i
 
 // DocumentOfRecordPDF streams the original invoice PDF for getInvoicePdf (CORE-37).
 // Used by explicit application/pdf requests and MCP to deliver the pinned bytes.
-func (s *Service) DocumentOfRecordPDF(ctx context.Context, p domain.Principal, id domain.ID) ([]byte, Invoice, error) {
+// A quarantined version needs confirmQuarantine, the getInvoicePdf confirm_quarantine query.
+func (s *Service) DocumentOfRecordPDF(ctx context.Context, p domain.Principal, id domain.ID, confirmQuarantine bool) ([]byte, Invoice, error) {
 	inv, err := s.invoice(ctx, id)
 	if err != nil {
 		return nil, Invoice{}, err
@@ -387,7 +388,7 @@ func (s *Service) DocumentOfRecordPDF(ctx context.Context, p domain.Principal, i
 	if dor == nil {
 		return nil, Invoice{}, domain.NotFound("document of record")
 	}
-	pdf, _, err := dor.ReadDocumentBytes(ctx, p, inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID)
+	pdf, _, err := dor.ReadDocumentBytes(ctx, p, inv.DocumentOfRecordFileID, inv.DocumentOfRecordVersionID, confirmQuarantine)
 	if err != nil {
 		return nil, Invoice{}, err
 	}

@@ -3322,6 +3322,56 @@
       }
     },
     {
+      "name": "lookupContactPhone",
+      "method": "GET",
+      "path": "/api/v1/contacts/lookup-phone",
+      "features": [
+        "contacts",
+        "contact-channels"
+      ],
+      "scopes": [
+        "contacts:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
       "name": "mergeContact",
       "method": "POST",
       "path": "/api/v1/contacts/{contact_id}/merge",
@@ -11957,7 +12007,7 @@
           "context_token"
         ]
       },
-      "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable."
+      "description": "Cursor-paginated calendar events the caller is allowed to see. view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable. origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     },
     {
       "name": "createCalendarEvent",
@@ -12536,6 +12586,512 @@
           "body"
         ]
       }
+    },
+    {
+      "name": "listCalendarAccounts",
+      "method": "GET",
+      "path": "/api/v1/calendar/accounts",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:read"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      },
+      "description": "Admin only. Lists the connected Google and Microsoft 365 accounts. An account never contains the service account key or client secret; secret_set says whether one is stored."
+    },
+    {
+      "name": "saveCalendarAccount",
+      "method": "POST",
+      "path": "/api/v1/calendar/accounts",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      },
+      "description": "Admin only. Connects the Google or Microsoft 365 account for provider, or changes the one already connected for it. secret is the Google service account JSON key or the Microsoft client secret. It is stored sealed and never returned; leave it empty to keep the stored one. Microsoft needs tenant_id and client_id. delegated_admin turns on Google domain-wide delegation."
+    },
+    {
+      "name": "deleteCalendarAccount",
+      "method": "DELETE",
+      "path": "/api/v1/calendar/accounts/{account_id}",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "Admin only. Disconnects the account and drops its stored secret. Togavsu events stay as they are."
+    },
+    {
+      "name": "listCalendarLinks",
+      "method": "GET",
+      "path": "/api/v1/calendar/links",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      },
+      "description": "MCP tool list_calendar_links. Lists the outside calendars linked to the firm calendar and to users. An admin sees every link; anyone else sees only their own."
+    },
+    {
+      "name": "saveCalendarLink",
+      "method": "POST",
+      "path": "/api/v1/calendar/links",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      },
+      "description": "Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on: their primary calendar at their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of. Anyone else's calendar, the firm calendar included, is forbidden. A calendar already linked to someone else or to the firm calendar is a validation problem. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft."
+    },
+    {
+      "name": "deleteCalendarLink",
+      "method": "DELETE",
+      "path": "/api/v1/calendar/links/{link_id}",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "empty"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "Stops syncing the linked calendar. Events already in either calendar stay. The same rules as saveCalendarLink decide who may unlink it."
+    },
+    {
+      "name": "syncCalendarLink",
+      "method": "POST",
+      "path": "/api/v1/calendar/links/{link_id}/sync",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. Changes the calendar kept refusing until they were marked failed get fresh tries first. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message."
+    },
+    {
+      "name": "testCalendarLink",
+      "method": "POST",
+      "path": "/api/v1/calendar/links/{link_id}/test",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "Reads one event, then writes and deletes one test event, and says what happened in plain words. The account's status follows the result."
+    },
+    {
+      "name": "linkExternalEvent",
+      "method": "POST",
+      "path": "/api/v1/calendar/events/{calendar_event_id}/link-matter",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "body": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token",
+          "body"
+        ]
+      },
+      "description": "MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar. Matter walls apply."
+    },
+    {
+      "name": "listDeletedCalendarEvents",
+      "method": "GET",
+      "path": "/api/v1/calendar/deleted-events",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000,
+        "default": 50
+      },
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      },
+      "description": "Lists events deleted in an outside calendar that the caller may restore. Matter walls apply. An event from another user's own calendar is left out."
+    },
+    {
+      "name": "restoreCalendarEvent",
+      "method": "POST",
+      "path": "/api/v1/calendar/deleted-events/{calendar_event_id}/restore",
+      "features": [
+        "calendar-sync"
+      ],
+      "scopes": [
+        "calendar:write"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "idempotency_key",
+          "context_token"
+        ]
+      },
+      "description": "Brings back an event deleted in an outside calendar, under its own id, and sends it out again. Matter walls apply."
     },
     {
       "name": "listIcalFeed",
@@ -13738,6 +14294,79 @@
           "query",
           "context_token",
           "task_authorization"
+        ]
+      }
+    },
+    {
+      "name": "getFileShareLink",
+      "method": "GET",
+      "path": "/api/v1/files/{file_id}/share-link",
+      "features": [
+        "file-share-links"
+      ],
+      "scopes": [
+        "files:read",
+        "files:share"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "downloadFileShareLink",
+      "method": "GET",
+      "path": "/share/f/{share_token}",
+      "features": [
+        "file-share-links"
+      ],
+      "scopes": [],
+      "roles": [],
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "result": {
+          "encoding": "base64",
+          "media_type": "application/octet-stream"
+        },
+        "arguments": [
+          "path",
+          "query"
         ]
       }
     },
@@ -16251,6 +16880,56 @@
             "header": "X-Togavsu-Context-Token",
             "argument": "context_token",
             "roles_from_arguments": false
+          }
+        },
+        "forbidden_header_overrides": [
+          "Authorization",
+          "Host"
+        ],
+        "result": {
+          "encoding": "json",
+          "media_type": "application/json"
+        },
+        "arguments": [
+          "path",
+          "query",
+          "context_token"
+        ]
+      }
+    },
+    {
+      "name": "getPortalLink",
+      "method": "GET",
+      "path": "/api/v1/portal/links",
+      "features": [
+        "client-portal",
+        "modules"
+      ],
+      "scopes": [
+        "invoices:read"
+      ],
+      "roles": [
+        "admin",
+        "attorney",
+        "staff"
+      ],
+      "module_delegation": "delegated_viewer_or_service_principal",
+      "transfer": {
+        "shape": "path_query_body",
+        "path": "Object of path parameters.",
+        "query": "Object of query parameters.",
+        "credentials": {
+          "context_token": {
+            "header": "X-Togavsu-Context-Token",
+            "argument": "context_token",
+            "roles_from_arguments": false
+          },
+          "module_bearer": {
+            "header": "Authorization",
+            "scheme": "Bearer",
+            "from_arguments": false,
+            "viewer_required": false,
+            "task_grant_required": false
           }
         },
         "forbidden_header_overrides": [

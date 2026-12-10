@@ -119,8 +119,8 @@ func (h *Handler) Routes() http.Handler {
 	m.HandleFunc("/p/{module_id}/", h.publicPage)
 	m.HandleFunc("/p/{module_id}", h.publicPage)
 	// CORE-10
-	m.HandleFunc("GET /portal", h.scoped("", h.portalHome))
-	m.HandleFunc("GET /portal/{module_id}/{tab_id}", h.scoped("", h.portalTab))
+	m.HandleFunc("GET /portal", h.portalPage(h.portalHome))
+	m.HandleFunc("GET /portal/{module_id}/{tab_id}", h.portalPage(h.portalTab))
 	m.HandleFunc("GET /portal/{module_id}/{tab_id}/context-token", h.scoped("", h.portalContextToken))
 	m.HandleFunc("GET /api/v1/nav/client-context", h.scoped("profile:read", h.clientContextJSON))
 	return m
@@ -256,6 +256,25 @@ func (h *Handler) scoped(scope string, fn handlerFunc) http.HandlerFunc {
 		// still apply here (CU2-01), including when X-Togavsu-Public-Step is present.
 		if scope != "" && c.Bearer && !hasScope(c.Scopes, scope) {
 			writeErr(w, &domain.APIError{Code: "scope_denied", Message: "this token lacks the " + scope + " scope"})
+			return
+		}
+		fn(w, r.WithContext(context.WithValue(r.Context(), scopesKey{}, c.Scopes)), c)
+	}
+}
+
+// portalPage is scoped for the client portal pages, except that a signed-out browser
+// goes to the sign-in page instead of getting 401. A portal link (CORE-42) in an email or
+// text needs the client to sign in, and nothing in it signs anyone in.
+func (h *Handler) portalPage(fn handlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, err := h.caller(r)
+		var api *domain.APIError
+		if err != nil && r.Header.Get("Authorization") == "" && errors.As(err, &api) && api.Code == domain.CodeUnauthenticated {
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			return
+		}
+		if err != nil {
+			writeErr(w, err)
 			return
 		}
 		fn(w, r.WithContext(context.WithValue(r.Context(), scopesKey{}, c.Scopes)), c)

@@ -183,7 +183,8 @@ type DocumentOfRecordFiles interface {
 	// DocumentDownloadPath is the versioned download URL the client and staff follow.
 	DocumentDownloadPath(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) (string, error)
 	// ReadDocumentBytes returns the pinned version bytes of the document of record.
-	ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID) ([]byte, string, error)
+	// A quarantined version opens only with confirm, as a file version download does.
+	ReadDocumentBytes(ctx context.Context, p domain.Principal, fileID, versionID domain.ID, confirm bool) ([]byte, string, error)
 	// ResolveMatterFileName finds the unique untrashed file on matter with that name.
 	ResolveMatterFileName(ctx context.Context, p domain.Principal, matter domain.ID, name string) (domain.ID, error)
 }
@@ -227,6 +228,9 @@ type Service struct {
 	lawpay     LawPayDeps
 	// pdfMu serializes storing invoice PDFs, so two downloads of one invoice add one file.
 	pdfMu sync.Mutex
+	// PortalLink is an invoice's client portal address for the invoice email, the same
+	// address GET /api/v1/portal/links returns (CORE-42). Nil or "" leaves the link out.
+	PortalLink func(ctx context.Context, invoice domain.ID) string
 }
 
 // New returns a service.

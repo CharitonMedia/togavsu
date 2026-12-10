@@ -50,11 +50,9 @@ A tool call that reaches its operation always comes back as a JSON-RPC `result`,
 - `structuredContent`: the parsed body when it is JSON. A JSON array or plain value is wrapped as `{"result": ...}`.
 - `isError`: `true` when the operation answered HTTP 400 or higher. Then `structuredContent` is the problem+json body.
 
-In the OpenAPI document, `postMcp` says a failed tool comes back as a JSON-RPC error with the problem body as its data.
-
 JSON-RPC errors are only for the request itself: `-32600` for a malformed request, `-32601` for an unknown method, and `-32602` for bad arguments or an unknown tool. A missing or failed credential gets an HTTP problem+json error instead of a JSON-RPC answer. A request body over 4 MiB is refused.
 
-Every method except `notifications/initialized` needs a session or a bearer token, `initialize` and `tools/list` included. A caller with neither can't reach setup, login, or any other public operation through `/mcp`; use their REST routes. The OpenAPI description of `postMcp` says `initialize`, `tools/list`, and public tools need no credential.
+Every method except `notifications/initialized` needs a session or a bearer token, `initialize` and `tools/list` included. A caller with neither can't reach setup, login, or any other public operation through `/mcp`; use their REST routes. The OpenAPI entry for `postMcp` still lists an anonymous option in its security and allows an anonymous call when the target operation has no security; its description says the running core refuses both.
 
 ## Raw files
 

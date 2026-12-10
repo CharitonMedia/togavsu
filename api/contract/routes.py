@@ -1230,6 +1230,30 @@ def _practice(api: Contract) -> None:
             events={"created": "contact.updated", "updated": "contact.updated"},
         )
     api.add(
+        "get",
+        "/api/v1/contacts/lookup-phone",
+        operation_id="lookupContactPhone",
+        summary="Find contacts by phone number",
+        description=(
+            "CORE-43. Returns every contact whose current phone number, read as E.164, is e164, with each "
+            "contact's open and on-hold matters. Stored numbers typed with spaces, dashes or brackets match too. "
+            "Walls apply: a walled matter the caller is outside of is left out, and a contact whose only matters "
+            "are walled comes back with its name and no matter. A module may call it with a viewer or with its "
+            "own token, which sits outside every wall. A number that isn't E.164 returns a validation error on e164; "
+            "the running core sends the code validation."
+        ),
+        tag="Contacts",
+        features=["contacts", "contact-channels"],
+        roles=STAFF,
+        scopes=["contacts:read"],
+        query=["e164"],
+        required_query=["e164"],
+        response="PhoneLookupResult",
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "validation"],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
         "post",
         "/api/v1/contacts/{contact_id}/merge",
         operation_id="mergeContact",
@@ -2522,7 +2546,9 @@ def _billing(api: Contract) -> None:
         description=(
             "Pending can become completed or failed. Sending the same status again writes nothing. Call it with a "
             "viewer, or with no viewer and the refund_authorization grant from payment.refund_authorized. "
-            "Completing a trust refund needs trust:withdraw before the ledger write. A real change emits "
+            "Completing a trust refund needs trust:withdraw before the ledger write. Completing a trust refund on a "
+            "payment made by check also needs the refund check's number, sent as reference_number with status "
+            "completed or set when the refund was created. A real change emits "
             "payment.refunded or payment.refund_failed; a replay emits nothing."
         ),
         tag="Billing",
@@ -3071,7 +3097,7 @@ def _calendar(api: Contract) -> None:
         write_scope="calendar:write",
         bulk=True,
         include=True,
-        filters=["matter_id", "user_id", "from_time", "to_time", "kind", "view"],
+        filters=["matter_id", "user_id", "from_time", "to_time", "kind", "view", "origin"],
         events={"created": "calendar_event.created", "updated": "calendar_event.updated", "deleted": "calendar_event.deleted"},
         delete=True,
         replaceable="calendar",
@@ -3083,6 +3109,7 @@ def _calendar(api: Contract) -> None:
         calendar_op["x-togavsu-mcp"]["description"] = calendar_op["description"]
     busy_read = api.spec["paths"]["/api/v1/calendar-events"]["get"]
     busy_read["description"] += " view=busy needs an active user_id and a from_time before to_time, no wider than the available-dates maximum. It returns only events where the requested active user is an attendee, across walls, with starts_at, ends_at, and all_day only, paged as usual. view=busy never includes unassigned walled events; those appear only on the service occupancy read. matter_id and kind filters are refused. view=occupancy is for a module's service principal with calendar:read. It returns starts_at, ends_at, and all_day for visible events, assigned or not, plus events on walled matters with no assigned attendee user. An attendee who is an inactive user doesn't count, and reactivating that user drops the walled interval on the next read. No event id, title, matter, kind, attendee, video, or wall data comes back, and there are no separate counts. It uses the same range limit and paging and refuses user_id, matter_id, and kind filters. Removing a wall leaves unassigned occupancy as it was and returns assigned events on the next read. Ordinary event reads keep their walls and include video fields where the event is readable."
+    busy_read["description"] += " origin=togavsu returns events made in Togavsu; origin=external returns events that came in from an outside calendar and aren't linked to a matter. Each event carries origin, external_owner_user_id, and external_busy_only. An external event from a user's own outside calendar reads as Busy with no location or notes to anyone but its owner."
     busy_read["responses"]["200"]["content"]["application/json"]["schema"] = {"anyOf": [_page("CalendarEvent"), _page("CalendarBusyBlock"), _page("CalendarOccupancyBlock")]}
     busy_read["x-togavsu-mcp"]["description"] = busy_read["description"]
     api.resource(
@@ -3121,6 +3148,7 @@ def _calendar(api: Contract) -> None:
         replaceable="calendar",
         extra_access=WALL,
     )
+    _calendar_sync(api)
     api.resource(
         collection="/api/v1/ical-feeds",
         schema="IcalFeed",
@@ -3488,6 +3516,56 @@ def _files(api: Contract) -> None:
         events=["file.downloaded"],
         error_codes=["quarantine_confirmation_required"],
         extra_access={**SHARED, **FILE_DOWNLOAD},
+    )
+    api.add(
+        "get",
+        "/api/v1/files/{file_id}/share-link",
+        operation_id="getFileShareLink",
+        summary="Get a file share link",
+        description=(
+            "Returns url and expires_at: a short-lived address that serves this file's current version once, with "
+            "no sign-in, so a module can hand a picture or PDF to an outside service such as a texting provider. "
+            "Needs files:read and files:share. The caller must be able to read the file: walls and attorney-only "
+            "rules apply, and a hidden file answers not_found. A trashed or quarantined file can't be shared. "
+            "The link stops working after files.share_link_minutes (60 by default) or after its first use. "
+            "Togavsu keeps only a hash of it; the address shows in this response and nowhere else, so it never "
+            "appears in the audit log, events or another response. Returns the code validation on the firm domain "
+            "when the install has no domain set."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=STAFF,
+        scopes=["files:read", "files:share"],
+        response="FileShareLink",
+        writes=False,
+        error_codes=["validation"],
+        extra_access={**FILE_WALL, "module_delegation": "delegated_viewer_or_service_principal"},
+    )
+    api.add(
+        "get",
+        "/share/f/{share_token}",
+        operation_id="downloadFileShareLink",
+        summary="Open a file share link",
+        description=(
+            "The address from getFileShareLink is the credential. The first request within "
+            "files.share_link_minutes returns the file's current version. Later requests, and any request after "
+            "the time runs out, return 410 gone. An address Togavsu never made returns not_found. The file is "
+            "checked again for the person or module that made the link, so a file walled, trashed or quarantined "
+            "since then isn't served. A HEAD request gets the same headers with no body and doesn't use the link. "
+            "The file goes out like a signed-in download: a plain preview type (PDF, raster image, audio, video, "
+            "plain text) opens inline, and anything else, HTML and SVG included, is an attachment with "
+            "Content-Security-Policy sandbox; default-src 'none'. Every answer has nosniff. The bytes are checked "
+            "against the version's SHA-256 as they stream, and a failed check breaks the transfer."
+        ),
+        tag="Files",
+        features=["file-share-links"],
+        roles=None,
+        scopes=[],
+        public=True,
+        response_content={"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}},
+        writes=False,
+        events=["file.downloaded"],
+        error_codes=["gone"],
     )
     api.add(
         "post",
@@ -4307,6 +4385,46 @@ def _shell(api: Contract) -> None:
         response="ClientNavContext",
         writes=False,
         extra_access={**VIEWER, "client": "own"},
+    )
+    api.add(
+        "get",
+        "/api/v1/portal/links",
+        operation_id="getPortalLink",
+        summary="Get a client portal address",
+        description=(
+            "CORE-42. Returns the client portal address for one record so a module that texts or emails a client "
+            "never builds one. kind invoice gives the address the core's invoice email carries, "
+            "https://{firm host}/portal/client-portal/invoices?invoice_id={id}; it needs the client portal module "
+            "turned on. kind plan gives /portal/plans/{id} and kind payment_method gives /portal/plans/{id}/method "
+            "on the same host. For an invoice the caller must be able to read it, so walls apply. A plan or "
+            "payment_method link is checked against a plan record only once the payment plan work registers its "
+            "check; until then any well-formed id gets an address. A bad id or kind returns the code validation. "
+            "Every address needs "
+            "the client to sign in; none signs anyone in. 409 when the firm's host isn't set or, for an invoice, "
+            "the client portal module is off. invoices:read covers all three kinds because the address carries "
+            "no record data."
+        ),
+        tag="Modules",
+        features=["client-portal", "modules"],
+        roles=STAFF,
+        scopes=["invoices:read"],
+        response_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["kind", "id", "url"],
+            "properties": {
+                "kind": {"type": "string", "enum": ["invoice", "plan", "payment_method"]},
+                "id": {"$ref": "#/components/schemas/Uuid"},
+                "url": {"type": "string", "format": "uri", "description": "Absolute https address on the firm's host."},
+            },
+        },
+        writes=False,
+        error_codes=["forbidden", "scope_denied", "not_found", "validation", "conflict"],
+        extra_parameters=[
+            {"name": "kind", "in": "query", "required": True, "schema": {"type": "string", "enum": ["invoice", "plan", "payment_method"]}, "description": "The record the address is for."},
+            {"name": "id", "in": "query", "required": True, "schema": {"$ref": "#/components/schemas/Uuid"}, "description": "The invoice or payment plan id."},
+        ],
+        extra_access={**WALL, "module_delegation": "delegated_viewer_or_service_principal"},
     )
     api.add(
         "get",
@@ -6176,6 +6294,171 @@ def _slug(schema: str) -> str:
         "Phone": "phones",
         "Tag": "tags",
     }[name]
+
+
+def _calendar_sync(api: Contract) -> None:
+    """Two-way calendar sync with Google and Microsoft 365 (batch 3 PRD 6.7)."""
+    sync = {"features": ["calendar-sync"], "tag": "Calendar", "replaceable": "calendar"}
+    sync_errors = ["validation", "forbidden", "not_found", "conflict"]
+    api.add(
+        "get",
+        "/api/v1/calendar/accounts",
+        operation_id="listCalendarAccounts",
+        summary="List connected calendar accounts",
+        description="Admin only. Lists the connected Google and Microsoft 365 accounts. An account never contains the service account key or client secret; secret_set says whether one is stored.",
+        roles=ADMIN,
+        scopes=["calendar:read"],
+        response="CalendarAccountList",
+        paginate=True,
+        writes=False,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/accounts",
+        operation_id="saveCalendarAccount",
+        summary="Connect a calendar account",
+        description="Admin only. Connects the Google or Microsoft 365 account for provider, or changes the one already connected for it. secret is the Google service account JSON key or the Microsoft client secret. It is stored sealed and never returned; leave it empty to keep the stored one. Microsoft needs tenant_id and client_id. delegated_admin turns on Google domain-wide delegation.",
+        roles=ADMIN,
+        scopes=["calendar:write"],
+        body="CalendarAccountWrite",
+        response="CalendarAccount",
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "delete",
+        "/api/v1/calendar/accounts/{account_id}",
+        operation_id="deleteCalendarAccount",
+        summary="Disconnect a calendar account",
+        description="Admin only. Disconnects the account and drops its stored secret. Togavsu events stay as they are.",
+        roles=ADMIN,
+        scopes=["calendar:write"],
+        success="204",
+        response_content={},
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "get",
+        "/api/v1/calendar/links",
+        operation_id="listCalendarLinks",
+        summary="List linked calendars",
+        description="MCP tool list_calendar_links. Lists the outside calendars linked to the firm calendar and to users. An admin sees every link; anyone else sees only their own.",
+        roles=STAFF,
+        scopes=["calendar:read"],
+        response="CalendarLinkList",
+        paginate=True,
+        writes=False,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/links",
+        operation_id="saveCalendarLink",
+        summary="Link an outside calendar",
+        description="Links an outside calendar to the firm calendar (owner_user_id null) or to a user, replacing the one they had. An admin may link any calendar. A user may link only their own, and only while calendar.sync_users_choose is on: their primary calendar at their Togavsu email, a Microsoft calendar in their own mailbox, or one the provider names them the owner of. Anyone else's calendar, the firm calendar included, is forbidden. A calendar already linked to someone else or to the firm calendar is a validation problem. An empty calendar_id uses the user's own primary calendar at their Togavsu email, which needs Google domain-wide delegation or Microsoft.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        body="CalendarLinkWrite",
+        response="CalendarLink",
+        success="201",
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "delete",
+        "/api/v1/calendar/links/{link_id}",
+        operation_id="deleteCalendarLink",
+        summary="Unlink an outside calendar",
+        description="Stops syncing the linked calendar. Events already in either calendar stay. The same rules as saveCalendarLink decide who may unlink it.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        success="204",
+        response_content={},
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/links/{link_id}/sync",
+        operation_id="syncCalendarLink",
+        summary="Sync a linked calendar now",
+        description="MCP tool sync_calendar_link. Sends waiting changes to the linked calendar and reads its changes back now, and returns the counts. Changes the calendar kept refusing until they were marked failed get fresh tries first. A link the caller can't see is not_found. A provider refusal is a conflict problem with the provider's message.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        response="CalendarSyncResult",
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/links/{link_id}/test",
+        operation_id="testCalendarLink",
+        summary="Test a linked calendar",
+        description="Reads one event, then writes and deletes one test event, and says what happened in plain words. The account's status follows the result.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        response="CalendarLinkTestResult",
+        error_codes=sync_errors,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/events/{calendar_event_id}/link-matter",
+        operation_id="linkExternalEvent",
+        summary="Link an outside event to a matter",
+        description="MCP tool link_external_event. Links an event that came in from an outside calendar to a matter and gives it a kind. It then becomes an ordinary Togavsu event and goes back out under calendar.sync_detail. The owner may link an event from their own calendar; staff may link one from the firm calendar. Matter walls apply.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        body="CalendarEventLinkMatter",
+        response="CalendarEvent",
+        error_codes=sync_errors,
+        extra_access=WALL,
+        **sync,
+    )
+    api.add(
+        "get",
+        "/api/v1/calendar/deleted-events",
+        operation_id="listDeletedCalendarEvents",
+        summary="List events deleted outside",
+        description="Lists events deleted in an outside calendar that the caller may restore. Matter walls apply. An event from another user's own calendar is left out.",
+        roles=STAFF,
+        scopes=["calendar:read"],
+        response="DeletedCalendarEventList",
+        paginate=True,
+        writes=False,
+        extra_access=WALL,
+        **sync,
+    )
+    api.add(
+        "post",
+        "/api/v1/calendar/deleted-events/{calendar_event_id}/restore",
+        operation_id="restoreCalendarEvent",
+        summary="Restore an event deleted outside",
+        description="Brings back an event deleted in an outside calendar, under its own id, and sends it out again. Matter walls apply.",
+        roles=STAFF,
+        scopes=["calendar:write"],
+        response="CalendarEvent",
+        error_codes=sync_errors,
+        extra_access=WALL,
+        **sync,
+    )
+    for path, method in (
+        ("/api/v1/calendar/accounts", "get"),
+        ("/api/v1/calendar/accounts", "post"),
+        ("/api/v1/calendar/accounts/{account_id}", "delete"),
+        ("/api/v1/calendar/links", "get"),
+        ("/api/v1/calendar/links", "post"),
+        ("/api/v1/calendar/links/{link_id}", "delete"),
+        ("/api/v1/calendar/links/{link_id}/sync", "post"),
+        ("/api/v1/calendar/links/{link_id}/test", "post"),
+        ("/api/v1/calendar/events/{calendar_event_id}/link-matter", "post"),
+        ("/api/v1/calendar/deleted-events", "get"),
+        ("/api/v1/calendar/deleted-events/{calendar_event_id}/restore", "post"),
+    ):
+        operation = api.spec["paths"][path][method]
+        operation["x-togavsu-mcp"]["description"] = operation["description"]
 
 
 def _page(schema: str) -> dict:

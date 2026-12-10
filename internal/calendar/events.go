@@ -3,6 +3,7 @@ package calendar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -110,14 +111,36 @@ func (s *Service) CreateEvent(ctx context.Context, p domain.Principal, in EventI
 	row := Event{CalendarEvent: domain.CalendarEvent{
 		Meta: m, Title: in.Title, Kind: in.Kind, StartsAt: domain.UnixMicroUTC(in.StartsAt), EndsAt: domain.UnixMicroUTC(in.EndsAt),
 		AllDay: in.AllDay, MatterID: in.MatterID, Location: in.Location, TravelMinutes: in.TravelMinutes, Notes: in.Notes, Video: in.Video,
-	}, Attendees: in.Attendees}
+	}, Attendees: in.Attendees, Origin: OriginTogavsu}
+	// Unified's create order: the outside calendars first, then the database, and the
+	// outside copies are deleted again when the database write fails.
+	var w SyncWrite
+	if s.d.Sync != nil {
+		if w, err = s.d.Sync.PushCreate(ctx, row); err != nil {
+			return Event{}, syncErr(err)
+		}
+	}
 	err = s.commit(ctx, p,
-		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, row) },
+		func(ctx context.Context) error {
+			if err := s.d.Store.PutEvent(ctx, row); err != nil {
+				return err
+			}
+			if w != nil {
+				return w.Save(ctx)
+			}
+			return nil
+		},
 		func(ctx context.Context) error { return s.d.Store.DeleteEvent(ctx, row.ID) },
 		"calendar_event", row.ID, row.MatterID, "calendar_event.created", row.Title, eventChanges(Event{}, row))
 	if err != nil {
+		if w != nil {
+			if uerr := w.Undo(context.WithoutCancel(ctx)); uerr != nil {
+				return Event{}, errors.Join(err, uerr)
+			}
+		}
 		return Event{}, err
 	}
+	addUndo(ctx, w)
 	return row, nil
 }
 
@@ -156,8 +179,17 @@ func intText(id domain.ID, v int) string {
 	return strconv.Itoa(v)
 }
 
-// GetEvent returns one event the caller can see.
+// GetEvent returns one event the caller can see, as the caller may see it.
 func (s *Service) GetEvent(ctx context.Context, p domain.Principal, id domain.ID) (Event, error) {
+	row, err := s.readEvent(ctx, p, id)
+	if err != nil {
+		return Event{}, err
+	}
+	return viewFor(p, row), nil
+}
+
+// readEvent is one event the caller can see, as stored.
+func (s *Service) readEvent(ctx context.Context, p domain.Principal, id domain.ID) (Event, error) {
 	if err := s.gate(ctx, p, domain.ActionRead, ""); err != nil {
 		return Event{}, err
 	}
@@ -192,8 +224,11 @@ func (s *Service) UpdateEvent(ctx context.Context, p domain.Principal, id domain
 
 // updateEvent merges against the locked current row, including audit old values.
 func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain.ID, patch EventPatch) (Event, error) {
-	prev, err := s.GetEvent(ctx, p, id)
+	prev, err := s.readEvent(ctx, p, id)
 	if err != nil {
+		return Event{}, err
+	}
+	if err := ownsExternal(p, prev); err != nil {
 		return Event{}, err
 	}
 	if !prev.MatterID.IsZero() {
@@ -266,7 +301,8 @@ func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain
 	next.Location, next.TravelMinutes, next.Notes, next.Attendees = in.Location, in.TravelMinutes, in.Notes, in.Attendees
 	next.Video = in.Video
 	var before Event
-	err = s.commitLocked(ctx, p,
+	step := s.pushStep(prev, next)
+	err = step.done(ctx, s.commitLocked(ctx, p,
 		func(ctx context.Context) error {
 			var err error
 			if before, err = s.d.Store.Event(ctx, next.ID); err != nil {
@@ -275,10 +311,12 @@ func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain
 			if err := stale(prev, before, "the calendar event"); err != nil {
 				return err
 			}
-			return s.d.Store.PutEvent(ctx, next)
+			// Unified's update order: the row inside its transaction, then the outside
+			// calendars; an outside failure rolls the transaction back.
+			return step.write(ctx)
 		},
 		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, before) },
-		"calendar_event", next.ID, next.MatterID, "calendar_event.updated", next.Title, eventChanges(prev, next))
+		"calendar_event", next.ID, next.MatterID, "calendar_event.updated", summaryOf(next), eventChanges(prev, next)))
 	if err != nil {
 		return Event{}, err
 	}
@@ -287,8 +325,11 @@ func (s *Service) updateEvent(ctx context.Context, p domain.Principal, id domain
 
 // DeleteEvent removes an event. The audit log keeps every value it had.
 func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain.ID) error {
-	prev, err := s.GetEvent(ctx, p, id)
+	prev, err := s.readEvent(ctx, p, id)
 	if err != nil {
+		return err
+	}
+	if err := ownsExternal(p, prev); err != nil {
 		return err
 	}
 	if err := s.gate(ctx, p, domain.ActionWrite, prev.MatterID); err != nil {
@@ -296,6 +337,14 @@ func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain
 	}
 	changes := eventChanges(prev, Event{CalendarEvent: domain.CalendarEvent{Meta: domain.Meta{ID: prev.ID}}})
 	changes = append(changes, change{"deleted", "false", "true"})
+	// Unified's delete order: the outside calendars first, where not found and gone
+	// count as deleted, then the row.
+	var w SyncWrite
+	if s.d.Sync != nil {
+		if w, err = s.d.Sync.PushDelete(ctx, prev); err != nil {
+			return syncErr(err)
+		}
+	}
 	var before Event
 	return s.commit(ctx, p,
 		func(ctx context.Context) error {
@@ -306,10 +355,16 @@ func (s *Service) DeleteEvent(ctx context.Context, p domain.Principal, id domain
 			if err := stale(prev, before, "the calendar event"); err != nil {
 				return err
 			}
-			return missing(s.d.Store.DeleteEvent(ctx, id), "calendar event")
+			if err := missing(s.d.Store.DeleteEvent(ctx, id), "calendar event"); err != nil {
+				return err
+			}
+			if w != nil {
+				return w.Save(ctx)
+			}
+			return nil
 		},
 		func(ctx context.Context) error { return s.d.Store.PutEvent(ctx, before) },
-		"calendar_event", prev.ID, prev.MatterID, "calendar_event.deleted", prev.Title, changes)
+		"calendar_event", prev.ID, prev.MatterID, "calendar_event.deleted", summaryOf(prev), changes)
 }
 
 // ListEvents returns visible events overlapping the filter window, by start.
@@ -322,6 +377,9 @@ func (s *Service) ListEvents(ctx context.Context, p domain.Principal, f EventFil
 	}
 	if !f.MatterID.IsZero() && !s.visible(ctx, p, f.MatterID) {
 		return nil, domain.NotFound("matter")
+	}
+	if f.Origin != "" && f.Origin != OriginTogavsu && f.Origin != OriginExternal {
+		return nil, domain.Invalid("origin", "origin must be togavsu or external")
 	}
 	keep := func(row Event) bool {
 		return matchEvent(row, f) && (row.MatterID.IsZero() || s.visible(ctx, p, row.MatterID))
@@ -338,7 +396,7 @@ func (s *Service) ListEvents(ctx context.Context, p domain.Principal, f EventFil
 			}
 			for _, row := range rows {
 				if keep(row) {
-					out = append(out, row)
+					out = append(out, viewFor(p, row))
 					if len(out) == f.Max {
 						return out, nil
 					}
@@ -356,7 +414,7 @@ func (s *Service) ListEvents(ctx context.Context, p domain.Principal, f EventFil
 	}
 	for _, row := range rows {
 		if keep(row) {
-			out = append(out, row)
+			out = append(out, viewFor(p, row))
 		}
 	}
 	return out, nil
@@ -369,7 +427,10 @@ func matchEvent(row Event, f EventFilter) bool {
 	if !f.MatterID.IsZero() && row.MatterID != f.MatterID {
 		return false
 	}
-	if !f.UserID.IsZero() && !hasID(row.Attendees, f.UserID) {
+	if !f.UserID.IsZero() && !hasID(row.Attendees, f.UserID) && row.ExternalOwner != f.UserID {
+		return false
+	}
+	if f.Origin != "" && originOf(row) != f.Origin {
 		return false
 	}
 	if !f.From.IsZero() || !f.To.IsZero() {
@@ -403,4 +464,12 @@ func containsID(ids []domain.ID, id domain.ID) bool {
 		}
 	}
 	return false
+}
+
+// originOf is row's origin; an unset origin is an event made in Togavsu.
+func originOf(row Event) string {
+	if row.Origin == "" {
+		return OriginTogavsu
+	}
+	return row.Origin
 }

@@ -47,6 +47,14 @@ type EventPayload struct {
 	BalanceCents   *int64 `json:"balance_cents,omitempty"`
 	TrustEntryID   string `json:"trust_entry_id,omitempty"`
 	BalanceScope   string `json:"balance_scope,omitempty"`
+	// invoices.* and payments.* (CORE-41) carry the ids and amount of the record they
+	// name, never card or bank details. amount_cents is an invoice's balance due.
+	InvoiceID    string `json:"invoice_id,omitempty"`
+	PlanID       string `json:"plan_id,omitempty"`
+	OccurrenceID string `json:"occurrence_id,omitempty"`
+	AutopayID    string `json:"autopay_id,omitempty"`
+	PaymentID    string `json:"payment_id,omitempty"`
+	AmountCents  *int64 `json:"amount_cents,omitempty"`
 }
 
 // flagEvent is the below-zero trust warning. Its delivery carries the flag's balance.
@@ -257,11 +265,25 @@ WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS
 
 // enqueue queues one delivery of ev per subscribed, enabled module with events:read.
 // A module's own lifecycle events are not sent to modules. A repeated event id is
-// queued once per module.
+// queued once per module. An action with a CORE-41 name (busAliases) is queued under
+// that name too, with its own stable id and the alias's own read scopes.
 func (s *Service) enqueue(ctx context.Context, mods []*Installed, ev domain.Event) (int, error) {
 	if ev.RecordType == "module" || ev.ID.IsZero() || directEvents[ev.Action] {
 		return zero, nil
 	}
+	queued, err := s.enqueueOne(ctx, mods, ev)
+	if err != nil {
+		return queued, err
+	}
+	alias, ok, err := aliasEvent(ev)
+	if err != nil || !ok {
+		return queued, err
+	}
+	n, err := s.enqueueOne(ctx, mods, alias)
+	return queued + n, err
+}
+
+func (s *Service) enqueueOne(ctx context.Context, mods []*Installed, ev domain.Event) (int, error) {
 	queued := zero
 	now := s.now().UnixMicro()
 	at := ev.CreatedAt
@@ -302,6 +324,9 @@ func (s *Service) enqueue(ctx context.Context, mods []*Installed, ev domain.Even
 			if err := s.withFlag(ctx, &payload, ev.RecordID); err != nil {
 				return queued, err
 			}
+		}
+		if err := s.withDetail(ctx, &payload, ev); err != nil {
+			return queued, err
 		}
 		body, err := json.Marshal(payload)
 		if err != nil {
@@ -554,7 +579,7 @@ func (s *Service) dropBooksEvent(ctx context.Context, moduleID string, ev domain
 }
 
 func booksMoneyEvent(action string) bool {
-	for _, prefix := range []string{"invoice.", "payment.", "expense.", "trust."} {
+	for _, prefix := range []string{"invoice.", "invoices.", "payment.", "payments.", "expense.", "trust."} {
 		if strings.HasPrefix(action, prefix) {
 			return true
 		}

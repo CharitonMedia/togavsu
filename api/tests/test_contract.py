@@ -410,7 +410,7 @@ class ContractTest(unittest.TestCase):
             "confirmPasswordReset",
             "confirmTotpEnrollment",
             "createSetup",
-            "downloadIcal",
+            "downloadFileShareLink", "downloadIcal",
             "getHealth",
             "getHealthz",
             "getLlmsTxt",
@@ -7123,7 +7123,7 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(
             exempt,
             [
-                "putFileChunk",
+                "saveCalendarAccount", "deleteCalendarAccount", "saveCalendarLink", "deleteCalendarLink", "syncCalendarLink", "testCalendarLink", "putFileChunk",
                 "completeFileUpload",
                 "exchangeModuleDeviceGrant",
                 "putModuleSecret",
