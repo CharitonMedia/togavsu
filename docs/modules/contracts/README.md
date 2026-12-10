@@ -103,6 +103,9 @@ only for the field or rule named. The contract's own file repeats the exception 
   share link and every carrier media address in the bytes with `[removed]` and lists each in `redacted`; the
   signature is checked on the original bytes. A record never holds a credential, a signed URL, a share link or
   a media address.
+- **sms.provider.v1, Request envelope:** once a provider has deleted a file, after media_filed or when its own
+  limit ran out, a replay of an earlier media call's `request_id` answers `expired` instead of the saved result.
+  This covers only the media operation, and only after deletion.
 - **sms.send.v1, Response envelope:** the `quiet_hours` error carries `message_id` and `send_at` beside `code`
   and `message`.
 - **sms.send.v1, Shared error codes:** on a send with no context token, `not_allowed` refers to the calling

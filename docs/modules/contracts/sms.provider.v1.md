@@ -41,7 +41,7 @@ rules in [the README](README.md). Texting lists its linked providers with
   A provider that keeps its own copy of inbound files keeps each file until media_filed for that `media_ref`, or
   until its own limit runs out if texting never confirms (30 days for texting-telnyx, PRD 10.2), and then deletes
   it. Until then every media call for that `media_ref`, including a replay of the same `request_id`, answers with
-  the file. After deletion media answers `expired`. A media answer confirms nothing; only media_filed does. A
+  the file. After deletion media answers `expired`, including a replay of an earlier `request_id` (see Exceptions). A media answer confirms nothing; only media_filed does. A
   provider that keeps no copy of its own answers media_filed with `{}` and changes nothing.
 
 ## Events (provider to consumer)
@@ -134,3 +134,7 @@ null and a missing `status_at` as the time the event reached it.
   URL, share link or media address crosses this contract in a record. No other bytes and no other headers cross
   this contract this way, and `headers` never holds an authorization header, cookie, API key or other
   credential.
+- **Request envelope (media replay after deletion).** Once a provider has deleted a file, after media_filed or
+  when its own limit ran out, a replay of an earlier media call's `request_id` answers `expired` instead of the
+  saved result, even within the 7 days the shared rule names. This covers only the media operation, and only
+  after deletion; until then a replay answers with the file.
